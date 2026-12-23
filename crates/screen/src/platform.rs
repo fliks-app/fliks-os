@@ -13,6 +13,7 @@ use slint::platform::femtovg_renderer::{FemtoVGRenderer, OpenGLInterface};
 use slint::platform::{EventLoopProxy, Platform, Renderer, WindowAdapter, WindowEvent};
 use slint::{EventLoopError, PhysicalSize, PlatformError, RenderingState};
 
+use crate::backdrop::Backdrop;
 use crate::egl::Egl;
 use crate::{Context, Result, Shared, drm, error};
 
@@ -99,6 +100,7 @@ struct Loop {
     adapter: Rc<Adapter>,
     shared: Rc<Shared>,
     output: drm::Output,
+    backdrop: Backdrop,
     signals: OwnedFd,
     proxy: Proxy,
     flip_pending: bool,
@@ -178,6 +180,10 @@ impl Loop {
         let request = drm::Request::new()?;
         let surface = self.shared.video.borrow().as_ref().map(|(_, surface)| surface.clone());
         surface.iter().for_each(|s| s.frame_start());
+        if self.backdrop.frame(&self.output, &request, &self.shared.backdrop)? {
+            self.shared.dirty.set(true);
+        }
+        self.shared.backdrop_visible.set(self.backdrop.visible());
         // mpv adds its video plane to this request while the frame is drawn.
         self.shared.request.set(request.as_ptr().cast());
         let drawn = if self.shared.ui_visible.get() {
@@ -243,8 +249,16 @@ pub fn install(shared: Rc<Shared>, output: drm::Output, signals: OwnedFd) -> Res
         size: PhysicalSize::new(width, height),
         redraw: Cell::new(true),
     });
-    let state =
-        Loop { adapter: adapter.clone(), shared: shared.clone(), output, signals, proxy: proxy.clone(), flip_pending: false, next: None };
+    let state = Loop {
+        adapter: adapter.clone(),
+        shared: shared.clone(),
+        output,
+        backdrop: Backdrop::new(),
+        signals,
+        proxy: proxy.clone(),
+        flip_pending: false,
+        next: None,
+    };
     slint::platform::set_platform(Box::new(Single { adapter: adapter.clone(), proxy, state: RefCell::new(state) }))
         .context("Slint platform")?;
     adapter

@@ -108,6 +108,7 @@ pub fn start(
         toast: (0, false),
         toast_timer: Timer::default(),
         volume,
+        screen: screen.clone(),
         video: Video::new(window, screen, || drop(slint::invoke_from_event_loop(woken)))?,
         memory: Memory::open(crate::config_dir().join("choices.json")),
         playing: None,
@@ -124,6 +125,8 @@ pub fn start(
         booting: false,
     };
     app.video.set_volume(app.volume.level());
+    window.global::<Ui>().set_backdrop_below(app.screen.is_some());
+    app.behind(None);
     window.global::<Ui>().set_visit(app.visit.clone().into());
     window.global::<StageState>().on_left(|| {
         with(|a| {
@@ -163,6 +166,8 @@ pub struct App {
     toast_timer: Timer,
     pub volume: Volume,
     pub video: Video,
+    /// The box's display, which shows the backdrop by itself.
+    pub screen: Option<fliks_screen::Screen>,
     pub memory: Memory,
     pub playing: Option<player::Session>,
     /// Numbers the players, so a late answer finds only its own.
@@ -301,6 +306,7 @@ impl App {
         ui.set_backdrop_a(Default::default());
         ui.set_backdrop_b(Default::default());
         ui.set_backdrop_shown(false);
+        self.behind(None);
     }
 
     /// Builds the page under the player again.
@@ -610,16 +616,29 @@ impl App {
         }
     }
 
+    /// On the box, what the display shows behind the pages: a picture or the plain background.
+    fn behind(&self, picture: Option<slint::Image>) {
+        let Some(screen) = &self.screen else { return };
+        screen.set_backdrop(picture.and_then(|p| p.to_rgba8()).unwrap_or_else(crate::images::plain));
+    }
+
     /// The previous picture stays until the next one is ready, then they cross-fade.
     fn show_backdrop(&mut self, ui: &Ui, want: Option<Spec>) {
         let Some(spec) = want else {
-            self.backdrop.spec = None;
+            if self.backdrop.spec.take().is_some() {
+                self.behind(None);
+            }
             return ui.set_backdrop_shown(false);
         };
         if self.backdrop.spec.as_ref() == Some(&spec) {
             return;
         }
         let Some(image) = self.cx.images.get(spec.clone()) else { return };
+        if self.screen.is_some() {
+            self.behind(Some(image));
+            self.backdrop.spec = Some(spec);
+            return;
+        }
         // Coming from no picture, only the lower layer fades in.
         self.backdrop.b_front = self.backdrop.spec.is_some() && !self.backdrop.b_front;
         if self.backdrop.b_front {

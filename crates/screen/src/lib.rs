@@ -1,5 +1,6 @@
 //! The screen of the box: DRM/KMS output, a Slint UI on one plane and libmpv video on the plane under it.
 
+mod backdrop;
 mod drm;
 mod egl;
 pub mod mpv;
@@ -11,6 +12,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+pub use backdrop::Pixels;
 use mpv::{Mpv, Planes, Render, Surface};
 
 #[derive(Debug)]
@@ -56,6 +58,8 @@ struct Shared {
     /// The UI's visibility or the video changed: a frame is due.
     dirty: Cell<bool>,
     video: RefCell<Option<(Render, Rc<Surface>)>>,
+    backdrop: backdrop::Wanted,
+    backdrop_visible: Cell<bool>,
     /// The atomic request being filled while a frame is drawn, which mpv adds its plane to.
     request: Cell<*mut c_void>,
     fd: i32,
@@ -72,6 +76,12 @@ impl Shared {
         match video.as_ref().filter(|(_, surface)| surface.active.get() && !self.request.get().is_null()) {
             Some((render, _)) => {
                 render.draw(self.ui_size);
+                // The picture is under the UI: mpv's black must not hide it.
+                if self.backdrop_visible.get()
+                    && let Err(e) = self.egl.clear()
+                {
+                    eprintln!("screen: {e}");
+                }
                 true
             }
             None => false,
@@ -97,6 +107,8 @@ impl Screen {
             ui_visible: Cell::new(true),
             dirty: Cell::new(false),
             video: RefCell::new(None),
+            backdrop: Default::default(),
+            backdrop_visible: Cell::new(false),
             request: Cell::new(std::ptr::null_mut()),
             fd: output.fd(),
             crtc: output.crtc.into(),
@@ -132,6 +144,20 @@ impl Screen {
     pub fn close_video(&self) {
         let video = self.0.video.borrow_mut().take();
         drop(video);
+    }
+
+    /// Fades to another picture behind the UI, which shows wherever the UI is transparent.
+    pub fn set_backdrop(&self, pixels: Pixels) {
+        *self.0.backdrop.picture.borrow_mut() = Some(pixels);
+        self.0.dirty.set(true);
+    }
+
+    /// Zooms the backdrop in while a player opens, and takes it away once the video shows.
+    pub fn leave_backdrop(&self, zoomed: bool, covered: bool) {
+        let wanted = &self.0.backdrop;
+        if (wanted.zoomed.replace(zoomed) != zoomed) | (wanted.covered.replace(covered) != covered) {
+            self.0.dirty.set(true);
+        }
     }
 
     pub fn ui_visible(&self) -> bool {

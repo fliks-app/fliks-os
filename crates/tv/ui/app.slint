@@ -42,7 +42,7 @@ export component AppWindow inherits Window {
     preferred-width: 1920px;
     preferred-height: 1080px;
     title: "Fliks";
-    background: Theme.bg;
+    background: Ui.backdrop-below ? transparent : Theme.bg;
     default-font-family: "Figtree";
     forward-focus: scope;
     changed width => { Ui.resized(); }
@@ -55,7 +55,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    Backdrop { }
+    if !Ui.backdrop-below: Backdrop { }
 
     // `Ui.resized` scales the window so that this is at least 1920 px wide and fits in height.
     frame := Rectangle {

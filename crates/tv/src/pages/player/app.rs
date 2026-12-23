@@ -166,7 +166,11 @@ impl App {
         let Some(window) = self.cx.window.upgrade() else { return false };
         let stage = window.global::<StageState>();
         stage.set_player(self.playing.is_some());
-        stage.set_picture(self.playing.is_some() && self.video.has_picture());
+        let picture = self.playing.is_some() && self.video.has_picture();
+        stage.set_picture(picture);
+        if let Some(screen) = &self.screen {
+            screen.leave_backdrop(self.playing.is_some(), picture);
+        }
         let Some(session) = self.playing.as_mut() else {
             view::hidden(&window);
             self.video.overlay(true);
