@@ -1,7 +1,7 @@
 [Unit]
 Description=Fliks TV client
-Wants=dbus.service
-After=dbus.service fliks-splash.service fliks-data.service
+Wants=dbus.service dev-dri-renderD128.device
+After=dbus.service dev-dri-renderD128.device fliks-splash.service fliks-data.service
 Requires=fliks-data.service
 StartLimitIntervalSec=300
 StartLimitBurst=5

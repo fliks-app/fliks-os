@@ -60,12 +60,15 @@ impl Egl {
     /// Fills the back buffer with transparent black.
     pub fn clear(&self) -> Result<()> {
         const COLOR_BUFFER_BIT: u32 = 0x4000;
-        let clear = self.proc_address(c"glClear");
-        if clear.is_null() {
+        let [color, clear] = [c"glClearColor", c"glClear"].map(|name| self.proc_address(name));
+        if color.is_null() || clear.is_null() {
             return Err(error("no glClear in the OpenGL ES library"));
         }
-        // SAFETY: `glClear` has this signature; the clear colour is GL's default.
-        unsafe { std::mem::transmute::<*const c_void, extern "system" fn(u32)>(clear)(COLOR_BUFFER_BIT) };
+        // SAFETY: both functions have these signatures.
+        unsafe {
+            std::mem::transmute::<*const c_void, extern "system" fn(f32, f32, f32, f32)>(color)(0.0, 0.0, 0.0, 0.0);
+            std::mem::transmute::<*const c_void, extern "system" fn(u32)>(clear)(COLOR_BUFFER_BIT);
+        }
         Ok(())
     }
 

@@ -1,0 +1,2 @@
+# The app waits for the GPU
+SUBSYSTEM=="drm", KERNEL=="renderD128", TAG+="systemd"

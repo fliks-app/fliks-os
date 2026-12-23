@@ -147,6 +147,9 @@ msgstr "Annuler"
 msgid "Sign out"
 msgstr "Se déconnecter"
 
+msgid "Remote connected"
+msgstr "Télécommande connectée"
+
 msgid "That did not work"
 msgstr "Cela n’a pas fonctionné"
 

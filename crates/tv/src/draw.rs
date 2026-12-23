@@ -37,9 +37,14 @@ pub fn slots(first: usize, total: usize, slots: usize) -> Vec<Option<usize>> {
     cells
 }
 
-/// Whether a card of a row is close enough to the window for its picture to be worth asking for.
-pub fn near(col: usize, first: usize) -> bool {
-    col + 7 > first && col < first + 11
+/// Whether a card of a row is close enough to the `visible` ones for its picture to be worth asking for.
+pub fn near(col: usize, first: usize, visible: usize) -> bool {
+    col + visible > first && col < first + visible + 5
+}
+
+/// How many cards fit whole in `room`.
+pub fn across(room: f32, card: f32, gap: f32) -> usize {
+    (((room + gap) / (card + gap)) as usize).max(1)
 }
 
 pub fn minutes(seconds: f64) -> i32 {
@@ -75,8 +80,9 @@ pub fn meta(images: &mut Images, media: &Media) -> Meta {
     }
 }
 
-pub fn backdrop(media: &Media, shade: Shade) -> Option<Spec> {
-    media.fanart_url.as_deref().map(|u| Spec::new(u, 1920, 1080, Fit::Backdrop(shade)))
+/// The picture behind a page, in the shape of the screen.
+pub fn backdrop(media: &Media, shade: Shade, (width, height): (f32, f32)) -> Option<Spec> {
+    media.fanart_url.as_deref().map(|u| Spec::new(u, 1920, (1920.0 * height / width).round() as u32, Fit::Backdrop(shade)))
 }
 
 pub fn keyboard(window: &AppWindow, chars: &std::rc::Rc<VecModel<SharedString>>, keyboard: &Keyboard, focused: bool) {
@@ -92,6 +98,14 @@ pub fn keyboard(window: &AppWindow, chars: &std::rc::Rc<VecModel<SharedString>>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wider_screen_shows_more_cards() {
+        let counts = |w: f32| {
+            [across(w - 284.0, 380.0, 36.0), across(w - 284.0, 220.0, 30.0), across(w - 192.0, 194.0, 25.0), across(w - 216.0, 216.0, 32.0)]
+        };
+        assert_eq!([counts(1920.0), counts(2580.0)], [[4, 6, 8, 7], [5, 9, 11, 9]]);
+    }
 
     #[test]
     fn a_recycled_cell_keeps_its_item_while_it_stays_in_the_window() {

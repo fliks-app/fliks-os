@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, RwLock};
@@ -10,6 +11,8 @@ use std::thread;
 use std::time::Duration;
 
 use fliks_core::focus::Key;
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::fs::inotify;
 
 use crate::remotes::{DeviceId, UserMaps};
 
@@ -80,7 +83,10 @@ pub fn watch_in(dev: PathBuf, sys: PathBuf, maps: Arc<RwLock<UserMaps>>) -> Resu
     thread::spawn(move || {
         let mut readers = HashMap::<PathBuf, thread::JoinHandle<()>>::new();
         let mut refused = HashSet::new();
+        let nodes = Nodes::new();
+        let mut woken = false;
         loop {
+            nodes.follow(&dev);
             readers.retain(|_, r| !r.is_finished());
             let found = scan(&dev, &sys);
             refused.retain(|node| found.iter().any(|d| &d.node == node));
@@ -98,7 +104,8 @@ pub fn watch_in(dev: PathBuf, sys: PathBuf, maps: Arc<RwLock<UserMaps>>) -> Resu
                         readers.insert(node, thread::spawn(move || read(file, device, &maps, &tx)));
                     }
                     Err(e) if e.kind() == ErrorKind::PermissionDenied => {
-                        if refused.insert(node) && tx.send(Event::Denied(device)).is_err() {
+                        // udev opens the access just after the node appears.
+                        if !woken && refused.insert(node) && tx.send(Event::Denied(device)).is_err() {
                             return;
                         }
                     }
@@ -106,11 +113,39 @@ pub fn watch_in(dev: PathBuf, sys: PathBuf, maps: Arc<RwLock<UserMaps>>) -> Resu
                     Err(_) => {}
                 }
             }
-            // ponytail: polled, inotify if a second of delay on plug-in is felt
-            thread::sleep(Duration::from_secs(1));
+            woken = nodes.wait();
         }
     });
     Ok(rx)
+}
+
+/// Tells when a device node appears or its access changes.
+struct Nodes(Option<OwnedFd>);
+
+impl Nodes {
+    fn new() -> Self {
+        Self(inotify::init(inotify::CreateFlags::CLOEXEC | inotify::CreateFlags::NONBLOCK).ok())
+    }
+
+    /// The folder only exists once a device does: asked again before each scan.
+    fn follow(&self, dev: &Path) {
+        if let Some(fd) = &self.0 {
+            let _ = inotify::add_watch(fd, dev, inotify::WatchFlags::CREATE | inotify::WatchFlags::ATTRIB);
+        }
+    }
+
+    /// Waits a second at most: `false` when nothing happened.
+    fn wait(&self) -> bool {
+        let second = Duration::from_secs(1);
+        let Some(fd) = &self.0 else {
+            thread::sleep(second);
+            return false;
+        };
+        let timeout = Timespec { tv_sec: 1, tv_nsec: 0 };
+        let woken = poll(&mut [PollFd::new(fd, PollFlags::IN)], Some(&timeout)).is_ok_and(|n| n > 0);
+        while rustix::io::read(fd, &mut [0u8; 4096]).is_ok() {}
+        woken
+    }
 }
 
 /// Turns the records of one device into events until it goes away.
@@ -272,6 +307,25 @@ mod tests {
     }
 
     #[test]
+    fn a_device_opened_late_is_not_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = folder("late");
+        let (dev, sys) = (root.join("dev"), root.join("sys"));
+        let node = dev.join("event0");
+        let rx = watch_in(dev, sys.clone(), Arc::default()).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        fake(&sys, "event0", "AR\n", &[164]);
+        fs::write(&node, "").unwrap();
+        fs::set_permissions(&node, fs::Permissions::from_mode(0o0)).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        let given = std::time::Instant::now();
+        fs::set_permissions(&node, fs::Permissions::from_mode(0o400)).unwrap();
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Event::Added(_)));
+        assert!(given.elapsed() < Duration::from_millis(300), "found at once, not at the next second");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_device_is_plugged_pressed_and_unplugged() {
         let root = folder("plug");
         let (dev, sys) = (root.join("dev"), root.join("sys"));
@@ -287,17 +341,17 @@ mod tests {
         let id = DeviceId { vendor: 0x171, product: 0x43e };
         let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(matches!(next(), Event::Added(d) if d.id == id && d.name == "AR"));
-        for (kind, code, value) in [(4, 4, 7), (1, 403, 1), (0, 0, 0), (1, 403, 2), (1, 403, 0), (1, 115, 1)] {
+        for (kind, code, value) in [(4, 4, 7), (1, 403, 1), (0, 0, 0), (1, 403, 2), (1, 403, 0), (1, 116, 1)] {
             pipe.write_all(&record(kind, code, value)).unwrap();
         }
         let button = |code, key, action| Event::Button { device: id, code, key, action };
         assert_eq!(next(), button(403, Some(Key::Rewind), Action::Press));
         assert_eq!(next(), button(403, Some(Key::Rewind), Action::Repeat));
         assert_eq!(next(), button(403, Some(Key::Rewind), Action::Release));
-        assert_eq!(next(), button(115, None, Action::Press));
+        assert_eq!(next(), button(116, None, Action::Press));
         fs::remove_file(&node).unwrap();
         drop(pipe);
-        assert_eq!(next(), button(115, None, Action::Release));
+        assert_eq!(next(), button(116, None, Action::Release));
         assert!(matches!(next(), Event::Removed(_)));
         fs::remove_dir_all(root).unwrap();
     }

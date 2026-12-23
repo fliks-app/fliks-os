@@ -34,7 +34,7 @@ use fliks_core::keyboard::{Event, Keyboard};
 use fliks_core::models::{Kind, Media};
 use fliks_system::input;
 use fliks_system::remotes::{DeviceId, UserMaps};
-use slint::{Timer, TimerMode, Weak};
+use slint::{ComponentHandle, Timer, TimerMode, Weak};
 
 pub use address::AddressPage;
 pub use code::CodePage;
@@ -106,6 +106,21 @@ pub struct Cx {
     pub heard: Vec<DeviceId>,
 }
 
+impl Cx {
+    /// The size the pages have: 1920x1080, or longer on one side.
+    pub fn size(&self) -> (f32, f32) {
+        self.window.upgrade().map_or((1920.0, 1080.0), |w| {
+            let size = w.window().size().to_logical(w.window().scale_factor());
+            (size.width.max(1920.0), size.height.max(1080.0))
+        })
+    }
+
+    /// How many cards show whole across the page, `sides` being what it keeps free left and right.
+    pub fn across(&self, sides: f32, card: f32, gap: f32) -> usize {
+        crate::draw::across(self.size().0 - sides, card, gap)
+    }
+}
+
 pub fn remote_key(key: Key) -> RemoteKey {
     match key {
         Key::Up => RemoteKey::Up,
@@ -119,6 +134,7 @@ pub fn remote_key(key: Key) -> RemoteKey {
         Key::PlayPause => RemoteKey::Play,
         Key::Rewind => RemoteKey::Rewind,
         Key::Forward => RemoteKey::Forward,
+        Key::VolumeUp | Key::VolumeDown | Key::Mute => RemoteKey::None,
     }
 }
 
@@ -281,14 +297,31 @@ impl App {
 
     pub fn data<P: Page, T>(&mut self, id: u64, done: impl FnOnce(&mut P, &mut Cx, T), answer: Result<T>) {
         match answer {
-            Ok(data) => self.on_page(id, |page, cx| done(page, cx, data)),
+            Ok(data) => {
+                // Loaded again by itself.
+                if let Some(entry) = self.nav.get_mut(id).filter(|e| e.failure == 1) {
+                    entry.failure = 0;
+                }
+                self.on_page(id, |page, cx| done(page, cx, data));
+            }
             Err(e) => {
+                let shown = self.shows_failures();
                 let Some(entry) = self.nav.get_mut(id) else { return };
                 if matches!(e, Error::SignedOut) {
                     return self.cx.cmds.push(Cmd::SignIn);
                 }
-                eprintln!("page load failed: {e:?}");
-                entry.failure = if matches!(e, Error::Offline(_)) { 1 } else { 2 };
+                if entry.failure == 0 {
+                    eprintln!("page load failed: {e:?}");
+                }
+                if !matches!(e, Error::Offline(_)) {
+                    entry.failure = 2;
+                    return;
+                }
+                // The network comes a few seconds after the app: the boot logo waits for it.
+                if shown {
+                    entry.failure = 1;
+                }
+                self.retry_later(id);
             }
         }
     }

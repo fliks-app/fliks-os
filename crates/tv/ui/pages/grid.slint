@@ -12,6 +12,8 @@ export global GridData {
     in property <bool> empty;
     in property <[Card]> cells;
     in property <int> top;
+    // From one column to the next.
+    in property <length> pitch: 248px;
 }
 
 export component GridPage inherits Rectangle {
@@ -37,7 +39,7 @@ export component GridPage inherits Rectangle {
             height: 0;
             animate y { duration: Motion.base; easing: Motion.enter; }
             for card in GridData.cells: CardCell {
-                x: card.col * 248px;
+                x: card.col * GridData.pitch;
                 y: card.row * 396px;
                 width: 216px;
                 height: 380px;

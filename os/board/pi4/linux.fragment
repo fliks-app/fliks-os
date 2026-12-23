@@ -1,3 +1,6 @@
+# kmod is built without xz, and squashfs compresses already
+CONFIG_MODULE_COMPRESS=n
+
 # Built in: needed before any module, or to show the screen early
 CONFIG_SQUASHFS=y
 CONFIG_SQUASHFS_ZSTD=y

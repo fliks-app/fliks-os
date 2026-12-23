@@ -13,12 +13,12 @@ export global SearchData {
 }
 
 export component SearchPage inherits Rectangle {
-    Field { x: 582px; y: 54px; placeholder: @tr("Movie or show title"); }
-    KeyboardLine { x: Theme.rail-content; y: 198px; width: 1688px; }
+    Field { x: (parent.width - self.width) / 2 + 72px; y: 54px; placeholder: @tr("Movie or show title"); }
+    KeyboardLine { x: Theme.rail-content; y: 198px; width: root.width - 232px; }
     if SearchData.none: Label {
         x: Theme.rail-content;
         y: 500px;
-        width: 1688px;
+        width: root.width - 232px;
         height: 40px;
         horizontal-alignment: center;
         text: @tr("No results");
@@ -27,7 +27,7 @@ export component SearchPage inherits Rectangle {
     if SearchData.results.length > 0: Reveal {
         x: Theme.rail-content;
         y: 494px;
-        width: 1732px;
+        width: root.width - Theme.rail-content;
         height: 420px;
         Shelf { x: 0; y: 0; cards: SearchData.results; first: SearchData.first; captions: Captions.focused; }
     }

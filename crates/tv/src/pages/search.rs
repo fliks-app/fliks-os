@@ -96,7 +96,7 @@ impl Page for SearchPage {
                 if !self.focus.press(key) && key == Key::Left {
                     return cx.cmds.push(Cmd::OpenRail);
                 }
-                self.first = scroll(self.first, self.focus.col(), 6);
+                self.first = scroll(self.first, self.focus.col(), cx.across(284.0, 220.0, 30.0));
             }
         }
     }
@@ -104,9 +104,10 @@ impl Page for SearchPage {
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) -> Option<Spec> {
         let data = window.global::<SearchData>();
         draw::keyboard(window, &self.chars, &self.keyboard, !self.in_results && cx.focused);
+        let visible = cx.across(284.0, 220.0, 30.0);
         let cards = self.results.iter().enumerate().map(|(c, m)| {
             let focused = self.in_results && cx.focused && c == self.focus.col();
-            draw::poster(&mut cx.images, m, c, near(c, self.first), 220, focused)
+            draw::poster(&mut cx.images, m, c, near(c, self.first, visible), 220, focused)
         });
         sync(&self.cards, cards.collect());
         data.set_results(self.cards.clone().into());

@@ -12,6 +12,7 @@ use fliks_screen::mpv::{Happened, Mpv, Surface};
 use slint::{Timer, TimerMode};
 
 use crate::AppWindow;
+use crate::app::volume::Level;
 
 /// An end of file this far before the end is a stream that broke off.
 const CUT_SHORT: f64 = 30.0;
@@ -109,6 +110,11 @@ impl Video {
         };
         let (hide, watching) = (Timer::default(), Cell::new(false));
         Ok(Self { mpv, surface, screen, hide, watching, entry: -1, current: false, ready: false, last: Position::default() })
+    }
+
+    pub fn set_volume(&self, level: Level) {
+        self.mpv.command(&["set", "volume", &level.value.to_string()]);
+        self.mpv.command(&["set", "mute", if level.muted { "yes" } else { "no" }]);
     }
 
     pub fn on_box(&self) -> bool {

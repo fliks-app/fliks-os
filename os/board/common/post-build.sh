@@ -29,12 +29,28 @@ if [ -e "$t/usr/bin/dropbear" ] || [ -e "$t/usr/sbin/dropbear" ]; then
 	ln -s /data/dropbear "$t/etc/dropbear"
 	mkdir -p "$t/etc/default"
 	echo 'DROPBEAR_ARGS=-s' > "$t/etc/default/dropbear"
+	# The log of this boot and of the last one, readable from the card when the network is not.
+	cat > "$t/etc/systemd/system/fliks-log.service" <<-'UNIT'
+		[Unit]
+		Description=Copy the log to the card
+		After=fliks-data.service
+		Requires=fliks-data.service
+
+		[Service]
+		ExecStartPre=-/bin/mv -f /data/boot.log /data/boot.1.log
+		ExecStart=/bin/sh -c 'journalctl -b -f -n all -o short-monotonic > /data/boot.log & while sleep 5; do sync; done'
+		UMask=0022
+	UNIT
+	ln -sfn ../fliks-log.service "$t/etc/systemd/system/multi-user.target.wants/fliks-log.service"
 else
 	rm -rf "$t/root/.ssh"
 fi
 
 # libv4l's DVB charsets: their glibc helpers are not copied, and nothing here reads DVB.
 rm -f "$t/usr/lib/gconv/ARIB-STD-B24.so" "$t/usr/lib/gconv/EN300-468-TAB00.so" "$t/usr/lib/gconv/gconv-modules"
+
+# Modules depmod cannot read are never loaded: no GPU, no Wi-Fi.
+find "$t/lib/modules" -name modules.dep -size +0 | grep -q . || { echo "modules.dep is empty" >&2; exit 1; }
 
 # Every library named by a binary must be in the image (the app is built elsewhere).
 have=$(find "$t/usr/lib" "$t/lib" -name '*.so*' -printf '%f\n' | sort -u)

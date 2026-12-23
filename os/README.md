@@ -25,7 +25,7 @@ os/build.sh pi4 release
 
 ## Layout of the tree
 
-- `os/board/common/`: root filesystem, services, updater, `logo.png` (the app's loading page shows
+- `os/board/common/`: root filesystem, services, updater, package patches, `logo.png` (the app's loading page shows
   the same file); `os/configs/common.fragment`.
 - `os/board/pi4/`: firmware and kernel settings, partitions, `/etc/fliks-device`;
   `os/configs/pi4_defconfig`.
@@ -49,6 +49,9 @@ SSH with a key, root only, no password. Kernel log on the serial pins (115200).
 ```sh
 FLIKS_SSH_KEY=~/.ssh/id_ed25519.pub FLIKS_APP_BINARY=... os/build.sh pi4 dev
 ```
+
+`/data/boot.log` and `boot.1.log` keep the log of the last two boots, to read from the card when
+the network does not come up.
 
 Never give a dev image to anyone.
 
@@ -95,16 +98,18 @@ it bring the previous system back.
 
 ## To check on the real board
 
-Nothing below was tried on a Pi.
+Seen on a Pi 4 with the dev image, Ethernet and a 3440x1440 monitor: boot to the app, `/data`
+grown, updates written to each slot in turn and kept, Fire TV remote paired and back after a
+restart, H.264 1080p. The rest was not tried:
 
-1. It boots: logo on the TV, no text, no rainbow square. Time it from power-on. Both HDMI ports.
-2. EEPROM recent enough for `tryboot` and GPT: `rpi-eeprom-update`.
-3. The logo stays put when the app takes over, on a 1080p and on a 4K screen.
-4. HEVC 4K HDR10 and H.264 1080p with `drmprime-overlay`, sound over HDMI, on both ports.
-5. TV remote through CEC, Fire TV remote paired and back after a restart, power key ignored.
-6. Wi-Fi (2.4 and 5 GHz), Ethernet, Bluetooth headset.
-7. First boot grows `/data` to the whole card; 20 power cuts.
-8. Update: good one kept, one whose app never starts comes back, power cut in the middle.
+1. On a TV: no text, no rainbow square, both HDMI ports. Time it from power-on.
+2. The logo stays put when the app takes over, on a 1080p and on a 4K screen.
+3. HEVC 4K HDR10 with `drmprime-overlay`, sound over HDMI, on both ports.
+4. At 4K60, the display composes the backdrop's two planes and the UI's without underrun.
+5. TV remote through CEC, power key ignored.
+6. Wi-Fi (2.4 and 5 GHz), Bluetooth headset.
+7. 20 power cuts.
+8. Update: one whose app never starts comes back, power cut in the middle.
 9. Hang (`echo c > /proc/sysrq-trigger` in a dev image): the box restarts.
 10. Under-voltage and temperature: `dmesg`, `/sys/class/thermal`.
 

@@ -29,7 +29,7 @@ fn config_dir() -> PathBuf {
     config.join("fliks-tv")
 }
 
-/// The pages are drawn for 1920x1080: scales them to the window.
+/// The pages are drawn for 1920x1080 or longer on one side: scales them to the window.
 fn fit(window: &AppWindow) {
     let (window, size) = (window.window(), window.window().size());
     let scale_factor = (size.width as f32 / 1920.0).min(size.height as f32 / 1080.0);
@@ -59,7 +59,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     let weak = window.as_weak();
-    window.global::<Ui>().on_resized(move || weak.upgrade().iter().for_each(fit));
+    window.global::<Ui>().on_resized(move || {
+        weak.upgrade().iter().for_each(fit);
+        app::with(|_| ());
+    });
     app::start(&window, screen, client, sys, prefs)?;
     if let Ok(script) = std::env::var("FLIKS_TV_SCRIPT") {
         script::run(&window, &script);

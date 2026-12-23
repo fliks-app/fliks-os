@@ -50,7 +50,7 @@ component Episode inherits Rectangle {
     Label {
         x: 354px;
         y: 22px;
-        width: 590px;
+        width: root.width - 594px;
         height: 40px;
         text: @tr("{}. {}", ep.number, ep.title == "" ? @tr("Episode {}", ep.number) : ep.title);
         font-size: Theme.lead;
@@ -58,7 +58,7 @@ component Episode inherits Rectangle {
         overflow: elide;
     }
     HorizontalLayout {
-        x: 954px;
+        x: root.width - 230px;
         y: 22px;
         width: 212px;
         height: 40px;
@@ -78,7 +78,7 @@ component Episode inherits Rectangle {
     Overview {
         x: 354px;
         y: 74px;
-        width: 810px;
+        width: root.width - 374px;
         height: 112px;
         text: ep.overview;
         font-size: Theme.small;
@@ -155,7 +155,7 @@ export component SeriesPage inherits Rectangle {
             for ep in SeriesData.episodes: Episode {
                 x: 0;
                 y: ep.index * 231px;
-                width: 1184px;
+                width: root.width - 640px - Theme.page-margin;
                 ep: ep;
                 opacity: !ep.shown || ep.index < SeriesData.first ? 0 : ep.available ? 1 : 0.5;
                 visible: self.opacity > 0;

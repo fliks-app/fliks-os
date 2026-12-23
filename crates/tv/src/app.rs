@@ -2,20 +2,24 @@
 //! and when a page takes the screen.
 
 mod first_run;
+pub mod volume;
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fliks_core::api::Client;
 use fliks_core::focus::Key;
 use fliks_core::keyboard::Keyboard;
 use fliks_core::memory::Memory;
 use fliks_core::models::Kind;
+use fliks_system::bluetooth as bt;
 use fliks_system::input::{self, Action};
 use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
+use volume::Volume;
 
 use crate::images::{Images, Loaded, Spec};
 use crate::nav::Nav;
@@ -95,6 +99,7 @@ pub fn start(
         last: RemoteKey::None,
         heard: Vec::new(),
     };
+    let volume = Volume::new(cx.prefs.settings.volume);
     let mut app = App {
         nav: Nav::default(),
         cx,
@@ -102,6 +107,8 @@ pub fn start(
         confirm: None,
         toast: (0, false),
         toast_timer: Timer::default(),
+        volume,
+        screen: screen.clone(),
         video: Video::new(window, screen, || drop(slint::invoke_from_event_loop(woken)))?,
         memory: Memory::open(crate::config_dir().join("choices.json")),
         playing: None,
@@ -111,9 +118,15 @@ pub fn start(
         visit: Rc::new(VecModel::default()),
         backdrop: Backdrop::default(),
         drives_keys,
+        greeted: HashSet::new(),
         advancing: false,
+        started: Instant::now(),
+        retry: Timer::default(),
         booting: false,
     };
+    app.video.set_volume(app.volume.level());
+    window.global::<Ui>().set_backdrop_below(app.screen.is_some());
+    app.behind(None);
     window.global::<Ui>().set_visit(app.visit.clone().into());
     window.global::<StageState>().on_left(|| {
         with(|a| {
@@ -151,7 +164,10 @@ pub struct App {
     /// Which message, and whether it is up.
     pub toast: (i32, bool),
     toast_timer: Timer,
+    pub volume: Volume,
     pub video: Video,
+    /// The box's display, which shows the backdrop by itself.
+    pub screen: Option<fliks_screen::Screen>,
     pub memory: Memory,
     pub playing: Option<player::Session>,
     /// Numbers the players, so a late answer finds only its own.
@@ -164,11 +180,20 @@ pub struct App {
     backdrop: Backdrop,
     /// The remote is read from its input devices, not from the window.
     drives_keys: bool,
+    /// The addresses of the remotes already announced.
+    greeted: HashSet<String>,
     /// The next step of the first start is being looked for.
     advancing: bool,
+    started: Instant,
+    retry: Timer,
     /// The first real page is ready: the boot logo is on its way out.
     booting: bool,
 }
+
+/// Between two tries of a page whose server cannot be reached.
+const RETRY: Duration = Duration::from_secs(2);
+/// How long the boot logo waits for the network before the failure shows.
+const NETWORK_WAIT: Duration = Duration::from_secs(20);
 
 const SECTIONS: [Section; 6] = [Section::Home, Section::Search, Section::Movies, Section::Shows, Section::Settings, Section::Account];
 
@@ -281,6 +306,7 @@ impl App {
         ui.set_backdrop_a(Default::default());
         ui.set_backdrop_b(Default::default());
         ui.set_backdrop_shown(false);
+        self.behind(None);
     }
 
     /// Builds the page under the player again.
@@ -301,6 +327,27 @@ impl App {
                     // After the logo's fade: the page is then on screen.
                     Timer::single_shot(Duration::from_millis(600), mark_healthy);
                 }
+            });
+        });
+    }
+
+    /// Whether what goes wrong is shown: a page has been on screen, or the boot has waited enough.
+    pub fn shows_failures(&self) -> bool {
+        self.booting || self.started.elapsed() >= NETWORK_WAIT
+    }
+
+    /// An unreachable page loads again by itself once it is the one on screen.
+    pub fn retry_later(&mut self, id: u64) {
+        self.retry.start(TimerMode::SingleShot, RETRY, move || {
+            with(|a| {
+                if a.nav.get_mut(id).is_none() {
+                    return;
+                }
+                if a.playing.is_some() || a.nav.top().is_none_or(|e| e.id != id) {
+                    return a.retry_later(id);
+                }
+                a.cx.images.retry_failed();
+                a.load();
             });
         });
     }
@@ -377,8 +424,25 @@ impl App {
         }
     }
 
+    /// Says that a Bluetooth remote is ready: once, as they come and go to save their battery.
+    fn greet(&mut self, device: input::Device) {
+        if device.address.is_empty() || !device.navigates || !self.greeted.insert(device.address.clone()) || self.playing.is_some() {
+            return;
+        }
+        let sys = self.cx.sys.clone();
+        std::thread::spawn(move || {
+            let remote = |d: &bt::Device| d.kind == bt::Kind::Remote && d.address.eq_ignore_ascii_case(&device.address);
+            if sys.bluetooth().is_ok_and(|state| state.devices.iter().any(remote)) {
+                let _ = slint::invoke_from_event_loop(|| with(|a| a.show_toast(1)));
+            }
+        });
+    }
+
     /// A button of a remote or keyboard, read from its input device.
     pub fn input(&mut self, event: input::Event) {
+        if let input::Event::Added(device) = event {
+            return self.greet(device);
+        }
         let input::Event::Button { device, code, key, action } = event else { return };
         if !self.cx.heard.contains(&device) {
             self.cx.heard.push(device);
@@ -425,6 +489,9 @@ impl App {
     }
 
     pub fn key(&mut self, key: Key) {
+        if self.volume_key(key) {
+            return;
+        }
         if self.playing.is_some() {
             return self.player_key(key);
         }
@@ -500,6 +567,7 @@ impl App {
         ui.set_rail_focus(self.rail.map_or(-1, |s| s as i32));
         ui.set_toast(self.toast.0);
         ui.set_toast_shown(self.toast.1);
+        self.volume.render(&ui);
         // The pages are neither drawn nor asked for pictures under the player.
         if self.render_player() {
             return;
@@ -548,16 +616,29 @@ impl App {
         }
     }
 
+    /// On the box, what the display shows behind the pages: a picture or the plain background.
+    fn behind(&self, picture: Option<slint::Image>) {
+        let Some(screen) = &self.screen else { return };
+        screen.set_backdrop(picture.and_then(|p| p.to_rgba8()).unwrap_or_else(crate::images::plain));
+    }
+
     /// The previous picture stays until the next one is ready, then they cross-fade.
     fn show_backdrop(&mut self, ui: &Ui, want: Option<Spec>) {
         let Some(spec) = want else {
-            self.backdrop.spec = None;
+            if self.backdrop.spec.take().is_some() {
+                self.behind(None);
+            }
             return ui.set_backdrop_shown(false);
         };
         if self.backdrop.spec.as_ref() == Some(&spec) {
             return;
         }
         let Some(image) = self.cx.images.get(spec.clone()) else { return };
+        if self.screen.is_some() {
+            self.behind(Some(image));
+            self.backdrop.spec = Some(spec);
+            return;
+        }
         // Coming from no picture, only the lower layer fades in.
         self.backdrop.b_front = self.backdrop.spec.is_some() && !self.backdrop.b_front;
         if self.backdrop.b_front {
@@ -571,10 +652,10 @@ impl App {
     }
 }
 
-/// Whether holding the button does it again: moving and deleting only.
+/// Whether holding the button does it again: moving, deleting and the volume.
 fn repeats(key: Key, keyboard: Option<&Keyboard>) -> bool {
     match key {
-        Key::Up | Key::Down | Key::Left | Key::Right => true,
+        Key::Up | Key::Down | Key::Left | Key::Right | Key::VolumeUp | Key::VolumeDown => true,
         Key::Rewind => keyboard.is_some(),
         Key::Ok => keyboard.is_some_and(Keyboard::on_delete),
         _ => false,

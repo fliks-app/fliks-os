@@ -1,0 +1,309 @@
+settings: keep the report map and report references of a HoG device
+
+The report map is cached in the GATT database, but only in memory. After a restart of
+bluetoothd, a paired remote has its whole HID service read again before the uHID device
+exists: 1.5 seconds during which every button press is lost.
+
+Store the two values the uHID device needs next to the attributes, in a group of their own
+that older versions ignore, so that the device is created as soon as the remote connects.
+They are read after the discovery that stores the database, so store it again at that point.
+
+--- a/src/settings.c	2026-12-24 00:00:49.468786044 +0100
++++ b/src/settings.c	2026-12-24 00:00:49.485971007 +0100
+@@ -30,6 +30,8 @@
+ #define GATT_INCLUDE_UUID_STR "2802"
+ #define GATT_CHARAC_UUID_STR "2803"
+ 
++#define GATT_CHARAC_REPORT_MAP 0x2a4b
++
+ static ssize_t str2val(const char *str, uint8_t *val, size_t len)
+ {
+ 	const char *pos = str;
+@@ -221,6 +223,36 @@
+ 	return 0;
+ }
+ 
++/* Values are only hints: a missing or broken one is read from the device */
++static void load_values(struct gatt_db *db, GKeyFile *key_file)
++{
++	uint8_t val[BT_ATT_MAX_VALUE_LEN];
++	char **keys, **handle, *str;
++	uint16_t handle_int;
++	size_t len;
++
++	keys = g_key_file_get_keys(key_file, "Values", NULL, NULL);
++
++	for (handle = keys; handle && *handle; handle++) {
++		if (sscanf(*handle, "%04hx", &handle_int) != 1)
++			continue;
++
++		str = g_key_file_get_string(key_file, "Values", *handle, NULL);
++		if (!str)
++			continue;
++
++		len = str2val(str, val, sizeof(val));
++		if (len)
++			gatt_db_attribute_write(
++					gatt_db_get_attribute(db, handle_int),
++					0, val, len, 0, NULL, load_desc_value,
++					NULL);
++		g_free(str);
++	}
++
++	g_strfreev(keys);
++}
++
+ static int gatt_db_load(struct gatt_db *db, GKeyFile *key_file, char **keys)
+ {
+ 	struct gatt_db_attribute *current_service;
+@@ -328,6 +360,8 @@
+ 	}
+ 
+ 	err = gatt_db_load(db, key_file, keys);
++	if (!err)
++		load_values(db, key_file);
+ 
+ 	g_strfreev(keys);
+ 	g_key_file_free(key_file);
+@@ -353,13 +387,44 @@
+ 	*hash = value;
+ }
+ 
++static void store_value_cb(struct gatt_db_attribute *attr, int err,
++				const uint8_t *value, size_t length,
++				void *user_data)
++{
++	GKeyFile *key_file = user_data;
++	char handle[6];
++	GString *str;
++	size_t i;
++
++	if (!err && length && length <= BT_ATT_MAX_VALUE_LEN) {
++		str = g_string_sized_new(length * 2);
++		for (i = 0; i < length; i++)
++			g_string_append_printf(str, "%02hhx", value[i]);
++
++		sprintf(handle, "%04hx", gatt_db_attribute_get_handle(attr));
++		g_key_file_set_string(key_file, "Values", handle, str->str);
++		g_string_free(str, TRUE);
++	}
++
++	g_key_file_unref(key_file);
++}
++
++/* The read may complete later for a local service, hence the reference */
++static void store_value(struct gatt_db_attribute *attr, GKeyFile *key_file)
++{
++	if (!gatt_db_attribute_read(attr, 0, BT_ATT_OP_READ_REQ, NULL,
++						store_value_cb,
++						g_key_file_ref(key_file)))
++		g_key_file_unref(key_file);
++}
++
+ static void store_desc(struct gatt_db_attribute *attr, void *user_data)
+ {
+ 	struct gatt_saver *saver = user_data;
+ 	GKeyFile *key_file = saver->key_file;
+ 	char handle[6], value[100], uuid_str[MAX_LEN_UUID_STR];
+ 	const bt_uuid_t *uuid;
+-	bt_uuid_t ext_uuid;
++	bt_uuid_t ext_uuid, ref_uuid;
+ 	uint16_t handle_num;
+ 
+ 	handle_num = gatt_db_attribute_get_handle(attr);
+@@ -375,6 +440,10 @@
+ 		sprintf(value, "%s", uuid_str);
+ 
+ 	g_key_file_set_string(key_file, "Attributes", handle, value);
++
++	bt_uuid16_create(&ref_uuid, GATT_REPORT_REFERENCE);
++	if (!bt_uuid_cmp(uuid, &ref_uuid))
++		store_value(attr, key_file);
+ }
+ 
+ static void store_chrc(struct gatt_db_attribute *attr, void *user_data)
+@@ -384,7 +453,7 @@
+ 	char handle[6], value[100], uuid_str[MAX_LEN_UUID_STR];
+ 	uint16_t handle_num, value_handle;
+ 	uint8_t properties;
+-	bt_uuid_t uuid, hash_uuid;
++	bt_uuid_t uuid, hash_uuid, map_uuid;
+ 
+ 	if (!gatt_db_attribute_get_char_data(attr, &handle_num, &value_handle,
+ 						&properties, &saver->ext_props,
+@@ -425,6 +494,11 @@
+ 
+ 	g_key_file_set_string(key_file, "Attributes", handle, value);
+ 
++	bt_uuid16_create(&map_uuid, GATT_CHARAC_REPORT_MAP);
++	if (!bt_uuid_cmp(&uuid, &map_uuid))
++		store_value(gatt_db_get_attribute(saver->db, value_handle),
++								key_file);
++
+ 	gatt_db_service_foreach_desc(attr, store_desc, saver);
+ }
+ 
+@@ -508,6 +582,7 @@
+ 
+ 	/* Remove current attributes since it might have changed */
+ 	g_key_file_remove_group(key_file, "Attributes", NULL);
++	g_key_file_remove_group(key_file, "Values", NULL);
+ 
+ 	saver.key_file = key_file;
+ 	saver.db = db;
+--- a/src/device.h	2026-12-24 00:05:21.158883658 +0100
++++ b/src/device.h	2026-12-24 00:05:21.181926263 +0100
+@@ -71,6 +71,7 @@
+ 							const char *uuid);
+ GSList *btd_device_get_primaries(struct btd_device *device);
+ struct gatt_db *btd_device_get_gatt_db(struct btd_device *device);
++void btd_device_store_gatt_db(struct btd_device *device);
+ bool btd_device_set_gatt_db(struct btd_device *device, struct gatt_db *db);
+ struct bt_gatt_client *btd_device_get_gatt_client(struct btd_device *device);
+ struct bt_gatt_server *btd_device_get_gatt_server(struct btd_device *device);
+--- a/src/device.c	2026-12-24 00:01:37.147924306 +0100
++++ b/src/device.c	2026-12-24 00:05:21.182298672 +0100
+@@ -3066,6 +3066,11 @@
+ 	btd_settings_gatt_db_store(device->db, filename);
+ }
+ 
++void btd_device_store_gatt_db(struct btd_device *device)
++{
++	store_gatt_db(device);
++}
++
+ static void browse_request_complete(struct browse_req *req, uint8_t type,
+ 						uint8_t bdaddr_type, int err)
+ {
+--- a/profiles/input/hog-lib.h	2026-12-24 00:05:21.163883568 +0100
++++ b/profiles/input/hog-lib.h	2026-12-24 00:05:21.182355771 +0100
+@@ -18,6 +18,12 @@
+ 					uint16_t product, uint16_t version,
+ 					uint8_t type, struct gatt_db *db);
+ 
++typedef void (*bt_hog_cached_func_t)(void *user_data);
++
++/* Called once the values read from the device are in its GATT database */
++void bt_hog_set_cached_cb(struct bt_hog *hog, bt_hog_cached_func_t func,
++							void *user_data);
++
+ struct bt_hog *bt_hog_ref(struct bt_hog *hog);
+ void bt_hog_unref(struct bt_hog *hog);
+ 
+--- a/profiles/input/hog-lib.c	2026-12-24 00:00:49.471785990 +0100
++++ b/profiles/input/hog-lib.c	2026-12-24 00:05:21.182434206 +0100
+@@ -98,6 +98,8 @@
+ 	struct queue		*gatt_op;
+ 	struct gatt_db		*gatt_db;
+ 	struct gatt_db_attribute	*report_map_attr;
++	bt_hog_cached_func_t	cached_cb;
++	void			*cached_data;
+ };
+ 
+ struct report {
+@@ -109,6 +111,7 @@
+ 	uint16_t		value_handle;
+ 	uint8_t			properties;
+ 	uint16_t		ccc_handle;
++	struct gatt_db_attribute	*ref_attr;
+ 	guint			notifyid;
+ 	uint16_t		len;
+ 	uint8_t			*value;
+@@ -424,6 +427,26 @@
+ 	return NULL;
+ }
+ 
++static void db_report_ref_write_value_cb(struct gatt_db_attribute *attr,
++						int err, void *user_data)
++{
++	if (err)
++		error("Error writing report reference value to gatt db");
++}
++
++static void db_report_ref_read_value_cb(struct gatt_db_attribute *attr,
++						int err, const uint8_t *value,
++						size_t length, void *user_data)
++{
++	struct report *report = user_data;
++
++	if (err || length != 2)
++		return;
++
++	report->id = value[0];
++	report->type = value[1];
++}
++
+ static void report_reference_cb(guint8 status, const guint8 *pdu,
+ 					guint16 plen, gpointer user_data)
+ {
+@@ -444,6 +467,11 @@
+ 	report->id = pdu[1];
+ 	report->type = pdu[2];
+ 
++	if (report->ref_attr)
++		gatt_db_attribute_write(report->ref_attr, 0, &pdu[1], 2, 0,
++					NULL, db_report_ref_write_value_cb,
++					NULL);
++
+ 	DBG("Report 0x%04x: id 0x%02x type %s", report->value_handle,
+ 				report->id, type_to_string(report->type));
+ 
+@@ -1058,6 +1086,8 @@
+ 		gatt_db_attribute_write(hog->report_map_attr, 0, value, vlen, 0,
+ 					NULL, db_report_map_write_value_cb,
+ 					NULL);
++		if (hog->cached_cb)
++			hog->cached_cb(hog->cached_data);
+ 	}
+ 
+ done:
+@@ -1274,6 +1304,10 @@
+ 
+ 	bt_uuid16_create(&ref_uuid, GATT_REPORT_REFERENCE);
+ 	if (!bt_uuid_cmp(&ref_uuid, uuid)) {
++		/* With a cached report map, reports come before this reply */
++		report->ref_attr = attr;
++		gatt_db_attribute_read(attr, 0, BT_ATT_OP_READ_REQ, NULL,
++					db_report_ref_read_value_cb, report);
+ 		read_char(hog, hog->attrib, handle, report_reference_cb,
+ 								report);
+ 		return;
+@@ -1536,6 +1570,16 @@
+ 	return bt_hog_ref(hog);
+ }
+ 
++void bt_hog_set_cached_cb(struct bt_hog *hog, bt_hog_cached_func_t func,
++							void *user_data)
++{
++	if (!hog)
++		return;
++
++	hog->cached_cb = func;
++	hog->cached_data = user_data;
++}
++
+ struct bt_hog *bt_hog_ref(struct bt_hog *hog)
+ {
+ 	if (!hog)
+--- a/profiles/input/hog.c	2026-12-24 00:05:21.168883478 +0100
++++ b/profiles/input/hog.c	2026-12-24 00:05:21.182479096 +0100
+@@ -57,6 +57,11 @@
+ static bool uhid_state_persist = false;
+ static struct queue *devices = NULL;
+ 
++static void hog_cached(void *user_data)
++{
++	btd_device_store_gatt_db(user_data);
++}
++
+ static void hog_device_accept(struct hog_device *dev, struct gatt_db *db)
+ {
+ 	char name[248];
+@@ -79,6 +84,7 @@
+ 							product, version);
+ 
+ 	dev->hog = bt_hog_new_default(name, vendor, product, version, type, db);
++	bt_hog_set_cached_cb(dev->hog, hog_cached, dev->device);
+ }
+ 
+ static struct hog_device *hog_device_new(struct btd_device *device)

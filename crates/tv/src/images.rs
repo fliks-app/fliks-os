@@ -202,6 +202,11 @@ fn process(source: DynamicImage, spec: &Spec) -> Pixels {
     }
 }
 
+/// The background with no picture on it.
+pub fn plain() -> Pixels {
+    rgba(&RgbaImage::from_pixel(320, 180, image::Rgba([BG[0], BG[1], BG[2], 255])))
+}
+
 fn rgba(image: &RgbaImage) -> Pixels {
     SharedPixelBuffer::clone_from_slice(image.as_raw(), image.width(), image.height())
 }

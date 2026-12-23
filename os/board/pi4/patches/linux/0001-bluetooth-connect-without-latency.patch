@@ -1,0 +1,19 @@
+Bluetooth: hci_sync: open LE connections without peripheral latency
+
+The latency a remote asked for on its last connection was applied from the first
+packet of the next one. With an interval of 20 ms and a latency of 49, each request
+of the encryption and of the service setup then takes up to one second: a paired
+remote needed 20 seconds after a reboot before its buttons worked.
+
+--- a/net/bluetooth/hci_sync.c	2026-12-23 23:48:36.713015424 +0100
++++ b/net/bluetooth/hci_sync.c	2026-12-23 23:48:36.726511764 +0100
+@@ -7266,7 +7266,8 @@
+ 	if (params) {
+ 		conn->le_conn_min_interval = params->conn_min_interval;
+ 		conn->le_conn_max_interval = params->conn_max_interval;
+-		conn->le_conn_latency = params->conn_latency;
++		/* The peripheral asks for its latency again once it is set up. */
++		conn->le_conn_latency = 0;
+ 		conn->le_supv_timeout = params->supervision_timeout;
+ 	} else {
+ 		conn->le_conn_min_interval = hdev->le_conn_min_interval;
