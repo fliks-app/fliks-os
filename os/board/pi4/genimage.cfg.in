@@ -28,6 +28,8 @@ image boot-b.vfat {
 image data.ext4 {
 	ext4 {
 		label = "data"
+		# 1 KiB blocks take a minute to grow to the card at first boot
+		extraargs = "-b 4096"
 	}
 	size = 64M
 }
@@ -35,6 +37,8 @@ image data.ext4 {
 image sdcard.img {
 	hdimage {
 		partition-table-type = "gpt"
+		# Repart and the card both need aligned partitions
+		align = 1M
 	}
 	partition select {
 		partition-type-uuid = "F"
