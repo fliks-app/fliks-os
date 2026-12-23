@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 fliks-core = { path = "../core" }
+rustix = { version = "1", features = ["event", "fs"] }
 zbus = "5"
 
 [[example]]
