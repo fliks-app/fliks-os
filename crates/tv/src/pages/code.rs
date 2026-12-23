@@ -60,6 +60,10 @@ impl Page for CodePage {
         Screen::Code
     }
 
+    fn ready(&self) -> bool {
+        self.pairing.is_some()
+    }
+
     fn load(&mut self, cx: &mut Cx) {
         self.ask(cx);
         cx.after(&self.poll, TimerMode::Repeated, Duration::from_secs(2), Self::poll);

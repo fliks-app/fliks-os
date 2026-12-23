@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fliks_core::api::Client;
 use fliks_core::focus::Key;
@@ -119,6 +119,8 @@ pub fn start(
         drives_keys,
         greeted: HashSet::new(),
         advancing: false,
+        started: Instant::now(),
+        retry: Timer::default(),
         booting: false,
     };
     app.video.set_volume(app.volume.level());
@@ -177,9 +179,16 @@ pub struct App {
     greeted: HashSet<String>,
     /// The next step of the first start is being looked for.
     advancing: bool,
+    started: Instant,
+    retry: Timer,
     /// The first real page is ready: the boot logo is on its way out.
     booting: bool,
 }
+
+/// Between two tries of a page whose server cannot be reached.
+const RETRY: Duration = Duration::from_secs(2);
+/// How long the boot logo waits for the network before the failure shows.
+const NETWORK_WAIT: Duration = Duration::from_secs(20);
 
 const SECTIONS: [Section; 6] = [Section::Home, Section::Search, Section::Movies, Section::Shows, Section::Settings, Section::Account];
 
@@ -312,6 +321,27 @@ impl App {
                     // After the logo's fade: the page is then on screen.
                     Timer::single_shot(Duration::from_millis(600), mark_healthy);
                 }
+            });
+        });
+    }
+
+    /// Whether what goes wrong is shown: a page has been on screen, or the boot has waited enough.
+    pub fn shows_failures(&self) -> bool {
+        self.booting || self.started.elapsed() >= NETWORK_WAIT
+    }
+
+    /// An unreachable page loads again by itself once it is the one on screen.
+    pub fn retry_later(&mut self, id: u64) {
+        self.retry.start(TimerMode::SingleShot, RETRY, move || {
+            with(|a| {
+                if a.nav.get_mut(id).is_none() {
+                    return;
+                }
+                if a.playing.is_some() || a.nav.top().is_none_or(|e| e.id != id) {
+                    return a.retry_later(id);
+                }
+                a.cx.images.retry_failed();
+                a.load();
             });
         });
     }

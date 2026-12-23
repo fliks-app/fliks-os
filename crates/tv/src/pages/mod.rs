@@ -282,14 +282,31 @@ impl App {
 
     pub fn data<P: Page, T>(&mut self, id: u64, done: impl FnOnce(&mut P, &mut Cx, T), answer: Result<T>) {
         match answer {
-            Ok(data) => self.on_page(id, |page, cx| done(page, cx, data)),
+            Ok(data) => {
+                // Loaded again by itself.
+                if let Some(entry) = self.nav.get_mut(id).filter(|e| e.failure == 1) {
+                    entry.failure = 0;
+                }
+                self.on_page(id, |page, cx| done(page, cx, data));
+            }
             Err(e) => {
+                let shown = self.shows_failures();
                 let Some(entry) = self.nav.get_mut(id) else { return };
                 if matches!(e, Error::SignedOut) {
                     return self.cx.cmds.push(Cmd::SignIn);
                 }
-                eprintln!("page load failed: {e:?}");
-                entry.failure = if matches!(e, Error::Offline(_)) { 1 } else { 2 };
+                if entry.failure == 0 {
+                    eprintln!("page load failed: {e:?}");
+                }
+                if !matches!(e, Error::Offline(_)) {
+                    entry.failure = 2;
+                    return;
+                }
+                // The network comes a few seconds after the app: the boot logo waits for it.
+                if shown {
+                    entry.failure = 1;
+                }
+                self.retry_later(id);
             }
         }
     }
