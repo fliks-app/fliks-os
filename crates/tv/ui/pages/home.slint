@@ -58,7 +58,7 @@ export component HomePage inherits Rectangle {
         for row[r] in HomeData.rows: Rectangle {
             x: 0;
             y: row.y;
-            width: 1732px;
+            width: root.width - Theme.rail-content;
             height: 402px;
             opacity: row.shown ? 1 : 0;
             visible: self.opacity > 0;

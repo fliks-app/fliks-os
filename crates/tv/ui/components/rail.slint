@@ -4,8 +4,7 @@ import { Ui } from "../ui.slint";
 import { Icon, Label } from "basics.slint";
 
 export component Rail inherits Rectangle {
-    // How far the window goes past the page on each side.
-    in property <length> beyond-x;
+    // How far the window goes past the page above and below.
     in property <length> beyond-y;
     private property <bool> open: Ui.rail-focus >= 0;
     opacity: Ui.rail-shown && !StageState.player ? 1 : 0;
@@ -13,9 +12,9 @@ export component Rail inherits Rectangle {
     animate opacity { duration: Motion.quick; easing: Motion.enter; }
     // Opaque under the labels, then a short soft edge.
     Rectangle {
-        x: root.open ? -root.beyond-x : -self.width - root.beyond-x;
+        x: root.open ? 0 : -self.width;
         y: -root.beyond-y;
-        width: root.beyond-x + Theme.rail-width + Theme.rail-edge;
+        width: Theme.rail-width + Theme.rail-edge;
         height: parent.height + 2 * root.beyond-y;
         animate x { duration: Motion.base; easing: Motion.enter; }
         Rectangle { x: 0; width: parent.width - Theme.rail-edge; background: Theme.bg; }

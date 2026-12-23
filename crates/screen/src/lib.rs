@@ -41,22 +41,16 @@ fn error(what: impl Into<String>) -> Error {
     Error(what.into())
 }
 
+#[derive(Default)]
 pub struct Options {
     /// The DRM card; the first one with a connected output when absent.
     pub card: Option<PathBuf>,
-    /// Size the UI is drawn at; the display hardware scales it to the mode.
-    pub ui_size: (u32, u32),
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        Self { card: None, ui_size: (1920, 1080) }
-    }
 }
 
 /// What the app and the event loop share.
 struct Shared {
     egl: Rc<egl::Egl>,
+    /// Size the UI is drawn at; the display hardware scales it to the mode.
     ui_size: (u32, u32),
     ui_visible: Cell<bool>,
     /// The UI's visibility or the video changed: a frame is due.
@@ -95,11 +89,11 @@ impl Screen {
     pub fn open(options: Options) -> Result<Self> {
         // Before any thread exists, so that all of them inherit the mask and only the signalfd sees these.
         let signals = platform::block_signals()?;
-        let output = drm::Output::open(options.card.as_deref(), options.ui_size)?;
+        let output = drm::Output::open(options.card.as_deref())?;
         let egl = Rc::new(egl::Egl::new(&output)?);
         let shared = Rc::new(Shared {
             egl,
-            ui_size: options.ui_size,
+            ui_size: output.ui_size,
             ui_visible: Cell::new(true),
             dirty: Cell::new(false),
             video: RefCell::new(None),

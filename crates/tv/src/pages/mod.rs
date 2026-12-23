@@ -34,7 +34,7 @@ use fliks_core::keyboard::{Event, Keyboard};
 use fliks_core::models::{Kind, Media};
 use fliks_system::input;
 use fliks_system::remotes::{DeviceId, UserMaps};
-use slint::{Timer, TimerMode, Weak};
+use slint::{ComponentHandle, Timer, TimerMode, Weak};
 
 pub use address::AddressPage;
 pub use code::CodePage;
@@ -104,6 +104,21 @@ pub struct Cx {
     /// The last button a remote sent, and the remotes that sent one.
     pub last: RemoteKey,
     pub heard: Vec<DeviceId>,
+}
+
+impl Cx {
+    /// The size the pages have: 1920x1080, or longer on one side.
+    pub fn size(&self) -> (f32, f32) {
+        self.window.upgrade().map_or((1920.0, 1080.0), |w| {
+            let size = w.window().size().to_logical(w.window().scale_factor());
+            (size.width.max(1920.0), size.height.max(1080.0))
+        })
+    }
+
+    /// How many cards show whole across the page, `sides` being what it keeps free left and right.
+    pub fn across(&self, sides: f32, card: f32, gap: f32) -> usize {
+        crate::draw::across(self.size().0 - sides, card, gap)
+    }
 }
 
 pub fn remote_key(key: Key) -> RemoteKey {

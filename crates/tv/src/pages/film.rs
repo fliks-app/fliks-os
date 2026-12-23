@@ -108,7 +108,7 @@ impl Page for FilmPage {
             _ => {
                 self.focus.press(key);
                 if self.focus.row() == 1 {
-                    self.first = scroll(self.first, self.focus.col(), 8);
+                    self.first = scroll(self.first, self.focus.col(), cx.across(192.0, 194.0, 25.0));
                 }
             }
         }
@@ -119,9 +119,10 @@ impl Page for FilmPage {
         let (row, col) = (self.focus.row(), self.focus.col());
         data.set_meta(draw::meta(&mut cx.images, &self.media));
         data.set_button(if row == 0 && cx.focused { col as i32 } else { -1 });
+        let visible = cx.across(192.0, 194.0, 25.0);
         let cards = self.similar.iter().enumerate().map(|(c, m)| {
             let focused = row == 1 && c == col && cx.focused;
-            draw::poster(&mut cx.images, m, c, near(c, self.first), 194, focused)
+            draw::poster(&mut cx.images, m, c, near(c, self.first, visible), 194, focused)
         });
         sync(&self.cards, cards.collect());
         data.set_similar(self.cards.clone().into());
@@ -129,7 +130,7 @@ impl Page for FilmPage {
         data.set_liked(self.liked);
         data.set_watched(self.watched);
         data.set_resume_seconds(self.resume.as_ref().map_or(0.0, |r| r.position_seconds) as i32);
-        draw::backdrop(&self.media, Shade::Film)
+        draw::backdrop(&self.media, Shade::Film, cx.size())
     }
 }
 

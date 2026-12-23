@@ -155,7 +155,7 @@ impl Page for HomePage {
                 }
                 let (row, col) = (self.focus.row(), self.focus.col());
                 if let Some(shelf) = self.rows.get_mut(row) {
-                    let visible = if shelf.kind == 0 { 4 } else { 6 };
+                    let visible = across(cx, shelf.kind);
                     shelf.first = scroll(shelf.first, col, visible);
                 }
                 cx.after(&self.settle, TimerMode::SingleShot, SETTLE, Self::settle);
@@ -167,6 +167,8 @@ impl Page for HomePage {
         let data = window.global::<HomeData>();
         data.set_loaded(self.loaded);
         let (row, col) = (self.focus.row(), self.focus.col());
+        let size = cx.size();
+        let fitting = [across(cx, 0), across(cx, 1)];
         let images = &mut cx.images;
 
         // The neighbours are made ready too; the settled card comes last, so it is served first.
@@ -174,7 +176,7 @@ impl Page for HomePage {
             let Some(item) = self.rows.get(at.0).and_then(|r| r.items.get(at.1)) else { continue };
             let media = self.details.get(&item.media.id).unwrap_or(&item.media);
             let meta = draw::meta(images, media);
-            let picture = draw::backdrop(&item.media, Shade::Home);
+            let picture = draw::backdrop(&item.media, Shade::Home, size);
             let pictured = picture.as_ref().is_none_or(|spec| images.settled(spec));
             let complete = pictured && (meta.has_logo || meta.show_title) && !self.asked.contains(&media.id);
             // Text, logo and picture change together, once all are there.
@@ -200,9 +202,10 @@ impl Page for HomePage {
         for (r, (shelf, cards)) in self.rows.iter().zip(&self.cards).enumerate() {
             let visible = r + 1 >= row && r <= row + 1;
             let first = shelf.first;
+            let whole = fitting[usize::from(shelf.kind != 0)];
             let drawn = shelf.items.iter().enumerate().map(|(c, item)| {
                 let focused = r == row && c == col && cx.focused;
-                let near = visible && near(c, first);
+                let near = visible && near(c, first, whole);
                 let Some((label, left, progress, still)) = &item.resume else {
                     return draw::poster(images, &item.media, c, near, 220, focused);
                 };
@@ -237,6 +240,11 @@ impl Page for HomePage {
         data.set_row(row as i32);
         self.picture.clone()
     }
+}
+
+/// How many cards of a row show whole.
+fn across(cx: &Cx, kind: i32) -> usize {
+    if kind == 0 { cx.across(284.0, 380.0, 36.0) } else { cx.across(284.0, 220.0, 30.0) }
 }
 
 /// The cards on each side of one, then itself.

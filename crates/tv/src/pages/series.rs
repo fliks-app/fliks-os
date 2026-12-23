@@ -234,7 +234,7 @@ impl Page for SeriesPage {
         data.set_resume_episode(next.map_or(1, |e| e.episode_number));
         let resume = self.resume.as_ref().filter(|r| next.is_some_and(|e| Some(e.id) == r.episode_id));
         data.set_resume_seconds(resume.map_or(0, |r| r.position_seconds as i32));
-        draw::backdrop(&self.media, Shade::Series)
+        draw::backdrop(&self.media, Shade::Series, cx.size())
     }
 }
 

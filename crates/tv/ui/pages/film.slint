@@ -64,7 +64,7 @@ export component FilmPage inherits Rectangle {
     if FilmData.similar.length > 0: Reveal {
         x: Theme.page-margin;
         y: 650px;
-        width: 1824px;
+        width: root.width - Theme.page-margin;
         height: 370px;
         Heading { x: 0; y: 0; height: 44px; text: @tr("Similar movies"); }
         Shelf {

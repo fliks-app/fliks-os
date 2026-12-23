@@ -109,7 +109,7 @@ component Fading inherits Rectangle {
 
 component Controls inherits Rectangle {
     private property <length> bar-x: 236px;
-    private property <length> bar-width: 1448px;
+    private property <length> bar-width: root.width - 472px;
     private property <int> at: PlayerData.cursor >= 0 ? PlayerData.cursor : PlayerData.position;
     Rectangle {
         y: 460px;
@@ -120,7 +120,7 @@ component Controls inherits Rectangle {
         Label {
             x: Theme.page-margin;
             y: 700px;
-            width: 1500px;
+            width: root.width - 420px;
             height: 66px;
             font-size: Theme.display;
             font-weight: 700;
@@ -137,7 +137,7 @@ component Controls inherits Rectangle {
         }
     }
     if PlayerData.cursor >= 0: Rectangle {
-        x: clamp(root.bar-x + root.bar-width * PlayerData.cursor-progress - self.width / 2, Theme.page-margin, 1824px - self.width);
+        x: clamp(root.bar-x + root.bar-width * PlayerData.cursor-progress - self.width / 2, Theme.page-margin, root.width - Theme.page-margin - self.width);
         y: 832px - self.height;
         width: 384px;
         height: (PlayerData.has-preview ? self.width * PlayerData.preview-ratio + 12px : 0px) + 48px;
@@ -191,7 +191,7 @@ component Controls inherits Rectangle {
         }
     }
     Label {
-        x: 1704px;
+        x: root.width - 216px;
         y: 852px;
         width: 120px;
         height: 40px;
@@ -233,7 +233,7 @@ component Controls inherits Rectangle {
         }
     }
     if PlayerData.cursor >= 0: Label {
-        x: 1324px;
+        x: root.width - 596px;
         y: 950px;
         width: 500px;
         height: 40px;
@@ -338,7 +338,7 @@ export component PlayerPage inherits Rectangle {
         Controls { }
     }
     Fading {
-        x: 1920px - Theme.page-margin - self.width;
+        x: root.width - Theme.page-margin - self.width;
         y: 96px;
         width: 700px;
         height: 836px;
@@ -348,7 +348,7 @@ export component PlayerPage inherits Rectangle {
     }
     // Skip the intro
     Fading {
-        x: 1824px - self.width;
+        x: root.width - Theme.page-margin - self.width;
         y: PlayerData.shown ? 720px : 920px;
         width: skip.width;
         height: 76px;
@@ -361,7 +361,7 @@ export component PlayerPage inherits Rectangle {
         }
     }
     Fading {
-        x: 1824px - self.width;
+        x: root.width - Theme.page-margin - self.width;
         y: PlayerData.shown ? 560px : 780px;
         width: 640px;
         height: 220px;

@@ -125,11 +125,11 @@ struct Mode {
     refresh: f64,
 }
 
-/// Largest centred rectangle of the screen with the UI's shape, as x, y, width, height.
-fn fit((width, height): (u32, u32), (screen_width, screen_height): (u32, u32)) -> [u32; 4] {
-    let ratio = (f64::from(screen_width) / f64::from(width)).min(f64::from(screen_height) / f64::from(height));
-    let (w, h) = ((f64::from(width) * ratio) as u32, (f64::from(height) * ratio) as u32);
-    [(screen_width - w) / 2, (screen_height - h) / 2, w, h]
+/// The size the UI is drawn at: 1920x1080, longer on one side to take the shape of the screen.
+fn ui_size(mode: &Mode) -> (u32, u32) {
+    let scale = (f64::from(mode.width) / 1920.0).min(f64::from(mode.height) / 1080.0);
+    let side = |pixels: u32| (f64::from(pixels) / scale / 2.0).round() as u32 * 2;
+    (side(mode.width), side(mode.height))
 }
 
 struct Plane {
@@ -164,7 +164,7 @@ pub struct Output {
 }
 
 impl Output {
-    pub fn open(path: Option<&Path>, ui_size: (u32, u32)) -> Result<Self> {
+    pub fn open(path: Option<&Path>) -> Result<Self> {
         let candidates: Vec<PathBuf> = match path {
             Some(path) => vec![path.into()],
             None => (0..8).map(|n| PathBuf::from(format!("/dev/dri/card{n}"))).filter(|p| p.exists()).collect(),
@@ -223,6 +223,7 @@ impl Output {
         let ((width, height), (_, _, htotal), (_, _, vtotal)) = (raw_mode.size(), raw_mode.hsync(), raw_mode.vsync());
         let refresh = f64::from(raw_mode.clock()) * 1000.0 / (f64::from(htotal) * f64::from(vtotal));
         let mode = Mode { width: width.into(), height: height.into(), refresh };
+        let ui_size = ui_size(&mode);
         let primary = primary.ok_or_else(|| error("no primary plane"))?;
         let hdmi = (connector.interface() == connector::Interface::HDMIA).then(|| connector.interface_id());
 
@@ -273,7 +274,6 @@ impl Output {
         let buffer = unsafe { self.surface().lock_front_buffer() }.context("locking the front buffer")?;
         let framebuffer = self.framebuffer(&buffer)?;
         let mode = self.mode;
-        let [x, y, w, h] = fit(self.ui_size, (mode.width, mode.height));
         let plane = u32::from(self.ui.handle);
         for (name, value) in [
             ("FB_ID", u32::from(framebuffer).into()),
@@ -282,10 +282,10 @@ impl Output {
             ("SRC_Y", 0),
             ("SRC_W", u64::from(self.ui_size.0) << 16),
             ("SRC_H", u64::from(self.ui_size.1) << 16),
-            ("CRTC_X", x.into()),
-            ("CRTC_Y", y.into()),
-            ("CRTC_W", w.into()),
-            ("CRTC_H", h.into()),
+            ("CRTC_X", 0),
+            ("CRTC_Y", 0),
+            ("CRTC_W", mode.width.into()),
+            ("CRTC_H", mode.height.into()),
             ("zpos", self.zpos),
         ] {
             request.set(plane, &self.ui.properties, name, value)?;
@@ -384,12 +384,12 @@ impl Drop for Output {
 
 #[cfg(test)]
 mod tests {
-    use super::fit;
+    use super::{Mode, ui_size};
 
     #[test]
-    fn ui_keeps_its_shape_on_any_screen() {
-        assert_eq!(fit((1920, 1080), (3840, 2160)), [0, 0, 3840, 2160]);
-        assert_eq!(fit((1920, 1080), (3440, 1440)), [440, 0, 2560, 1440]);
-        assert_eq!(fit((1920, 1080), (1280, 1024)), [0, 152, 1280, 720]);
+    fn the_ui_takes_the_shape_of_the_screen() {
+        let size = |width, height| ui_size(&Mode { width, height, refresh: 60.0 });
+        assert_eq!([size(3840, 2160), size(1366, 768)], [(1920, 1080), (1920, 1080)]);
+        assert_eq!([size(3440, 1440), size(1920, 1200), size(1280, 1024)], [(2580, 1080), (1920, 1200), (1920, 1536)]);
     }
 }
