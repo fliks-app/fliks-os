@@ -265,6 +265,10 @@ impl System for Fake {
             (d.paired, d.connected, d.ready) = (true, true, true);
         }
         let _ = steps.send(Step::Ready);
+        let added = self.inputs().into_iter().filter(|d| d.address == address);
+        if let Some((tx, _)) = &self.lock().input {
+            added.for_each(|d| drop(tx.send(input::Event::Added(d))));
+        }
         Ok(())
     }
 

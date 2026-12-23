@@ -13,6 +13,9 @@ pub enum Key {
     PlayPause,
     Rewind,
     Forward,
+    VolumeUp,
+    VolumeDown,
+    Mute,
 }
 
 /// Where focus lands when it changes row.

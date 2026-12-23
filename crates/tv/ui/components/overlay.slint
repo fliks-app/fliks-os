@@ -1,7 +1,7 @@
 import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
 import { Ui } from "../ui.slint";
-import { Label } from "basics.slint";
+import { Icon, Label, Progress } from "basics.slint";
 import { Button, ButtonRow } from "button.slint";
 
 export component Dialog inherits Rectangle {
@@ -53,7 +53,38 @@ export component Toast inherits Rectangle {
             height: parent.height;
             color: Theme.bg;
             font-weight: 600;
-            text: @tr("That did not work");
+            text: Ui.toast == 1 ? @tr("Remote connected") : @tr("That did not work");
+        }
+    }
+}
+
+export component VolumePopup inherits Rectangle {
+    Rectangle {
+        x: parent.width - self.width - Theme.page-margin;
+        y: Ui.volume-shown ? 60px : 60px - Motion.shift;
+        width: 440px;
+        height: 88px;
+        border-radius: self.height / 2;
+        background: Theme.s1;
+        opacity: Ui.volume-shown ? 1 : 0;
+        visible: self.opacity > 0;
+        animate y, opacity { duration: Motion.base; easing: Motion.enter; }
+        Icon {
+            x: 32px;
+            source: Ui.volume-muted ? @image-url("../icons/volume-x.svg") : @image-url("../icons/volume-2.svg");
+        }
+        Progress {
+            x: 96px;
+            width: 232px;
+            value: Ui.volume-muted ? 0 : Ui.volume / 100;
+            animate value { duration: Motion.quick; easing: Motion.enter; }
+        }
+        Label {
+            x: 336px;
+            width: 72px;
+            height: parent.height;
+            horizontal-alignment: right;
+            text: Ui.volume-muted ? 0 : Ui.volume;
         }
     }
 }

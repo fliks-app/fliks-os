@@ -8,7 +8,7 @@ import { Card } from "components/tile.slint";
 import { Meta } from "components/meta.slint";
 import { Rail } from "components/rail.slint";
 import { Notice } from "components/notice.slint";
-import { Dialog, Toast } from "components/overlay.slint";
+import { Dialog, Toast, VolumePopup } from "components/overlay.slint";
 import { Stage, Backdrop } from "components/stage.slint";
 import { AddressPage, AddressData } from "pages/address.slint";
 import { CodePage, CodeData } from "pages/code.slint";
@@ -96,6 +96,10 @@ export component AppWindow inherits Window {
     }
     Dialog { }
     Toast {
+        width: frame.width;
+        height: frame.height;
+    }
+    VolumePopup {
         width: frame.width;
         height: frame.height;
     }

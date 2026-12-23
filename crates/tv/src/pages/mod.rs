@@ -119,6 +119,7 @@ pub fn remote_key(key: Key) -> RemoteKey {
         Key::PlayPause => RemoteKey::Play,
         Key::Rewind => RemoteKey::Rewind,
         Key::Forward => RemoteKey::Forward,
+        Key::VolumeUp | Key::VolumeDown | Key::Mute => RemoteKey::None,
     }
 }
 

@@ -32,6 +32,9 @@ fn step(window: Weak<AppWindow>, mut steps: VecDeque<String>, after: Duration, s
             "playpause" => Some(Key::PlayPause),
             "rew" => Some(Key::Rewind),
             "ff" => Some(Key::Forward),
+            "volup" => Some(Key::VolumeUp),
+            "voldown" => Some(Key::VolumeDown),
+            "mute" => Some(Key::Mute),
             _ => None,
         };
         match (command, key) {

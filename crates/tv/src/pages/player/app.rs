@@ -183,7 +183,8 @@ impl App {
             || data.get_menu() != 0
             || data.get_next_in() >= 0
             || data.get_trouble() != 0
-            || self.toast.1;
+            || self.toast.1
+            || self.volume.shown;
         self.video.overlay(drawn);
         true
     }
