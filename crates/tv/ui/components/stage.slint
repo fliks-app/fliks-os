@@ -62,14 +62,17 @@ export component Backdrop inherits Rectangle {
         height: parent.height;
         image-fit: cover;
         source: Ui.backdrop-a;
+        // A full-screen layer costs the Pi's GPU: not drawn once the other hides it.
+        visible: self.opacity > 0 && upper.opacity < 1;
         opacity: Ui.backdrop-shown ? 1 : 0;
         animate opacity { duration: Motion.slow; easing: Motion.enter; }
     }
-    Image {
+    upper := Image {
         width: parent.width;
         height: parent.height;
         image-fit: cover;
         source: Ui.backdrop-b;
+        visible: self.opacity > 0;
         opacity: Ui.backdrop-shown && Ui.backdrop-b-front ? 1 : 0;
         animate opacity { duration: Motion.slow; easing: Motion.enter; }
     }
