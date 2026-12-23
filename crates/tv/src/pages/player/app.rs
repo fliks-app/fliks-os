@@ -1,0 +1,201 @@
+//! The app's side of the player: getting in, getting out, and what arrives for it.
+
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use fliks_core::focus::Key;
+use fliks_core::models::Media;
+use fliks_core::playback::{Playback, Player};
+use fliks_core::profile::DeviceCaps;
+use slint::{ComponentHandle, TimerMode};
+
+use super::preview::Sheet;
+use super::view;
+use super::{Leave, Session, Target};
+use crate::app::{self, App};
+use crate::{PlayerData, StageState, Ui};
+
+const TICK: Duration = Duration::from_millis(250);
+/// The backdrop has faded into the picture by then.
+const RELEASE: Duration = Duration::from_millis(500);
+
+/// Releases a session off the UI thread, then says so.
+fn release(playback: Playback, then: impl FnOnce(&mut App) + Send + 'static) -> JoinHandle<()> {
+    std::thread::spawn(move || {
+        playback.shutdown();
+        let _ = slint::invoke_from_event_loop(move || app::with(then));
+    })
+}
+
+impl App {
+    pub fn play(&mut self, target: Target) {
+        self.players += 1;
+        let id = self.players;
+        let mut session = Session::new(id, target);
+        session.timer.start(TimerMode::Repeated, TICK, || app::with(App::player_tick));
+        session.start(self.cx.client.clone(), self.caps(), &self.memory, None);
+        self.playing = Some(session);
+        self.describe(id, target.media);
+    }
+
+    fn caps(&self) -> DeviceCaps {
+        // ponytail: no HDR until the screen says what the TV takes.
+        DeviceCaps { name: self.cx.prefs.name().into(), hdr10: false, h264_4k: self.cx.sys.h264_4k() }
+    }
+
+    fn describe(&self, id: u64, media: i64) {
+        let client = self.cx.client.clone();
+        std::thread::spawn(move || {
+            let found = client.get::<Media>(&format!("/api/media/{media}"));
+            let _ = slint::invoke_from_event_loop(move || {
+                app::with(|a| {
+                    if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
+                        p.title = found.ok();
+                    }
+                });
+            });
+        });
+    }
+
+    pub fn close_player(&mut self) {
+        let Some(mut session) = self.playing.take() else { return };
+        self.video.stop();
+        self.changed = true;
+        if session.released {
+            self.restore();
+        }
+        match session.take() {
+            Some(playback) => self.closing.push(release(playback, App::returned_from_player)),
+            None => self.returned_from_player(),
+        }
+    }
+
+    /// The server has the last position: the page under the player reads it again.
+    fn returned_from_player(&mut self) {
+        if self.playing.is_some() {
+            return;
+        }
+        let at_root = self.nav.top().map(|e| e.id) == self.nav.root().map(|e| e.id);
+        if at_root {
+            self.changed = false;
+        }
+        if let Some(entry) = self.nav.top_mut() {
+            self.cx.id = entry.id;
+            entry.page.returned(true, &mut self.cx);
+        }
+    }
+
+    /// Another episode, or the same again after a failure: the old session goes first.
+    fn replace(&mut self, target: Target) {
+        let Some(old) = self.playing.as_mut() else { return };
+        self.video.stop();
+        let again = old.target.episode == target.episode;
+        let resume = (again && old.position.seconds >= 1.0).then_some(old.position.seconds);
+        self.players += 1;
+        let id = self.players;
+        let playback = old.take();
+        let mut session = Session::new(id, target);
+        session.released = old.released;
+        session.title = old.title.take();
+        session.stats = old.stats;
+        session.timer.start(TimerMode::Repeated, TICK, || app::with(App::player_tick));
+        self.playing = Some(session);
+        let caps = self.caps();
+        let start = move |a: &mut App| {
+            if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
+                p.start(a.cx.client.clone(), caps, &a.memory, resume);
+            }
+        };
+        match playback {
+            Some(playback) => self.closing.push(release(playback, start)),
+            None => start(self),
+        }
+    }
+
+    fn leave(&mut self, leave: Option<Leave>) {
+        match leave {
+            Some(Leave::Close) => self.close_player(),
+            Some(Leave::Next(target)) => self.replace(target),
+            Some(Leave::SignIn) => {
+                self.close_player();
+                self.go_code();
+            }
+            None => {}
+        }
+    }
+
+    pub fn player_tick(&mut self) {
+        let Some(session) = self.playing.as_mut() else { return };
+        let mut sheet = None;
+        let leave = session.tick(&mut self.video, &mut sheet);
+        let (id, due) = (session.id, !session.released && session.picture_since.is_some_and(|at| at.elapsed() >= RELEASE));
+        if let Some(file) = sheet {
+            let client = self.cx.client.clone();
+            std::thread::spawn(move || {
+                let sheet = Sheet::load(&client, file);
+                let _ = slint::invoke_from_event_loop(move || {
+                    app::with(|a| {
+                        if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
+                            p.sheet = sheet;
+                        }
+                    });
+                });
+            });
+        }
+        if due {
+            session.released = true;
+            self.release_pictures();
+        }
+        self.leave(leave);
+    }
+
+    pub fn player_key(&mut self, key: Key) {
+        let Some(session) = self.playing.as_mut() else { return };
+        if key == Key::Home {
+            self.close_player();
+            return self.key(key);
+        }
+        let leave = session.key(key, &self.cx.client, &mut self.memory, &mut self.video);
+        self.leave(leave);
+        // A seek or a pause is news for the session.
+        self.player_tick();
+    }
+
+    /// Draws the player over the pages; false when there is none.
+    pub fn render_player(&mut self) -> bool {
+        let Some(window) = self.cx.window.upgrade() else { return false };
+        let stage = window.global::<StageState>();
+        stage.set_player(self.playing.is_some());
+        stage.set_picture(self.playing.is_some() && self.video.has_picture());
+        let Some(session) = self.playing.as_mut() else {
+            view::hidden(&window);
+            self.video.overlay(true);
+            return false;
+        };
+        window.global::<Ui>().set_confirm(-1);
+        session.render(&window, &self.video);
+        let data = window.global::<PlayerData>();
+        let drawn = !self.video.has_picture()
+            || data.get_shown()
+            || data.get_stats()
+            || data.get_loading()
+            || data.get_skip()
+            || data.get_menu() != 0
+            || data.get_next_in() >= 0
+            || data.get_trouble() != 0
+            || self.toast.1;
+        self.video.overlay(drawn);
+        true
+    }
+
+    /// Waits for every session to be released: the app is about to exit.
+    pub fn end_playback(&mut self) {
+        self.video.stop();
+        if let Some(playback) = self.playing.take().and_then(|mut s| s.take()) {
+            playback.shutdown();
+        }
+        for release in self.closing.drain(..) {
+            let _ = release.join();
+        }
+    }
+}

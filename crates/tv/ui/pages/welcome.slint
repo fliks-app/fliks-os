@@ -1,0 +1,86 @@
+// A title, a few lines and the remote: pairing the first one, and setting up buttons.
+import { Theme } from "../theme.slint";
+import { Label } from "../components/basics.slint";
+import { StatusLine, Note } from "../components/status.slint";
+import { Remote, RemoteKey, KeyName } from "../components/remote.slint";
+
+export global WelcomeData {
+    // Setting up buttons instead of pairing.
+    in property <bool> learning;
+    in property <RemoteKey> key;
+    in property <Note> note;
+    in property <string> code;
+    in property <string> device;
+    in property <int> step;
+    in property <int> steps;
+}
+
+component Numbered inherits HorizontalLayout {
+    in property <int> number;
+    in property <string> text;
+    spacing: 26px;
+    Rectangle {
+        width: 56px;
+        height: 56px;
+        border-radius: self.width / 2;
+        background: Theme.s2;
+        Label { width: parent.width; height: parent.height; horizontal-alignment: center; text: root.number; font-weight: 700; }
+    }
+    Label { text: root.text; font-size: Theme.code-text; wrap: word-wrap; horizontal-stretch: 1; }
+}
+
+export component WelcomePage inherits Rectangle {
+    Image { x: Theme.page-margin; y: 84px; width: 74px; height: 81px; source: @image-url("../fliks.png"); }
+    Label {
+        x: Theme.page-margin;
+        y: 236px;
+        width: 1040px;
+        height: 180px;
+        vertical-alignment: bottom;
+        font-size: Theme.title;
+        font-weight: 700;
+        wrap: word-wrap;
+        text: WelcomeData.learning ? @tr("Press the “{}” button", KeyName.of(WelcomeData.key)) : @tr("Pair your remote");
+    }
+    if !WelcomeData.learning: Numbered { x: Theme.page-margin; y: 468px; width: 1040px; height: 56px; number: 1; text: @tr("Bring the remote close to the TV."); }
+    if !WelcomeData.learning: Numbered { x: Theme.page-margin; y: 552px; width: 1040px; height: 56px; number: 2; text: @tr("Hold the Home button for 10 seconds."); }
+    if WelcomeData.learning: Label {
+        x: Theme.page-margin;
+        y: 468px;
+        height: 48px;
+        font-size: Theme.code-text;
+        text: @tr("{} of {}", WelcomeData.step, WelcomeData.steps);
+    }
+    if WelcomeData.learning: Label {
+        x: Theme.page-margin;
+        y: 552px;
+        height: 40px;
+        color: Theme.mu;
+        text: @tr("Wait to skip. Hold a button to cancel.");
+    }
+    Rectangle {
+        x: Theme.page-margin;
+        y: 668px;
+        width: 860px;
+        height: 116px;
+        border-radius: Theme.radius-panel;
+        background: Theme.s1;
+        visible: WelcomeData.note != Note.none;
+        Label { x: 34px; y: 16px; height: 40px; font-weight: 600; text: WelcomeData.device; }
+        StatusLine {
+            x: 34px;
+            y: WelcomeData.device == "" ? 38px : 60px;
+            width: parent.width - 68px;
+            note: WelcomeData.note;
+            code: WelcomeData.code;
+        }
+    }
+    if !WelcomeData.learning: Label {
+        x: Theme.page-margin;
+        y: 830px;
+        height: 40px;
+        color: Theme.mu;
+        text: @tr("The TV remote and a USB keyboard work too.");
+    }
+    Remote { x: 1920px - 218px - self.width; y: 95px; height: 900px; hot: WelcomeData.key; }
+}

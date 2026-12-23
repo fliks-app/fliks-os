@@ -1,0 +1,483 @@
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use super::*;
+use crate::api::tests::{cleanup, client, serve};
+use crate::tracks::{AudioMode, SubtitleMode};
+
+const MEDIA: &str = r#"{"id":5,"originalLanguage":"en","files":[
+    {"id":9,"episodeId":null,"streamInfo":{"audio":[{"language":"eng","isDefault":true},{"language":"fre"}],"subtitles":[]}},
+    {"id":11,"episodeId":2},{"id":12,"episodeId":3}],
+    "seasons":[{"seasonNumber":1,"episodes":[{"id":3,"episodeNumber":2,"title":"Two"},{"id":2,"episodeNumber":1}]}]}"#;
+const SUBS: &str = r#"[{"id":40,"mediaFileId":9,"language":"fre","codec":"hdmv_pgs_subtitle","streamIndex":3,"burnIn":true},
+    {"id":41,"mediaFileId":9,"language":"fre","codec":"subrip","relativePath":"a.srt"}]"#;
+
+/// What the fake server answers, changed by the tests while it runs.
+#[derive(Default)]
+struct Server {
+    log: Mutex<Vec<(String, String)>>,
+    lost: AtomicBool,
+    superseded: AtomicBool,
+    transcode: AtomicBool,
+    refuse: Mutex<Option<(u16, &'static str)>>,
+    signed_out: AtomicBool,
+}
+
+impl Server {
+    fn count(&self, prefix: &str) -> usize {
+        self.log.lock().unwrap().iter().filter(|(t, _)| t.starts_with(prefix)).count()
+    }
+
+    fn last(&self, prefix: &str) -> (String, String) {
+        self.log.lock().unwrap().iter().rev().find(|(t, _)| t.starts_with(prefix)).cloned().unwrap()
+    }
+
+    fn beats(&self) -> usize {
+        self.count("PUT /api/playback/media/5/state")
+    }
+
+    fn beat(&self) -> Value {
+        serde_json::from_str(&self.last("PUT ").1).unwrap()
+    }
+}
+
+fn server(name: &str) -> (Arc<Server>, Arc<Client>) {
+    let server = Arc::new(Server::default());
+    let state = server.clone();
+    let base = serve(move |target, _, body| {
+        state.log.lock().unwrap().push((target.into(), body.into()));
+        if state.signed_out.load(Ordering::SeqCst) {
+            return (401, "{}".into());
+        }
+        let path = target.split_once(' ').unwrap().1.split('?').next().unwrap();
+        match path {
+            "/api/media/5" => (200, MEDIA.into()),
+            "/api/media/5/subtitles" => (200, SUBS.into()),
+            "/api/auth/stream-token" => (201, r#"{"streamToken":"st","expiresAt":1}"#.into()),
+            "/api/playback/media/5/state" => {
+                let lost = state.lost.swap(false, Ordering::SeqCst);
+                let superseded = state.superseded.load(Ordering::SeqCst);
+                match (lost, superseded) {
+                    (true, _) => (200, r#"{"sessionLost":true}"#.into()),
+                    (_, true) => (200, r#"{"superseded":true}"#.into()),
+                    _ => (200, String::new()),
+                }
+            }
+            p if p.ends_with("/playback-info") => {
+                if let Some((status, body)) = *state.refuse.lock().unwrap() {
+                    return (status, body.into());
+                }
+                let n = state.count("POST /api/stream/");
+                let file = p.split('/').nth(3).unwrap();
+                let transcode = state.transcode.load(Ordering::SeqCst) || target.contains("burnInSubtitleId");
+                let (method, url) = match transcode {
+                    true => ("Transcode", format!("/api/stream/{file}/master.m3u8?sid=s{n}&remux=1")),
+                    false => ("DirectPlay", format!("/api/stream/{file}?sid=s{n}")),
+                };
+                let answer = json!({"sessionId": format!("s{n}"), "playMethod": method, "playUrl": url,
+                    "startAtSeconds": 125.4, "durationSeconds": 600.0, "quality": "original", "surprise": [],
+                    "markers": {"intro": {"startSeconds": 10, "endSeconds": 70}}});
+                (201, answer.to_string())
+            }
+            _ => (204, String::new()),
+        }
+    });
+    let signed = client(name, &base, Some(("a", "r")));
+    (server, Arc::new(signed))
+}
+
+fn caps() -> DeviceCaps {
+    DeviceCaps { name: "Box".into(), hdr10: true, h264_4k: false }
+}
+
+fn film() -> Request {
+    Request { media_id: 5, ..Default::default() }
+}
+
+fn machine(client: &Arc<Client>, request: Request) -> (Machine, Receiver<Update>) {
+    let (out, updates) = channel();
+    let mut machine = Machine::new(client.clone(), caps(), request, out);
+    machine.start();
+    (machine, updates)
+}
+
+fn opened(updates: &Receiver<Update>) -> Box<Opened> {
+    match std::iter::from_fn(|| updates.try_recv().ok()).find(|u| !matches!(u, Update::Reopening)) {
+        Some(Update::Open(opened)) => opened,
+        _ => panic!("no load"),
+    }
+}
+
+fn failure(updates: &Receiver<Update>) -> PlaybackError {
+    let failed = std::iter::from_fn(|| updates.try_recv().ok()).find_map(|u| match u {
+        Update::Failed(e) => Some(e),
+        _ => None,
+    });
+    failed.expect("no failure")
+}
+
+/// A position of the current load, taken and read at `t`.
+fn report(m: &mut Machine, seconds: f64, paused: bool, t: Instant) {
+    m.handle(position(m.load, seconds, paused, t), t);
+}
+
+fn position(load: u64, seconds: f64, paused: bool, at: Instant) -> Command {
+    Command::Position { load, position: Position { seconds, duration: 600.0, paused }, at }
+}
+
+fn player_failed(m: &mut Machine, t: Instant) {
+    m.handle(Command::PlayerFailed { load: m.load }, t);
+}
+
+#[test]
+fn it_opens_where_the_server_says_and_beats_on_time_and_on_changes() {
+    let (server, client) = server("beats");
+    let (mut m, updates) = machine(&client, film());
+    let load = opened(&updates).load;
+    assert_eq!(load.start, 125.4);
+    assert!(load.url.ends_with("/api/stream/9?token=st&sid=s1"), "direct url");
+    let info = server.last("POST /api/stream/9/playback-info").0;
+    assert!(!info.contains("startAt") && info.contains("audioStreamIndex=0"));
+
+    let t = Instant::now();
+    let secs = |s| t + Duration::from_secs(s);
+    m.tick(secs(60));
+    assert_eq!(server.beats(), 0, "nothing is written before the player is ready");
+    report(&mut m, 125.4, false, secs(0));
+    assert_eq!(server.beats(), 1);
+    for s in 1..10 {
+        report(&mut m, 125.4 + s as f64, false, secs(s));
+        m.tick(secs(s));
+    }
+    assert_eq!(server.beats(), 1);
+    assert_eq!(m.deadline(), Some(secs(10)));
+    m.tick(secs(10));
+    assert_eq!(server.beats(), 2);
+    report(&mut m, 135.4, true, secs(11));
+    assert_eq!((server.beats(), server.beat()["state"].clone()), (3, json!("paused")));
+    report(&mut m, 400.0, true, secs(12));
+    assert_eq!(server.beats(), 4, "a seek");
+    let beat = server.beat();
+    assert_eq!(beat["positionSeconds"], 400.0);
+    assert_eq!((beat["sessionId"].clone(), beat["mediaFileId"].clone()), (json!("s1"), json!(9)));
+
+    m.finish();
+    m.finish();
+    assert_eq!(server.beats(), 5);
+    assert_eq!(server.count("DELETE /api/stream/sessions/s1"), 1);
+    cleanup(&client);
+}
+
+#[test]
+fn start_over_is_sent_and_a_session_never_watched_writes_nothing() {
+    let (server, client) = server("over");
+    let (mut m, updates) = machine(&client, Request { start_at: Some(0.0), ..film() });
+    assert_eq!(opened(&updates).load.start, 0.0);
+    assert!(server.last("POST /api/stream/9/playback-info").0.contains("&startAt=0&"));
+    m.finish();
+    assert_eq!((server.beats(), server.count("DELETE ")), (0, 1));
+    cleanup(&client);
+}
+
+#[test]
+fn a_lost_session_is_reopened_at_the_position_a_bounded_number_of_times() {
+    let (server, client) = server("recovery");
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    let t = Instant::now();
+    server.lost.store(true, Ordering::SeqCst);
+    report(&mut m, 300.0, false, t);
+    assert_eq!(opened(&updates).load.start, 300.0);
+    assert!(server.last("POST /api/stream/9/playback-info").0.contains("&startAt=300&"));
+    assert_eq!(server.count("DELETE /api/stream/sessions/s1"), 1);
+
+    // Playing past the start gives the attempts back.
+    report(&mut m, 306.0, false, t);
+    assert_eq!(m.attempts, 0);
+    for _ in 0..ATTEMPTS {
+        player_failed(&mut m, t);
+        opened(&updates);
+    }
+    player_failed(&mut m, t);
+    assert_eq!(failure(&updates), PlaybackError::Lost);
+    assert!(m.done);
+    m.finish();
+    assert_eq!(server.count("POST /api/stream/"), server.count("DELETE /api/stream/sessions/"));
+    cleanup(&client);
+}
+
+#[test]
+fn a_passing_failure_waits_before_the_next_try() {
+    let (server, client) = server("backoff");
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    let t = Instant::now();
+    *server.refuse.lock().unwrap() = Some((503, "{}"));
+    player_failed(&mut m, t);
+    assert_eq!(m.deadline(), Some(t + BACKOFF));
+    m.tick(t + Duration::from_secs(1));
+    assert_eq!(server.count("POST /api/stream/"), 2);
+    m.tick(t + BACKOFF);
+    assert_eq!(m.deadline(), Some(t + BACKOFF + BACKOFF * 2));
+    *server.refuse.lock().unwrap() = None;
+    m.tick(t + Duration::from_secs(20));
+    assert_eq!(opened(&updates).load.start, 125.4);
+    cleanup(&client);
+}
+
+#[test]
+fn every_refusal_has_its_error() {
+    let (server, client) = server("errors");
+    let capacity = r#"{"code":"transcode_user_at_capacity","limit":1,"sessions":[{"sid":"x","device":"TV","title":null}]}"#;
+    let busy = Busy { sid: "x".into(), device: "TV".into(), title: None };
+    let cases = [
+        ((404, "{}"), PlaybackError::FileMissing),
+        ((422, "{}"), PlaybackError::Unplayable),
+        ((409, capacity), PlaybackError::Capacity { transcode: true, limit: 1, sessions: vec![busy] }),
+        (
+            (409, r#"{"code":"stream_user_at_capacity","limit":2}"#),
+            PlaybackError::Capacity { transcode: false, limit: 2, sessions: vec![] },
+        ),
+        ((503, r#"{"code":"playback_node_unavailable"}"#), PlaybackError::NoNode),
+        ((503, "{}"), PlaybackError::Unavailable),
+        ((410, "gone"), PlaybackError::Server(410)),
+    ];
+    for (answer, error) in cases {
+        *server.refuse.lock().unwrap() = Some(answer);
+        let (_, updates) = machine(&client, film());
+        assert_eq!(failure(&updates), error);
+    }
+    let (_, updates) = machine(&client, Request { episode_id: Some(99), ..film() });
+    assert_eq!(failure(&updates), PlaybackError::FileMissing);
+    server.signed_out.store(true, Ordering::SeqCst);
+    let (_, updates) = machine(&client, film());
+    assert_eq!(failure(&updates), PlaybackError::SignedOut);
+    cleanup(&client);
+
+    let away = Arc::new(crate::api::tests::client("offline", "http://127.0.0.1:1", Some(("a", "r"))));
+    let (_, updates) = machine(&away, film());
+    assert_eq!(failure(&updates), PlaybackError::Offline);
+    cleanup(&away);
+}
+
+#[test]
+fn another_device_taking_over_ends_it() {
+    let (server, client) = server("superseded");
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    server.superseded.store(true, Ordering::SeqCst);
+    report(&mut m, 130.0, false, Instant::now());
+    assert!(matches!(updates.try_recv(), Ok(Update::Superseded)));
+    m.finish();
+    assert_eq!((server.beats(), server.count("DELETE ")), (1, 1));
+    cleanup(&client);
+}
+
+#[test]
+fn a_subtitle_the_player_cannot_get_is_burned_in() {
+    let (server, client) = server("burn");
+    server.transcode.store(true, Ordering::SeqCst);
+    let saved = Some("fr:embedded:image".to_string());
+    let (mut m, updates) = machine(&client, Request { saved_subtitle: saved, ..film() });
+    let first = opened(&updates);
+    assert!(server.last("POST /api/stream/9/playback-info").0.contains("burnInSubtitleId=40"));
+    assert!(first.subtitle.is_none(), "it is in the picture");
+    assert!(first.load.url.contains("/master.m3u8?token=st&sid=s2&remux=1&startAt=125&device=desktop"));
+    assert_eq!(server.count("DELETE /api/stream/sessions/s1"), 1);
+
+    server.transcode.store(false, Ordering::SeqCst);
+    m.handle(Command::Subtitle(Some(1)), Instant::now());
+    let second = opened(&updates);
+    assert!(second.info.direct_play);
+    let sidecar = "/api/stream/9/subtitles/41/download?token=st&sid=s3";
+    assert!(matches!(&second.subtitle, Some(SubtitleSource::Url(u)) if u.ends_with(sidecar)));
+    // In direct play the same bitmap is mpv's to draw.
+    m.handle(Command::Subtitle(Some(0)), Instant::now());
+    let next = std::iter::from_fn(|| updates.try_recv().ok()).find(|u| !matches!(u, Update::Reopening));
+    assert!(matches!(next, Some(Update::Subtitle(Some(SubtitleSource::Embedded(3)), Some(0)))));
+    cleanup(&client);
+}
+
+#[test]
+fn an_episode_knows_the_next_one() {
+    let (_, client) = server("next");
+    let (m, _updates) = machine(&client, Request { episode_id: Some(2), ..film() });
+    assert_eq!(m.info.next.as_ref().map(|n| (n.episode_id, n.episode_number)), Some((3, 2)));
+    assert_eq!(m.info.markers.intro, Some(Marker { start_seconds: 10.0, end_seconds: 70.0 }));
+    let (m, _updates) = machine(&client, Request { episode_id: Some(3), ..film() });
+    assert_eq!(m.info.next, None);
+    cleanup(&client);
+}
+
+#[derive(Default)]
+struct FakePlayer {
+    events: std::collections::VecDeque<PlayerEvent>,
+    calls: Vec<String>,
+    position: Position,
+}
+
+impl Player for FakePlayer {
+    fn load(&mut self, load: &Load) {
+        self.position = Position { seconds: load.start, duration: 600.0, paused: load.paused };
+        self.calls.push("load".into());
+        self.events.push_back(PlayerEvent::Ready);
+    }
+    fn set_paused(&mut self, paused: bool) {
+        self.position.paused = paused;
+    }
+    fn seek(&mut self, seconds: f64) {
+        self.position.seconds = seconds;
+    }
+    fn stop(&mut self) {
+        self.calls.push("stop".into());
+    }
+    fn set_audio(&mut self, index: usize) {
+        self.calls.push(format!("audio {index}"));
+    }
+    fn set_subtitle(&mut self, source: Option<&SubtitleSource>) {
+        self.calls.push(format!("subtitle {}", source.is_some()));
+    }
+    fn position(&self) -> Position {
+        self.position
+    }
+    fn poll(&mut self) -> Option<PlayerEvent> {
+        self.events.pop_front()
+    }
+}
+
+/// Runs the UI loop until `done`, without ever sleeping long.
+fn drive(playback: &mut Playback, player: &mut FakePlayer, mut done: impl FnMut(&[Notice]) -> bool) {
+    let limit = Instant::now() + Duration::from_secs(10);
+    while !done(&playback.sync(player)) {
+        assert!(Instant::now() < limit, "stuck");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn the_handle_drives_a_player_and_releases_on_drop() {
+    let (server, client) = server("handle");
+    let mut prefs = Prefs { audio: AudioMode::Language("fr".into()), ..Default::default() };
+    prefs.subtitle_mode = SubtitleMode::Always;
+    prefs.subtitle_language = Some("fr".into());
+    let mut playback = Playback::start(client.clone(), caps(), Request { prefs, ..film() });
+    let mut player = FakePlayer::default();
+    drive(&mut playback, &mut player, |_| server.beats() == 1);
+    assert_eq!(player.calls, ["load", "audio 1", "subtitle true"]);
+    player.set_paused(true);
+    drive(&mut playback, &mut player, |_| server.beats() == 2);
+    player.events.push_back(PlayerEvent::Ended);
+    drive(&mut playback, &mut player, |n| n.iter().any(|n| matches!(n, Notice::Ended)));
+    drive(&mut playback, &mut player, |_| server.beats() == 3);
+    assert_eq!(server.beat()["positionSeconds"], 600.0);
+    playback.shutdown();
+    assert_eq!(server.count("DELETE /api/stream/sessions/s1"), 1);
+
+    // Dropped before the server answered: the session it opens is still released.
+    drop(Playback::start(client.clone(), caps(), film()));
+    let limit = Instant::now() + Duration::from_secs(10);
+    while server.count("DELETE ") < 2 {
+        assert!(Instant::now() < limit, "leaked");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    cleanup(&client);
+}
+
+#[test]
+fn a_backlog_after_a_slow_request_is_not_a_seek() {
+    let (server, client) = server("backlog");
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    let t = Instant::now();
+    let ms = |n| t + Duration::from_millis(n);
+    report(&mut m, 125.4, false, t);
+    // The beat above took 8 s: these positions waited in the channel.
+    let late = ms(8000);
+    for n in 1..=32 {
+        m.handle(position(m.load, 125.4 + n as f64 * 0.25, false, ms(n * 250)), late);
+    }
+    m.tick(late);
+    assert_eq!(server.beats(), 1);
+    m.handle(position(m.load, 300.0, false, ms(8250)), late);
+    assert_eq!(server.beats(), 2);
+    cleanup(&client);
+}
+
+#[test]
+fn what_the_player_says_about_a_replaced_load_is_ignored() {
+    let (server, client) = server("stale");
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    let t = Instant::now();
+    report(&mut m, 200.0, false, t);
+    let old = m.load;
+    m.handle(Command::Quality(Some("720p".into())), t);
+    assert_eq!(opened(&updates).number, old + 1);
+    let asked = (server.count("POST /api/stream/"), server.beats());
+
+    m.handle(Command::PlayerFailed { load: old }, t);
+    assert_eq!((server.count("POST /api/stream/"), m.attempts), (asked.0, 0), "no second recovery");
+    m.handle(Command::Ended { load: old }, t);
+    assert_eq!(server.beats(), asked.1, "not completed");
+    m.handle(position(old, 550.0, false, t), t);
+    assert_eq!((server.beats(), m.position.seconds), (asked.1, 200.0));
+    cleanup(&client);
+}
+
+/// A handle with no worker: the test plays its part.
+fn detached() -> (Playback, Receiver<Command>, Sender<Update>) {
+    let (commands, inbox) = channel();
+    let (out, updates) = channel();
+    let worker = std::thread::spawn(|| {});
+    let info = Info::default();
+    let playback = Playback { commands, updates, worker, info, subtitle: None, ready: false, number: 0, stale: false, sent: None };
+    (playback, inbox, out)
+}
+
+#[test]
+fn positions_are_sent_on_changes_and_events_of_a_released_load_are_dropped() {
+    let (mut playback, inbox, out) = detached();
+    let mut player = FakePlayer::default();
+    player.events.push_back(PlayerEvent::Ready);
+    let sent = || inbox.try_iter().count();
+    let start = Instant::now();
+    for _ in 0..100 {
+        playback.sync(&mut player);
+    }
+    let steady = sent();
+    assert!(steady >= 1 && steady as u128 <= 1 + start.elapsed().as_millis() / REPORT.as_millis());
+    player.set_paused(true);
+    playback.sync(&mut player);
+    assert_eq!(sent(), 1);
+    player.seek(90.0);
+    playback.sync(&mut player);
+    assert_eq!(sent(), 1);
+
+    out.send(Update::Reopening).unwrap();
+    player.events.extend([PlayerEvent::Ended, PlayerEvent::Failed]);
+    assert!(playback.sync(&mut player).is_empty());
+    assert_eq!(sent(), 0);
+}
+
+#[test]
+fn a_track_picked_while_the_session_reopens_is_kept() {
+    let (mut playback, _inbox, out) = detached();
+    let mut player = FakePlayer::default();
+    let open = |number| {
+        let info = Info { audio: vec![AudioTrack::default(); 2], audio_index: Some(0), ..Default::default() };
+        let load = Load { url: String::new(), start: 0.0, paused: false, audio_language: None };
+        out.send(Update::Open(Box::new(Opened { number, info, load, subtitle: None }))).unwrap();
+    };
+    open(1);
+    playback.sync(&mut player);
+    out.send(Update::Reopening).unwrap();
+    playback.sync(&mut player);
+    playback.select_audio(&mut player, 1);
+    player.calls.clear();
+    open(2);
+    playback.sync(&mut player);
+    // `Ready` comes on the next turn.
+    playback.sync(&mut player);
+    assert_eq!(player.calls, ["load", "audio 1", "subtitle false"]);
+    assert_eq!(playback.info().audio_index, Some(1));
+}

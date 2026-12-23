@@ -1,0 +1,29 @@
+// What the frame around the pages shows; each page has its own global in its file.
+export enum Screen { loading, address, code, home, grid, search, film, series, settings, list, entry, welcome, phone }
+
+export global Ui {
+    callback key(string, bool);
+    callback resized();
+
+    in property <Screen> screen;
+    // Holds one id: a new one rebuilds the page.
+    in property <[int]> visit;
+    // 0 none, 1 server unreachable, 2 other failure
+    in property <int> failure;
+    in property <int> failure-focus;
+    // -1 none, 0 cancel, 1 sign out
+    in property <int> confirm: -1;
+    // 2 action failed
+    in property <int> toast;
+    in property <bool> toast-shown;
+    in property <bool> rail-shown;
+    in property <int> rail-section;
+    in property <int> rail-focus: -1;
+
+    in property <image> backdrop-a;
+    in property <image> backdrop-b;
+    in property <bool> backdrop-b-front;
+    in property <bool> backdrop-shown;
+    // False while the boot logo covers everything.
+    in property <bool> booted;
+}

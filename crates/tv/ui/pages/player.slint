@@ -1,0 +1,441 @@
+import { Theme } from "../theme.slint";
+import { Motion, StageState } from "../motion.slint";
+import { Icon, Label, Heading } from "../components/basics.slint";
+import { Button, ButtonRow } from "../components/button.slint";
+import { RowView, RowKind } from "../components/sheet.slint";
+import { Spinner } from "../components/spinner.slint";
+
+export struct PlayerChoice { language: string, channels: int, flags: int, title: string, label: string, current: bool, off: bool, automatic: bool, eco: bool }
+
+// `text` shows its value alone; stream, video and audio are headings; the codecs and below say why it is converted.
+export enum Stat { text, stream, video, audio, direct, remux, transcode, received, buffer, rate, hardware, software, dropped,
+    video-codec, video-resolution, video-hdr, video-profile, video-quality, burn-in, audio-codec }
+// `rate`: tenths of Mb/s, 0 none.
+export struct StatLine { label: Stat, value: string, rate: int }
+
+export global PlayerData {
+    in property <bool> stats;
+    in property <[StatLine]> stat-lines;
+    in property <bool> loading;
+    in property <bool> shown;
+    in property <string> title;
+    // -1: not an episode
+    in property <int> season: -1;
+    in property <int> episode;
+    in property <string> episode-title;
+    in property <int> year;
+    in property <string> ends;
+    in property <int> position;
+    in property <int> duration;
+    in property <float> progress;
+    // Where a seek would go, -1 none.
+    in property <int> cursor: -1;
+    in property <float> cursor-progress;
+    in property <bool> paused;
+    // -1: the progress bar
+    in property <int> button: -1;
+    in property <PlayerChoice> audio;
+    in property <PlayerChoice> subtitle;
+    in property <PlayerChoice> quality;
+    in property <image> preview;
+    in property <bool> has-preview;
+    in property <float> preview-ratio: 0.5625;
+    // 0 none, 1 audio, 2 subtitles, 3 quality
+    in property <int> menu;
+    in property <[PlayerChoice]> rows;
+    in-out property <int> menu-first;
+    in property <int> menu-row;
+    in property <bool> skip;
+    in property <int> next-in: -1;
+    in property <int> next-season;
+    in property <int> next-episode;
+    in property <string> next-title;
+    // 0 none, see the messages below
+    in property <int> trouble;
+    in property <int> trouble-focus;
+    in property <int> limit;
+    in property <string> busy-device;
+    in property <string> busy-title;
+}
+
+global Format {
+    pure function two(n: int) -> string { return (n < 10 ? "0" : "") + n; }
+    public pure function time(s: int) -> string {
+        return (s >= 3600 ? floor(s / 3600) + ":" + Format.two(mod(floor(s / 60), 60)) : mod(floor(s / 60), 60))
+            + ":" + Format.two(mod(s, 60));
+    }
+    public pure function language(code: string) -> string {
+        return code == "" ? @tr("Unknown language")
+            : code == "fr" ? @tr("French") : code == "en" ? @tr("English") : code == "de" ? @tr("German")
+            : code == "es" ? @tr("Spanish") : code == "it" ? @tr("Italian") : code == "pt" ? @tr("Portuguese")
+            : code == "nl" ? @tr("Dutch") : code == "ja" ? @tr("Japanese") : code == "ko" ? @tr("Korean")
+            : code == "zh" ? @tr("Chinese") : code == "ru" ? @tr("Russian") : code == "ar" ? @tr("Arabic")
+            : code == "pl" ? @tr("Polish") : code == "sv" ? @tr("Swedish") : code == "da" ? @tr("Danish")
+            : code == "no" ? @tr("Norwegian") : code == "nb" ? @tr("Norwegian") : code == "fi" ? @tr("Finnish")
+            : code == "tr" ? @tr("Turkish") : code == "cs" ? @tr("Czech") : code == "hu" ? @tr("Hungarian")
+            : code == "el" ? @tr("Greek") : code == "ro" ? @tr("Romanian") : code == "uk" ? @tr("Ukrainian")
+            : code == "he" ? @tr("Hebrew") : code == "hi" ? @tr("Hindi") : code == "th" ? @tr("Thai")
+            : code == "vi" ? @tr("Vietnamese") : code == "id" ? @tr("Indonesian")
+            : code.to-uppercase();
+    }
+    public pure function channels(n: int) -> string {
+        return n == 0 ? "" : n == 1 ? " mono" : n == 2 ? " stereo" : n == 6 ? " 5.1" : n == 8 ? " 7.1" : " " + n;
+    }
+    public pure function flags(f: int) -> string {
+        return (mod(f, 2) == 1 ? " · " + @tr("Forced") : "") + (mod(floor(f / 2), 2) == 1 ? " · " + @tr("SDH") : "")
+            + (f >= 4 ? " · " + @tr("Automatic") : "");
+    }
+    public pure function choice(c: PlayerChoice) -> string {
+        return c.off ? @tr("Off") : c.automatic ? @tr("Automatic") : c.label != "" ? c.label + (c.eco ? " · " + @tr("Low bandwidth") : "")
+            : Format.language(c.language) + Format.channels(c.channels) + Format.flags(c.flags);
+    }
+}
+
+component Fading inherits Rectangle {
+    in property <bool> up;
+    in property <length> rise: Motion.rise;
+    private property <float> p: up ? 1 : 0;
+    animate p { duration: up ? Motion.base : Motion.quick; easing: up ? Motion.enter : Motion.leave; }
+    Rectangle {
+        x: 0;
+        y: (1 - root.p) * root.rise;
+        width: root.width;
+        height: root.height;
+        opacity: root.p;
+        visible: root.p > 0;
+        @children
+    }
+}
+
+component Controls inherits Rectangle {
+    private property <length> bar-x: 236px;
+    private property <length> bar-width: 1448px;
+    private property <int> at: PlayerData.cursor >= 0 ? PlayerData.cursor : PlayerData.position;
+    Rectangle {
+        y: 460px;
+        height: 620px;
+        background: @linear-gradient(0deg, #080a0df0 22%, #080a0d00 100%);
+    }
+    if PlayerData.cursor < 0: Rectangle {
+        Label {
+            x: Theme.page-margin;
+            y: 700px;
+            width: 1500px;
+            height: 66px;
+            font-size: Theme.display;
+            font-weight: 700;
+            overflow: elide;
+            text: PlayerData.season < 0 ? PlayerData.title
+                : @tr("S{} E{}", PlayerData.season, PlayerData.episode) + " · " + PlayerData.episode-title;
+        }
+        Label {
+            x: Theme.page-margin;
+            y: 772px;
+            height: 40px;
+            text: (PlayerData.season >= 0 ? PlayerData.title + " · " : PlayerData.year > 0 ? PlayerData.year + " · " : "")
+                + @tr("Ends at {}", PlayerData.ends);
+        }
+    }
+    if PlayerData.cursor >= 0: Rectangle {
+        x: clamp(root.bar-x + root.bar-width * PlayerData.cursor-progress - self.width / 2, Theme.page-margin, 1824px - self.width);
+        y: 832px - self.height;
+        width: 384px;
+        height: (PlayerData.has-preview ? self.width * PlayerData.preview-ratio + 12px : 0px) + 48px;
+        if PlayerData.has-preview: Rectangle {
+            y: 0;
+            height: parent.width * PlayerData.preview-ratio;
+            border-width: 4px;
+            border-color: Theme.tx;
+            Image { x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px; source: PlayerData.preview; }
+        }
+        Label {
+            y: parent.height - self.height;
+            width: parent.width;
+            height: 40px;
+            horizontal-alignment: center;
+            font-size: Theme.lead;
+            font-weight: 700;
+            text: Format.time(root.at);
+        }
+    }
+    Label {
+        x: Theme.page-margin;
+        y: 852px;
+        width: 130px;
+        height: 40px;
+        font-weight: 600;
+        text: Format.time(PlayerData.position);
+    }
+    Rectangle {
+        x: root.bar-x;
+        y: 865px;
+        width: root.bar-width;
+        height: 14px;
+        border-radius: 7px;
+        background: Theme.track;
+        Rectangle {
+            x: 0;
+            width: parent.width * clamp(PlayerData.progress, 0, 1);
+            border-radius: 7px;
+            background: Theme.pr;
+        }
+        Rectangle {
+            x: parent.width * clamp(PlayerData.cursor-progress, 0, 1) - self.width / 2;
+            y: (parent.height - self.height) / 2;
+            width: 36px;
+            height: 36px;
+            border-radius: 18px;
+            background: Theme.tx;
+            transform-scale: PlayerData.button < 0 ? 1 : 0.6;
+            animate transform-scale { duration: Motion.quick; easing: Motion.enter; }
+        }
+    }
+    Label {
+        x: 1704px;
+        y: 852px;
+        width: 120px;
+        height: 40px;
+        horizontal-alignment: right;
+        font-weight: 600;
+        text: "−" + Format.time(max(0, PlayerData.duration - PlayerData.position));
+    }
+    ButtonRow {
+        x: Theme.page-margin;
+        y: 932px;
+        Button {
+            has-icon: true;
+            icon: PlayerData.paused ? @image-url("../icons/play.svg") : @image-url("../icons/pause.svg");
+            focused: PlayerData.button == 0;
+        }
+        Button {
+            has-icon: true;
+            icon: @image-url("../icons/volume-2.svg");
+            text: Format.choice(PlayerData.audio);
+            focused: PlayerData.button == 1;
+        }
+        Button {
+            has-icon: true;
+            icon: @image-url("../icons/captions.svg");
+            text: Format.choice(PlayerData.subtitle);
+            focused: PlayerData.button == 2;
+        }
+        Button {
+            has-icon: true;
+            icon: @image-url("../icons/sliders.svg");
+            text: PlayerData.quality.off ? @tr("Automatic") : Format.choice(PlayerData.quality);
+            focused: PlayerData.button == 3;
+        }
+        Button {
+            has-icon: true;
+            icon: @image-url("../icons/activity.svg");
+            text: @tr("Statistics");
+            focused: PlayerData.button == 4;
+        }
+    }
+    if PlayerData.cursor >= 0: Label {
+        x: 1324px;
+        y: 950px;
+        width: 500px;
+        height: 40px;
+        horizontal-alignment: right;
+        text: @tr("OK: go to {}", Format.time(PlayerData.cursor));
+    }
+}
+
+component Choices inherits Rectangle {
+    background: Theme.s1;
+    border-radius: Theme.radius-field;
+    clip: true;
+    Heading {
+        x: 46px;
+        y: 28px;
+        height: 48px;
+        text: PlayerData.menu == 1 ? @tr("Audio") : PlayerData.menu == 2 ? @tr("Subtitles") : @tr("Quality");
+    }
+    Rectangle {
+        x: 20px;
+        y: 100px;
+        width: parent.width - 40px;
+        height: 716px;
+        clip: true;
+        Rectangle {
+            x: 0;
+            y: -PlayerData.menu-first * 80px;
+            height: 0;
+            animate y { duration: Motion.base; easing: Motion.enter; }
+            for row[i] in PlayerData.rows: RowView {
+                x: 0;
+                y: i * 80px;
+                width: parent.width;
+                height: 72px;
+                idle: transparent;
+                data: {
+                    kind: RowKind.item,
+                    battery: -1,
+                    check: row.current,
+                    focused: PlayerData.menu-row == i,
+                    text: Format.choice(row) + (row.title != "" && row.label == "" && !row.off ? " · " + row.title : ""),
+                };
+            }
+        }
+    }
+}
+
+component Stats inherits Rectangle {
+    width: 620px;
+    height: lines.preferred-height;
+    background: Theme.scrim;
+    border-radius: Theme.radius-field;
+    lines := VerticalLayout {
+        padding: 26px;
+        spacing: 4px;
+        for line in PlayerData.stat-lines: Label {
+            private property <bool> heading: line.label == Stat.stream || line.label == Stat.video || line.label == Stat.audio;
+            private property <string> name: line.label == Stat.stream ? @tr("Stream")
+                : line.label == Stat.video ? @tr("Video")
+                : line.label == Stat.audio ? @tr("Audio")
+                : line.label == Stat.direct ? @tr("Direct play")
+                : line.label == Stat.remux ? @tr("Remux")
+                : line.label == Stat.transcode ? @tr("Converted by the server")
+                : line.label == Stat.received ? @tr("Received:")
+                : line.label == Stat.buffer ? @tr("Loaded ahead:")
+                : line.label == Stat.rate ? @tr("Bit rate:")
+                : line.label == Stat.hardware ? @tr("Hardware decoding:")
+                : line.label == Stat.software ? @tr("Software decoding")
+                : line.label == Stat.dropped ? @tr("Dropped frames:")
+                : line.label == Stat.video-codec ? @tr("Video codec not supported")
+                : line.label == Stat.video-resolution ? @tr("Resolution too high for this device")
+                : line.label == Stat.video-hdr ? "HDR → SDR"
+                : line.label == Stat.video-profile ? @tr("Video format not supported")
+                : line.label == Stat.video-quality ? @tr("Lower quality chosen")
+                : line.label == Stat.burn-in ? @tr("Subtitles drawn into the picture")
+                : line.label == Stat.audio-codec ? @tr("Audio codec not supported")
+                : "";
+            height: heading ? 46px : 34px;
+            vertical-alignment: bottom;
+            font-size: Theme.caption;
+            font-weight: heading ? 700 : 500;
+            color: heading ? Theme.tx : Theme.mu;
+            overflow: elide;
+            text: name + (name != "" && line.value != "" ? " " : "") + line.value
+                + (line.rate > 0 ? (name + line.value != "" ? " " : "") + @tr("{}.{}", floor(line.rate / 10), mod(line.rate, 10)) + " Mb/s" : "");
+        }
+    }
+}
+
+export component PlayerPage inherits Rectangle {
+    Fading {
+        x: Theme.page-margin;
+        y: 60px;
+        width: 620px;
+        height: 700px;
+        rise: 0px;
+        up: PlayerData.stats && StageState.player;
+        Stats { x: 0; y: 0; }
+    }
+    Fading {
+        up: PlayerData.shown && StageState.player;
+        Controls { }
+    }
+    Fading {
+        x: 1920px - Theme.page-margin - self.width;
+        y: 96px;
+        width: 700px;
+        height: 836px;
+        rise: Motion.shift;
+        up: PlayerData.menu != 0;
+        Choices { }
+    }
+    // Skip the intro
+    Fading {
+        x: 1824px - self.width;
+        y: PlayerData.shown ? 720px : 920px;
+        width: skip.width;
+        height: 76px;
+        animate y { duration: Motion.base; easing: Motion.enter; }
+        up: PlayerData.skip;
+        skip := Button {
+            x: 0;
+            text: @tr("Skip intro");
+            focused: PlayerData.button < 0 && PlayerData.cursor < 0;
+        }
+    }
+    Fading {
+        x: 1824px - self.width;
+        y: PlayerData.shown ? 560px : 780px;
+        width: 640px;
+        height: 220px;
+        animate y { duration: Motion.base; easing: Motion.enter; }
+        up: PlayerData.next-in >= 0 && PlayerData.menu == 0 && PlayerData.cursor < 0;
+        Rectangle {
+            background: Theme.s1;
+            border-radius: Theme.radius-panel;
+            Heading { x: 32px; y: 24px; height: 44px; text: @tr("Next episode in {} s", max(0, PlayerData.next-in)); }
+            Label {
+                x: 32px;
+                y: 76px;
+                width: parent.width - 64px;
+                height: 36px;
+                overflow: elide;
+                color: Theme.mu;
+                text: @tr("S{} E{}", PlayerData.next-season, PlayerData.next-episode) + " · " + PlayerData.next-title;
+            }
+            ButtonRow {
+                x: 32px;
+                y: 124px;
+                Button { text: @tr("OK: play"); focused: true; }
+                Label { font-size: Theme.caption; color: Theme.mu; text: @tr("Back: cancel"); }
+            }
+        }
+    }
+    if PlayerData.loading: Spinner { }
+    Fading {
+        up: PlayerData.trouble != 0;
+        rise: 0px;
+        Rectangle { background: Theme.scrim; }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 330px;
+            width: 1100px;
+            height: 420px;
+            border-radius: Theme.radius-field;
+            background: Theme.s1;
+            Label {
+                x: 60px;
+                y: 60px;
+                width: parent.width - 120px;
+                height: 100px;
+                horizontal-alignment: center;
+                font-size: Theme.subtitle;
+                font-weight: 700;
+                wrap: word-wrap;
+                text: PlayerData.trouble == 1 ? @tr("Server unreachable")
+                    : PlayerData.trouble == 2 ? @tr("File not found")
+                    : PlayerData.trouble == 3 ? @tr("This file cannot be played")
+                    : PlayerData.trouble == 4 ? @tr("Too many streams at once ({} maximum)", PlayerData.limit)
+                    : PlayerData.trouble == 5 ? @tr("No playback server available")
+                    : PlayerData.trouble == 6 ? @tr("Playback unavailable for now")
+                    : PlayerData.trouble == 7 ? @tr("Playback stopped unexpectedly")
+                    : PlayerData.trouble == 8 ? @tr("Playing on another device")
+                    : @tr("Server error");
+            }
+            if PlayerData.trouble == 4 && PlayerData.busy-device != "": Label {
+                x: 60px;
+                y: 180px;
+                width: parent.width - 120px;
+                height: 80px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                color: Theme.mu;
+                text: PlayerData.busy-title == "" ? @tr("In use on {}", PlayerData.busy-device)
+                    : @tr("In use on {}: {}", PlayerData.busy-device, PlayerData.busy-title);
+            }
+            ButtonRow {
+                x: (parent.width - self.width) / 2;
+                y: 290px;
+                Button { text: @tr("Retry"); focused: PlayerData.trouble-focus == 0; }
+                Button { text: @tr("Back"); focused: PlayerData.trouble-focus == 1; }
+            }
+        }
+    }
+}

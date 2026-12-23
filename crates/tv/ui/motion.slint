@@ -1,0 +1,28 @@
+// The only durations, easings and distances of the app.
+export global Motion {
+    out property <duration> quick: 160ms;
+    out property <duration> base: 280ms;
+    out property <duration> slow: 400ms;
+    out property <duration> stagger: 35ms;
+    out property <easing> enter: cubic-bezier(0.2, 0.7, 0.2, 1);
+    out property <easing> leave: ease-in;
+    out property <length> rise: 16px;
+    out property <length> shift: 32px;
+    out property <float> depth: 0.04;
+    out property <float> zoom: 0.12;
+    out property <float> focus: 0.06;
+}
+
+export enum Transition { fade, forward, back, section-down, section-up }
+
+export global StageState {
+    // The page on screen is gone.
+    callback left();
+    in property <Transition> kind;
+    in property <bool> leaving: true;
+    // Whether what arrives on this page visit may animate.
+    in property <bool> fresh: true;
+    in property <bool> player;
+    // The video is on screen, under everything.
+    in property <bool> picture;
+}

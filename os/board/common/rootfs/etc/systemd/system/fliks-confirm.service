@@ -1,0 +1,8 @@
+[Unit]
+Description=Keep the update that just started
+After=fliks-data.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/fliks-update confirm

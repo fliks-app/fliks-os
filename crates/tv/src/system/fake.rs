@@ -1,0 +1,354 @@
+//! A believable network and a few devices, all invented. Nothing here reaches the system.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use fliks_system::bluetooth::{self as bt, Device, Kind, Step};
+use fliks_system::input::{self, Action};
+use fliks_system::network::{self as net, Address, Connected, Ethernet, Ip, Link, Nearby, Security, Wifi};
+use fliks_system::remotes::{DeviceId, UserMaps};
+
+use super::System;
+
+/// What every secured network here expects.
+pub const PASSWORD: &str = "lumiere-42";
+const REMOTE: &str = "F1:00:00:00:00:01";
+const HEADSET: &str = "F1:00:00:00:00:02";
+const SPEAKER: &str = "F1:00:00:00:00:05";
+const FIRE_TV: DeviceId = DeviceId { vendor: 0x0171, product: 0x043e };
+
+struct World {
+    cable: bool,
+    joined: Option<Vec<u8>>,
+    networks: Vec<Nearby>,
+    fixed: Option<Address>,
+    devices: Vec<Device>,
+    search: Option<Instant>,
+    input: Option<(Sender<input::Event>, Arc<RwLock<UserMaps>>)>,
+}
+
+pub struct Fake {
+    world: Mutex<World>,
+    delay: Duration,
+    stale: bool,
+    cancels: AtomicU64,
+    /// No window to take keys from: read the input devices.
+    pub real_input: bool,
+}
+
+fn network(name: &str, signal: u8, security: Security, known: bool) -> Nearby {
+    Nearby { ssid: name.into(), signal, security, known, connected: false }
+}
+
+fn device(address: &str, name: &str, kind: Kind, paired: bool) -> Device {
+    Device { address: address.into(), name: name.into(), kind, paired, connected: false, battery: None, ready: false, seen: false }
+}
+
+impl Fake {
+    /// `scenario`: any of `cable`, `offline`, `noremote`, `stale` (Salon's saved password changed).
+    pub fn new(scenario: &str, delay: Duration) -> Self {
+        let has = |word| scenario.split(',').any(|w| w.trim() == word);
+        let online = !has("offline");
+        let mut devices = vec![device(HEADSET, "Casque Atelier", Kind::Headphones, true)];
+        if !has("noremote") {
+            let remote = device(REMOTE, "Télécommande Fire TV", Kind::Remote, true);
+            devices.insert(0, Device { connected: true, ready: true, battery: Some(98), ..remote });
+        }
+        let world = World {
+            cable: has("cable"),
+            joined: online.then(|| "Maison".into()),
+            networks: vec![
+                network("Maison", 90, Security::Wpa2, online),
+                network("Salon", 78, Security::Wpa2, has("stale")),
+                network("Bureau", 64, Security::Wpa3, false),
+                network("Invités", 42, Security::Open, false),
+                network("Grenier", 30, Security::Wpa2, false),
+                network("Ancienne box", 22, Security::Unsupported, false),
+            ],
+            fixed: None,
+            devices,
+            search: None,
+            input: None,
+        };
+        Self { world: Mutex::new(world), delay, stale: has("stale"), cancels: AtomicU64::new(0), real_input: false }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, World> {
+        self.world.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes the delay of a real operation; false when cancelled meanwhile.
+    fn busy(&self) -> bool {
+        let cancels = self.cancels.load(Ordering::SeqCst);
+        let end = Instant::now() + self.delay;
+        while Instant::now() < end {
+            thread::sleep(Duration::from_millis(20));
+            if self.cancels.load(Ordering::SeqCst) != cancels {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn press(&self, code: u16, repeats: usize) {
+        let world = self.lock();
+        let Some((tx, maps)) = &world.input else { return };
+        let key = maps.read().unwrap_or_else(PoisonError::into_inner).key(FIRE_TV, code);
+        let actions = [Action::Press].into_iter().chain(std::iter::repeat_n(Action::Repeat, repeats)).chain([Action::Release]);
+        for action in actions {
+            let _ = tx.send(input::Event::Button { device: FIRE_TV, code, key, action });
+        }
+    }
+}
+
+impl System for Fake {
+    fn product(&self) -> &str {
+        "Fliks TV"
+    }
+
+    fn h264_4k(&self) -> bool {
+        !self.real_input
+    }
+
+    fn network(&self) -> Result<net::State, net::Error> {
+        let world = self.lock();
+        let ip = |connected: bool| {
+            if !connected {
+                return Ip::default();
+            }
+            match &world.fixed {
+                Some(Address::Manual { address, prefix, gateway, dns }) => {
+                    Ip { addresses: vec![(*address, *prefix)], gateway: Some(*gateway), dns: dns.clone() }
+                }
+                _ => Ip {
+                    addresses: vec![([192, 0, 2, 24].into(), 24)],
+                    gateway: Some([192, 0, 2, 1].into()),
+                    dns: vec![[192, 0, 2, 1].into()],
+                },
+            }
+        };
+        let ethernet = Ethernet { plugged: world.cable, connected: world.cable, ip: ip(world.cable) };
+        let connected = world.joined.as_ref().and_then(|ssid| {
+            let ap = world.networks.iter().find(|n| &n.ssid == ssid)?;
+            Some(Connected { ssid: ssid.clone(), signal: ap.signal })
+        });
+        let wifi = Wifi { enabled: true, ip: ip(connected.is_some()), connected };
+        let active = if world.cable { Some(Link::Ethernet) } else { wifi.connected.as_ref().map(|_| Link::Wifi) };
+        Ok(net::State { ethernet: Some(ethernet), wifi: Some(wifi), active })
+    }
+
+    fn nearby(&self) -> Result<Vec<Nearby>, net::Error> {
+        let world = self.lock();
+        let mut list = world.networks.clone();
+        for n in &mut list {
+            n.connected = world.joined.as_ref() == Some(&n.ssid);
+        }
+        list.sort_by(|a, b| b.signal.cmp(&a.signal).then_with(|| a.ssid.cmp(&b.ssid)));
+        Ok(list)
+    }
+
+    fn scan(&self) {}
+
+    fn join(&self, ssid: &[u8], security: Security, password: Option<&str>, hidden: bool) -> Result<(), net::Error> {
+        let (found, known) = {
+            let world = self.lock();
+            let found = world.networks.iter().find(|n| n.ssid == ssid);
+            (found.is_some(), found.is_some_and(|n| n.known))
+        };
+        if security == Security::Unsupported {
+            return Err(net::Error::Unsupported);
+        }
+        if !self.busy() {
+            return Err(net::Error::Cancelled);
+        }
+        // "Cave" is the hidden network of this world.
+        if !found && !(hidden && ssid == b"Cave") {
+            return Err(net::Error::NotFound);
+        }
+        let saved = known && password.is_none() && !(self.stale && ssid == b"Salon");
+        if security != Security::Open && !saved && password != Some(PASSWORD) {
+            return Err(net::Error::WrongPassword);
+        }
+        if ssid == b"Grenier" {
+            return Err(net::Error::NoAddress);
+        }
+        let mut world = self.lock();
+        if !found {
+            world.networks.push(network(&String::from_utf8_lossy(ssid), 55, security, true));
+        }
+        world.networks.iter_mut().filter(|n| n.ssid == ssid).for_each(|n| n.known = true);
+        world.joined = Some(ssid.to_vec());
+        Ok(())
+    }
+
+    fn cancel_join(&self) {
+        self.cancels.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn forget_network(&self, ssid: &[u8]) -> Result<(), net::Error> {
+        let mut world = self.lock();
+        world.networks.iter_mut().filter(|n| n.ssid == ssid).for_each(|n| n.known = false);
+        if world.joined.as_deref() == Some(ssid) {
+            world.joined = None;
+        }
+        Ok(())
+    }
+
+    fn set_address(&self, _link: Link, address: &Address) -> Result<(), net::Error> {
+        if !self.busy() {
+            return Err(net::Error::Cancelled);
+        }
+        // A gateway ending in .99 answers nobody.
+        if matches!(address, Address::Manual { gateway, .. } if gateway.octets()[3] == 99) {
+            return Err(net::Error::NoAddress);
+        }
+        self.lock().fixed = Some(address.clone());
+        Ok(())
+    }
+
+    fn is_fixed(&self, _link: Link) -> bool {
+        matches!(self.lock().fixed, Some(Address::Manual { .. }))
+    }
+
+    fn bluetooth(&self) -> Result<bt::State, bt::Error> {
+        let mut world = self.lock();
+        let found = [
+            ("F1:00:00:00:00:03", "Télécommande salon", Kind::Remote),
+            ("F1:00:00:00:00:04", "Clavier Compact", Kind::Keyboard),
+            (SPEAKER, "Enceinte Patio", Kind::Headphones),
+            ("F1:00:00:00:00:06", "Manette Arcade", Kind::Gamepad),
+        ];
+        if let Some(since) = world.search {
+            // One more device each time a delay elapses.
+            let shown = (since.elapsed().as_millis() / self.delay.as_millis().max(1)) as usize;
+            for (address, name, kind) in found.into_iter().take(shown) {
+                if !world.devices.iter().any(|d| d.address == address) {
+                    world.devices.push(device(address, name, kind, false));
+                }
+            }
+        }
+        Ok(bt::State { powered: Some(true), discovering: world.search.is_some(), devices: world.devices.clone() })
+    }
+
+    fn search(&self, on: bool) -> Result<(), bt::Error> {
+        let mut world = self.lock();
+        world.search = on.then(|| world.search.unwrap_or_else(Instant::now));
+        if !on {
+            world.devices.retain(|d| d.paired);
+        }
+        Ok(())
+    }
+
+    fn setup(&self, address: &str, steps: &Sender<Step>) -> Result<(), bt::Error> {
+        let device = self.lock().devices.iter().find(|d| d.address == address).cloned().ok_or(bt::Error::NotFound)?;
+        let mut all = vec![Step::Pairing];
+        if device.kind == Kind::Keyboard && !device.paired {
+            all.push(Step::ShowPasskey("481902".into()));
+        }
+        all.extend([Step::Trusting, Step::Connecting]);
+        if device.kind.is_control() {
+            all.push(Step::WaitingInput);
+        }
+        for step in all {
+            let _ = steps.send(step);
+            if !self.busy() {
+                return Err(bt::Error::Refused);
+            }
+        }
+        if address == SPEAKER {
+            return Err(bt::Error::ConnectFailed);
+        }
+        for d in self.lock().devices.iter_mut().filter(|d| d.address == address) {
+            (d.paired, d.connected, d.ready) = (true, true, true);
+        }
+        let _ = steps.send(Step::Ready);
+        Ok(())
+    }
+
+    fn cancel_setup(&self, _address: &str) {
+        self.cancels.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn rename(&self, address: &str, name: &str) -> Result<(), bt::Error> {
+        self.lock().devices.iter_mut().filter(|d| d.address == address).for_each(|d| d.name = name.into());
+        Ok(())
+    }
+
+    fn forget_device(&self, address: &str, controls: &[&str]) -> Result<(), bt::Error> {
+        // The rule of `Bluetooth::forget`.
+        if !controls.is_empty() && controls.iter().all(|c| *c == address) {
+            return Err(bt::Error::LastControl);
+        }
+        self.lock().devices.retain(|d| d.address != address);
+        Ok(())
+    }
+
+    fn inputs(&self) -> Vec<input::Device> {
+        let world = self.lock();
+        let controls = world.devices.iter().filter(|d| d.ready && d.kind.is_control());
+        controls
+            .map(|d| input::Device {
+                node: "fake".into(),
+                name: d.name.clone(),
+                id: FIRE_TV,
+                address: d.address.clone(),
+                cec: false,
+                navigates: true,
+            })
+            .collect()
+    }
+
+    fn input(&self, maps: Arc<RwLock<UserMaps>>) -> (Receiver<input::Event>, bool) {
+        if self.real_input {
+            return super::watch_input(maps);
+        }
+        let (tx, rx) = channel();
+        self.lock().input = Some((tx, maps));
+        (rx, false)
+    }
+
+    fn command(&self, command: &str, arg: &str) {
+        match command {
+            "cable" => self.lock().cable = arg == "on",
+            // Signals move, one network goes and another comes: the list must not jump.
+            "shuffle" => {
+                let mut world = self.lock();
+                let count = world.networks.len() as u8;
+                for (i, n) in world.networks.iter_mut().enumerate() {
+                    n.signal = 25 + (i as u8 + count / 2) % count * 12;
+                }
+                world.networks.retain(|n| n.ssid != b"Bureau");
+                if !world.networks.iter().any(|n| n.ssid == b"Voisin") {
+                    world.networks.push(network("Voisin", 95, Security::Wpa2, false));
+                }
+            }
+            "press" => self.press(arg.parse().unwrap_or(0), 0),
+            "hold" => self.press(arg.parse().unwrap_or(0), 4),
+            _ => println!("unknown command: {command}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stale_saved_password_is_asked_again() {
+        let fake = Fake::new("stale", Duration::ZERO);
+        assert_eq!(fake.join(b"Salon", Security::Wpa2, None, false), Err(net::Error::WrongPassword));
+        fake.join(b"Salon", Security::Wpa2, Some(PASSWORD), false).unwrap();
+    }
+
+    #[test]
+    fn a_wrong_password_keeps_the_previous_network() {
+        let fake = Fake::new("", Duration::ZERO);
+        assert_eq!(fake.join(b"Salon", Security::Wpa2, Some("lumiere-43"), false), Err(net::Error::WrongPassword));
+        assert_eq!(fake.network().unwrap().wifi.unwrap().connected.unwrap().ssid, b"Maison");
+        fake.join(b"Salon", Security::Wpa2, Some(PASSWORD), false).unwrap();
+        assert_eq!(fake.network().unwrap().wifi.unwrap().connected.unwrap().ssid, b"Salon");
+    }
+}

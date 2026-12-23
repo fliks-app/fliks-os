@@ -1,0 +1,161 @@
+//! "Set up buttons": each key is asked for in turn, and the button pressed is kept for it.
+
+use std::time::Duration;
+
+use fliks_core::focus::Key;
+use fliks_system::input::{Action, Event};
+use fliks_system::remotes::{DeviceId, UserMaps};
+use slint::{ComponentHandle, Timer, TimerMode};
+
+use super::{Cmd, Cx, Page, remote_key};
+use crate::images::Spec;
+use crate::{AppWindow, Note, Screen, WelcomeData};
+
+const KEYS: [Key; 11] =
+    [Key::Up, Key::Down, Key::Left, Key::Right, Key::Ok, Key::Back, Key::Home, Key::Menu, Key::PlayPause, Key::Rewind, Key::Forward];
+/// Without a press for this long, the key is skipped.
+const IDLE: Duration = Duration::from_secs(8);
+/// Repeats of a held button that mean "cancel".
+const HELD: u32 = 3;
+
+#[derive(Default)]
+pub struct LearnPage {
+    at: usize,
+    /// The remote being set up: the first one that sends a button.
+    device: Option<DeviceId>,
+    pressed: Option<u16>,
+    repeats: u32,
+    learnt: Vec<(u16, Key)>,
+    timer: Timer,
+    over: bool,
+    note: Note,
+}
+
+impl LearnPage {
+    fn wait(&mut self, cx: &mut Cx) {
+        cx.after(&self.timer, TimerMode::SingleShot, IDLE, Self::skip);
+    }
+
+    fn advance(&mut self, cx: &mut Cx) {
+        self.at += 1;
+        if self.at == KEYS.len() {
+            self.finish(cx);
+        } else {
+            self.wait(cx);
+        }
+    }
+
+    fn skip(&mut self, cx: &mut Cx) {
+        // Nobody is pressing anything: leave rather than walk through every key.
+        if self.learnt.is_empty() && self.at >= 1 {
+            self.over = true;
+            return cx.cmds.push(Cmd::Back);
+        }
+        self.advance(cx);
+    }
+
+    fn finish(&mut self, cx: &mut Cx) {
+        if let Some(device) = self.device {
+            let mut maps = cx.maps.write().unwrap_or_else(|e| e.into_inner());
+            let Some(learnt) = learnt_maps(&maps, device, &self.learnt) else {
+                drop(maps);
+                (self.at, self.device, self.note) = (0, None, Note::NeededButtons);
+                self.learnt.clear();
+                return self.wait(cx);
+            };
+            *maps = learnt;
+            if cx.prefs.save_maps(&maps).is_err() {
+                cx.cmds.push(Cmd::ActionFailed);
+            }
+        }
+        self.over = true;
+        cx.cmds.push(Cmd::Back);
+    }
+}
+
+/// `maps` with what was pressed, unless an arrow, OK or Back would be left without a button.
+fn learnt_maps(maps: &UserMaps, device: DeviceId, learnt: &[(u16, Key)]) -> Option<UserMaps> {
+    let mut new = maps.clone();
+    for &(code, key) in learnt {
+        new.learn(device, code, key);
+    }
+    let needed = [Key::Up, Key::Down, Key::Left, Key::Right, Key::Ok, Key::Back];
+    let kept = needed.iter().all(|&k| {
+        learnt.iter().any(|&(code, _)| new.key(device, code) == Some(k))
+            || !learnt.iter().any(|&(code, _)| maps.key(device, code) == Some(k))
+    });
+    kept.then_some(new)
+}
+
+impl Page for LearnPage {
+    fn screen(&self) -> Screen {
+        Screen::Welcome
+    }
+
+    fn load(&mut self, cx: &mut Cx) {
+        self.wait(cx);
+    }
+
+    fn key(&mut self, key: Key, cx: &mut Cx) {
+        if key == Key::Back {
+            cx.cmds.push(Cmd::Back);
+        }
+    }
+
+    fn input(&mut self, event: &Event, cx: &mut Cx) -> bool {
+        let &Event::Button { device, code, action, .. } = event else { return false };
+        if self.over || self.device.is_some_and(|d| d != device) {
+            return true;
+        }
+        match action {
+            Action::Press => {
+                (self.pressed, self.repeats) = (Some(code), 0);
+                self.wait(cx);
+            }
+            Action::Repeat => {
+                self.repeats += 1;
+                if self.repeats == HELD {
+                    self.over = true;
+                    cx.cmds.push(Cmd::Back);
+                }
+            }
+            Action::Release => {
+                // A release without its press is the button that opened this page.
+                if self.pressed.take() == Some(code) && !self.learnt.iter().any(|l| l.0 == code) {
+                    self.device = Some(device);
+                    self.learnt.push((code, KEYS[self.at]));
+                    self.advance(cx);
+                }
+            }
+        }
+        true
+    }
+
+    fn render(&mut self, window: &AppWindow, _cx: &mut Cx) -> Option<Spec> {
+        let data = window.global::<WelcomeData>();
+        let at = self.at.min(KEYS.len() - 1);
+        data.set_learning(true);
+        data.set_key(remote_key(KEYS[at]));
+        data.set_note(self.note);
+        data.set_step(at as i32 + 1);
+        data.set_steps(KEYS.len() as i32);
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mapping_that_loses_ok_or_an_arrow_is_refused() {
+        let id = DeviceId { vendor: 1, product: 2 };
+        let maps = UserMaps::default();
+        // The OK button given to Menu, OK itself skipped.
+        assert_eq!(learnt_maps(&maps, id, &[(96, Key::Menu)]), None);
+        assert_eq!(learnt_maps(&maps, id, &[(103, Key::Down)]), None);
+        // Swapped with another: both still there.
+        assert!(learnt_maps(&maps, id, &[(96, Key::Menu), (139, Key::Ok)]).is_some());
+        assert!(learnt_maps(&maps, id, &[(115, Key::PlayPause)]).is_some());
+    }
+}

@@ -1,0 +1,59 @@
+import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
+import { Ui } from "../ui.slint";
+import { Label } from "basics.slint";
+import { Button, ButtonRow } from "button.slint";
+
+export component Dialog inherits Rectangle {
+    private property <bool> open: Ui.confirm >= 0;
+    background: Theme.scrim;
+    opacity: open ? 1 : 0;
+    visible: self.opacity > 0;
+    animate opacity { duration: Motion.quick; easing: Motion.enter; }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 800px;
+        height: 300px;
+        border-radius: Theme.radius-field;
+        background: Theme.s1;
+        transform-scale: root.open ? 1 : 1 - Motion.depth;
+        animate transform-scale { duration: Motion.base; easing: Motion.enter; }
+        Label {
+            y: 60px;
+            width: parent.width;
+            height: 50px;
+            horizontal-alignment: center;
+            font-size: Theme.subtitle;
+            font-weight: 700;
+            text: @tr("Sign out?");
+        }
+        ButtonRow {
+            x: (parent.width - self.width) / 2;
+            y: 170px;
+            Button { text: @tr("Cancel"); focused: Ui.confirm == 0; }
+            Button { text: @tr("Sign out"); focused: Ui.confirm == 1; }
+        }
+    }
+}
+
+export component Toast inherits Rectangle {
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: Ui.toast-shown ? 960px : 960px + Motion.shift;
+        width: message.preferred-width + 80px;
+        height: 72px;
+        border-radius: self.height / 2;
+        background: Theme.tx;
+        opacity: Ui.toast-shown ? 1 : 0;
+        visible: self.opacity > 0;
+        animate y, opacity { duration: Motion.base; easing: Motion.enter; }
+        message := Label {
+            x: 40px;
+            height: parent.height;
+            color: Theme.bg;
+            font-weight: 600;
+            text: @tr("That did not work");
+        }
+    }
+}

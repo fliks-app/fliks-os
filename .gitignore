@@ -1,0 +1,4 @@
+target/
+*.png
+!crates/tv/ui/**/*.png
+!os/board/common/logo.png

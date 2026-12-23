@@ -1,0 +1,112 @@
+//! The box's network, Bluetooth and buttons: the real ones on a device, a fake anywhere else.
+
+mod fake;
+mod real;
+
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, RwLock};
+
+use fliks_core::api::Client;
+use fliks_setup::{Fault, Setup, Status};
+use fliks_system::bluetooth::{self as bt, Step};
+use fliks_system::device;
+use fliks_system::input;
+use fliks_system::network::{self as net, Address, Link, Nearby, Security};
+use fliks_system::remotes::{DeviceId, UserMaps};
+
+pub trait System: Send + Sync {
+    fn network(&self) -> Result<net::State, net::Error>;
+    fn nearby(&self) -> Result<Vec<Nearby>, net::Error>;
+    fn scan(&self);
+    fn join(&self, ssid: &[u8], security: Security, password: Option<&str>, hidden: bool) -> Result<(), net::Error>;
+    fn cancel_join(&self);
+    fn forget_network(&self, ssid: &[u8]) -> Result<(), net::Error>;
+    fn set_address(&self, link: Link, address: &Address) -> Result<(), net::Error>;
+    fn is_fixed(&self, link: Link) -> bool;
+
+    fn bluetooth(&self) -> Result<bt::State, bt::Error>;
+    /// Starts a search that ends by itself, or stops it.
+    fn search(&self, on: bool) -> Result<(), bt::Error>;
+    fn setup(&self, address: &str, steps: &Sender<Step>) -> Result<(), bt::Error>;
+    fn cancel_setup(&self, address: &str);
+    fn rename(&self, address: &str, name: &str) -> Result<(), bt::Error>;
+    fn forget_device(&self, address: &str, controls: &[&str]) -> Result<(), bt::Error>;
+
+    /// What this device is called before anyone names it.
+    fn product(&self) -> &str;
+    /// Whether H.264 above 1080p plays here.
+    fn h264_4k(&self) -> bool;
+
+    /// Whether a phone can set the box up.
+    fn phone_offered(&self) -> bool {
+        false
+    }
+    /// Puts the box on the air for a phone. Waits on Bluetooth.
+    fn phone_setup(&self, _client: Arc<Client>) -> Result<(Setup, Receiver<Status>), Fault> {
+        Err(Fault::Unavailable)
+    }
+
+    fn inputs(&self) -> Vec<input::Device>;
+    /// Button events, and whether navigation comes from them: on a PC the window's keys already do it.
+    fn input(&self, maps: Arc<RwLock<UserMaps>>) -> (Receiver<input::Event>, bool);
+    /// Fake only, for the dev script.
+    fn command(&self, _command: &str, _arg: &str) {}
+}
+
+/// Button events read from the input devices, and whether that worked.
+fn watch_input(maps: Arc<RwLock<UserMaps>>) -> (Receiver<input::Event>, bool) {
+    match input::watch(maps) {
+        Ok(events) => (events, true),
+        Err(e) => {
+            eprintln!("remote buttons cannot be read: {e:?}");
+            (std::sync::mpsc::channel().1, false)
+        }
+    }
+}
+
+/// The one place that decides: only a device may touch the real radios.
+/// `boxed` has no window, so even the fake then reads the real input devices.
+pub fn open(boxed: bool) -> Arc<dyn System> {
+    if let Some(product) = device::product() {
+        Arc::new(real::Real::new(product))
+    } else {
+        let scenario = std::env::var("FLIKS_TV_FAKE").unwrap_or_default();
+        let mut fake = fake::Fake::new(&scenario, std::time::Duration::from_millis(1500));
+        fake.real_input = boxed;
+        Arc::new(fake)
+    }
+}
+
+/// The ways to control the box that work now: Bluetooth addresses, or the name of any other device.
+pub fn controls(devices: &[bt::Device], inputs: &[input::Device], heard: &[DeviceId]) -> Vec<String> {
+    let mut all: Vec<String> = devices.iter().filter(|d| d.ready && d.kind.is_control()).map(|d| d.address.clone()).collect();
+    for input in inputs {
+        let bluetooth = devices.iter().any(|d| d.address.eq_ignore_ascii_case(&input.address));
+        // HDMI-CEC is always listed: it counts once it has sent a button.
+        if !bluetooth && input.navigates && (!input.cec || heard.contains(&input.id)) {
+            all.push(input.name.clone());
+        }
+    }
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_silent_tv_remote_is_not_a_way_to_control() {
+        let id = DeviceId { vendor: 0, product: 0 };
+        let cec = input::Device { node: "event0".into(), name: "vc4".into(), id, address: String::new(), cec: true, navigates: true };
+        assert!(controls(&[], std::slice::from_ref(&cec), &[]).is_empty());
+        assert_eq!(controls(&[], &[cec], &[id]), ["vc4"]);
+    }
+
+    #[test]
+    fn media_keys_alone_are_not_a_way_to_control() {
+        let id = DeviceId { vendor: 0, product: 0 };
+        let headset =
+            input::Device { node: "event1".into(), name: "AVRCP".into(), id, address: String::new(), cec: false, navigates: false };
+        assert!(controls(&[], &[headset], &[]).is_empty());
+    }
+}

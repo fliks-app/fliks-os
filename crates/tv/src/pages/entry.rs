@@ -1,0 +1,62 @@
+//! One line to type, handed back to the page below.
+
+use std::rc::Rc;
+
+use fliks_core::focus::Key;
+use fliks_core::keyboard::{Event, Keyboard};
+use slint::{ComponentHandle, SharedString, VecModel};
+
+use super::{Cmd, Cx, Page};
+use crate::images::Spec;
+use crate::{AppWindow, EntryData, Note, Screen, Title, draw};
+
+pub struct EntryPage {
+    title: Title,
+    keyboard: Keyboard,
+    chars: Rc<VecModel<SharedString>>,
+}
+
+impl EntryPage {
+    pub fn new(title: Title, text: &str) -> Self {
+        let digits = matches!(title, Title::Address | Title::Gateway | Title::Dns);
+        Self { title, keyboard: Keyboard::new(text, if digits { 2 } else { 0 }, true), chars: Rc::default() }
+    }
+}
+
+impl Page for EntryPage {
+    fn screen(&self) -> Screen {
+        Screen::Entry
+    }
+
+    fn key(&mut self, key: Key, cx: &mut Cx) {
+        if key == Key::Back {
+            return cx.cmds.push(Cmd::Back);
+        }
+        let event = self.keyboard.press(key);
+        self.text_event(event, cx);
+    }
+
+    fn keyboard(&mut self) -> Option<&mut Keyboard> {
+        Some(&mut self.keyboard)
+    }
+
+    fn text_event(&mut self, event: Event, cx: &mut Cx) {
+        // No DNS server at all is a choice; an empty address is not.
+        if event == Event::Submit && (self.title == Title::Dns || !self.keyboard.text.trim().is_empty()) {
+            cx.cmds.push(Cmd::Entered(self.keyboard.text.trim().into()));
+        }
+    }
+
+    fn render(&mut self, window: &AppWindow, cx: &mut Cx) -> Option<Spec> {
+        draw::keyboard(window, &self.chars, &self.keyboard, cx.focused);
+        let data = window.global::<EntryData>();
+        data.set_title(self.title);
+        data.set_name(SharedString::default());
+        data.set_typing(true);
+        data.set_secret(false);
+        data.set_reveal_focused(false);
+        data.set_submit(2);
+        data.set_note(Note::None);
+        None
+    }
+}

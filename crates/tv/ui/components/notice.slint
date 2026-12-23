@@ -1,0 +1,24 @@
+import { Theme } from "../theme.slint";
+import { Ui } from "../ui.slint";
+import { Label } from "basics.slint";
+import { Button, ButtonRow } from "button.slint";
+
+// What stands in for a page that could not be loaded.
+export component Notice inherits Rectangle {
+    Label {
+        y: 400px;
+        width: 100%;
+        height: 60px;
+        horizontal-alignment: center;
+        font-size: Theme.key;
+        font-weight: 700;
+        text: Ui.failure == 1 ? @tr("Server unreachable") : @tr("Something went wrong");
+    }
+    ButtonRow {
+        x: (parent.width - self.width) / 2;
+        y: 540px;
+        Button { text: @tr("Retry"); focused: Ui.failure-focus == 0 && Ui.rail-focus < 0; }
+        Button { text: @tr("Network"); focused: Ui.failure-focus == 1 && Ui.rail-focus < 0; }
+        Button { text: @tr("Change server"); focused: Ui.failure-focus == 2 && Ui.rail-focus < 0; }
+    }
+}

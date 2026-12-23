@@ -1,0 +1,9 @@
+[Unit]
+Description=Give up on an update that never started the app
+
+[Timer]
+OnBootSec=3min
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

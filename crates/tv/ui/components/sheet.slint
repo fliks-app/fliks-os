@@ -1,0 +1,213 @@
+// The content of a settings pane or list page: rows and buttons at the places Rust gives them.
+import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
+import { Icon, Label } from "basics.slint";
+import { Button } from "button.slint";
+
+export enum RowKind { card, item, header }
+export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, language, name, address, gateway, dns, mode, version }
+export enum Head { none, connection, nearby, remotes, sound, others, language, server, device }
+export enum Sub {
+    none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
+    reachable, unreachable, auto, fixed,
+}
+export enum Title {
+    none, server, account, network, device-name, language, version, wired, wifi, address, gateway, dns, mode,
+    addressing, choose-language, add-device, rename, network-name, password-of, forget,
+}
+
+export struct Row {
+    kind: RowKind, x: length, y: length, w: length,
+    icon: RowIcon, title: Title, text: string, head: Head, sub: Sub, detail: string,
+    lock: bool, chevron: bool, check: bool, battery: int, focused: bool, shown: bool,
+}
+
+export enum Btn { none, connect, forget, rename, cancel, other-network, advanced, add-device, sign-out, learn, done, search-again, continue, apply, reset-buttons }
+export struct SheetButton { label: Btn, focused: bool }
+
+// Static titles of rows and pages; `text` wins when it holds a name.
+export global TitleText {
+    public pure function of(title: Title, text: string) -> string {
+        return title == Title.server ? @tr("Fliks server")
+            : title == Title.account ? @tr("Account")
+            : title == Title.network ? @tr("Network")
+            : title == Title.device-name ? @tr("Device name")
+            : title == Title.language ? @tr("Language")
+            : title == Title.version ? @tr("Version")
+            : title == Title.wired ? "Ethernet"
+            : title == Title.wifi ? "Wi-Fi"
+            : title == Title.address ? @tr("Address")
+            : title == Title.gateway ? @tr("Gateway")
+            : title == Title.dns ? "DNS"
+            : title == Title.mode ? @tr("Addressing")
+            : title == Title.addressing ? @tr("Advanced")
+            : title == Title.choose-language ? "Langue · Language"
+            : title == Title.add-device ? @tr("Add a device")
+            : title == Title.rename ? @tr("Rename")
+            : title == Title.network-name ? @tr("Network name")
+            : title == Title.password-of ? @tr("Password for “{}”", text)
+            : title == Title.forget ? @tr("Forget “{}”?", text)
+            : text;
+    }
+}
+
+export component RowView inherits Rectangle {
+    in property <Row> data;
+    /// The current choice of a list whose focus is elsewhere.
+    in property <bool> selected;
+    in property <brush> idle: Theme.s1;
+    private property <length> top: (self.height - 72px) / 2;
+    private property <color> fg: data.focused ? Theme.bg : Theme.tx;
+    private property <color> mu: data.focused ? Theme.bg : Theme.mu;
+    private property <string> sub-text: data.sub == Sub.connected ? @tr("Connected")
+        : data.sub == Sub.not-connected ? @tr("Not connected")
+        : data.sub == Sub.unplugged ? @tr("No cable")
+        : data.sub == Sub.no-link ? @tr("Not connected")
+        : data.sub == Sub.excellent ? @tr("Excellent signal")
+        : data.sub == Sub.good ? @tr("Good signal")
+        : data.sub == Sub.weak ? @tr("Weak signal")
+        : data.sub == Sub.no-password ? @tr("No password")
+        : data.sub == Sub.unsupported ? @tr("Not supported")
+        : data.sub == Sub.saved ? @tr("Saved")
+        : data.sub == Sub.reachable ? @tr("Reachable")
+        : data.sub == Sub.unreachable ? @tr("Unreachable")
+        : data.sub == Sub.auto ? @tr("Automatic")
+        : data.sub == Sub.fixed ? @tr("Fixed address")
+        : "";
+    private property <string> second: sub-text == "" ? data.detail : data.detail == "" ? sub-text : sub-text + " · " + data.detail;
+
+    if data.kind == RowKind.header: Label {
+        width: parent.width;
+        height: parent.height;
+        font-weight: 600;
+        color: Theme.mu;
+        text: data.head == Head.connection ? @tr("Connection")
+            : data.head == Head.nearby ? @tr("Wi-Fi networks")
+            : data.head == Head.remotes ? @tr("Remotes and keyboards")
+            : data.head == Head.sound ? @tr("Sound")
+            : data.head == Head.others ? @tr("Other devices")
+            : data.head == Head.language ? @tr("Language")
+            : data.head == Head.server ? @tr("Server and account")
+            : data.head == Head.device ? @tr("This device")
+            : "";
+    }
+    if data.kind != RowKind.header: Rectangle {
+        border-radius: Theme.radius-key;
+        background: data.focused ? Theme.tx : root.selected ? Theme.s2 : root.idle;
+        animate background { duration: Motion.quick; easing: Motion.enter; }
+        if data.icon != RowIcon.none: Icon {
+            x: 30px;
+            y: (parent.height - self.height) / 2;
+            colorize: root.fg;
+            source: data.icon == RowIcon.ethernet ? @image-url("../icons/cable.svg")
+                : data.icon == RowIcon.wifi ? @image-url("../icons/wifi.svg")
+                : data.icon == RowIcon.wifi-fair ? @image-url("../icons/wifi-high.svg")
+                : data.icon == RowIcon.wifi-low ? @image-url("../icons/wifi-low.svg")
+                : data.icon == RowIcon.server ? @image-url("../icons/server.svg")
+                : data.icon == RowIcon.account ? @image-url("../icons/user.svg")
+                : data.icon == RowIcon.remote ? @image-url("../icons/tv.svg")
+                : data.icon == RowIcon.keyboard ? @image-url("../icons/keyboard.svg")
+                : data.icon == RowIcon.headphones ? @image-url("../icons/headphones.svg")
+                : data.icon == RowIcon.gamepad || data.icon == RowIcon.bluetooth ? @image-url("../icons/bluetooth.svg")
+                : data.icon == RowIcon.language ? @image-url("../icons/languages.svg")
+                : data.icon == RowIcon.name ? @image-url("../icons/pencil.svg")
+                : data.icon == RowIcon.gateway ? @image-url("../icons/network.svg")
+                : data.icon == RowIcon.address || data.icon == RowIcon.dns ? @image-url("../icons/server.svg")
+                : data.icon == RowIcon.mode ? @image-url("../icons/sliders-horizontal.svg")
+                : @image-url("../icons/monitor.svg");
+        }
+        Label {
+            x: data.icon == RowIcon.none ? 30px : 96px;
+            y: root.second == "" ? 0px : root.top;
+            width: parent.width - self.x - tail.width - 40px;
+            height: root.second == "" ? parent.height : 38px;
+            font-size: Theme.lead;
+            font-weight: 600;
+            color: root.fg;
+            overflow: elide;
+            text: TitleText.of(data.title, data.text);
+        }
+        if root.second != "": Label {
+            x: data.icon == RowIcon.none ? 30px : 96px;
+            y: root.top + 40px;
+            width: parent.width - self.x - tail.width - 40px;
+            height: 32px;
+            font-size: Theme.small;
+            color: root.mu;
+            overflow: elide;
+            text: root.second;
+        }
+        tail := HorizontalLayout {
+            x: parent.width - self.width - 30px;
+            width: self.preferred-width;
+            height: parent.height;
+            spacing: 14px;
+            if data.battery >= 0: Icon {
+                y: (parent.height - self.height) / 2;
+                size: 36px;
+                colorize: root.mu;
+                source: @image-url("../icons/battery-full.svg");
+            }
+            if data.battery >= 0: Label { text: @tr("{}%", data.battery); font-size: Theme.small; color: root.mu; }
+            if data.check: Icon {
+                y: (parent.height - self.height) / 2;
+                size: 36px;
+                colorize: data.focused ? Theme.bg : Theme.ok;
+                source: @image-url("../icons/check.svg");
+            }
+            if data.lock: Icon {
+                y: (parent.height - self.height) / 2;
+                size: 32px;
+                colorize: root.mu;
+                source: @image-url("../icons/lock.svg");
+            }
+            if data.chevron: Icon {
+                y: (parent.height - self.height) / 2;
+                size: 34px;
+                colorize: root.mu;
+                source: @image-url("../icons/chevron-right.svg");
+            }
+        }
+    }
+}
+
+export component Sheet inherits Rectangle {
+    in property <[Row]> rows;
+    in property <[SheetButton]> buttons;
+    in property <length> buttons-y;
+    for row in root.rows: RowView {
+        x: row.x;
+        y: row.y;
+        width: row.w;
+        height: row.kind == RowKind.header ? 36px : 92px;
+        data: row;
+        opacity: row.shown ? 1 : 0;
+        visible: self.opacity > 0;
+        animate y, opacity { duration: Motion.base; easing: Motion.enter; }
+    }
+    HorizontalLayout {
+        x: 0;
+        y: root.buttons-y;
+        width: self.preferred-width;
+        height: 76px;
+        spacing: 20px;
+        for button in root.buttons: Button {
+            focused: button.focused;
+            text: button.label == Btn.connect ? @tr("Connect")
+                : button.label == Btn.forget ? @tr("Forget")
+                : button.label == Btn.rename ? @tr("Rename")
+                : button.label == Btn.cancel ? @tr("Cancel")
+                : button.label == Btn.other-network ? @tr("Other network")
+                : button.label == Btn.advanced ? @tr("Advanced")
+                : button.label == Btn.add-device ? @tr("Add")
+                : button.label == Btn.sign-out ? @tr("Sign out")
+                : button.label == Btn.learn ? @tr("Set up buttons")
+                : button.label == Btn.done ? @tr("Done")
+                : button.label == Btn.search-again ? @tr("Search again")
+                : button.label == Btn.continue ? @tr("Continue")
+                : button.label == Btn.apply ? @tr("Apply")
+                : button.label == Btn.reset-buttons ? @tr("Reset")
+                : "";
+        }
+    }
+}

@@ -1,0 +1,4 @@
+config BR2_PACKAGE_FLIKS_APP
+	bool "fliks-app"
+	help
+	  The TV client: the aarch64 binary named by FLIKS_APP_BINARY, else a placeholder.

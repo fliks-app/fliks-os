@@ -1,0 +1,37 @@
+import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
+import { Icon, Label } from "basics.slint";
+
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon;
+    in property <bool> focused;
+    in property <color> icon-color: focused ? Theme.bg : Theme.tx;
+    width: text == "" ? self.height : row.preferred-width;
+    height: 76px;
+    border-radius: self.height / 2;
+    background: focused ? Theme.tx : Theme.s2;
+    animate background { duration: Motion.quick; easing: Motion.enter; }
+    row := HorizontalLayout {
+        alignment: center;
+        padding-left: root.text == "" ? 0px : 34px;
+        padding-right: root.text == "" ? 0px : 34px;
+        spacing: Theme.gap-s;
+        if root.has-icon: VerticalLayout {
+            alignment: center;
+            Icon { size: 34px; source: root.icon; colorize: root.icon-color; }
+        }
+        if root.text != "": Label {
+            text: root.text;
+            font-weight: 600;
+            color: root.focused ? Theme.bg : Theme.tx;
+        }
+    }
+}
+
+export component ButtonRow inherits HorizontalLayout {
+    height: 76px;
+    width: self.preferred-width;
+    spacing: 20px;
+}

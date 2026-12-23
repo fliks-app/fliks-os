@@ -1,0 +1,594 @@
+//! The event loop side: keys, the frame around the pages (rail, dialog, toast, backdrop)
+//! and when a page takes the screen.
+
+mod first_run;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::{Arc, RwLock};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use fliks_core::api::Client;
+use fliks_core::focus::Key;
+use fliks_core::keyboard::Keyboard;
+use fliks_core::memory::Memory;
+use fliks_core::models::Kind;
+use fliks_system::input::{self, Action};
+use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
+
+use crate::images::{Images, Loaded, Spec};
+use crate::nav::Nav;
+use crate::pages::{
+    Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, SearchPage, Section, SettingsPage, player, remote_key,
+};
+use crate::prefs::Prefs;
+use crate::system::System;
+use crate::video::Video;
+use crate::{AppWindow, RemoteKey, Screen, StageState, Transition, Ui};
+
+thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
+
+/// Changes the state, then draws it.
+pub fn with(change: impl FnOnce(&mut App)) {
+    APP.with_borrow_mut(|app| {
+        if let Some(app) = app {
+            change(app);
+            app.update();
+        }
+    });
+}
+
+/// mpv has something to say.
+fn woken() {
+    APP.with_borrow_mut(|app| {
+        if let Some(app) = app
+            && app.video.drain()
+        {
+            app.player_tick();
+            app.update();
+        }
+    });
+}
+
+/// Tells the system image this version works; without it an update is rolled back.
+fn mark_healthy() {
+    let dir = std::env::var_os("RUNTIME_DIRECTORY").map_or_else(|| "/run/fliks".into(), std::path::PathBuf::from);
+    if let Err(e) = std::fs::write(dir.join("healthy"), "") {
+        eprintln!("not marked healthy, {}: {e}", dir.display());
+    }
+}
+
+/// Releases what is playing before the process goes away.
+pub fn shutdown() {
+    if let Some(mut app) = APP.take() {
+        app.end_playback();
+    }
+}
+
+pub fn start(
+    window: &AppWindow,
+    screen: Option<fliks_screen::Screen>,
+    client: Arc<Client>,
+    sys: Arc<dyn System>,
+    prefs: Prefs,
+) -> Result<(), String> {
+    let images = Images::new(client.clone(), |loaded: Loaded| with(|a| a.cx.images.store(loaded)));
+    let maps = Arc::new(RwLock::new(prefs.maps()));
+    let (events, drives_keys) = sys.input(maps.clone());
+    std::thread::spawn(move || {
+        for event in events {
+            let _ = slint::invoke_from_event_loop(move || with(|a| a.input(event)));
+        }
+    });
+    let cx = Cx {
+        id: 0,
+        client,
+        images,
+        window: window.as_weak(),
+        focused: true,
+        cmds: Vec::new(),
+        sys,
+        prefs,
+        maps,
+        top: 0,
+        last: RemoteKey::None,
+        heard: Vec::new(),
+    };
+    let mut app = App {
+        nav: Nav::default(),
+        cx,
+        rail: None,
+        confirm: None,
+        toast: (0, false),
+        toast_timer: Timer::default(),
+        video: Video::new(window, screen, || drop(slint::invoke_from_event_loop(woken)))?,
+        memory: Memory::open(crate::config_dir().join("choices.json")),
+        playing: None,
+        players: 0,
+        closing: Vec::new(),
+        changed: false,
+        visit: Rc::new(VecModel::default()),
+        backdrop: Backdrop::default(),
+        drives_keys,
+        advancing: false,
+        booting: false,
+    };
+    window.global::<Ui>().set_visit(app.visit.clone().into());
+    window.global::<StageState>().on_left(|| {
+        with(|a| {
+            if a.nav.leaving() {
+                a.swap();
+            }
+        });
+    });
+    if app.cx.client.signed_in() {
+        app.go_home();
+    } else if app.cx.client.server().is_some() {
+        app.go_code();
+    } else {
+        app.reset(Box::new(Blank));
+        app.advance(None);
+    }
+    app.update();
+    APP.set(Some(app));
+    Ok(())
+}
+
+/// What the two backdrop layers hold.
+#[derive(Default)]
+struct Backdrop {
+    spec: Option<Spec>,
+    b_front: bool,
+}
+
+pub struct App {
+    pub nav: Nav<Box<dyn Page>>,
+    pub cx: Cx,
+    rail: Option<Section>,
+    /// The sign-out question: whether "Sign out" has focus.
+    confirm: Option<bool>,
+    /// Which message, and whether it is up.
+    pub toast: (i32, bool),
+    toast_timer: Timer,
+    pub video: Video,
+    pub memory: Memory,
+    pub playing: Option<player::Session>,
+    /// Numbers the players, so a late answer finds only its own.
+    pub players: u64,
+    /// Sessions being released.
+    pub closing: Vec<JoinHandle<()>>,
+    /// A page changed something the root page shows.
+    pub changed: bool,
+    visit: Rc<VecModel<i32>>,
+    backdrop: Backdrop,
+    /// The remote is read from its input devices, not from the window.
+    drives_keys: bool,
+    /// The next step of the first start is being looked for.
+    advancing: bool,
+    /// The first real page is ready: the boot logo is on its way out.
+    booting: bool,
+}
+
+const SECTIONS: [Section; 6] = [Section::Home, Section::Search, Section::Movies, Section::Shows, Section::Settings, Section::Account];
+
+impl App {
+    fn signed_in(&self) -> bool {
+        self.nav.root().is_some_and(|e| e.page.screen() == Screen::Home)
+    }
+
+    // ---- going places ----
+
+    /// Gives the top page its turn to load.
+    fn load(&mut self) {
+        let Some(entry) = self.nav.top_mut() else { return };
+        self.cx.id = entry.id;
+        self.cx.top = entry.id;
+        entry.page.load(&mut self.cx);
+    }
+
+    fn reset(&mut self, page: Box<dyn Page>) {
+        self.rail = None;
+        self.confirm = None;
+        self.changed = false;
+        self.close_player();
+        self.nav.reset(page);
+        self.load();
+    }
+
+    pub fn go_code(&mut self) {
+        self.reset(Box::new(CodePage::default()));
+    }
+
+    fn go_home(&mut self) {
+        self.reset(Box::new(HomePage::new()));
+    }
+
+    fn open(&mut self, page: Box<dyn Page>, kind: Transition) {
+        self.nav.push(page, kind);
+        self.load();
+    }
+
+    /// Tells the page now on top that it is back.
+    fn returned(&mut self) {
+        let at_root = self.nav.top().map(|e| e.id) == self.nav.root().map(|e| e.id);
+        let changed = at_root && std::mem::take(&mut self.changed);
+        if let Some(entry) = self.nav.top_mut() {
+            self.cx.id = entry.id;
+            self.cx.top = entry.id;
+            entry.page.returned(changed, &mut self.cx);
+        }
+    }
+
+    fn back(&mut self) {
+        if self.nav.back() {
+            self.returned();
+        } else if self.signed_in() {
+            self.rail = Some(Section::Home);
+        }
+    }
+
+    fn unwind(&mut self) {
+        if self.nav.unwind() {
+            self.returned();
+        }
+    }
+
+    fn section(&mut self, section: Section) {
+        if section == Section::Account {
+            self.confirm = Some(false);
+            return;
+        }
+        if !self.signed_in() {
+            return;
+        }
+        let from = self.nav.top().and_then(|e| e.page.section()).map_or(0, |s| s as i32);
+        let kind = if section as i32 > from { Transition::SectionDown } else { Transition::SectionUp };
+        let page: Box<dyn Page> = match section {
+            Section::Search => Box::new(SearchPage::new()),
+            Section::Movies => Box::new(GridPage::new(Kind::Movie)),
+            Section::Shows => Box::new(GridPage::new(Kind::Series)),
+            Section::Settings => Box::new(SettingsPage::default()),
+            _ => return self.unwind(),
+        };
+        self.nav.unwind();
+        self.open(page, kind);
+    }
+
+    fn sign_out(&mut self) {
+        self.reset(Box::new(Blank));
+        let client = self.cx.client.clone();
+        std::thread::spawn(move || {
+            let failed = client.sign_out().is_err();
+            let _ = slint::invoke_from_event_loop(move || {
+                with(|a| {
+                    if failed {
+                        a.show_toast(2);
+                    }
+                    a.go_code();
+                });
+            });
+        });
+    }
+
+    /// Drops the pictures the player covers.
+    pub fn release_pictures(&mut self) {
+        self.cx.images.clear();
+        self.backdrop = Backdrop::default();
+        self.visit.set_vec(Vec::new());
+        let Some(window) = self.cx.window.upgrade() else { return };
+        let ui = window.global::<Ui>();
+        ui.set_backdrop_a(Default::default());
+        ui.set_backdrop_b(Default::default());
+        ui.set_backdrop_shown(false);
+    }
+
+    /// Builds the page under the player again.
+    pub fn restore(&mut self) {
+        let Some(window) = self.cx.window.upgrade() else { return };
+        window.global::<StageState>().set_fresh(false);
+        self.visit.set_vec(vec![self.nav.top().map_or(0, |e| e.id as i32)]);
+    }
+
+    /// Shows the page under the boot logo, once that logo has been on screen.
+    fn boot(&mut self) {
+        self.booting = true;
+        Timer::single_shot(Duration::from_millis(300), || {
+            with(|a| {
+                let Some(window) = a.cx.window.upgrade() else { return };
+                window.global::<Ui>().set_booted(true);
+                if a.video.on_box() {
+                    // After the logo's fade: the page is then on screen.
+                    Timer::single_shot(Duration::from_millis(600), mark_healthy);
+                }
+            });
+        });
+    }
+
+    fn show_toast(&mut self, toast: i32) {
+        self.toast = (toast, true);
+        self.toast_timer.start(TimerMode::SingleShot, Duration::from_millis(2500), || with(|a| a.toast.1 = false));
+    }
+
+    fn run_commands(&mut self) {
+        while !self.cx.cmds.is_empty() {
+            for cmd in std::mem::take(&mut self.cx.cmds) {
+                match cmd {
+                    Cmd::Open(page) => self.open(page, Transition::Forward),
+                    Cmd::Back => self.back(),
+                    Cmd::OpenRail if self.signed_in() => {
+                        self.rail = Some(self.nav.top().and_then(|e| e.page.section()).unwrap_or(Section::Home));
+                    }
+                    Cmd::OpenRail => {}
+                    Cmd::SignIn => self.go_code(),
+                    Cmd::Home => self.go_home(),
+                    Cmd::ChangeServer => self.change_server(),
+                    Cmd::Changed => self.changed = true,
+                    Cmd::Play(target) => self.play(target),
+                    Cmd::ActionFailed => self.show_toast(2),
+                    Cmd::Next(step) => self.advance(Some(step)),
+                    Cmd::Pair if self.signed_in() => self.go_code(),
+                    Cmd::Pair => self.open(Box::new(CodePage::default()), Transition::Forward),
+                    Cmd::Entered(text) => {
+                        self.back();
+                        if let Some(entry) = self.nav.top_mut() {
+                            self.cx.id = entry.id;
+                            entry.page.entered(text, &mut self.cx);
+                        }
+                    }
+                    Cmd::AskSignOut => self.confirm = Some(false),
+                }
+            }
+        }
+    }
+
+    // ---- input ----
+
+    fn typing(&mut self) -> bool {
+        self.rail.is_none() && self.confirm.is_none() && self.nav.top_mut().is_some_and(|e| e.failure == 0 && e.page.keyboard().is_some())
+    }
+
+    /// A key of a real keyboard, as Slint names it.
+    pub fn typed(&mut self, text: &str) {
+        use slint::platform::Key as K;
+        let Some(c) = text.chars().next() else { return };
+        let is = |k: K| SharedString::from(k).starts_with(c);
+        let typing = self.typing();
+        let key = match () {
+            _ if is(K::UpArrow) => Key::Up,
+            _ if is(K::DownArrow) => Key::Down,
+            _ if is(K::LeftArrow) => Key::Left,
+            _ if is(K::RightArrow) => Key::Right,
+            _ if is(K::Return) => Key::Ok,
+            _ if is(K::Escape) => Key::Back,
+            _ if is(K::Backspace) && typing => return self.edit(None),
+            _ if is(K::Backspace) => Key::Back,
+            _ if is(K::Home) => Key::Home,
+            _ if is(K::F1) => Key::Menu,
+            _ if is(K::F2) => Key::Rewind,
+            _ if is(K::F3) => Key::Forward,
+            _ if typing => return self.char(c),
+            _ if c == ' ' => Key::PlayPause,
+            _ => return,
+        };
+        // The same press already comes from the input device.
+        if !self.drives_keys {
+            self.key(key);
+        }
+    }
+
+    /// A button of a remote or keyboard, read from its input device.
+    pub fn input(&mut self, event: input::Event) {
+        let input::Event::Button { device, code, key, action } = event else { return };
+        if !self.cx.heard.contains(&device) {
+            self.cx.heard.push(device);
+        }
+        if action == Action::Press {
+            self.cx.last = key.map_or(RemoteKey::None, remote_key);
+        }
+        if let Some(entry) = self.nav.top_mut() {
+            self.cx.id = entry.id;
+            if entry.page.input(&event, &mut self.cx) {
+                return;
+            }
+        }
+        // Space and Backspace of a keyboard are characters while typing.
+        let typing = self.typing();
+        let typed = typing && matches!(code, 14 | 57);
+        let keyboard = self.nav.top_mut().filter(|_| typing).and_then(|e| e.page.keyboard());
+        let acts = |key| action == Action::Press || action == Action::Repeat && repeats(key, keyboard.as_deref());
+        if let Some(key) = key.filter(|&key| self.drives_keys && !typed && acts(key)) {
+            self.key(key);
+        }
+    }
+
+    pub fn char(&mut self, c: char) {
+        // Slint names special keys with control and private-use characters.
+        if !c.is_control() && !('\u{e000}'..='\u{f8ff}').contains(&c) {
+            self.edit(Some(c));
+        }
+    }
+
+    /// Types a character into the focused text, or deletes one.
+    fn edit(&mut self, c: Option<char>) {
+        if !self.typing() {
+            return;
+        }
+        let Some(entry) = self.nav.top_mut() else { return };
+        let Some(keyboard) = entry.page.keyboard() else { return };
+        let event = match c {
+            Some(c) => keyboard.type_char(c),
+            None => keyboard.delete(),
+        };
+        self.cx.id = entry.id;
+        entry.page.text_event(event, &mut self.cx);
+    }
+
+    pub fn key(&mut self, key: Key) {
+        if self.playing.is_some() {
+            return self.player_key(key);
+        }
+        if let Some(yes) = self.confirm {
+            match key {
+                Key::Left => self.confirm = Some(false),
+                Key::Right => self.confirm = Some(true),
+                Key::Back => self.confirm = None,
+                Key::Ok if yes => self.sign_out(),
+                Key::Ok => self.confirm = None,
+                _ => {}
+            }
+            return;
+        }
+        let signed_in = self.signed_in();
+        if key == Key::Home {
+            if signed_in {
+                self.rail = None;
+                self.unwind();
+            }
+            return;
+        }
+        if let Some(on) = self.rail {
+            let at = on as usize;
+            match key {
+                Key::Up => self.rail = Some(SECTIONS[at.saturating_sub(1)]),
+                Key::Down => self.rail = Some(SECTIONS[(at + 1).min(SECTIONS.len() - 1)]),
+                Key::Right | Key::Back => self.rail = None,
+                Key::Ok => {
+                    self.rail = None;
+                    self.section(on);
+                }
+                _ => {}
+            }
+            return;
+        }
+        let Some(entry) = self.nav.top_mut() else { return };
+        self.cx.id = entry.id;
+        if entry.failure == 0 {
+            return entry.page.key(key, &mut self.cx);
+        }
+        match key {
+            Key::Left if entry.failure_focus == 0 && signed_in => self.cx.cmds.push(Cmd::OpenRail),
+            Key::Left => entry.failure_focus = entry.failure_focus.saturating_sub(1),
+            Key::Right => entry.failure_focus = (entry.failure_focus + 1).min(2),
+            Key::Back => self.back(),
+            Key::Ok if entry.failure_focus == 0 => {
+                entry.failure = 0;
+                self.cx.images.retry_failed();
+                entry.page.load(&mut self.cx);
+            }
+            Key::Ok if entry.failure_focus == 1 && signed_in => self.open(Box::new(SettingsPage::default()), Transition::Forward),
+            Key::Ok if entry.failure_focus == 1 => self.open(Box::new(NetworkStep::new(false)), Transition::Forward),
+            Key::Ok => self.change_server(),
+            _ => {}
+        }
+    }
+
+    /// The code on screen, for the dev script.
+    pub fn code(&self) -> Option<&str> {
+        self.nav.top()?.page.code()
+    }
+
+    // ---- drawing ----
+
+    fn update(&mut self) {
+        self.run_commands();
+        self.cx.top = self.nav.top().map_or(0, |e| e.id);
+        let Some(window) = self.cx.window.upgrade() else { return };
+        let ui = window.global::<Ui>();
+        let stage = window.global::<StageState>();
+        ui.set_confirm(self.confirm.map_or(-1, i32::from));
+        ui.set_rail_focus(self.rail.map_or(-1, |s| s as i32));
+        ui.set_toast(self.toast.0);
+        ui.set_toast_shown(self.toast.1);
+        // The pages are neither drawn nor asked for pictures under the player.
+        if self.render_player() {
+            return;
+        }
+        stage.set_kind(self.nav.kind());
+        // While the page on screen leaves, it is left as it was.
+        if self.nav.leaving() {
+            return stage.set_leaving(true);
+        }
+        if self.nav.is_empty_screen() {
+            return self.swap();
+        }
+        stage.set_leaving(false);
+        self.render(&window);
+    }
+
+    /// The old page is gone: the top one takes the screen.
+    fn swap(&mut self) {
+        let Some(window) = self.cx.window.upgrade() else { return };
+        let fresh = self.nav.show_top();
+        let stage = window.global::<StageState>();
+        stage.set_fresh(fresh);
+        stage.set_leaving(false);
+        self.render(&window);
+        let id = self.nav.top().map_or(0, |e| e.id as i32);
+        self.visit.set_vec(vec![id]);
+    }
+
+    fn render(&mut self, window: &AppWindow) {
+        let ui = window.global::<Ui>();
+        let Some(entry) = self.nav.top_mut() else { return };
+        self.cx.id = entry.id;
+        self.cx.focused = self.rail.is_none() && self.confirm.is_none();
+        let want = entry.page.render(window, &mut self.cx);
+        let section = entry.page.section();
+        ui.set_screen(entry.page.screen());
+        ui.set_failure(entry.failure);
+        ui.set_failure_focus(entry.failure_focus as i32);
+        ui.set_rail_shown(section.is_some() || self.rail.is_some());
+        ui.set_rail_section(section.map_or(0, |s| s as i32));
+        let want = want.filter(|_| entry.failure == 0);
+        let ready = entry.failure != 0 || entry.page.ready();
+        self.show_backdrop(&ui, want);
+        if ready && !self.booting {
+            self.boot();
+        }
+    }
+
+    /// The previous picture stays until the next one is ready, then they cross-fade.
+    fn show_backdrop(&mut self, ui: &Ui, want: Option<Spec>) {
+        let Some(spec) = want else {
+            self.backdrop.spec = None;
+            return ui.set_backdrop_shown(false);
+        };
+        if self.backdrop.spec.as_ref() == Some(&spec) {
+            return;
+        }
+        let Some(image) = self.cx.images.get(spec.clone()) else { return };
+        // Coming from no picture, only the lower layer fades in.
+        self.backdrop.b_front = self.backdrop.spec.is_some() && !self.backdrop.b_front;
+        if self.backdrop.b_front {
+            ui.set_backdrop_b(image);
+        } else {
+            ui.set_backdrop_a(image);
+        }
+        ui.set_backdrop_b_front(self.backdrop.b_front);
+        ui.set_backdrop_shown(true);
+        self.backdrop.spec = Some(spec);
+    }
+}
+
+/// Whether holding the button does it again: moving and deleting only.
+fn repeats(key: Key, keyboard: Option<&Keyboard>) -> bool {
+    match key {
+        Key::Up | Key::Down | Key::Left | Key::Right => true,
+        Key::Rewind => keyboard.is_some(),
+        Key::Ok => keyboard.is_some_and(Keyboard::on_delete),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ok_does_not_repeat() {
+        let keyboard = Keyboard::new("", 0, true);
+        assert!(!repeats(Key::Ok, None) && !repeats(Key::Ok, Some(&keyboard)) && !repeats(Key::Back, None));
+        assert!(repeats(Key::Down, None) && repeats(Key::Rewind, Some(&keyboard)));
+    }
+}

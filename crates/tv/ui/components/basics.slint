@@ -1,0 +1,52 @@
+import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
+
+export component Icon inherits Image {
+    in property <length> size: Theme.subtitle;
+    width: size;
+    height: size;
+    colorize: Theme.tx;
+}
+
+export component Label inherits Text {
+    color: Theme.tx;
+    font-size: Theme.body;
+    font-weight: 500;
+    vertical-alignment: center;
+}
+
+export component Heading inherits Label {
+    font-size: Theme.heading;
+    font-weight: 700;
+}
+
+export component Progress inherits Rectangle {
+    in property <float> value;
+    height: 8px;
+    border-radius: self.height / 2;
+    background: Theme.track;
+    Rectangle {
+        x: 0;
+        width: parent.width * clamp(root.value, 0, 1);
+        border-radius: parent.border-radius;
+        background: Theme.tx;
+    }
+}
+
+// Fills the element it is put in and draws the ring just outside it.
+export component FocusRing inherits Rectangle {
+    in property <length> radius;
+    in property <bool> shown;
+    Rectangle {
+        opacity: root.shown ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: Motion.quick; easing: Motion.enter; }
+        x: -Theme.ring-offset;
+        y: -Theme.ring-offset;
+        width: root.width + 2 * Theme.ring-offset;
+        height: root.height + 2 * Theme.ring-offset;
+        border-width: Theme.ring;
+        border-color: Theme.tx;
+        border-radius: root.radius + Theme.ring-offset;
+    }
+}

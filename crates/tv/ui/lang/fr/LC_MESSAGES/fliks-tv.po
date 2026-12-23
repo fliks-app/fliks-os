@@ -1,0 +1,712 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: fr\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgid "Change keyboard"
+msgstr "Changer de clavier"
+
+msgid "Delete"
+msgstr "Effacer"
+
+msgid "Space"
+msgstr "Espace"
+
+msgid "{}.{}"
+msgstr "{},{}"
+
+msgid "{} h {} min"
+msgstr "{} h {} min"
+
+msgid "{} min"
+msgstr "{} min"
+
+msgid "Home"
+msgstr "Accueil"
+
+msgid "Search"
+msgstr "Recherche"
+
+msgid "Movies"
+msgstr "Films"
+
+msgid "Shows"
+msgstr "Séries"
+
+msgid "Account"
+msgstr "Compte"
+
+msgid "Continue watching"
+msgstr "Reprendre la lecture"
+
+msgid "Recently added"
+msgstr "Récemment ajoutés"
+
+msgid "{} min left"
+msgstr "Reste {} min"
+
+msgid "Nothing here yet"
+msgstr "Rien ici pour l’instant"
+
+msgid "Movie or show title"
+msgstr "Titre d’un film ou d’une série"
+
+msgid "No results"
+msgstr "Aucun résultat"
+
+msgid "Server address"
+msgstr "Adresse du serveur"
+
+msgid "Example: 192.168.1.10:3000"
+msgstr "Exemple : 192.168.1.10:3000"
+
+msgid "Server not found"
+msgstr "Serveur introuvable"
+
+msgid "Searching…"
+msgstr "Recherche…"
+
+msgid "Continue"
+msgstr "Continuer"
+
+msgid "Quick sign-in"
+msgstr "Connexion rapide"
+
+msgid "Open Fliks on a signed-in phone or computer and enter this code on the “Sign-in requests” page."
+msgstr "Ouvrez Fliks sur un téléphone ou un ordinateur connecté et saisissez ce code sur la page « Demandes de connexion »."
+
+msgid "Change server"
+msgstr "Changer de serveur"
+
+msgid "Resume at {}"
+msgstr "Reprendre à {}"
+
+msgid "Play"
+msgstr "Lire"
+
+msgid "Remove from likes"
+msgstr "Retirer des favoris"
+
+msgid "Like"
+msgstr "J’aime"
+
+msgid "Mark as unwatched"
+msgstr "Marquer comme non vu"
+
+msgid "Mark as watched"
+msgstr "Marquer comme vu"
+
+msgid "Similar movies"
+msgstr "Films similaires"
+
+msgid "Resume E{}"
+msgstr "Reprendre É{}"
+
+msgid "Play E{}"
+msgstr "Lire É{}"
+
+msgid "Specials"
+msgstr "Bonus"
+
+msgid "Season {}"
+msgstr "Saison {}"
+
+msgid "{n} of {} watched"
+msgid_plural "{n} of {} watched"
+msgstr[0] "{n} vu sur {}"
+msgstr[1] "{n} vus sur {}"
+
+msgid "{}. {}"
+msgstr "{}. {}"
+
+msgid "Episode {}"
+msgstr "Épisode {}"
+
+msgid "Unavailable"
+msgstr "Indisponible"
+
+msgid "Watched"
+msgstr "Vu"
+
+msgid "Server unreachable"
+msgstr "Serveur injoignable"
+
+msgid "Something went wrong"
+msgstr "Un problème est survenu"
+
+msgid "Retry"
+msgstr "Réessayer"
+
+msgid "Sign out?"
+msgstr "Se déconnecter ?"
+
+msgid "Cancel"
+msgstr "Annuler"
+
+msgid "Sign out"
+msgstr "Se déconnecter"
+
+msgid "That did not work"
+msgstr "Cela n’a pas fonctionné"
+
+msgid "{n} episode"
+msgid_plural "{n} episodes"
+msgstr[0] "{n} épisode"
+msgstr[1] "{n} épisodes"
+
+msgid "Network"
+msgstr "Réseau"
+
+msgid "Settings"
+msgstr "Paramètres"
+
+msgid "Fliks server"
+msgstr "Serveur Fliks"
+
+msgid "Other network"
+msgstr "Autre réseau"
+
+msgid "Device name"
+msgstr "Nom de l’appareil"
+
+msgid "Language"
+msgstr "Langue"
+
+msgid "Version"
+msgstr "Version"
+
+msgid "Address"
+msgstr "Adresse"
+
+msgid "Gateway"
+msgstr "Passerelle"
+
+msgid "Addressing"
+msgstr "Adresse IP"
+
+msgid "Advanced"
+msgstr "Avancé"
+
+msgid "Add a device"
+msgstr "Ajouter un appareil"
+
+msgid "Rename"
+msgstr "Renommer"
+
+msgid "Network name"
+msgstr "Nom du réseau"
+
+msgid "Password for “{}”"
+msgstr "Mot de passe de « {} »"
+
+msgid "Forget “{}”?"
+msgstr "Oublier « {} » ?"
+
+msgid "Connected"
+msgstr "Connecté"
+
+msgid "Not connected"
+msgstr "Non connecté"
+
+msgid "No cable"
+msgstr "Aucun câble branché"
+
+msgid "Excellent signal"
+msgstr "Signal excellent"
+
+msgid "Good signal"
+msgstr "Bon signal"
+
+msgid "Weak signal"
+msgstr "Signal faible"
+
+msgid "No password"
+msgstr "Sans mot de passe"
+
+msgid "Not supported"
+msgstr "Non pris en charge"
+
+msgid "Saved"
+msgstr "Enregistré"
+
+msgid "Reachable"
+msgstr "Joignable"
+
+msgid "Unreachable"
+msgstr "Injoignable"
+
+msgid "Connecting…"
+msgstr "Connexion…"
+msgid "Unknown language"
+msgstr "Langue inconnue"
+
+msgid "French"
+msgstr "Français"
+
+msgid "English"
+msgstr "Anglais"
+
+msgid "German"
+msgstr "Allemand"
+
+msgid "Spanish"
+msgstr "Espagnol"
+
+msgid "Italian"
+msgstr "Italien"
+
+msgid "Portuguese"
+msgstr "Portugais"
+
+msgid "Dutch"
+msgstr "Néerlandais"
+
+msgid "Japanese"
+msgstr "Japonais"
+
+msgid "Korean"
+msgstr "Coréen"
+
+msgid "Chinese"
+msgstr "Chinois"
+
+msgid "Russian"
+msgstr "Russe"
+
+msgid "Arabic"
+msgstr "Arabe"
+
+msgid "Forced"
+msgstr "Forcés"
+
+msgid "SDH"
+msgstr "Malentendants"
+
+msgid "Automatic"
+msgstr "Automatique"
+
+msgid "Fixed address"
+msgstr "Adresse fixe"
+
+msgid "Connection"
+msgstr "Connexion"
+
+msgid "Wi-Fi networks"
+msgstr "Réseaux Wi-Fi"
+
+msgid "Remotes and keyboards"
+msgstr "Télécommandes et claviers"
+
+msgid "Sound"
+msgstr "Son"
+
+msgid "Other devices"
+msgstr "Autres appareils"
+
+msgid "Server and account"
+msgstr "Serveur et compte"
+
+msgid "This device"
+msgstr "Cet appareil"
+
+msgid "{}%"
+msgstr "{} %"
+
+msgid "Connect"
+msgstr "Se connecter"
+
+msgid "Forget"
+msgstr "Oublier"
+
+msgid "Set up buttons"
+msgstr "Régler les touches"
+
+msgid "Done"
+msgstr "Terminé"
+
+msgid "Search again"
+msgstr "Chercher encore"
+
+msgid "Apply"
+msgstr "Appliquer"
+
+msgid "Wrong password"
+msgstr "Mot de passe incorrect"
+
+msgid "Network not found"
+msgstr "Réseau introuvable"
+
+msgid "No address received"
+msgstr "Aucune adresse reçue"
+
+msgid "No answer"
+msgstr "Pas de réponse"
+
+msgid "Connection refused"
+msgstr "Connexion refusée"
+
+msgid "Network not supported"
+msgstr "Réseau non pris en charge"
+
+msgid "Wi-Fi unavailable"
+msgstr "Wi-Fi indisponible"
+
+msgid "Cancelled"
+msgstr "Annulé"
+
+msgid "Wi-Fi is off"
+msgstr "Le Wi-Fi est désactivé"
+
+msgid "Invalid address"
+msgstr "Adresse non valide"
+
+msgid "Pairing…"
+msgstr "Association…"
+
+msgid "Type {} on the keyboard, then Enter"
+msgstr "Tapez {} sur le clavier, puis Entrée"
+
+msgid "Almost ready…"
+msgstr "Presque prêt…"
+
+msgid "Ready"
+msgstr "Prêt"
+
+msgid "Buttons not received. Try again"
+msgstr "Touches non reçues. Réessayez"
+
+msgid "Could not connect"
+msgstr "Connexion impossible"
+
+msgid "Pairing refused"
+msgstr "Association refusée"
+
+msgid "Another pairing is running"
+msgstr "Une association est déjà en cours"
+
+msgid "Your only remote: add another first"
+msgstr "Votre seule télécommande : ajoutez-en une autre"
+
+msgid "No device found"
+msgstr "Aucun appareil trouvé"
+
+msgid "Bluetooth unavailable"
+msgstr "Bluetooth indisponible"
+
+msgid "This device: {} · Expires in {} min"
+msgstr "Cet appareil : {} · Expire dans {} min"
+
+msgid "Hide"
+msgstr "Masquer"
+
+msgid "Show"
+msgstr "Afficher"
+
+msgid "Save"
+msgstr "Enregistrer"
+
+msgid "Set up your {}"
+msgstr "Configurez votre {}"
+
+msgid "Open Fliks on your phone."
+msgstr "Ouvrez Fliks sur votre téléphone."
+
+msgid "In Settings, tap “Add a Fliks device”."
+msgstr "Dans Paramètres, touchez « Ajouter un appareil Fliks »."
+
+msgid "Continue with the remote"
+msgstr "Continuer avec la télécommande"
+
+msgid "Enter this code on your phone"
+msgstr "Saisissez ce code sur votre téléphone"
+
+msgid "Setting up “{}”"
+msgstr "Configuration de « {} »"
+
+msgid "Your account"
+msgstr "Votre compte"
+
+msgid "Fix it on your phone."
+msgstr "Corrigez-le sur votre téléphone."
+
+msgid "Keep your phone close."
+msgstr "Gardez votre téléphone à proximité."
+
+msgid "Bluetooth devices"
+msgstr "Appareils Bluetooth"
+
+msgid "General"
+msgstr "Général"
+
+msgid "Last button received"
+msgstr "Dernière touche reçue"
+
+msgid "Up"
+msgstr "Haut"
+
+msgid "Down"
+msgstr "Bas"
+
+msgid "Left"
+msgstr "Gauche"
+
+msgid "Right"
+msgstr "Droite"
+
+msgid "Back"
+msgstr "Retour"
+
+msgid "Play/Pause"
+msgstr "Lecture/Pause"
+
+msgid "Rewind"
+msgstr "Retour rapide"
+
+msgid "Fast forward"
+msgstr "Avance rapide"
+
+msgid "Press the “{}” button"
+msgstr "Appuyez sur la touche « {} »"
+
+msgid "Pair your remote"
+msgstr "Associez votre télécommande"
+
+msgid "Bring the remote close to the TV."
+msgstr "Rapprochez la télécommande de la TV."
+
+msgid "Hold the Home button for 10 seconds."
+msgstr "Maintenez la touche Accueil pendant 10 secondes."
+
+msgid "{} of {}"
+msgstr "{} sur {}"
+
+msgid "Wait to skip. Hold a button to cancel."
+msgstr "Attendez pour passer. Maintenez une touche pour annuler."
+
+msgid "The TV remote and a USB keyboard work too."
+msgstr "La télécommande de la TV et un clavier USB fonctionnent aussi."
+
+msgid "Connection failed"
+msgstr "Connexion impossible"
+
+msgid "Sign-in not approved"
+msgstr "Connexion non approuvée"
+
+msgid "Update the app"
+msgstr "Mettez l’application à jour"
+
+msgid "Bring your phone closer"
+msgstr "Rapprochez votre téléphone"
+
+msgid "Too many codes"
+msgstr "Trop de codes"
+
+msgid "Time is up"
+msgstr "Temps écoulé"
+
+msgid "Expires in {} s"
+msgstr "Expire dans {} s"
+
+msgid "Type this number in the app"
+msgstr "Saisissez ce nombre dans l’application"
+
+msgid "Connected to “{}”"
+msgstr "Connecté à « {} »"
+
+msgid "Network cable"
+msgstr "Câble réseau"
+
+msgid "Number: {}"
+msgstr "Nombre : {}"
+
+msgid "“{}” is ready"
+msgstr "« {} » est prête"
+
+msgid "Phone setup stopped"
+msgstr "Configuration arrêtée"
+
+msgid "Set up with the remote"
+msgstr "Configurez avec la télécommande"
+
+msgid "Start again"
+msgstr "Recommencer"
+
+msgid "To pair the remote, hold its Home button."
+msgstr "Pour associer la télécommande, maintenez sa touche Accueil."
+
+msgid "Arrows, OK and Back need a button"
+msgstr "Il faut une touche pour les flèches, OK et Retour"
+
+msgid "Reset"
+msgstr "Réinitialiser"
+
+msgid "Add"
+msgstr "Ajouter"
+msgid "Off"
+msgstr "Aucun"
+
+msgid "S{} E{}"
+msgstr "S{} É{}"
+
+msgid "Ends at {}"
+msgstr "Fin à {}"
+
+msgid "OK: go to {}"
+msgstr "OK : aller à {}"
+
+msgid "Audio"
+msgstr "Audio"
+
+msgid "Subtitles"
+msgstr "Sous-titres"
+
+msgid "Quality"
+msgstr "Qualité"
+
+msgid "Skip intro"
+msgstr "Passer l'intro"
+
+msgid "Next episode in {} s"
+msgstr "Épisode suivant dans {} s"
+
+msgid "OK: play"
+msgstr "OK : lire"
+
+msgid "Back: cancel"
+msgstr "Retour : annuler"
+
+msgid "File not found"
+msgstr "Fichier introuvable"
+
+msgid "This file cannot be played"
+msgstr "Ce fichier ne peut pas être lu"
+
+msgid "Too many streams at once ({} maximum)"
+msgstr "Trop de lectures en même temps ({} maximum)"
+
+msgid "No playback server available"
+msgstr "Aucun serveur de lecture disponible"
+
+msgid "Playback unavailable for now"
+msgstr "Lecture indisponible pour le moment"
+
+msgid "Playback stopped unexpectedly"
+msgstr "La lecture s'est interrompue"
+
+msgid "Playing on another device"
+msgstr "Lecture reprise sur un autre appareil"
+
+msgid "Server error"
+msgstr "Erreur du serveur"
+
+msgid "In use on {}"
+msgstr "En cours sur {}"
+
+msgid "In use on {}: {}"
+msgstr "En cours sur {} : {}"
+
+msgid "Low bandwidth"
+msgstr "Faible consommation"
+
+msgid "Polish"
+msgstr "Polonais"
+
+msgid "Swedish"
+msgstr "Suédois"
+
+msgid "Danish"
+msgstr "Danois"
+
+msgid "Norwegian"
+msgstr "Norvégien"
+
+msgid "Finnish"
+msgstr "Finnois"
+
+msgid "Turkish"
+msgstr "Turc"
+
+msgid "Czech"
+msgstr "Tchèque"
+
+msgid "Hungarian"
+msgstr "Hongrois"
+
+msgid "Greek"
+msgstr "Grec"
+
+msgid "Romanian"
+msgstr "Roumain"
+
+msgid "Ukrainian"
+msgstr "Ukrainien"
+
+msgid "Hebrew"
+msgstr "Hébreu"
+
+msgid "Hindi"
+msgstr "Hindi"
+
+msgid "Thai"
+msgstr "Thaï"
+
+msgid "Vietnamese"
+msgstr "Vietnamien"
+
+msgid "Indonesian"
+msgstr "Indonésien"
+
+msgid "Statistics"
+msgstr "Statistiques"
+
+msgid "Stream"
+msgstr "Flux"
+
+msgid "Video"
+msgstr "Vidéo"
+
+msgid "Direct play"
+msgstr "Lecture directe"
+
+msgid "Remux"
+msgstr "Remux"
+
+msgid "Converted by the server"
+msgstr "Converti par le serveur"
+
+msgid "Received:"
+msgstr "Reçu :"
+
+msgid "Loaded ahead:"
+msgstr "Chargé d’avance :"
+
+msgid "Bit rate:"
+msgstr "Débit :"
+
+msgid "Hardware decoding:"
+msgstr "Décodage matériel :"
+
+msgid "Software decoding"
+msgstr "Décodage logiciel"
+
+msgid "Dropped frames:"
+msgstr "Images perdues :"
+
+msgid "Video codec not supported"
+msgstr "Codec vidéo non pris en charge"
+
+msgid "Resolution too high for this device"
+msgstr "Résolution trop élevée pour cet appareil"
+
+msgid "Video format not supported"
+msgstr "Format vidéo non pris en charge"
+
+msgid "Lower quality chosen"
+msgstr "Qualité réduite choisie"
+
+msgid "Subtitles drawn into the picture"
+msgstr "Sous-titres incrustés"
+
+msgid "Audio codec not supported"
+msgstr "Codec audio non pris en charge"

@@ -1,0 +1,65 @@
+image select.vfat {
+	vfat {
+		files = { "autoboot.txt" }
+	}
+	size = 8M
+}
+
+image boot-a.vfat {
+	vfat {
+		files = {
+#BOOT_FILES#
+		}
+		file cmdline.txt { image = "cmdline-a.txt" }
+	}
+	size = 64M
+}
+
+image boot-b.vfat {
+	vfat {
+		files = {
+#BOOT_FILES#
+		}
+		file cmdline.txt { image = "cmdline-b.txt" }
+	}
+	size = 64M
+}
+
+image data.ext4 {
+	ext4 {
+		label = "data"
+	}
+	size = 64M
+}
+
+image sdcard.img {
+	hdimage {
+		partition-table-type = "gpt"
+	}
+	partition select {
+		partition-type-uuid = "F"
+		image = "select.vfat"
+	}
+	partition bootA {
+		partition-type-uuid = "F"
+		image = "boot-a.vfat"
+	}
+	partition bootB {
+		partition-type-uuid = "F"
+		image = "boot-b.vfat"
+	}
+	partition rootA {
+		partition-type-uuid = "L"
+		image = "rootfs.squashfs"
+		size = 256M
+	}
+	partition rootB {
+		partition-type-uuid = "L"
+		size = 256M
+	}
+	# A type of our own: repart grows this one only, and systemd mounts nothing by itself
+	partition data {
+		partition-type-uuid = "ec3c1b3d-4593-4fdb-ba48-4f7bea50d2fb"
+		image = "data.ext4"
+	}
+}

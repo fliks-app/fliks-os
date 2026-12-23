@@ -1,0 +1,8 @@
+# Nobody can log in: restart instead of waiting at a prompt.
+[Unit]
+Description=Restart instead of the emergency shell
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'sleep 10; systemctl reboot --force'

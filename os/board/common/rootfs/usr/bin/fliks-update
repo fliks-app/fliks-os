@@ -1,0 +1,90 @@
+#!/bin/sh
+# A/B updates: fliks-update install BUNDLE | confirm | check-trial
+set -eu
+etc=${FLIKS_ETC:-/etc}
+parts=${FLIKS_PARTS:-/dev/disk/by-partlabel}
+dt=${FLIKS_DT:-/proc/device-tree/chosen/bootloader}
+work=${FLIKS_WORK:-/data/update}
+reboot=${FLIKS_REBOOT:-systemctl reboot}
+
+die() { echo "fliks-update: $*" >&2; exit 1; }
+# The bootloader publishes big-endian 32-bit values in the device tree.
+dtval() { od -An -tu1 "$dt/$1" 2>/dev/null | awk '{ v = 0; for (i = 1; i <= NF; i++) v = v * 256 + $i; print v }'; }
+
+booted() {
+	n=$(dtval partition)
+	[ "$n" = 2 ] || [ "$n" = 3 ] || die "unknown boot partition '$n'"
+	echo "$n"
+}
+autoboot_at() { grep -abo -m1 '\[all\]' "$parts/select" | cut -d: -f1; }
+default_slot() {
+	dd if="$parts/select" bs=1 skip="$(autoboot_at)" count=64 2>/dev/null |
+		sed -n 's/^boot_partition=//p' | head -n 1
+}
+on_trial() { [ "$(dtval tryboot)" = 1 ] && [ "$(booted)" != "$(default_slot)" ]; }
+
+# Same length for both choices: one in-place write, no filesystem metadata touched.
+set_default() {
+	at=$(autoboot_at)
+	[ -n "$at" ] || die "autoboot.txt not found"
+	printf '[all]\ntryboot_a_b=1\nboot_partition=%s\n[tryboot]\nboot_partition=%s\n' "$1" "$((5 - $1))" |
+		dd of="$parts/select" bs=1 seek="$at" conv=notrunc,fsync 2>/dev/null
+}
+
+install_bundle() {
+	bundle=$1
+	[ -f "$etc/fliks/update.pub" ] || die "no update key in this image"
+	on_trial && die "the running system is not confirmed yet"
+	current=$(booted)
+	[ "$current" = "$(default_slot)" ] || die "not running the default system"
+	if [ "$current" = 2 ]; then letter=B boot=boot-b.vfat; else letter=A boot=boot-a.vfat; fi
+
+	mkdir -p "$work"
+	tmp=$(mktemp -d "$work/XXXXXX")
+	trap 'rm -rf "$tmp"' EXIT
+	# Only named members are extracted: the archive is untrusted until verified.
+	tar -xf "$bundle" -C "$tmp" manifest manifest.sig || die "truncated or not an update bundle"
+	openssl dgst -sha256 -verify "$etc/fliks/update.pub" -signature "$tmp/manifest.sig" "$tmp/manifest" >/dev/null 2>&1 ||
+		die "bad signature"
+
+	model=$(sed -n 's/^model=//p' "$tmp/manifest")
+	version=$(sed -n 's/^version=//p' "$tmp/manifest")
+	[ "$model" = "$(sed -n 's/^model=//p' "$etc/fliks-device")" ] || die "made for model '$model'"
+	running=$(sed -n 's/^VERSION=//p' "$etc/fliks/release")
+	[ "$version" != "$running" ] && [ "$(printf '%s\n%s\n' "$running" "$version" | sort -V | tail -n 1)" = "$version" ] ||
+		die "version $version is not newer than $running"
+
+	tar -xf "$bundle" -C "$tmp" "$boot" root.squashfs || die "truncated bundle"
+	grep -E "  ($boot|root.squashfs)\$" "$tmp/manifest" > "$tmp/sums"
+	[ "$(wc -l < "$tmp/sums")" = 2 ] || die "incomplete manifest"
+	(cd "$tmp" && sha256sum -c sums >/dev/null) || die "corrupted or truncated bundle"
+
+	for pair in "$boot:boot$letter" "root.squashfs:root$letter"; do
+		image=$tmp/${pair%:*} part=$parts/${pair#*:}
+		[ -e "$part" ] || die "no partition ${pair#*:}"
+		size=$(wc -c < "$image")
+		# A block device's size comes from the kernel, in 512-byte sectors.
+		if [ -b "$part" ]; then
+			room=$(($(cat "/sys/class/block/$(basename "$(readlink -f "$part")")/size") * 512))
+		else
+			room=$(wc -c < "$part")
+		fi
+		[ "$size" -le "$room" ] || die "${pair%:*} does not fit"
+		dd if="$image" of="$part" bs=1M conv=notrunc,fsync 2>/dev/null
+		echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
+		[ "$(head -c "$size" "$part" | sha256sum)" = "$(sha256sum < "$image")" ] || die "bad write on ${pair#*:}"
+	done
+	sync
+	echo "fliks-update: $version written to slot $letter, trying it"
+	# One boot of the other slot; any reset before "confirm" comes back here.
+	$reboot --reboot-argument="0 tryboot"
+}
+
+case ${1:-} in
+install) install_bundle "${2:?bundle}" ;;
+confirm)
+	if on_trial; then set_default "$(booted)"; echo "fliks-update: confirmed"; fi ;;
+check-trial)
+	if on_trial; then $reboot; fi ;;
+*) die "usage: fliks-update install BUNDLE | confirm | check-trial" ;;
+esac

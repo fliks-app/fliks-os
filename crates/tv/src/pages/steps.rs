@@ -1,0 +1,181 @@
+//! The first start's own pages: the language and the network.
+
+use std::time::Duration;
+
+use fliks_core::focus::Key;
+use slint::{Timer, TimerMode};
+
+use super::list::{Head, ListView};
+use super::network::{self, Item, NetworkPane, Snapshot};
+use super::{Cmd, Cx, Page};
+use crate::cursor::Cursor;
+use crate::first_start::Step;
+use crate::images::Spec;
+use crate::sheet::{Sheet, row};
+use crate::{AppWindow, Btn, Row, RowIcon, Screen, Title};
+
+#[derive(Default)]
+pub struct LanguagePage {
+    cursor: Cursor<&'static str>,
+    view: ListView,
+}
+
+impl Page for LanguagePage {
+    fn screen(&self) -> Screen {
+        Screen::List
+    }
+
+    fn load(&mut self, cx: &mut Cx) {
+        self.cursor.set(vec!["fr", "en"], Vec::new());
+        self.cursor.focus(if cx.prefs.french() { &"fr" } else { &"en" });
+    }
+
+    fn key(&mut self, key: Key, cx: &mut Cx) {
+        match key {
+            Key::Back => cx.cmds.push(Cmd::Back),
+            Key::Ok => {
+                cx.prefs.settings.language = self.cursor.current().map(|l| l.to_string());
+                cx.prefs.apply_language();
+                cx.save_prefs();
+                cx.cmds.push(Cmd::Next(Step::Language));
+            }
+            _ => {
+                self.cursor.press(key);
+            }
+        }
+    }
+
+    fn render(&mut self, window: &AppWindow, _cx: &mut Cx) -> Option<Spec> {
+        let rows = ["Français", "English"].map(|name| Row { icon: RowIcon::Language, text: name.into(), ..row() });
+        let mut sheet = Sheet::new(ListView::WIDTH);
+        let focus = usize::from(self.cursor.current() == Some(&"en"));
+        sheet.list(rows.into(), Some(focus), 2, &mut 0.0);
+        self.view.draw(window, Head { title: Title::ChooseLanguage, logo: true, ..Head::default() }, sheet);
+        None
+    }
+}
+
+pub struct NetworkStep {
+    /// Part of the first start, else opened from a failure.
+    first: bool,
+    pane: NetworkPane,
+    was_online: Option<bool>,
+    timer: Timer,
+    busy: bool,
+    ticks: u32,
+    view: ListView,
+}
+
+impl NetworkStep {
+    pub fn new(first: bool) -> Self {
+        Self {
+            first,
+            pane: NetworkPane::default(),
+            was_online: None,
+            timer: Timer::default(),
+            busy: false,
+            ticks: 0,
+            view: ListView::default(),
+        }
+    }
+
+    fn buttons(&self) -> &'static [(Item, Btn)] {
+        Self::buttons_for(self.pane.online())
+    }
+
+    fn buttons_for(online: Option<bool>) -> &'static [(Item, Btn)] {
+        match online {
+            Some(true) => &[(Item::Other, Btn::OtherNetwork), (Item::Continue, Btn::Continue)],
+            _ => &[(Item::Other, Btn::OtherNetwork)],
+        }
+    }
+
+    fn advance(&mut self, cx: &mut Cx) {
+        cx.cmds.push(if self.first { Cmd::Next(Step::Network) } else { Cmd::Back });
+    }
+
+    /// The cursor walks the buttons that are drawn.
+    fn show(&mut self, snapshot: Snapshot) {
+        let items: Vec<Item> = Self::buttons_for(Some(snapshot.online())).iter().map(|b| b.0.clone()).collect();
+        self.pane.update(snapshot, &items);
+    }
+
+    fn refresh(&mut self, cx: &mut Cx) {
+        if self.busy || cx.id != cx.top {
+            return;
+        }
+        self.busy = true;
+        self.ticks += 1;
+        let (sys, scan) = (cx.sys.clone(), self.ticks % 5 == 1);
+        cx.run(
+            move || {
+                if scan {
+                    sys.scan();
+                }
+                network::snapshot(sys.as_ref())
+            },
+            |page: &mut Self, cx, snapshot| {
+                page.busy = false;
+                page.show(snapshot);
+                let online = page.pane.online();
+                // Only a change moves on: coming back here must not bounce forward.
+                let joined = page.was_online == Some(false) && online == Some(true);
+                page.was_online = online;
+                if joined && cx.id == cx.top {
+                    page.advance(cx);
+                }
+            },
+        );
+    }
+}
+
+impl Page for NetworkStep {
+    fn screen(&self) -> Screen {
+        Screen::List
+    }
+
+    fn load(&mut self, cx: &mut Cx) {
+        cx.after(&self.timer, TimerMode::Repeated, Duration::from_secs(2), Self::refresh);
+        self.refresh(cx);
+    }
+
+    fn returned(&mut self, _changed: bool, cx: &mut Cx) {
+        self.busy = false;
+        self.refresh(cx);
+    }
+
+    fn key(&mut self, key: Key, cx: &mut Cx) {
+        match key {
+            Key::Back => cx.cmds.push(Cmd::Back),
+            Key::Ok if self.pane.cursor.current() == Some(&Item::Continue) && self.pane.online() == Some(true) => self.advance(cx),
+            _ => {
+                self.pane.key(key, cx);
+            }
+        }
+    }
+
+    fn render(&mut self, window: &AppWindow, cx: &mut Cx) -> Option<Spec> {
+        let mut sheet = Sheet::new(ListView::WIDTH);
+        let note = self.pane.draw(&mut sheet, false, cx.focused, 5);
+        self.pane.buttons(&mut sheet, self.buttons(), cx.focused);
+        let waiting = self.pane.waiting();
+        self.view.draw(window, Head { title: Title::Network, note, logo: true, waiting, ..Head::default() }, sheet);
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fliks_system::network as net;
+
+    use super::*;
+
+    #[test]
+    fn the_cursor_never_reaches_a_button_that_is_not_drawn() {
+        let mut page = NetworkStep::new(true);
+        page.show(Snapshot { state: Err(net::Error::Unavailable), nearby: Vec::new() });
+        page.pane.cursor.press(Key::Right);
+        page.pane.cursor.press(Key::Down);
+        assert!(page.pane.cursor.current() == Some(&Item::Other));
+    }
+}

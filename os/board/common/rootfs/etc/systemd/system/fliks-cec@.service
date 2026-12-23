@@ -1,0 +1,6 @@
+[Unit]
+Description=Declare the box as a CEC player on %I
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/cec-ctl -d /dev/%I --playback --osd-name Fliks

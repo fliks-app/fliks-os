@@ -1,0 +1,8 @@
+[Unit]
+Description=Update dropped by the app
+
+[Path]
+PathExists=/data/fliks/update/bundle.tar
+
+[Install]
+WantedBy=multi-user.target

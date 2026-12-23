@@ -1,0 +1,67 @@
+import { Theme } from "../theme.slint";
+import { Heading, Label } from "../components/basics.slint";
+import { Button } from "../components/button.slint";
+import { Reveal } from "../components/reveal.slint";
+
+export global CodeData {
+    in property <[string]> digits;
+    in property <int> minutes;
+    in property <string> name;
+}
+
+export component CodePage inherits Rectangle {
+    Image { x: Theme.page-margin; y: 84px; width: 74px; height: 81px; source: @image-url("../fliks.png"); }
+    Heading {
+        x: 0;
+        y: 206px;
+        width: parent.width;
+        height: 78px;
+        horizontal-alignment: center;
+        font-size: Theme.title;
+        text: @tr("Quick sign-in");
+    }
+    Label {
+        x: 400px;
+        y: 328px;
+        width: 1120px;
+        height: 100px;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+        font-size: Theme.code-text;
+        text: @tr("Open Fliks on a signed-in phone or computer and enter this code on the “Sign-in requests” page.");
+    }
+    for digit[i] in CodeData.digits: Reveal {
+        x: 501px + i * 150px + (i >= 3 ? 34px : 0px);
+        y: 472px;
+        width: 132px;
+        height: 172px;
+        index: i;
+        Rectangle {
+            border-radius: Theme.radius-panel;
+            background: Theme.s1;
+            Label {
+                width: parent.width;
+                height: parent.height;
+                horizontal-alignment: center;
+                text: digit;
+                font-size: Theme.digit;
+                font-weight: 700;
+            }
+        }
+    }
+    Label {
+        x: 0;
+        y: 688px;
+        width: parent.width;
+        height: 36px;
+        horizontal-alignment: center;
+        color: Theme.mu;
+        text: CodeData.minutes > 0 ? @tr("This device: {} · Expires in {} min", CodeData.name, CodeData.minutes) : "";
+    }
+    Button {
+        x: (parent.width - self.width) / 2;
+        y: 782px;
+        text: @tr("Change server");
+        focused: true;
+    }
+}

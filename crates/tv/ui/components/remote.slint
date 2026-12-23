@@ -1,0 +1,50 @@
+// The remote drawn once as a picture; one disc lights the button received.
+import { Theme } from "../theme.slint";
+import { Icon } from "basics.slint";
+
+export enum RemoteKey { none, up, down, left, right, ok, back, home, menu, play, rewind, forward }
+
+export global KeyName {
+    public pure function of(key: RemoteKey) -> string {
+        return key == RemoteKey.up ? @tr("Up") : key == RemoteKey.down ? @tr("Down") : key == RemoteKey.left ? @tr("Left")
+            : key == RemoteKey.right ? @tr("Right") : key == RemoteKey.ok ? "OK" : key == RemoteKey.back ? @tr("Back")
+            : key == RemoteKey.home ? @tr("Home") : key == RemoteKey.menu ? "Menu" : key == RemoteKey.play ? @tr("Play/Pause")
+            : key == RemoteKey.rewind ? @tr("Rewind") : key == RemoteKey.forward ? @tr("Fast forward") : "—";
+    }
+}
+
+export component Remote inherits Rectangle {
+    in property <RemoteKey> hot;
+    private property <float> k: self.height / 582px;
+    private property <bool> ring: hot == RemoteKey.up || hot == RemoteKey.down || hot == RemoteKey.left || hot == RemoteKey.right;
+    // Centre and radius in the picture's own units.
+    private property <float> cx: hot == RemoteKey.left || hot == RemoteKey.back || hot == RemoteKey.rewind ? (ring ? 50 : 47)
+        : hot == RemoteKey.right || hot == RemoteKey.menu || hot == RemoteKey.forward ? (ring ? 144 : 147) : 97;
+    private property <float> cy: hot == RemoteKey.up ? 124 : hot == RemoteKey.down ? 218
+        : hot == RemoteKey.left || hot == RemoteKey.right || hot == RemoteKey.ok ? 171
+        : hot == RemoteKey.back || hot == RemoteKey.home || hot == RemoteKey.menu ? 277 : 327;
+    private property <float> r: hot == RemoteKey.ok ? 29 : 18;
+    width: self.height * 194 / 582;
+    Image { width: parent.width; height: parent.height; source: @image-url("../remote.svg"); }
+    if root.hot != RemoteKey.none: Rectangle {
+        x: (root.cx - root.r) * root.k * 1px;
+        y: (root.cy - root.r) * root.k * 1px;
+        width: 2 * root.r * root.k * 1px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: Theme.tx;
+        if root.hot != RemoteKey.ok: Icon {
+            size: parent.width * 0.55;
+            colorize: Theme.bg;
+            source: root.hot == RemoteKey.up || root.hot == RemoteKey.down || root.hot == RemoteKey.left || root.hot == RemoteKey.right
+                ? @image-url("../icons/chevron-right.svg")
+                : root.hot == RemoteKey.back ? @image-url("../icons/arrow-left.svg")
+                : root.hot == RemoteKey.home ? @image-url("../icons/house.svg")
+                : root.hot == RemoteKey.menu ? @image-url("../icons/menu.svg")
+                : root.hot == RemoteKey.play ? @image-url("../icons/play.svg")
+                : root.hot == RemoteKey.rewind ? @image-url("../icons/rewind.svg")
+                : @image-url("../icons/fast-forward.svg");
+            transform-rotation: root.hot == RemoteKey.up ? -90deg : root.hot == RemoteKey.down ? 90deg : root.hot == RemoteKey.left ? 180deg : 0deg;
+        }
+    }
+}

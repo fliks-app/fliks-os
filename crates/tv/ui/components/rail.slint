@@ -1,0 +1,73 @@
+import { Theme } from "../theme.slint";
+import { Motion, StageState } from "../motion.slint";
+import { Ui } from "../ui.slint";
+import { Icon, Label } from "basics.slint";
+
+export component Rail inherits Rectangle {
+    // How far the window goes past the page on each side.
+    in property <length> beyond-x;
+    in property <length> beyond-y;
+    private property <bool> open: Ui.rail-focus >= 0;
+    opacity: Ui.rail-shown && !StageState.player ? 1 : 0;
+    visible: self.opacity > 0;
+    animate opacity { duration: Motion.quick; easing: Motion.enter; }
+    // Opaque under the labels, then a short soft edge.
+    Rectangle {
+        x: root.open ? -root.beyond-x : -self.width - root.beyond-x;
+        y: -root.beyond-y;
+        width: root.beyond-x + Theme.rail-width + Theme.rail-edge;
+        height: parent.height + 2 * root.beyond-y;
+        animate x { duration: Motion.base; easing: Motion.enter; }
+        Rectangle { x: 0; width: parent.width - Theme.rail-edge; background: Theme.bg; }
+        Rectangle {
+            x: parent.width - self.width;
+            width: Theme.rail-edge;
+            background: @linear-gradient(90deg, Theme.bg 0%, Theme.bg.transparentize(1) 100%);
+        }
+    }
+    Image {
+        x: 55px;
+        y: 54px;
+        width: 50px;
+        height: 55px;
+        source: @image-url("../fliks.png");
+    }
+    for item[i] in [
+        { icon: @image-url("../icons/house.svg"), name: @tr("Home"), y: 153px },
+        { icon: @image-url("../icons/search.svg"), name: @tr("Search"), y: 243px },
+        { icon: @image-url("../icons/film.svg"), name: @tr("Movies"), y: 333px },
+        { icon: @image-url("../icons/tv.svg"), name: @tr("Shows"), y: 423px },
+        { icon: @image-url("../icons/settings.svg"), name: @tr("Settings"), y: 882px },
+        { icon: @image-url("../icons/user.svg"), name: @tr("Account"), y: 972px },
+    ]: Rectangle {
+        x: 44px;
+        y: item.y;
+        width: 290px;
+        height: 72px;
+        Rectangle {
+            x: 0;
+            width: root.open ? parent.width : parent.height;
+            border-radius: Theme.radius-panel;
+            background: Ui.rail-focus == i ? Theme.tx : Ui.rail-section == i ? Theme.s2 : transparent;
+            animate width { duration: Motion.base; easing: Motion.enter; }
+            animate background { duration: Motion.quick; easing: Motion.enter; }
+        }
+        Icon {
+            x: 18px;
+            y: 18px;
+            size: Theme.heading;
+            source: item.icon;
+            colorize: Ui.rail-focus == i ? Theme.bg : Ui.rail-section == i ? Theme.tx : Theme.mu;
+        }
+        Label {
+            x: 84px;
+            height: parent.height;
+            text: item.name;
+            font-weight: 600;
+            color: Ui.rail-focus == i ? Theme.bg : Theme.tx;
+            opacity: root.open ? 1 : 0;
+            // Gone at once when closing: the page slides back under them.
+            animate opacity { duration: root.open ? Motion.base : 0ms; easing: Motion.enter; }
+        }
+    }
+}

@@ -1,0 +1,76 @@
+//! What the box tells the server it can play, built from what was detected on this setup.
+
+use serde_json::{Value, json};
+
+#[derive(Clone, Debug)]
+pub struct DeviceCaps {
+    pub name: String,
+    /// The TV's EDID says HDR10.
+    pub hdr10: bool,
+    /// Its decoder takes H.264 above 1080p.
+    pub h264_4k: bool,
+}
+
+/// The decoders are mpv's, so every one of these can at least be mixed down to PCM.
+const AUDIO: [&str; 14] =
+    ["aac", "ac3", "eac3", "opus", "flac", "alac", "mp3", "dts", "truehd", "vorbis", "mp2", "pcm_s16le", "pcm_s24le", "pcm_bluray"];
+const CONTAINERS: [&str; 14] = ["mp4", "mov", "m4v", "mkv", "webm", "ts", "m2ts", "mts", "avi", "flv", "mpg", "mpeg", "wmv", "ogm"];
+
+/// Body of `playback-info`.
+pub fn device_profile(caps: &DeviceCaps) -> Value {
+    let (width, height) = if caps.h264_4k { (4096, 2160) } else { (1920, 1080) };
+    json!({
+        "directPlayProfiles": [{
+            "containers": CONTAINERS,
+            "videoCodecs": ["h264", "avc1", "hevc", "h265", "hvc1", "hev1"],
+            "audioCodecs": AUDIO,
+        }],
+        "codecConditions": [
+            {"codec": "h264", "profiles": ["baseline", "constrained baseline", "main", "high"],
+             "maxBitDepth": 8, "maxWidth": width, "maxHeight": height},
+            {"codec": "hevc", "profiles": ["main", "main 10"],
+             "maxBitDepth": 10, "maxWidth": 4096, "maxHeight": 2160},
+        ],
+        "maxStreamingBitrate": 0,
+        // mpv mixes down to whatever the output takes, so the server never has to.
+        "maxAudioChannels": 8,
+        "supportsHdr": caps.hdr10,
+        "supportsDolbyVision": false,
+        "dolbyVisionProfiles": [],
+        "supportsDirectPlay": true,
+        "switchesDirectPlayAudio": true,
+        "supportsHlsSubtitles": false,
+        "supportsImageSubtitles": true,
+        "probesSegZero": true,
+        "supportsAbr": false,
+        "useTs": false,
+        "deviceType": "desktop",
+        "deviceName": caps.name,
+        "systemName": "Fliks OS",
+        "appVersion": env!("CARGO_PKG_VERSION"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn caps(hdr10: bool) -> DeviceCaps {
+        DeviceCaps { name: "Box".into(), hdr10, h264_4k: false }
+    }
+
+    #[test]
+    fn the_profile_follows_the_setup() {
+        assert_eq!(device_profile(&caps(false))["supportsHdr"], false);
+        let hdr = device_profile(&caps(true));
+        assert_eq!(hdr["supportsHdr"], true);
+        assert_eq!(hdr["maxAudioChannels"], 8);
+        let videos = hdr["directPlayProfiles"][0]["videoCodecs"].to_string();
+        assert!(!videos.contains("av1") && !videos.contains("vp9"));
+        assert_eq!(hdr["codecConditions"][0]["maxBitDepth"], 8);
+        assert_eq!(hdr["codecConditions"][0]["maxHeight"], 1080);
+        assert_eq!(hdr["codecConditions"][1]["maxHeight"], 2160);
+        let able = device_profile(&DeviceCaps { h264_4k: true, ..caps(false) });
+        assert_eq!(able["codecConditions"][0]["maxHeight"], 2160);
+    }
+}

@@ -1,0 +1,36 @@
+import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
+import { Card, CardCell, Captions } from "tile.slint";
+
+// One horizontal row of cards that slides so the focused one stays visible.
+export component Shelf inherits Rectangle {
+    in property <[Card]> cards;
+    in property <int> first;
+    in property <length> card-width: 220px;
+    in property <length> tile-height: 330px;
+    in property <length> gap: 30px;
+    in property <length> radius: Theme.radius-poster;
+    in property <Captions> captions;
+    width: 0;
+    height: tile-height;
+    Rectangle {
+        x: -root.first * (root.card-width + root.gap);
+        y: 0;
+        width: 0;
+        height: root.tile-height;
+        animate x { duration: Motion.base; easing: Motion.enter; }
+        for card in root.cards: CardCell {
+            x: card.col * (root.card-width + root.gap);
+            y: 0;
+            width: root.card-width;
+            height: root.tile-height + 90px;
+            tile-height: root.tile-height;
+            radius: root.radius;
+            captions: root.captions;
+            card: card;
+            opacity: card.col < root.first ? 0 : 1;
+            visible: self.opacity > 0;
+            animate opacity { duration: Motion.base; easing: Motion.enter; }
+        }
+    }
+}

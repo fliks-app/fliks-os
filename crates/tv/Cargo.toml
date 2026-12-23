@@ -1,0 +1,20 @@
+[package]
+name = "fliks-tv"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libc = "0.2"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg"] }
+fliks-core = { path = "../core" }
+fliks-screen = { path = "../screen" }
+fliks-setup = { path = "../setup" }
+fliks-system = { path = "../system" }
+
+[build-dependencies]
+slint-build = "1.19"

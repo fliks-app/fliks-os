@@ -1,0 +1,52 @@
+// One line of text on the on-screen keyboard: a name, an address, a password.
+import { Theme } from "../theme.slint";
+import { Heading } from "../components/basics.slint";
+import { Button } from "../components/button.slint";
+import { Field } from "../components/field.slint";
+import { KeyboardData, KeyboardLine, KeyboardHints } from "../components/keyboard.slint";
+import { StatusLine, Note } from "../components/status.slint";
+import { Title, TitleText } from "../components/sheet.slint";
+
+export global EntryData {
+    in property <Title> title;
+    in property <string> name;
+    in property <Note> note;
+    // Without it, only the status is shown.
+    in property <bool> typing;
+    in property <bool> secret;
+    in property <bool> revealed;
+    in property <bool> reveal-focused;
+    // 0 continue, 1 connect, 2 save, 3 cancel
+    in property <int> submit;
+}
+
+export component EntryPage inherits Rectangle {
+    Heading {
+        x: 96px;
+        y: 190px;
+        width: parent.width - 192px;
+        height: 70px;
+        horizontal-alignment: center;
+        font-size: Theme.title;
+        overflow: elide;
+        text: TitleText.of(EntryData.title, EntryData.name);
+    }
+    if EntryData.typing: Field { x: (parent.width - self.width) / 2; y: 308px; }
+    if EntryData.typing && EntryData.secret: Button {
+        x: (parent.width + 900px) / 2 + 20px;
+        y: 324px;
+        has-icon: true;
+        icon: EntryData.revealed ? @image-url("../icons/eye-off.svg") : @image-url("../icons/eye.svg");
+        text: EntryData.revealed ? @tr("Hide") : @tr("Show");
+        focused: EntryData.reveal-focused;
+    }
+    StatusLine { x: 96px; y: 432px; width: parent.width - 192px; horizontal-alignment: center; note: EntryData.note; }
+    if EntryData.typing: KeyboardLine { x: Theme.page-margin; y: 500px; width: parent.width - 2 * Theme.page-margin; }
+    Button {
+        x: (parent.width - self.width) / 2;
+        y: EntryData.typing ? 800px : 560px;
+        text: EntryData.submit == 1 ? @tr("Connect") : EntryData.submit == 2 ? @tr("Save") : EntryData.submit == 3 ? @tr("Cancel") : @tr("Continue");
+        focused: !EntryData.typing || KeyboardData.row == 2;
+    }
+    if EntryData.typing: KeyboardHints { x: 0; y: 976px; width: parent.width; }
+}

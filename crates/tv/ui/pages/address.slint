@@ -1,0 +1,40 @@
+import { Theme } from "../theme.slint";
+import { Heading, Label } from "../components/basics.slint";
+import { Button } from "../components/button.slint";
+import { Field } from "../components/field.slint";
+import { KeyboardData, KeyboardLine, KeyboardHints } from "../components/keyboard.slint";
+
+export global AddressData {
+    // 0 none, 1 not found, 2 searching
+    in property <int> state;
+}
+
+export component AddressPage inherits Rectangle {
+    Heading {
+        x: 0;
+        y: 190px;
+        width: parent.width;
+        height: 70px;
+        horizontal-alignment: center;
+        font-size: Theme.title;
+        text: @tr("Server address");
+    }
+    Field { x: (parent.width - self.width) / 2; y: 308px; placeholder: @tr("Example: 192.168.1.10:3000"); }
+    Label {
+        x: 0;
+        y: 432px;
+        width: parent.width;
+        height: 36px;
+        horizontal-alignment: center;
+        text: AddressData.state == 1 ? @tr("Server not found") : AddressData.state == 2 ? @tr("Searching…") : "";
+        color: AddressData.state == 1 ? Theme.error : Theme.mu;
+    }
+    KeyboardLine { x: Theme.page-margin; y: 500px; width: parent.width - 2 * Theme.page-margin; }
+    Button {
+        x: (parent.width - self.width) / 2;
+        y: 800px;
+        text: @tr("Continue");
+        focused: KeyboardData.row == 2;
+    }
+    KeyboardHints { x: 0; y: 976px; width: parent.width; }
+}

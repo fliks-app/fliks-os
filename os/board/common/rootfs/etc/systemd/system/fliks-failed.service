@@ -1,0 +1,8 @@
+[Unit]
+Description=The app keeps crashing
+
+[Service]
+Type=oneshot
+# An update on trial goes back at once.
+ExecStart=/usr/bin/fliks-update check-trial
+ExecStart=/bin/sh -c 'printf "\033c\n\n\n   Something went wrong.\n\n   Unplug the box, then plug it in again.\n" > /dev/tty1'

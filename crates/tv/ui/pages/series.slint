@@ -1,0 +1,166 @@
+import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
+import { Icon, Label, Progress, FocusRing } from "../components/basics.slint";
+import { Button, ButtonRow } from "../components/button.slint";
+import { RowView, RowKind } from "../components/sheet.slint";
+import { Meta, TitleArt, MetaLine, Overview } from "../components/meta.slint";
+import { Reveal } from "../components/reveal.slint";
+
+export struct SeasonRow { number: int, count: int, watched: int, index: int, selected: bool, focused: bool }
+export struct EpisodeRow { number: int, title: string, overview: string, image: image, minutes: int, progress: float, watched: bool, available: bool, focused: bool, index: int, shown: bool }
+
+export global SeriesData {
+    in property <Meta> meta;
+    in property <bool> loaded;
+    in property <bool> liked;
+    in property <int> resume-seconds;
+    in property <int> resume-episode;
+    // -1 when focus is elsewhere
+    in property <int> button: -1;
+    in property <[SeasonRow]> seasons;
+    in property <int> season-first;
+    in property <[EpisodeRow]> episodes;
+    in property <int> first;
+}
+
+component Episode inherits Rectangle {
+    in property <EpisodeRow> ep;
+    height: 207px;
+    FocusRing { radius: Theme.radius-panel; shown: root.ep.focused; }
+    Rectangle {
+        border-radius: Theme.radius-panel;
+        background: ep.focused ? Theme.s2 : transparent;
+        animate background { duration: Motion.quick; easing: Motion.enter; }
+    }
+    Rectangle {
+        x: 18px;
+        y: 18px;
+        width: 304px;
+        height: 171px;
+        border-radius: Theme.radius-still;
+        background: Theme.s1;
+        Image { width: parent.width; height: parent.height; source: ep.image; }
+        if ep.progress > 0: Progress {
+            x: 14px;
+            y: parent.height - 20px;
+            width: parent.width - 28px;
+            value: ep.progress;
+        }
+    }
+    Label {
+        x: 354px;
+        y: 22px;
+        width: 590px;
+        height: 40px;
+        text: @tr("{}. {}", ep.number, ep.title == "" ? @tr("Episode {}", ep.number) : ep.title);
+        font-size: Theme.lead;
+        font-weight: 700;
+        overflow: elide;
+    }
+    HorizontalLayout {
+        x: 954px;
+        y: 22px;
+        width: 212px;
+        height: 40px;
+        alignment: end;
+        spacing: 10px;
+        if ep.watched: VerticalLayout {
+            alignment: center;
+            Icon { size: Theme.body; source: @image-url("../icons/check.svg"); colorize: Theme.mu; }
+        }
+        Label {
+            font-size: Theme.small;
+            color: Theme.mu;
+            text: !ep.available ? @tr("Unavailable") : ep.watched ? @tr("Watched")
+                : ep.minutes > 0 ? @tr("{} min", ep.minutes) : "";
+        }
+    }
+    Overview {
+        x: 354px;
+        y: 74px;
+        width: 810px;
+        height: 112px;
+        text: ep.overview;
+        font-size: Theme.small;
+        color: ep.focused ? Theme.tx : Theme.mu;
+    }
+}
+
+export component SeriesPage inherits Rectangle {
+    // The column starts level with the first episode and stacks under the title, logo or not.
+    art := TitleArt {
+        x: Theme.page-margin;
+        // Text carries some space above its capitals.
+        y: SeriesData.meta.has-logo ? 96px : 84px;
+        width: SeriesData.meta.has-logo ? 400px : 470px;
+        height: SeriesData.meta.has-logo ? min(170px, self.width * self.logo-ratio) : min(170px, self.text-height);
+        meta: SeriesData.meta;
+        title-size: Theme.display;
+        from-top: true;
+    }
+    private property <length> below: art.y + art.height + Theme.gap;
+    MetaLine { x: Theme.page-margin; y: root.below; width: 500px; meta: SeriesData.meta; with-minutes: false; }
+    if SeriesData.loaded: Reveal {
+        ButtonRow {
+            x: Theme.page-margin;
+            y: root.below + 62px;
+            spacing: 18px;
+            Button {
+                has-icon: true;
+                icon: @image-url("../icons/play.svg");
+                text: SeriesData.resume-seconds > 0 ? @tr("Resume E{}", SeriesData.resume-episode) : @tr("Play E{}", SeriesData.resume-episode);
+                focused: SeriesData.button == 0;
+            }
+            Button {
+                has-icon: true;
+                icon: @image-url("../icons/heart.svg");
+                focused: SeriesData.button == 1;
+                icon-color: SeriesData.liked ? Theme.pr : self.focused ? Theme.bg : Theme.tx;
+            }
+        }
+        Rectangle {
+            x: 70px;
+            y: root.below + 186px - SeriesData.season-first * 80px;
+            width: 0;
+            height: 0;
+            animate y { duration: Motion.base; easing: Motion.enter; }
+            for season in SeriesData.seasons: RowView {
+                x: 0;
+                y: season.index * 80px;
+                width: 420px;
+                height: 72px;
+                opacity: season.index < SeriesData.season-first || season.index >= SeriesData.season-first + 7 ? 0 : 1;
+                visible: self.opacity > 0;
+                selected: season.selected;
+                idle: transparent;
+                data: {
+                    kind: RowKind.item,
+                    battery: -1,
+                    focused: season.focused,
+                    text: season.number == 0 ? @tr("Specials") : @tr("Season {}", season.number),
+                    detail: season.watched > 0 ? @tr("{n} of {} watched" | "{n} of {} watched" % season.watched, season.count)
+                        : @tr("{n} episode" | "{n} episodes" % season.count),
+                };
+            }
+        }
+    }
+    if SeriesData.loaded: Reveal {
+        index: 2;
+        Rectangle {
+            x: 640px;
+            y: 78px - SeriesData.first * 231px;
+            width: 0;
+            height: 0;
+            animate y { duration: Motion.base; easing: Motion.enter; }
+            for ep in SeriesData.episodes: Episode {
+                x: 0;
+                y: ep.index * 231px;
+                width: 1184px;
+                ep: ep;
+                opacity: !ep.shown || ep.index < SeriesData.first ? 0 : ep.available ? 1 : 0.5;
+                visible: self.opacity > 0;
+                animate opacity { duration: Motion.base; easing: Motion.enter; }
+            }
+        }
+    }
+}

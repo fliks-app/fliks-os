@@ -1,0 +1,89 @@
+import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
+import { Heading } from "../components/basics.slint";
+import { Spinner } from "../components/spinner.slint";
+import { Card, Captions } from "../components/tile.slint";
+import { Shelf } from "../components/shelf.slint";
+import { Meta, TitleArt, MetaLine, Overview } from "../components/meta.slint";
+import { Reveal } from "../components/reveal.slint";
+
+// kind: 0 continue watching, 1 recently added, 2 a library
+export struct HomeRow { kind: int, name: string, cards: [Card], first: int, y: length, shown: bool }
+
+export global HomeData {
+    in property <bool> loaded;
+    in property <[HomeRow]> rows;
+    in property <int> row;
+    in property <Meta> info-a;
+    in property <Meta> info-b;
+    in property <bool> info-b-front;
+}
+
+// What is known about the focused card; two of them cross-fade.
+component Info inherits Rectangle {
+    in property <bool> on;
+    in property <Meta> meta;
+    opacity: on ? 1 : 0;
+    visible: self.opacity > 0;
+    // Arrives with the picture behind it; the old text leaves faster, so the two hardly mix.
+    animate opacity { duration: root.on ? Motion.slow : Motion.quick; easing: Motion.enter; }
+    VerticalLayout {
+        alignment: end;
+        padding-bottom: 10px;
+        spacing: Theme.gap;
+        TitleArt { meta: root.meta; height: 130px; }
+        MetaLine { meta: root.meta; }
+        Overview { text: root.meta.overview; height: 116px; }
+    }
+}
+
+export component HomePage inherits Rectangle {
+    if !HomeData.loaded: Spinner { }
+    if HomeData.loaded: Reveal {
+        x: Theme.rail-content;
+        y: 92px;
+        width: 800px;
+        height: 436px;
+        Info { width: 100%; height: 100%; on: !HomeData.info-b-front; meta: HomeData.info-a; }
+        Info { width: 100%; height: 100%; on: HomeData.info-b-front; meta: HomeData.info-b; }
+    }
+
+    // The focused row stays at y 560; the whole stack slides under it.
+    Rectangle {
+        x: Theme.rail-content;
+        y: 560px - (HomeData.row < HomeData.rows.length ? HomeData.rows[HomeData.row].y : 0px);
+        width: 0;
+        height: 0;
+        animate y { duration: Motion.base; easing: Motion.enter; }
+        for row[r] in HomeData.rows: Rectangle {
+            x: 0;
+            y: row.y;
+            width: 1732px;
+            height: 402px;
+            opacity: row.shown ? 1 : 0;
+            visible: self.opacity > 0;
+            animate opacity { duration: Motion.base; easing: Motion.enter; }
+            Reveal {
+                index: r + 1;
+                Heading {
+                    x: 0;
+                    y: 0;
+                    height: 44px;
+                    text: row.kind == 0 ? @tr("Continue watching") : row.kind == 1 ? @tr("Recently added") : row.name;
+                }
+                if row.kind == 0: Shelf {
+                    x: 0;
+                    y: 72px;
+                    card-width: 380px;
+                    tile-height: 214px;
+                    gap: 36px;
+                    radius: Theme.radius-card;
+                    captions: Captions.all;
+                    cards: row.cards;
+                    first: row.first;
+                }
+                if row.kind != 0: Shelf { x: 0; y: 72px; cards: row.cards; first: row.first; }
+            }
+        }
+    }
+}

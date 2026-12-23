@@ -1,0 +1,295 @@
+//! One file per page. A new one is a module here, a `Screen` value and its line in `app.slint`.
+
+mod actions;
+mod add;
+mod address;
+mod addressing;
+mod bluetooth;
+mod code;
+mod entry;
+mod film;
+mod grid;
+mod home;
+mod join;
+mod learn;
+mod list;
+mod network;
+mod phone;
+pub mod player;
+mod remote_search;
+mod search;
+mod series;
+mod settings;
+mod steps;
+mod welcome;
+
+use std::any::Any;
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use fliks_core::api::{Client, Error, Result};
+use fliks_core::focus::Key;
+use fliks_core::keyboard::{Event, Keyboard};
+use fliks_core::models::{Kind, Media};
+use fliks_system::input;
+use fliks_system::remotes::{DeviceId, UserMaps};
+use slint::{Timer, TimerMode, Weak};
+
+pub use address::AddressPage;
+pub use code::CodePage;
+pub use grid::GridPage;
+pub use home::HomePage;
+pub use phone::PhonePage;
+pub use search::SearchPage;
+pub use settings::SettingsPage;
+pub use steps::{LanguagePage, NetworkStep};
+pub use welcome::WelcomePage;
+
+use crate::app::{self, App};
+use crate::first_start::Step;
+use crate::images::{Images, Spec};
+use crate::prefs::Prefs;
+use crate::system::System;
+use crate::{AppWindow, RemoteKey, Screen};
+
+/// Sections of the rail, in its order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    Home,
+    Search,
+    Movies,
+    Shows,
+    Settings,
+    Account,
+}
+
+/// What a page asks of the app.
+pub enum Cmd {
+    Open(Box<dyn Page>),
+    Back,
+    OpenRail,
+    /// The sign-in is over, or has succeeded.
+    SignIn,
+    Home,
+    ChangeServer,
+    /// Something shown on the root page was changed.
+    Changed,
+    Play(player::Target),
+    ActionFailed,
+    /// The first start's next step.
+    Next(Step),
+    /// A server was chosen: pair with it.
+    Pair,
+    /// What the entry page on top typed, for the page below.
+    Entered(String),
+    AskSignOut,
+}
+
+/// What a page works with.
+pub struct Cx {
+    /// The page being served.
+    pub id: u64,
+    pub client: Arc<Client>,
+    pub images: Images,
+    pub window: Weak<AppWindow>,
+    /// Whether the page, not the rail or a dialog, has focus.
+    pub focused: bool,
+    pub cmds: Vec<Cmd>,
+    pub sys: Arc<dyn System>,
+    pub prefs: Prefs,
+    pub maps: Arc<RwLock<UserMaps>>,
+    /// The page on screen.
+    pub top: u64,
+    /// The last button a remote sent, and the remotes that sent one.
+    pub last: RemoteKey,
+    pub heard: Vec<DeviceId>,
+}
+
+pub fn remote_key(key: Key) -> RemoteKey {
+    match key {
+        Key::Up => RemoteKey::Up,
+        Key::Down => RemoteKey::Down,
+        Key::Left => RemoteKey::Left,
+        Key::Right => RemoteKey::Right,
+        Key::Ok => RemoteKey::Ok,
+        Key::Back => RemoteKey::Back,
+        Key::Home => RemoteKey::Home,
+        Key::Menu => RemoteKey::Menu,
+        Key::PlayPause => RemoteKey::Play,
+        Key::Rewind => RemoteKey::Rewind,
+        Key::Forward => RemoteKey::Forward,
+    }
+}
+
+pub trait Page: Any {
+    fn screen(&self) -> Screen;
+
+    /// False while the page only shows that it is loading.
+    fn ready(&self) -> bool {
+        true
+    }
+
+    /// Set on the pages that show the rail.
+    fn section(&self) -> Option<Section> {
+        None
+    }
+
+    /// Asks for the page's data; again after a failure.
+    fn load(&mut self, _cx: &mut Cx) {}
+
+    fn key(&mut self, key: Key, cx: &mut Cx);
+
+    /// Draws the page and tells which picture goes behind it.
+    fn render(&mut self, window: &AppWindow, cx: &mut Cx) -> Option<Spec>;
+
+    /// Back on top; `changed` when a page above altered something.
+    fn returned(&mut self, _changed: bool, _cx: &mut Cx) {}
+
+    /// The text entry that has focus, if any.
+    fn keyboard(&mut self) -> Option<&mut Keyboard> {
+        None
+    }
+
+    fn text_event(&mut self, _event: Event, _cx: &mut Cx) {}
+
+    /// What an entry page opened from here typed.
+    fn entered(&mut self, _text: String, _cx: &mut Cx) {}
+
+    /// A remote's button, before it navigates; true when the page took it.
+    fn input(&mut self, _event: &input::Event, _cx: &mut Cx) -> bool {
+        false
+    }
+
+    /// For the dev script.
+    fn code(&self) -> Option<&str> {
+        None
+    }
+}
+
+impl Cx {
+    /// Runs `work` on a thread, then hands its answer to the page that asked, if it still exists.
+    pub fn run<P: Page, T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+        done: impl FnOnce(&mut P, &mut Cx, T) + Send + 'static,
+    ) {
+        let id = self.id;
+        std::thread::spawn(move || {
+            let answer = work();
+            let _ = slint::invoke_from_event_loop(move || app::with(|app| app.answer(id, done, answer)));
+        });
+    }
+
+    /// Hands each value of `from` to the page, as it comes.
+    pub fn forward<P: Page, T: Send + 'static>(&self, from: Receiver<T>, each: impl Fn(&mut P, &mut Cx, T) + Clone + Send + 'static) {
+        let id = self.id;
+        std::thread::spawn(move || {
+            for value in from {
+                let each = each.clone();
+                let _ = slint::invoke_from_event_loop(move || app::with(|app| app.answer(id, each, value)));
+            }
+        });
+    }
+
+    /// `run` for a request to the server.
+    pub fn spawn<P: Page, T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Client) -> Result<T> + Send + 'static,
+        done: impl FnOnce(&mut P, &mut Cx, Result<T>) + Send + 'static,
+    ) {
+        let client = self.client.clone();
+        self.run(move || work(&client), done);
+    }
+
+    pub fn save_prefs(&mut self) {
+        if self.prefs.save().is_err() {
+            self.cmds.push(Cmd::ActionFailed);
+        }
+    }
+
+    /// A page's data: shown as a failure when it cannot be had.
+    pub fn fetch<P: Page, T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Client) -> Result<T> + Send + 'static,
+        done: impl FnOnce(&mut P, &mut Cx, T) + Send + 'static,
+    ) {
+        let (id, client) = (self.id, self.client.clone());
+        std::thread::spawn(move || {
+            let answer = work(&client);
+            let _ = slint::invoke_from_event_loop(move || app::with(|app| app.data(id, done, answer)));
+        });
+    }
+
+    /// Something the user asked to change.
+    pub fn act<P: Page>(&self, method: &'static str, path: String, body: serde_json::Value, done: fn(&mut P, &mut Cx)) {
+        self.spawn(
+            move |c| c.call(method, &path, &body),
+            move |page, cx, answer| match answer {
+                Ok(()) => done(page, cx),
+                Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
+                Err(_) => cx.cmds.push(Cmd::ActionFailed),
+            },
+        );
+    }
+
+    /// Calls back into the page after a delay, or each time it elapses.
+    pub fn after<P: Page>(&self, timer: &Timer, mode: TimerMode, delay: Duration, run: fn(&mut P, &mut Cx)) {
+        let id = self.id;
+        timer.start(mode, delay, move || app::with(|app| app.on_page(id, run)));
+    }
+}
+
+/// The page of a title.
+pub fn title(media: Media) -> Box<dyn Page> {
+    if media.kind == Kind::Series { Box::new(series::SeriesPage::new(media)) } else { Box::new(film::FilmPage::new(media)) }
+}
+
+/// Nothing but a wait, while signing out.
+pub struct Blank;
+
+impl Page for Blank {
+    fn ready(&self) -> bool {
+        false
+    }
+
+    fn screen(&self) -> Screen {
+        Screen::Loading
+    }
+
+    fn key(&mut self, _key: Key, _cx: &mut Cx) {}
+
+    fn render(&mut self, _window: &AppWindow, _cx: &mut Cx) -> Option<Spec> {
+        None
+    }
+}
+
+/// The app's side of `spawn`, `fetch` and `after`.
+impl App {
+    pub fn on_page<P: Page>(&mut self, id: u64, run: impl FnOnce(&mut P, &mut Cx)) {
+        let Some(entry) = self.nav.get_mut(id) else { return };
+        let page: &mut dyn Any = entry.page.as_mut();
+        if let Some(page) = page.downcast_mut::<P>() {
+            self.cx.id = id;
+            run(page, &mut self.cx);
+        }
+    }
+
+    pub fn answer<P: Page, T>(&mut self, id: u64, done: impl FnOnce(&mut P, &mut Cx, T), answer: T) {
+        self.on_page(id, |page, cx| done(page, cx, answer));
+    }
+
+    pub fn data<P: Page, T>(&mut self, id: u64, done: impl FnOnce(&mut P, &mut Cx, T), answer: Result<T>) {
+        match answer {
+            Ok(data) => self.on_page(id, |page, cx| done(page, cx, data)),
+            Err(e) => {
+                let Some(entry) = self.nav.get_mut(id) else { return };
+                if matches!(e, Error::SignedOut) {
+                    return self.cx.cmds.push(Cmd::SignIn);
+                }
+                eprintln!("page load failed: {e:?}");
+                entry.failure = if matches!(e, Error::Offline(_)) { 1 } else { 2 };
+            }
+        }
+    }
+}

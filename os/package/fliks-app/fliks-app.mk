@@ -1,0 +1,14 @@
+FLIKS_APP_VERSION = 1
+FLIKS_APP_SITE = $(FLIKS_APP_PKGDIR)
+FLIKS_APP_SITE_METHOD = local
+FLIKS_APP_LICENSE = AGPL-3.0-only
+
+define FLIKS_APP_INSTALL_TARGET_CMDS
+	$(INSTALL) -D -m 0755 $(if $(FLIKS_APP_BINARY),$(FLIKS_APP_BINARY),$(@D)/placeholder.sh) $(TARGET_DIR)/usr/bin/fliks-tv
+endef
+
+define FLIKS_APP_USERS
+	fliks -1 fliks -1 * /data/fliks /bin/false video,render,input,audio,bluetooth Fliks
+endef
+
+$(eval $(generic-package))

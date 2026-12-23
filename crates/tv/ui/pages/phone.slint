@@ -1,0 +1,167 @@
+// Setup from a phone: how to start, the two numbers, the three steps, the end.
+import { Theme } from "../theme.slint";
+import { Heading, Icon, Label } from "../components/basics.slint";
+import { Button } from "../components/button.slint";
+import { Spinner } from "../components/spinner.slint";
+
+export enum PhoneView { waiting, code, connected, progress, done, stopped }
+export enum PhoneFault {
+    none, wrong-password, network-not-found, no-address, join-failed, server-unreachable, code-expired, version,
+    phone-lost, too-many-codes, timed-out, unavailable,
+}
+export struct PhoneLine { running: bool, done: bool, fault: PhoneFault }
+
+export global PhoneData {
+    in property <PhoneView> view;
+    in property <string> product;
+    in property <string> name;
+    in property <[string]> digits;
+    in property <int> seconds;
+    in property <string> check;
+    in property <[PhoneLine]> lines;
+    in property <string> wifi;
+    in property <bool> ethernet;
+    in property <bool> approval;
+    in property <PhoneFault> error;
+    in property <bool> remote;
+    in property <bool> restart;
+    in property <bool> pair-hint;
+    in property <int> at;
+
+    public pure function reason(fault: PhoneFault) -> string {
+        return fault == PhoneFault.wrong-password ? @tr("Wrong password")
+            : fault == PhoneFault.network-not-found ? @tr("Network not found")
+            : fault == PhoneFault.no-address ? @tr("No address received")
+            : fault == PhoneFault.join-failed ? @tr("Connection failed")
+            : fault == PhoneFault.server-unreachable ? @tr("Server unreachable")
+            : fault == PhoneFault.code-expired ? @tr("Sign-in not approved")
+            : fault == PhoneFault.version ? @tr("Update the app")
+            : fault == PhoneFault.phone-lost ? @tr("Bring your phone closer")
+            : fault == PhoneFault.too-many-codes ? @tr("Too many codes")
+            : fault == PhoneFault.timed-out ? @tr("Time is up")
+            : fault == PhoneFault.unavailable ? @tr("Bluetooth unavailable")
+            : "";
+    }
+}
+
+component Title inherits Heading {
+    x: 0;
+    width: 1920px;
+    height: 78px;
+    horizontal-alignment: center;
+    font-size: Theme.title;
+}
+
+component Centred inherits Label {
+    x: 0;
+    width: 1920px;
+    height: 48px;
+    horizontal-alignment: center;
+    color: Theme.mu;
+}
+
+component Remote inherits Button {
+    x: (1920px - self.width) / 2;
+    text: @tr("Continue with the remote");
+    focused: true;
+}
+
+export component PhonePage inherits Rectangle {
+    private property <bool> failed: PhoneData.view == PhoneView.progress
+        && (PhoneData.lines[0].fault != PhoneFault.none || PhoneData.lines[1].fault != PhoneFault.none || PhoneData.lines[2].fault != PhoneFault.none);
+    Image { x: Theme.page-margin; y: 84px; width: 74px; height: 81px; source: @image-url("../fliks.png"); }
+    if PhoneData.view == PhoneView.waiting: Rectangle {
+        Label { x: 96px; y: 236px; width: 1040px; height: 190px; vertical-alignment: bottom; wrap: word-wrap; font-size: Theme.title; font-weight: 700; text: @tr("Set up your {}", PhoneData.product); }
+        Label { x: 96px; y: 474px; height: 56px; font-size: Theme.code-text; text: @tr("Open Fliks on your phone."); }
+        Label { x: 96px; y: 544px; height: 56px; font-size: Theme.code-text; text: @tr("In Settings, tap “Add a Fliks device”."); }
+        if PhoneData.name != "": Icon { x: 96px; y: 650px; source: @image-url("../icons/bluetooth.svg"); colorize: Theme.mu; }
+        Label { x: 160px; y: 646px; height: 48px; font-size: Theme.lead; text: PhoneData.name; }
+        Button { x: 96px; y: 750px; text: @tr("Continue with the remote"); focused: true; }
+        if PhoneData.pair-hint: Label { x: 96px; y: 880px; height: 40px; color: Theme.mu; text: @tr("To pair the remote, hold its Home button."); }
+        Image { x: 1080px; y: 274px; width: 760px; height: 532px; source: @image-url("../device.png"); }
+    }
+    if PhoneData.view == PhoneView.code: Rectangle {
+        Title { y: 270px; text: @tr("Enter this code on your phone"); }
+        for digit[i] in PhoneData.digits: Rectangle {
+            x: 501px + i * 150px + (i >= 3 ? 34px : 0px);
+            y: 410px;
+            width: 132px;
+            height: 172px;
+            border-radius: Theme.radius-panel;
+            background: Theme.s1;
+            Label { width: parent.width; height: parent.height; horizontal-alignment: center; text: digit; font-size: Theme.digit; font-weight: 700; }
+        }
+        Centred { y: 626px; text: @tr("Expires in {} s", PhoneData.seconds); }
+        Remote { y: 740px; }
+    }
+    if PhoneData.view == PhoneView.connected: Rectangle {
+        Title { y: 270px; text: @tr("Type this number in the app"); }
+        // One bare number, unlike the six boxes of the pairing code.
+        Label { x: 0; y: 390px; width: 1920px; height: 240px; horizontal-alignment: center; text: PhoneData.check; font-size: 2 * Theme.digit; font-weight: 700; letter-spacing: 32px; }
+        if PhoneData.error != PhoneFault.none: Centred { y: 650px; color: Theme.error; text: PhoneData.reason(PhoneData.error); }
+        Remote { y: 740px; }
+    }
+    if PhoneData.view == PhoneView.progress: Rectangle {
+        Title { y: 160px; text: @tr("Setting up “{}”", PhoneData.name); }
+        for line[i] in PhoneData.lines: row := Rectangle {
+            property <bool> bad: line.fault != PhoneFault.none;
+            property <bool> reached: line.done || line.running || self.bad;
+            property <string> sub: self.bad ? PhoneData.reason(line.fault)
+                : i == 0 && line.done && !PhoneData.ethernet && PhoneData.wifi != "" ? @tr("Connected to “{}”", PhoneData.wifi)
+                : "";
+            x: 460px;
+            y: 292px + i * 150px;
+            width: 1000px;
+            height: 132px;
+            border-radius: Theme.radius-panel;
+            background: self.reached ? Theme.s1 : transparent;
+            if line.done || self.bad: Icon {
+                x: 40px;
+                y: 38px;
+                size: 56px;
+                colorize: line.done ? Theme.ok : Theme.error;
+                source: line.done ? @image-url("../icons/circle-check.svg") : @image-url("../icons/circle-exclamation-point.svg");
+            }
+            if line.running: Spinner { x: 40px; y: 38px; size: 56px; }
+            VerticalLayout {
+                x: 128px;
+                width: parent.width - self.x - 40px;
+                alignment: center;
+                Label {
+                    font-size: Theme.code-text;
+                    font-weight: 600;
+                    color: row.reached ? Theme.tx : Theme.mu;
+                    text: i == 0 ? (PhoneData.ethernet ? @tr("Network cable") : "Wi-Fi") : i == 1 ? @tr("Fliks server") : @tr("Your account");
+                }
+                if row.sub != "": Label { color: row.bad ? Theme.error : Theme.mu; text: row.sub; }
+            }
+        }
+        if PhoneData.approval: Centred { y: 756px; text: @tr("Number: {}", PhoneData.check); }
+        Centred {
+            y: 820px;
+            color: root.failed ? Theme.tx : Theme.mu;
+            text: root.failed ? @tr("Fix it on your phone.")
+                : PhoneData.error == PhoneFault.phone-lost ? PhoneData.reason(PhoneData.error)
+                : @tr("Keep your phone close.");
+        }
+        if PhoneData.remote: Remote { y: 900px; }
+    }
+    if PhoneData.view == PhoneView.done: Rectangle {
+        Icon { x: (1920px - self.width) / 2; y: 360px; size: 128px; colorize: Theme.ok; source: @image-url("../icons/circle-check.svg"); }
+        Title { y: 540px; text: @tr("“{}” is ready", PhoneData.name); }
+    }
+    if PhoneData.view == PhoneView.stopped: Rectangle {
+        Title { y: 340px; text: PhoneData.restart ? @tr("Phone setup stopped") : @tr("Set up with the remote"); }
+        Centred { y: 460px; text: PhoneData.reason(PhoneData.error); }
+        if PhoneData.pair-hint: Centred { y: 760px; color: Theme.mu; text: @tr("To pair the remote, hold its Home button."); }
+        HorizontalLayout {
+            x: (1920px - self.preferred-width) / 2;
+            y: 600px;
+            width: self.preferred-width;
+            height: self.preferred-height;
+            spacing: 24px;
+            if PhoneData.restart: Button { text: @tr("Start again"); focused: PhoneData.at == 0; }
+            Button { text: @tr("Continue with the remote"); focused: !PhoneData.restart || PhoneData.at == 1; }
+        }
+    }
+}

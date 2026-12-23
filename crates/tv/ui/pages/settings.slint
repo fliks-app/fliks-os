@@ -1,0 +1,90 @@
+import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
+import { Heading, Icon, Label } from "../components/basics.slint";
+import { Sheet, Row, SheetButton } from "../components/sheet.slint";
+import { StatusLine, Note } from "../components/status.slint";
+import { Spinner } from "../components/spinner.slint";
+import { Remote, RemoteKey, KeyName } from "../components/remote.slint";
+
+export global SettingsData {
+    // 0 network, 1 Bluetooth, 2 server and account, 3 general
+    in property <int> section;
+    // Whether focus is in the right pane.
+    in property <bool> inside;
+    in property <[Row]> rows;
+    in property <[SheetButton]> buttons;
+    in property <length> buttons-y;
+    in property <Note> note;
+    in property <bool> waiting;
+    in property <RemoteKey> last-key;
+}
+
+export component SettingsPage inherits Rectangle {
+    Heading { x: 96px; y: 84px; height: 64px; font-size: Theme.display; text: @tr("Settings"); }
+    for item[i] in [
+        { icon: @image-url("../icons/network.svg"), name: @tr("Network") },
+        { icon: @image-url("../icons/bluetooth.svg"), name: @tr("Bluetooth devices") },
+        { icon: @image-url("../icons/server.svg"), name: @tr("Server and account") },
+        { icon: @image-url("../icons/settings.svg"), name: @tr("General") },
+    ]: Rectangle {
+        x: 68px;
+        y: 182px + i * 90px;
+        width: 480px;
+        height: 80px;
+        border-radius: Theme.radius-key;
+        background: SettingsData.section != i ? transparent : SettingsData.inside ? Theme.s2 : Theme.tx;
+        animate background { duration: Motion.quick; easing: Motion.enter; }
+        Icon {
+            x: 28px;
+            y: 23px;
+            size: 34px;
+            source: item.icon;
+            colorize: SettingsData.section != i ? Theme.mu : SettingsData.inside ? Theme.tx : Theme.bg;
+        }
+        Label {
+            x: 84px;
+            height: parent.height;
+            text: item.name;
+            font-size: Theme.lead;
+            font-weight: 600;
+            color: SettingsData.section != i ? Theme.mu : SettingsData.inside ? Theme.tx : Theme.bg;
+        }
+    }
+    Sheet {
+        x: 640px;
+        y: 96px;
+        width: 1184px;
+        rows: SettingsData.rows;
+        buttons: SettingsData.buttons;
+        buttons-y: SettingsData.buttons-y;
+    }
+    if SettingsData.waiting: Spinner { x: 640px + (1184px - self.width) / 2; y: 496px; }
+    StatusLine { x: 640px; y: 992px; width: 1184px; note: SettingsData.note; }
+    if SettingsData.section == 1: Rectangle {
+        x: 1396px;
+        y: 96px;
+        width: 428px;
+        height: 830px;
+        border-radius: Theme.radius-field;
+        background: Theme.s1;
+        Remote { x: (parent.width - self.width) / 2; y: 44px; height: 620px; hot: SettingsData.last-key; }
+        Label {
+            y: 696px;
+            width: parent.width;
+            height: 32px;
+            horizontal-alignment: center;
+            font-size: Theme.small;
+            color: Theme.mu;
+            text: @tr("Last button received");
+        }
+        Label {
+            y: 738px;
+            width: parent.width;
+            height: 42px;
+            horizontal-alignment: center;
+            font-size: Theme.code-text;
+            font-weight: 700;
+            text: KeyName.of(SettingsData.last-key);
+        }
+    }
+}

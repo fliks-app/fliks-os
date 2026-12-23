@@ -1,0 +1,80 @@
+import { Theme } from "../theme.slint";
+import { Heading, Label } from "../components/basics.slint";
+import { Button, ButtonRow } from "../components/button.slint";
+import { Card } from "../components/tile.slint";
+import { Shelf } from "../components/shelf.slint";
+import { Meta, TitleArt, MetaLine, Overview } from "../components/meta.slint";
+import { Reveal } from "../components/reveal.slint";
+
+export global FilmData {
+    in property <Meta> meta;
+    in property <bool> liked;
+    in property <bool> watched;
+    in property <int> resume-seconds;
+    // -1 when focus is elsewhere
+    in property <int> button: -1;
+    in property <[Card]> similar;
+    in property <int> first;
+}
+
+export component FilmPage inherits Rectangle {
+    TitleArt {
+        x: Theme.page-margin;
+        y: 96px;
+        width: FilmData.meta.has-logo ? 460px : 1100px;
+        height: 130px;
+        meta: FilmData.meta;
+    }
+    MetaLine { x: Theme.page-margin; y: 254px; meta: FilmData.meta; }
+    Overview { x: Theme.page-margin; y: 318px; width: 820px; height: 150px; text: FilmData.meta.overview; }
+    ButtonRow {
+        x: Theme.page-margin;
+        y: 500px;
+        Button {
+            property <int> s: FilmData.resume-seconds;
+            property <string> time: (s >= 3600 ? floor(s / 3600) + ":" + (mod(floor(s / 60), 60) < 10 ? "0" : "") : "")
+                + mod(floor(s / 60), 60) + ":" + (mod(s, 60) < 10 ? "0" : "") + mod(s, 60);
+            has-icon: true;
+            icon: @image-url("../icons/play.svg");
+            text: s > 0 ? @tr("Resume at {}", time) : @tr("Play");
+            focused: FilmData.button == 0;
+        }
+        Button {
+            has-icon: true;
+            icon: @image-url("../icons/heart.svg");
+            focused: FilmData.button == 1;
+            icon-color: FilmData.liked ? Theme.pr : self.focused ? Theme.bg : Theme.tx;
+        }
+        Button {
+            has-icon: true;
+            icon: @image-url("../icons/check.svg");
+            focused: FilmData.button == 2;
+            icon-color: FilmData.watched ? Theme.ok : self.focused ? Theme.bg : Theme.tx;
+        }
+    }
+    Label {
+        x: Theme.page-margin;
+        y: 586px;
+        height: 34px;
+        font-size: Theme.caption;
+        color: Theme.mu;
+        text: FilmData.button == 1 ? (FilmData.liked ? @tr("Remove from likes") : @tr("Like"))
+            : FilmData.button == 2 ? (FilmData.watched ? @tr("Mark as unwatched") : @tr("Mark as watched")) : "";
+    }
+    if FilmData.similar.length > 0: Reveal {
+        x: Theme.page-margin;
+        y: 650px;
+        width: 1824px;
+        height: 370px;
+        Heading { x: 0; y: 0; height: 44px; text: @tr("Similar movies"); }
+        Shelf {
+            x: 0;
+            y: 68px;
+            card-width: 194px;
+            tile-height: 291px;
+            gap: 25px;
+            cards: FilmData.similar;
+            first: FilmData.first;
+        }
+    }
+}

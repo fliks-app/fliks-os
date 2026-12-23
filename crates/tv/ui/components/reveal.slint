@@ -1,0 +1,21 @@
+import { Motion, StageState } from "../motion.slint";
+
+// Content that arrives: a short fade and rise, staggered by `index`, not replayed on Back.
+export component Reveal inherits Rectangle {
+    in property <int> index;
+    private property <float> p: StageState.fresh ? 0 : 1;
+    animate p {
+        duration: StageState.fresh ? Motion.base : 0ms;
+        delay: StageState.fresh ? Motion.stagger * min(root.index, 6) : 0ms;
+        easing: Motion.enter;
+    }
+    init => { p = 1; }
+    Rectangle {
+        x: 0;
+        y: (1 - root.p) * Motion.rise;
+        width: root.width;
+        height: root.height;
+        opacity: root.p;
+        @children
+    }
+}

@@ -1,0 +1,8 @@
+[Unit]
+Description=Wait for the app to say it started
+
+[Path]
+PathExists=/run/fliks/healthy
+
+[Install]
+WantedBy=multi-user.target

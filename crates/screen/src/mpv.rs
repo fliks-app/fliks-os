@@ -1,0 +1,487 @@
+//! The one libmpv wrapper: the client API, and the render API under the UI of both outputs.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::rc::Rc;
+use std::time::Instant;
+
+#[repr(C)]
+struct RenderParam {
+    kind: c_int,
+    data: *mut c_void,
+}
+
+#[repr(C)]
+struct InitParams {
+    get_proc_address: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
+    context: *mut c_void,
+}
+
+#[repr(C)]
+struct Fbo {
+    fbo: c_int,
+    width: c_int,
+    height: c_int,
+    format: c_int,
+}
+
+#[repr(C)]
+struct DrmParams {
+    fd: c_int,
+    crtc_id: c_int,
+    connector_id: c_int,
+    request: *mut *mut c_void,
+    render_fd: c_int,
+}
+
+#[repr(C)]
+struct SurfaceSize {
+    width: c_int,
+    height: c_int,
+}
+
+#[repr(C)]
+struct Event {
+    id: c_int,
+    error: c_int,
+    userdata: u64,
+    data: *const c_void,
+}
+
+#[repr(C)]
+struct LogMessage {
+    prefix: *const c_char,
+    level: *const c_char,
+    text: *const c_char,
+}
+
+#[repr(C)]
+struct Property {
+    name: *const c_char,
+    format: c_int,
+    data: *const *const c_char,
+}
+
+#[repr(C)]
+struct StartFile {
+    entry: i64,
+}
+
+#[repr(C)]
+struct EndFile {
+    reason: c_int,
+    error: c_int,
+    entry: i64,
+}
+
+type Callback = Option<unsafe extern "C" fn(*mut c_void)>;
+
+#[link(name = "mpv")]
+unsafe extern "C" {
+    fn mpv_create() -> *mut c_void;
+    fn mpv_set_option_string(mpv: *mut c_void, name: *const c_char, value: *const c_char) -> c_int;
+    fn mpv_initialize(mpv: *mut c_void) -> c_int;
+    fn mpv_terminate_destroy(mpv: *mut c_void);
+    fn mpv_command(mpv: *mut c_void, args: *const *const c_char) -> c_int;
+    fn mpv_command_async(mpv: *mut c_void, reply: u64, args: *const *const c_char) -> c_int;
+    fn mpv_observe_property(mpv: *mut c_void, group: u64, name: *const c_char, format: c_int) -> c_int;
+    fn mpv_unobserve_property(mpv: *mut c_void, group: u64) -> c_int;
+    fn mpv_get_property_string(mpv: *mut c_void, name: *const c_char) -> *mut c_char;
+    fn mpv_free(data: *mut c_void);
+    fn mpv_request_log_messages(mpv: *mut c_void, level: *const c_char) -> c_int;
+    fn mpv_wait_event(mpv: *mut c_void, timeout: f64) -> *const Event;
+    fn mpv_set_wakeup_callback(mpv: *mut c_void, callback: Callback, data: *mut c_void);
+    fn mpv_error_string(error: c_int) -> *const c_char;
+    fn mpv_render_context_create(context: *mut *mut c_void, mpv: *mut c_void, params: *mut RenderParam) -> c_int;
+    fn mpv_render_context_set_update_callback(context: *mut c_void, callback: Callback, data: *mut c_void);
+    fn mpv_render_context_update(context: *mut c_void) -> u64;
+    fn mpv_render_context_render(context: *mut c_void, params: *mut RenderParam) -> c_int;
+    fn mpv_render_context_report_swap(context: *mut c_void);
+    fn mpv_render_context_free(context: *mut c_void);
+}
+
+unsafe extern "C" {
+    fn setlocale(category: c_int, locale: *const c_char) -> *mut c_char;
+}
+const LC_NUMERIC: c_int = 1;
+const FORMAT_STRING: c_int = 1;
+const OPTION_NOT_FOUND: c_int = -5;
+const UPDATE_FRAME: u64 = 1;
+
+/// What `next` hands back.
+pub enum Happened {
+    Started(i64),
+    Restarted,
+    /// `eof` or a failure; a stop or a replacement says nothing.
+    Finished {
+        entry: i64,
+        failed: bool,
+    },
+}
+
+fn check(code: c_int, what: &str) -> Result<(), String> {
+    if code >= 0 {
+        return Ok(());
+    }
+    // SAFETY: mpv returns a static string for any code.
+    let reason = unsafe { CStr::from_ptr(mpv_error_string(code)) }.to_string_lossy();
+    Err(format!("mpv {what}: {reason}"))
+}
+
+/// Stream URLs carry their token in the query.
+fn redact(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("token=") {
+        out.push_str(&rest[..at + 6]);
+        out.push('…');
+        let tail = &rest[at + 6..];
+        rest = &tail[tail.find(|c: char| c == '&' || c == '\'' || c == '"' || c.is_whitespace()).unwrap_or(tail.len())..];
+    }
+    out + rest
+}
+
+fn c_strings(args: &[&str]) -> Option<Vec<CString>> {
+    args.iter().map(|a| CString::new(*a).ok()).collect()
+}
+
+fn pointers(owned: &[CString]) -> Vec<*const c_char> {
+    owned.iter().map(|a| a.as_ptr()).chain([std::ptr::null()]).collect()
+}
+
+pub struct Mpv {
+    raw: *mut c_void,
+    /// The last value of every observed property that has one.
+    values: RefCell<HashMap<String, String>>,
+    happened: RefCell<VecDeque<Happened>>,
+}
+
+impl Mpv {
+    /// An option this build of mpv does not have is left out.
+    pub fn new(options: &[(&str, &str)]) -> Result<Self, String> {
+        // SAFETY: mpv refuses any other decimal separator; then an allocation, checked for null.
+        let raw = unsafe {
+            setlocale(LC_NUMERIC, c"C".as_ptr());
+            mpv_create()
+        };
+        if raw.is_null() {
+            return Err("mpv_create failed".into());
+        }
+        let mpv = Self { raw, values: RefCell::default(), happened: RefCell::default() };
+        for (name, value) in options {
+            let (n, v) = (CString::new(*name).unwrap_or_default(), CString::new(*value).unwrap_or_default());
+            // SAFETY: live handle and C strings.
+            let code = unsafe { mpv_set_option_string(raw, n.as_ptr(), v.as_ptr()) };
+            if code != OPTION_NOT_FOUND {
+                check(code, &format!("option {name}={value}"))?;
+            }
+        }
+        // SAFETY: live handle and C strings.
+        unsafe {
+            check(mpv_initialize(raw), "initialise")?;
+            mpv_request_log_messages(raw, c"warn".as_ptr());
+        }
+        Ok(mpv)
+    }
+
+    /// `notify` runs on mpv's threads, whenever there is something to `drain`. Leaked: set it once.
+    pub fn on_wakeup(&self, notify: fn()) {
+        unsafe extern "C" fn wakeup(data: *mut c_void) {
+            // SAFETY: the function leaked by `on_wakeup`.
+            unsafe { (*data.cast::<fn()>())() }
+        }
+        // SAFETY: live handle, and the data lives for ever.
+        unsafe { mpv_set_wakeup_callback(self.raw, Some(wakeup), Box::into_raw(Box::new(notify)).cast()) }
+    }
+
+    /// Does not wait for the player, which may itself be waiting for this thread to draw.
+    pub fn command(&self, args: &[&str]) {
+        let Some(owned) = c_strings(args) else { return };
+        // SAFETY: a NULL-terminated array of C strings, which mpv copies.
+        let code = unsafe { mpv_command_async(self.raw, 0, pointers(&owned).as_mut_ptr()) };
+        // Never says what the arguments were: a URL holds a token.
+        if let Err(e) = check(code, args.first().unwrap_or(&"")) {
+            eprintln!("{e}");
+        }
+    }
+
+    /// Waits until the command has run; not for anything done while a picture is moving.
+    pub fn command_now(&self, args: &[&str]) {
+        let Some(owned) = c_strings(args) else { return };
+        // SAFETY: a NULL-terminated array of C strings.
+        let code = unsafe { mpv_command(self.raw, pointers(&owned).as_mut_ptr()) };
+        if let Err(e) = check(code, args.first().unwrap_or(&"")) {
+            eprintln!("{e}");
+        }
+    }
+
+    /// Keeps `get` up to date for a property; `group` is what `unobserve` takes.
+    pub fn observe(&self, group: u64, name: &str) {
+        let Ok(name) = CString::new(name) else { return };
+        // SAFETY: live handle and C string.
+        unsafe { mpv_observe_property(self.raw, group, name.as_ptr(), FORMAT_STRING) };
+    }
+
+    pub fn unobserve(&self, group: u64) {
+        // SAFETY: live handle.
+        unsafe { mpv_unobserve_property(self.raw, group) };
+    }
+
+    /// An observed property as of the last `drain`.
+    pub fn get(&self, name: &str) -> Option<String> {
+        self.values.borrow().get(name).cloned()
+    }
+
+    pub fn number<T: std::str::FromStr>(&self, name: &str) -> Option<T> {
+        self.values.borrow().get(name)?.parse().ok()
+    }
+
+    /// What a command about to be run will make of a property, until mpv says.
+    pub fn expect(&self, name: &str, value: String) {
+        self.values.borrow_mut().insert(name.into(), value);
+    }
+
+    /// Asks the player and waits: for one-off questions, never per tick.
+    pub fn ask(&self, name: &str) -> Option<String> {
+        let name = CString::new(name).ok()?;
+        // SAFETY: the returned string is copied then freed with mpv_free.
+        unsafe {
+            let value = mpv_get_property_string(self.raw, name.as_ptr());
+            if value.is_null() {
+                return None;
+            }
+            let copy = CStr::from_ptr(value).to_string_lossy().into_owned();
+            mpv_free(value.cast());
+            Some(copy)
+        }
+    }
+
+    /// Takes in what mpv has to say, without waiting; true when `next` has something.
+    pub fn drain(&self) -> bool {
+        loop {
+            // SAFETY: live handle; the event is valid until the next call, its data follows its id.
+            unsafe {
+                let event = &*mpv_wait_event(self.raw, 0.0);
+                let happened = match event.id {
+                    0 => break,
+                    2 => {
+                        let m = &*event.data.cast::<LogMessage>();
+                        let s = |p| CStr::from_ptr(p).to_string_lossy();
+                        eprint!("mpv {} [{}] {}", s(m.level), s(m.prefix), redact(&s(m.text)));
+                        continue;
+                    }
+                    6 => Happened::Started((*event.data.cast::<StartFile>()).entry),
+                    7 => {
+                        let end = &*event.data.cast::<EndFile>();
+                        // 0: end of file, 4: error.
+                        if end.reason != 0 && end.reason != 4 {
+                            continue;
+                        }
+                        Happened::Finished { entry: end.entry, failed: end.reason == 4 }
+                    }
+                    21 => Happened::Restarted,
+                    22 => {
+                        let p = &*event.data.cast::<Property>();
+                        let name = CStr::from_ptr(p.name).to_string_lossy().into_owned();
+                        if p.format == FORMAT_STRING {
+                            self.values.borrow_mut().insert(name, CStr::from_ptr(*p.data).to_string_lossy().into_owned());
+                        } else {
+                            self.values.borrow_mut().remove(&name);
+                        }
+                        continue;
+                    }
+                    _ => continue,
+                };
+                self.happened.borrow_mut().push_back(happened);
+            }
+        }
+        !self.happened.borrow().is_empty()
+    }
+
+    pub fn next(&self) -> Option<Happened> {
+        self.drain();
+        self.happened.borrow_mut().pop_front()
+    }
+}
+
+impl Drop for Mpv {
+    fn drop(&mut self) {
+        // SAFETY: created by mpv_create, destroyed once.
+        unsafe { mpv_terminate_destroy(self.raw) }
+    }
+}
+
+/// What a player page reads and writes about the picture; the output does the rest.
+#[derive(Default)]
+pub struct Surface {
+    /// A file is loaded: its frames cover the window's background.
+    pub active: Cell<bool>,
+    /// Start and end of every frame drawn, while the dev script measures.
+    pub frames: RefCell<Option<Vec<(Instant, Instant)>>>,
+}
+
+impl Surface {
+    pub fn frame_start(&self) {
+        if let Some(frames) = &mut *self.frames.borrow_mut() {
+            let now = Instant::now();
+            frames.push((now, now));
+        }
+    }
+
+    pub fn frame_end(&self) {
+        if let Some(frame) = self.frames.borrow_mut().as_mut().and_then(|f| f.last_mut()) {
+            frame.1 = Instant::now();
+        }
+    }
+}
+
+/// Where the box's hardware planes are, for mpv to add the video to our atomic request.
+pub(crate) struct Planes {
+    pub fd: c_int,
+    pub crtc: u32,
+    pub connector: u32,
+    pub request: *mut *mut c_void,
+    pub size: (u32, u32),
+}
+
+const FRAMEBUFFER_BINDING: u32 = 0x8CA6;
+const TEXTURE0: u32 = 0x84C0;
+/// What Slint's renderer leaves on and mpv expects off: cull face, stencil, blend, scissor.
+const LEFT_ON: [u32; 4] = [0x0B44, 0x0B90, 0x0BE2, 0x0C11];
+
+pub type GetProc<'a> = &'a dyn Fn(&CStr) -> *const c_void;
+type Update = Box<dyn Fn() + Send + Sync>;
+
+/// An mpv render context on the current GL context.
+pub struct Render {
+    context: *mut c_void,
+    get_integer: unsafe extern "C" fn(u32, *mut c_int),
+    disable: unsafe extern "C" fn(u32),
+    active_texture: unsafe extern "C" fn(u32),
+    get_error: unsafe extern "C" fn() -> u32,
+    update: *mut Update,
+    _mpv: Rc<Mpv>,
+}
+
+unsafe extern "C" fn proc_address(get: *mut c_void, name: *const c_char) -> *mut c_void {
+    // SAFETY: `get` is the loader `Render::create` was given, `name` a C string from mpv.
+    unsafe { (*get.cast::<GetProc>())(CStr::from_ptr(name)).cast_mut() }
+}
+
+unsafe extern "C" fn updated(data: *mut c_void) {
+    // SAFETY: the box lives until the callback is removed.
+    unsafe { (*data.cast::<Update>())() }
+}
+
+impl Render {
+    /// `on_update` runs on mpv's threads when a frame may be waiting.
+    pub fn new(mpv: Rc<Mpv>, get: GetProc, on_update: impl Fn() + Send + Sync + 'static) -> Result<Self, String> {
+        Self::create(mpv, get, None, Box::new(on_update))
+    }
+
+    pub(crate) fn create(mpv: Rc<Mpv>, mut get: GetProc, planes: Option<Planes>, on_update: Update) -> Result<Self, String> {
+        let [get_integer, disable, active_texture, get_error] =
+            [c"glGetIntegerv", c"glDisable", c"glActiveTexture", c"glGetError"].map(get);
+        if [get_integer, disable, active_texture, get_error].iter().any(|f| f.is_null()) {
+            return Err("no OpenGL functions".into());
+        }
+        let mut init = InitParams { get_proc_address: proc_address, context: (&raw mut get).cast() };
+        let mut drm = planes.as_ref().map(|p| DrmParams {
+            fd: p.fd,
+            crtc_id: p.crtc as c_int,
+            connector_id: p.connector as c_int,
+            request: p.request,
+            render_fd: -1,
+        });
+        let mut size = planes.as_ref().map(|p| SurfaceSize { width: p.size.0 as c_int, height: p.size.1 as c_int });
+        let mut params = vec![
+            RenderParam { kind: 1, data: c"opengl".as_ptr().cast_mut().cast() },
+            RenderParam { kind: 2, data: (&raw mut init).cast() },
+        ];
+        if let (Some(size), Some(drm)) = (&mut size, &mut drm) {
+            params.push(RenderParam { kind: 15, data: std::ptr::from_mut(size).cast() });
+            params.push(RenderParam { kind: 16, data: std::ptr::from_mut(drm).cast() });
+        }
+        params.push(RenderParam { kind: 0, data: std::ptr::null_mut() });
+        let mut context = std::ptr::null_mut();
+        // SAFETY: the parameters outlive the call, which copies the DRM structures; the GL context is current.
+        check(unsafe { mpv_render_context_create(&mut context, mpv.raw, params.as_mut_ptr()) }, "render context")?;
+        let update = Box::into_raw(Box::new(on_update));
+        // SAFETY: the box is freed only after the callback is removed; the GL symbols have these signatures.
+        unsafe {
+            mpv_render_context_set_update_callback(context, Some(updated), update.cast());
+            Ok(Self {
+                context,
+                get_integer: std::mem::transmute::<*const c_void, unsafe extern "C" fn(u32, *mut c_int)>(get_integer),
+                disable: std::mem::transmute::<*const c_void, unsafe extern "C" fn(u32)>(disable),
+                active_texture: std::mem::transmute::<*const c_void, unsafe extern "C" fn(u32)>(active_texture),
+                get_error: std::mem::transmute::<*const c_void, unsafe extern "C" fn() -> u32>(get_error),
+                update,
+                _mpv: mpv,
+            })
+        }
+    }
+
+    /// Draws the current video frame into the bound framebuffer.
+    pub fn draw(&self, (width, height): (u32, u32)) {
+        let mut bound = 0;
+        // SAFETY: the GL context is current where this is called.
+        unsafe {
+            (self.get_integer)(FRAMEBUFFER_BINDING, &mut bound);
+            LEFT_ON.iter().for_each(|&capability| (self.disable)(capability));
+            (self.active_texture)(TEXTURE0);
+            // mpv would take an error Slint left behind for its own and give up on the file.
+            for _ in 0..8 {
+                if (self.get_error)() == 0 {
+                    break;
+                }
+            }
+        }
+        let mut fbo = Fbo { fbo: bound, width: width as c_int, height: height as c_int, format: 0 };
+        // Screenshots render into a texture laid out like the window, so both want the flip.
+        let (mut flip, mut block): (c_int, c_int) = (1, 0);
+        let mut params = [
+            RenderParam { kind: 3, data: (&raw mut fbo).cast() },
+            RenderParam { kind: 4, data: (&raw mut flip).cast() },
+            // Waiting for the frame's time would stall the UI.
+            RenderParam { kind: 12, data: (&raw mut block).cast() },
+            RenderParam { kind: 0, data: std::ptr::null_mut() },
+        ];
+        // SAFETY: live context and current GL context.
+        if let Err(e) = check(unsafe { mpv_render_context_render(self.context, params.as_mut_ptr()) }, "render") {
+            eprintln!("{e}");
+        }
+    }
+
+    pub fn report_swap(&self) {
+        // SAFETY: live context.
+        unsafe { mpv_render_context_report_swap(self.context) }
+    }
+
+    /// Whether a new video frame waits to be drawn.
+    pub fn has_frame(&self) -> bool {
+        // SAFETY: live context.
+        unsafe { mpv_render_context_update(self.context) & UPDATE_FRAME != 0 }
+    }
+}
+
+impl Drop for Render {
+    fn drop(&mut self) {
+        // SAFETY: created once, freed once, with the GL context current; then nothing calls the box.
+        unsafe {
+            mpv_render_context_set_update_callback(self.context, None, std::ptr::null_mut());
+            mpv_render_context_free(self.context);
+            drop(Box::from_raw(self.update));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_token_never_reaches_the_log() {
+        let line = super::redact("Failed to open http://a/b?token=abc.def&sid=1 and 'x?token=zz'.");
+        assert_eq!(line, "Failed to open http://a/b?token=…&sid=1 and 'x?token=…'.");
+    }
+}

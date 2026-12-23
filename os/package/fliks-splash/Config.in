@@ -1,0 +1,4 @@
+config BR2_PACKAGE_FLIKS_SPLASH
+	bool "fliks-splash"
+	help
+	  Draws the logo on the framebuffer until the app shows its first frame.

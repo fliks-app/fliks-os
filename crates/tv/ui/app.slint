@@ -1,0 +1,120 @@
+import "fonts/Figtree.ttf";
+import { Theme } from "theme.slint";
+import { Motion, StageState, Transition } from "motion.slint";
+import { Ui, Screen } from "ui.slint";
+import { Spinner } from "components/spinner.slint";
+import { KeyboardData } from "components/keyboard.slint";
+import { Card } from "components/tile.slint";
+import { Meta } from "components/meta.slint";
+import { Rail } from "components/rail.slint";
+import { Notice } from "components/notice.slint";
+import { Dialog, Toast } from "components/overlay.slint";
+import { Stage, Backdrop } from "components/stage.slint";
+import { AddressPage, AddressData } from "pages/address.slint";
+import { CodePage, CodeData } from "pages/code.slint";
+import { HomePage, HomeData, HomeRow } from "pages/home.slint";
+import { GridPage, GridData } from "pages/grid.slint";
+import { SearchPage, SearchData } from "pages/search.slint";
+import { FilmPage, FilmData } from "pages/film.slint";
+import { SeriesPage, SeriesData, SeasonRow, EpisodeRow } from "pages/series.slint";
+import { PlayerPage, PlayerData, PlayerChoice, Stat, StatLine } from "pages/player.slint";
+
+import { SettingsPage, SettingsData } from "pages/settings.slint";
+import { ListPage, ListData } from "pages/list.slint";
+import { EntryPage, EntryData } from "pages/entry.slint";
+import { WelcomePage, WelcomeData } from "pages/welcome.slint";
+import { PhonePage, PhoneData } from "pages/phone.slint";
+import { Row, RowKind, RowIcon, Head, Sub, Title, Btn, SheetButton } from "components/sheet.slint";
+import { Note } from "components/status.slint";
+import { RemoteKey } from "components/remote.slint";
+
+export { Row, RowKind, RowIcon, Head, Sub, Title, Btn, SheetButton, Note, RemoteKey }
+export { SettingsData, ListData, EntryData, WelcomeData, PhoneData }
+export { Ui, Screen, StageState, Transition, KeyboardData, Card, Meta, HomeRow, SeasonRow, EpisodeRow, PlayerChoice, Stat, StatLine }
+export { AddressData, CodeData, HomeData, GridData, SearchData, FilmData, SeriesData, PlayerData }
+
+export component AppWindow inherits Window {
+    preferred-width: 1920px;
+    preferred-height: 1080px;
+    title: "Fliks";
+    background: Theme.bg;
+    default-font-family: "Figtree";
+    forward-focus: scope;
+    changed width => { Ui.resized(); }
+    changed height => { Ui.resized(); }
+
+    scope := FocusScope {
+        key-pressed(event) => {
+            Ui.key(event.text, event.modifiers.control || event.modifiers.alt || event.modifiers.meta);
+            accept
+        }
+    }
+
+    Backdrop { }
+
+    // Every page is drawn for this size: `Ui.resized` scales it to the window.
+    frame := Rectangle {
+        width: 1920px;
+        height: 1080px;
+
+        Stage {
+            for id in Ui.visit: Rectangle {
+                if Ui.failure != 0: Notice { }
+                if Ui.failure == 0 && Ui.screen == Screen.loading: Spinner { }
+                if Ui.failure == 0 && Ui.screen == Screen.address: AddressPage { }
+                if Ui.failure == 0 && Ui.screen == Screen.code: CodePage { }
+                if Ui.failure == 0 && Ui.screen == Screen.home: HomePage { }
+                if Ui.failure == 0 && Ui.screen == Screen.grid: GridPage { }
+                if Ui.failure == 0 && Ui.screen == Screen.search: SearchPage { }
+                if Ui.failure == 0 && Ui.screen == Screen.film: FilmPage { }
+                if Ui.failure == 0 && Ui.screen == Screen.series: SeriesPage { }
+                if Ui.failure == 0 && Ui.screen == Screen.settings: SettingsPage { }
+                if Ui.failure == 0 && Ui.screen == Screen.list: ListPage { }
+                if Ui.failure == 0 && Ui.screen == Screen.entry: EntryPage { }
+                if Ui.failure == 0 && Ui.screen == Screen.welcome: WelcomePage { }
+                if Ui.failure == 0 && Ui.screen == Screen.phone: PhonePage { }
+            }
+        }
+    }
+
+    // Dims the page behind the open rail.
+    Rectangle {
+        background: Theme.bg;
+        opacity: Ui.rail-focus >= 0 ? Theme.dim : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: Motion.base; easing: Motion.enter; }
+    }
+    Rail {
+        width: frame.width;
+        height: frame.height;
+        beyond-x: frame.x;
+        beyond-y: frame.y;
+    }
+    PlayerPage {
+        width: frame.width;
+        height: frame.height;
+    }
+    Dialog { }
+    Toast {
+        width: frame.width;
+        height: frame.height;
+    }
+
+    // The splash's picture, at its very place, until the first page is ready.
+    Rectangle {
+        background: Theme.bg;
+        opacity: Ui.booted ? 0 : 1;
+        visible: self.opacity > 0;
+        animate opacity { duration: Motion.slow; easing: Motion.enter; }
+        Image {
+            source: @image-url("fliks.png");
+            x: frame.x + 860px;
+            y: frame.y + 430px;
+            width: 200px;
+            height: 219px;
+        }
+        if !Ui.booted: Spinner {
+            y: frame.y + 720px;
+        }
+    }
+}

@@ -1,0 +1,188 @@
+//! The player's state, as `PlayerData` shows it.
+
+use std::time::Instant;
+
+use fliks_core::playback::{Playback, PlaybackError};
+use fliks_core::tracks::{Subtitle, language};
+use slint::{ComponentHandle, ModelRc};
+
+use super::controls::Menu;
+use super::{STATS, Session, Trouble, stats};
+use crate::draw::{scroll, sync};
+use crate::video::Video;
+use crate::{AppWindow, PlayerChoice, PlayerData};
+
+const MENU_ROWS: usize = 9;
+
+/// The local time of day, `seconds` from now.
+fn clock(seconds: f64) -> String {
+    // SAFETY: `localtime_r` fills the zeroed struct it is given.
+    let tm = unsafe {
+        let at = libc::time(std::ptr::null_mut()) + seconds as libc::time_t;
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&at, &mut tm);
+        tm
+    };
+    format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)
+}
+
+/// What a subtitle says about itself besides its language.
+fn flags(s: &Subtitle) -> i32 {
+    i32::from(s.forced) + 2 * i32::from(s.hearing_impaired) + 4 * i32::from(s.machine_made)
+}
+
+pub fn hidden(window: &AppWindow) {
+    let data = window.global::<PlayerData>();
+    data.set_shown(false);
+    data.set_menu(0);
+    data.set_trouble(0);
+    data.set_skip(false);
+    data.set_next_in(-1);
+    data.set_loading(false);
+}
+
+impl Session {
+    /// The rows of the open menu, or what each button says when none is.
+    pub(super) fn choices(&self) -> Vec<PlayerChoice> {
+        let Some((menu, _)) = self.controls.menu else { return Vec::new() };
+        self.list(menu)
+    }
+
+    fn list(&self, menu: Menu) -> Vec<PlayerChoice> {
+        let Some(info) = self.playback.as_ref().map(Playback::info) else { return Vec::new() };
+        match menu {
+            Menu::Audio => info
+                .audio
+                .iter()
+                .enumerate()
+                .map(|(i, a)| PlayerChoice {
+                    language: language(a.language.as_deref()).unwrap_or_default().into(),
+                    channels: a.channels.unwrap_or(0) as i32,
+                    title: a.title.as_deref().unwrap_or_default().into(),
+                    current: info.audio_index == Some(i),
+                    ..PlayerChoice::default()
+                })
+                .collect(),
+            Menu::Subtitles => {
+                let off = PlayerChoice { off: true, current: info.subtitle_index.is_none(), ..PlayerChoice::default() };
+                let subs = info.subtitles.iter().enumerate().map(|(i, s)| PlayerChoice {
+                    language: s.language.as_deref().unwrap_or_default().into(),
+                    flags: flags(s),
+                    title: s.title.as_deref().unwrap_or_default().into(),
+                    current: info.subtitle_index == Some(i),
+                    ..PlayerChoice::default()
+                });
+                std::iter::once(off).chain(subs).collect()
+            }
+            Menu::Quality => {
+                let automatic = PlayerChoice { automatic: true, current: self.quality.is_none(), ..PlayerChoice::default() };
+                let rungs = info.qualities.iter().map(|q| PlayerChoice {
+                    label: q.label.as_str().into(),
+                    eco: q.low_bandwidth == Some(true),
+                    current: self.quality.as_ref() == Some(&q.id),
+                    ..PlayerChoice::default()
+                });
+                std::iter::once(automatic).chain(rungs).collect()
+            }
+        }
+    }
+
+    fn current(&self, menu: Menu) -> PlayerChoice {
+        self.list(menu).into_iter().find(|c| c.current).unwrap_or_else(|| PlayerChoice { off: true, ..PlayerChoice::default() })
+    }
+
+    pub(super) fn render(&mut self, window: &AppWindow, video: &Video) {
+        let picture = video.has_picture();
+        let data = window.global::<PlayerData>();
+        let trouble = self.trouble.as_ref();
+        data.set_loading(trouble.is_none() && (self.reopening || video.waiting()));
+        data.set_trouble(match trouble {
+            None => 0,
+            Some(Trouble::Superseded) => 8,
+            Some(Trouble::Failed(e)) => match e {
+                PlaybackError::Offline => 1,
+                PlaybackError::FileMissing => 2,
+                PlaybackError::Unplayable => 3,
+                PlaybackError::Capacity { .. } => 4,
+                PlaybackError::NoNode => 5,
+                PlaybackError::Unavailable => 6,
+                PlaybackError::Lost => 7,
+                PlaybackError::SignedOut | PlaybackError::Server(_) => 9,
+            },
+        });
+        data.set_trouble_focus(self.trouble_focus as i32);
+        if let Some(Trouble::Failed(PlaybackError::Capacity { limit, sessions, .. })) = trouble {
+            data.set_limit(*limit as i32);
+            let busy = sessions.first().cloned().unwrap_or_default();
+            data.set_busy_device(busy.device.into());
+            data.set_busy_title(busy.title.unwrap_or_default().into());
+        }
+
+        let cx = self.context();
+        let next = self.controls.countdown.seconds();
+        data.set_next_in(next.map_or(-1, |s| s as i32));
+        data.set_skip(cx.skip && !self.controls.skip_dismissed() && next.is_none() && self.controls.menu.is_none());
+        data.set_shown(self.controls.shown && picture);
+        let title = self.title.as_ref();
+        data.set_title(title.map_or("", |t| t.title.as_str()).into());
+        if let Some(info) = self.playback.as_ref().map(Playback::info)
+            && let Some(n) = &info.next
+        {
+            data.set_next_season(n.season_number);
+            data.set_next_episode(n.episode_number);
+            data.set_next_title(n.title.as_deref().unwrap_or_default().into());
+        }
+        data.set_stats(self.stats.is_some() && picture);
+        let measured = video.watch_health(self.stats.is_some() && picture);
+        if let Some(read) = self.stats.as_mut().filter(|read| measured && read.elapsed() >= STATS)
+            && let Some(playback) = &self.playback
+        {
+            *read = Instant::now();
+            sync(&self.stat_lines, stats::lines(&playback.info().delivery, &video.health()));
+            data.set_stat_lines(ModelRc::from(self.stat_lines.clone()));
+        }
+        // Hidden controls are left alone, so that nothing is redrawn for them.
+        if !self.controls.shown {
+            data.set_menu(0);
+            return;
+        }
+        let episode = title.and_then(|t| {
+            t.seasons.iter().find_map(|s| s.episodes.iter().find(|e| Some(e.id) == self.target.episode).map(|e| (s.season_number, e)))
+        });
+        data.set_season(episode.map_or(-1, |(s, _)| s));
+        data.set_episode(episode.map_or(0, |(_, e)| e.episode_number));
+        data.set_episode_title(episode.and_then(|(_, e)| e.title.as_deref()).unwrap_or_default().into());
+        data.set_year(title.and_then(|t| t.year).unwrap_or(0));
+        let duration = cx.duration.max(1.0);
+        let shown_at = self.controls.cursor.unwrap_or(cx.position);
+        data.set_position(cx.position as i32);
+        data.set_duration(cx.duration as i32);
+        data.set_progress((cx.position / duration) as f32);
+        data.set_cursor(self.controls.cursor.map_or(-1, |c| c as i32));
+        data.set_cursor_progress((shown_at / duration) as f32);
+        data.set_ends(clock((cx.duration - cx.position).max(0.0)).into());
+        data.set_paused(self.position.paused);
+        data.set_button(self.controls.button.map_or(-1, |b| b as i32));
+        data.set_audio(self.current(Menu::Audio));
+        data.set_subtitle(self.current(Menu::Subtitles));
+        data.set_quality(self.current(Menu::Quality));
+        let preview = self.controls.cursor.and_then(|at| {
+            let sheet = self.sheet.as_ref()?;
+            data.set_preview_ratio(sheet.aspect());
+            sheet.at(at)
+        });
+        data.set_has_preview(preview.is_some());
+        if let Some(image) = preview {
+            data.set_preview(image);
+        }
+        let (menu, row) = self.controls.menu.map_or((0, 0), |(m, r)| (m as i32 + 1, r));
+        data.set_menu(menu);
+        if menu != 0 {
+            let first = scroll((data.get_menu_first().max(0)) as usize, row, MENU_ROWS);
+            data.set_menu_first(first as i32);
+            data.set_menu_row(row as i32);
+            sync(&self.rows, self.choices());
+            data.set_rows(ModelRc::from(self.rows.clone()));
+        }
+    }
+}

@@ -1,0 +1,32 @@
+[Unit]
+Description=Fliks TV client
+Wants=dbus.service
+After=dbus.service fliks-splash.service fliks-data.service
+Requires=fliks-data.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+OnFailure=fliks-failed.service
+
+[Service]
+User=fliks
+SupplementaryGroups=video render input audio bluetooth
+Environment=HOME=/data/fliks XDG_CONFIG_HOME=/data/fliks/config XDG_CACHE_HOME=/data/fliks/cache
+Environment=XDG_RUNTIME_DIR=/run/fliks
+RuntimeDirectory=fliks
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+WorkingDirectory=/data/fliks
+ExecStart=/usr/bin/fliks-tv
+Restart=always
+RestartSec=1
+# Without this OnFailure= would fire at every crash, not only at the limit.
+RestartMode=direct
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/data/fliks
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

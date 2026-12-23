@@ -1,0 +1,122 @@
+import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
+import { Icon, Label } from "basics.slint";
+
+export global KeyboardData {
+    in property <string> text;
+    in property <[string]> chars;
+    in property <int> layer;
+    // -1 when focus is elsewhere
+    in property <int> row: -1;
+    in property <int> col;
+}
+
+component KeyCap inherits Rectangle {
+    in property <bool> focused;
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> is-icon;
+    height: 84px;
+    border-radius: Theme.radius-key;
+    background: focused ? Theme.tx : is-icon ? Theme.s1 : transparent;
+    transform-scale: !focused ? 1 : is-icon ? 1.1 : 1.32;
+    animate transform-scale { duration: Motion.quick; easing: Motion.enter; }
+    animate background { duration: Motion.quick; easing: Motion.enter; }
+    if is-icon: Icon {
+        size: 38px;
+        source: root.icon;
+        colorize: root.focused ? Theme.bg : Theme.tx;
+    }
+    if !is-icon: Label {
+        width: parent.width;
+        height: parent.height;
+        horizontal-alignment: center;
+        text: root.text;
+        font-size: Theme.key;
+        font-weight: root.focused ? 700 : 600;
+        color: root.focused ? Theme.bg : Theme.tx;
+    }
+}
+
+// Layer pills, then one line: space, the characters, delete.
+export component KeyboardLine inherits Rectangle {
+    private property <length> room: self.width - 220px;
+    private property <int> count: KeyboardData.chars.length;
+    private property <length> key-width: min(56px, room / max(1, count));
+    height: 208px;
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 0;
+        width: 4 * 130px + 3 * 6px + 12px;
+        height: 76px;
+        border-radius: self.height / 2;
+        background: Theme.s1;
+        for name[i] in ["abc", "ABC", "123", "#+="]: Rectangle {
+            x: 6px + i * 136px;
+            y: 6px;
+            width: 130px;
+            height: 64px;
+            border-radius: self.height / 2;
+            background: KeyboardData.row == 0 && KeyboardData.col == i ? Theme.tx : KeyboardData.layer == i ? Theme.s2 : transparent;
+            animate background { duration: Motion.quick; easing: Motion.enter; }
+            Label {
+                width: parent.width;
+                height: parent.height;
+                horizontal-alignment: center;
+                text: name;
+                font-size: Theme.lead;
+                font-weight: 600;
+                color: KeyboardData.row == 0 && KeyboardData.col == i ? Theme.bg : KeyboardData.layer == i ? Theme.tx : Theme.mu;
+            }
+        }
+    }
+    KeyCap {
+        x: 0;
+        y: 124px;
+        width: 92px;
+        is-icon: true;
+        icon: @image-url("../icons/space.svg");
+        focused: KeyboardData.row == 1 && KeyboardData.col == 0;
+    }
+    for c[i] in KeyboardData.chars: KeyCap {
+        x: 110px + i * (root.room - root.key-width) / max(1, root.count - 1);
+        y: 124px;
+        width: root.key-width;
+        text: c;
+        focused: KeyboardData.row == 1 && KeyboardData.col == i + 1;
+    }
+    KeyCap {
+        x: parent.width - 92px;
+        y: 124px;
+        width: 92px;
+        is-icon: true;
+        icon: @image-url("../icons/delete.svg");
+        focused: KeyboardData.row == 1 && KeyboardData.col == root.count + 1;
+    }
+}
+
+component Hint inherits HorizontalLayout {
+    in property <image> icon;
+    in property <string> text;
+    spacing: 14px;
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 54px;
+            height: 44px;
+            border-radius: Theme.radius-still;
+            background: Theme.s2;
+            Icon { size: Theme.small; source: root.icon; }
+        }
+    }
+    Label { text: root.text; font-size: Theme.small; color: Theme.mu; }
+}
+
+export component KeyboardHints inherits HorizontalLayout {
+    height: 44px;
+    alignment: center;
+    spacing: 56px;
+    Hint { icon: @image-url("../icons/play.svg"); text: @tr("Change keyboard"); }
+    Hint { icon: @image-url("../icons/rewind.svg"); text: @tr("Delete"); }
+    Hint { icon: @image-url("../icons/fast-forward.svg"); text: @tr("Space"); }
+}

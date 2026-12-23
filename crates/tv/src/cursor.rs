@@ -1,0 +1,76 @@
+//! Focus on a list followed by a row of buttons, kept on the same item while the list changes.
+
+use fliks_core::focus::Key;
+
+#[derive(Debug)]
+pub struct Cursor<T> {
+    items: Vec<T>,
+    at: usize,
+    /// How many of the last items are buttons side by side.
+    buttons: usize,
+}
+
+impl<T> Default for Cursor<T> {
+    fn default() -> Self {
+        Self { items: Vec::new(), at: 0, buttons: 0 }
+    }
+}
+
+impl<T: PartialEq + Clone> Cursor<T> {
+    pub fn set(&mut self, list: Vec<T>, buttons: Vec<T>) {
+        let current = self.current().cloned();
+        self.buttons = buttons.len();
+        self.items = list;
+        self.items.extend(buttons);
+        let kept = current.and_then(|c| self.items.iter().position(|i| *i == c));
+        self.at = kept.unwrap_or(self.at).min(self.items.len().saturating_sub(1));
+    }
+
+    pub fn current(&self) -> Option<&T> {
+        self.items.get(self.at)
+    }
+
+    pub fn focus(&mut self, item: &T) {
+        if let Some(at) = self.items.iter().position(|i| i == item) {
+            self.at = at;
+        }
+    }
+
+    /// False when the key leads nowhere, so the caller can leave the area.
+    pub fn press(&mut self, key: Key) -> bool {
+        let list = self.items.len() - self.buttons;
+        let to = match key {
+            Key::Up if self.at >= list => list.checked_sub(1),
+            Key::Up => self.at.checked_sub(1),
+            Key::Down if self.at < list => Some(self.at + 1).filter(|&i| i < self.items.len()),
+            Key::Left if self.at > list => Some(self.at - 1),
+            Key::Right if self.at >= list => Some(self.at + 1).filter(|&i| i < self.items.len()),
+            _ => None,
+        };
+        if let Some(to) = to {
+            self.at = to;
+        }
+        to.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn focus_stays_on_its_item_and_reaches_the_buttons() {
+        let mut c = Cursor::default();
+        c.set(vec![1, 2, 3], vec![10, 11]);
+        assert!(c.press(Key::Down));
+        c.set(vec![5, 1, 2, 3], vec![10, 11]);
+        assert_eq!(c.current(), Some(&2));
+        // Gone: the item now at its place.
+        c.set(vec![5, 1, 3], vec![10, 11]);
+        assert_eq!(c.current(), Some(&3));
+        assert!(c.press(Key::Down) && !c.press(Key::Down) && !c.press(Key::Left));
+        assert!(c.press(Key::Right) && !c.press(Key::Right));
+        assert!(c.press(Key::Up));
+        assert_eq!(c.current(), Some(&3));
+    }
+}

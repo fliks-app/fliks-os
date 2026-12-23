@@ -1,0 +1,68 @@
+import { Theme } from "../theme.slint";
+import { Icon, Label } from "basics.slint";
+
+export struct Meta { title: string, logo: image, has-logo: bool, show-title: bool, rating: int, year: int, minutes: int, genres: string, overview: string }
+
+// The logo of a title, or its name when it has none.
+export component TitleArt inherits Rectangle {
+    in property <Meta> meta;
+    in property <bool> from-top;
+    in property <length> title-size: Theme.title;
+    out property <length> text-height: name.preferred-height;
+    out property <float> logo-ratio: meta.logo.width > 0 ? meta.logo.height / meta.logo.width : 0;
+    // Measures the name, for a caller that stacks things under it.
+    name := Text {
+        width: root.width;
+        text: root.meta.title;
+        font-size: root.title-size;
+        font-weight: 700;
+        wrap: word-wrap;
+        visible: false;
+    }
+    if meta.has-logo: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.meta.logo;
+        image-fit: contain;
+        horizontal-alignment: left;
+        vertical-alignment: root.from-top ? top : bottom;
+    }
+    if meta.show-title: Label {
+        width: parent.width;
+        height: parent.height;
+        vertical-alignment: root.from-top ? top : bottom;
+        text: root.meta.title;
+        font-size: root.title-size;
+        font-weight: 700;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+}
+
+export component MetaLine inherits HorizontalLayout {
+    in property <Meta> meta;
+    in property <bool> with-minutes: true;
+    height: 36px;
+    alignment: start;
+    spacing: 22px;
+    if meta.rating > 0: HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Icon { size: Theme.body; source: @image-url("../icons/star.svg"); colorize: Theme.star; }
+        }
+        Label { text: @tr("{}.{}", floor(root.meta.rating / 10), mod(root.meta.rating, 10)); }
+    }
+    if meta.year > 0: Label { text: root.meta.year; }
+    if with-minutes && meta.minutes > 0: Label {
+        text: root.meta.minutes >= 60 ? @tr("{} h {} min", floor(root.meta.minutes / 60), mod(root.meta.minutes, 60)) : @tr("{} min", root.meta.minutes);
+    }
+    if meta.genres != "": Label { text: root.meta.genres; overflow: elide; min-width: 0px; horizontal-stretch: 1; }
+}
+
+export component Overview inherits Label {
+    vertical-alignment: top;
+    font-size: Theme.lead;
+    wrap: word-wrap;
+    overflow: elide;
+}

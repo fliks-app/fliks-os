@@ -1,0 +1,53 @@
+import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
+import { Heading, Label } from "../components/basics.slint";
+import { Card, CardCell, Captions } from "../components/tile.slint";
+import { Spinner } from "../components/spinner.slint";
+import { Reveal } from "../components/reveal.slint";
+
+export global GridData {
+    // 0 movies, 1 shows
+    in property <int> kind;
+    in property <bool> loaded;
+    in property <bool> empty;
+    in property <[Card]> cells;
+    in property <int> top;
+}
+
+export component GridPage inherits Rectangle {
+    Heading {
+        x: Theme.rail-content;
+        y: 54px;
+        height: 44px;
+        text: GridData.kind == 0 ? @tr("Movies") : @tr("Shows");
+    }
+    if !GridData.loaded: Spinner { }
+    if GridData.empty: Label {
+        x: Theme.rail-content;
+        y: 160px;
+        height: 40px;
+        text: @tr("Nothing here yet");
+        color: Theme.mu;
+    }
+    if GridData.loaded: Reveal {
+        Rectangle {
+            x: Theme.rail-content;
+            y: 134px - GridData.top * 396px;
+            width: 0;
+            height: 0;
+            animate y { duration: Motion.base; easing: Motion.enter; }
+            for card in GridData.cells: CardCell {
+                x: card.col * 248px;
+                y: card.row * 396px;
+                width: 216px;
+                height: 380px;
+                tile-height: 324px;
+                captions: Captions.all;
+                card: card;
+                opacity: card.shown && card.row >= GridData.top ? 1 : 0;
+                visible: self.opacity > 0;
+                animate opacity { duration: Motion.base; easing: Motion.enter; }
+            }
+        }
+    }
+}

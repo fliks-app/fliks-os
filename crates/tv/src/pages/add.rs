@@ -1,0 +1,291 @@
+//! Searching for a device, then pairing it step by step.
+
+use std::sync::mpsc::channel;
+use std::time::Duration;
+
+use fliks_core::focus::Key;
+use fliks_system::bluetooth::{self as bt, Device, Step};
+use slint::{Timer, TimerMode};
+
+use super::bluetooth::icon;
+use super::list::{Head, ListView};
+use super::{Cmd, Cx, Page};
+use crate::cursor::Cursor;
+use crate::images::Spec;
+use crate::sheet::{Sheet, row};
+use crate::{AppWindow, Btn, Note, Row, Screen, Title, notes};
+
+/// Runs `setup`, telling the page each step then the end, both marked with `attempt`.
+pub fn pair<P: Page>(
+    cx: &Cx,
+    address: String,
+    attempt: u32,
+    step: fn(&mut P, &mut Cx, u32, Step),
+    done: fn(&mut P, &mut Cx, u32, Result<(), bt::Error>),
+) {
+    let (tx, rx) = channel();
+    cx.forward(rx, move |page: &mut P, cx, s| step(page, cx, attempt, s));
+    let sys = cx.sys.clone();
+    cx.run(move || sys.setup(&address, &tx), move |page: &mut P, cx, result| done(page, cx, attempt, result));
+}
+
+/// Ends the search without blocking.
+pub fn stop_search(sys: std::sync::Arc<dyn crate::system::System>) {
+    std::thread::spawn(move || sys.search(false));
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Item {
+    Device(String),
+    Button(Btn),
+}
+
+#[derive(Default)]
+pub struct AddPage {
+    found: Vec<Device>,
+    cursor: Cursor<Item>,
+    /// The device being paired, kept once it is over.
+    target: Option<Device>,
+    pairing: bool,
+    /// Opened on a known device: nothing to search.
+    connect_only: bool,
+    attempt: u32,
+    note: Note,
+    /// Why the search could not start: it stays until the next one.
+    failed: Note,
+    polling: bool,
+    code: String,
+    offset: f32,
+    timer: Timer,
+    sys: Option<std::sync::Arc<dyn crate::system::System>>,
+    view: ListView,
+}
+
+impl AddPage {
+    pub fn new() -> Self {
+        let mut page = Self::default();
+        page.note = Note::Searching;
+        page
+    }
+
+    pub fn connect(device: &Device) -> Self {
+        let mut page = Self::default();
+        (page.target, page.connect_only) = (Some(device.clone()), true);
+        page
+    }
+
+    fn search(&mut self, cx: &mut Cx) {
+        (self.target, self.note, self.failed) = (None, Note::Searching, Note::None);
+        self.buttons();
+        let sys = cx.sys.clone();
+        cx.run(
+            move || sys.search(true).err().map(|e| notes::bluetooth(&e)),
+            |page: &mut Self, _, failed: Option<Note>| {
+                if let Some(failed) = failed {
+                    (page.note, page.failed) = (failed, failed);
+                }
+                page.buttons();
+            },
+        );
+    }
+
+    fn poll(&mut self, cx: &mut Cx) {
+        if self.target.is_some() || self.polling || cx.id != cx.top {
+            return;
+        }
+        self.polling = true;
+        let sys = cx.sys.clone();
+        cx.run(
+            move || sys.bluetooth(),
+            |page: &mut Self, _, state: Result<bt::State, bt::Error>| {
+                page.polling = false;
+                match state {
+                    Ok(state) if page.target.is_none() => {
+                        // Found ones keep their place in the list.
+                        page.found.retain(|f| state.devices.iter().any(|d| d.address == f.address && !d.paired));
+                        for d in state.devices.iter().filter(|d| !d.paired).cloned() {
+                            match page.found.iter_mut().find(|f| f.address == d.address) {
+                                Some(f) => *f = d,
+                                None => page.found.push(d),
+                            }
+                        }
+                        page.note = note(&state, page.failed, page.found.is_empty());
+                        page.buttons();
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        page.note = notes::bluetooth(&e);
+                        page.buttons();
+                    }
+                }
+            },
+        );
+    }
+
+    /// None while the search has nothing to offer: the focus must never sit on an unseen button.
+    fn button(&self) -> Option<Btn> {
+        match &self.target {
+            Some(_) if self.pairing => Some(Btn::Cancel),
+            Some(_) if self.note == Note::Ready || self.connect_only => Some(Btn::Done),
+            Some(_) => Some(Btn::SearchAgain),
+            None => (self.note != Note::Searching).then_some(Btn::SearchAgain),
+        }
+    }
+
+    fn buttons(&mut self) {
+        let items = match self.target {
+            None => self.found.iter().map(|d| Item::Device(d.address.clone())).collect(),
+            Some(_) => Vec::new(),
+        };
+        self.cursor.set(items, self.button().map(Item::Button).into_iter().collect());
+    }
+
+    fn start(&mut self, device: Device, cx: &mut Cx) {
+        self.attempt += 1;
+        (self.pairing, self.note) = (true, Note::Pairing);
+        let address = device.address.clone();
+        self.target = Some(device);
+        self.buttons();
+        pair(cx, address, self.attempt, Self::step, Self::done);
+    }
+
+    fn step(&mut self, _cx: &mut Cx, attempt: u32, step: Step) {
+        if attempt == self.attempt {
+            (self.note, self.code) = notes::step(step);
+        }
+    }
+
+    fn done(&mut self, _cx: &mut Cx, attempt: u32, result: Result<(), bt::Error>) {
+        if attempt != self.attempt {
+            return;
+        }
+        self.pairing = false;
+        self.note = match result {
+            Ok(()) => Note::Ready,
+            Err(e) => notes::bluetooth(&e),
+        };
+        self.buttons();
+    }
+
+    fn cancel(&mut self, cx: &mut Cx) {
+        self.attempt += 1;
+        self.pairing = false;
+        if let Some(device) = &self.target {
+            let (sys, address) = (cx.sys.clone(), device.address.clone());
+            std::thread::spawn(move || sys.cancel_setup(&address));
+        }
+        if self.connect_only {
+            cx.cmds.push(Cmd::Back);
+        } else {
+            self.search(cx);
+        }
+    }
+}
+
+/// The line under a running or ended search.
+fn note(state: &bt::State, failed: Note, none_found: bool) -> Note {
+    match state.discovering {
+        _ if state.powered.is_none() => Note::BluetoothMissing,
+        _ if failed != Note::None => failed,
+        true => Note::Searching,
+        false if none_found => Note::NoDevice,
+        false => Note::None,
+    }
+}
+
+impl Drop for AddPage {
+    fn drop(&mut self) {
+        if let Some(sys) = self.sys.take() {
+            if let Some(device) = self.target.take().filter(|_| self.pairing) {
+                let sys = sys.clone();
+                std::thread::spawn(move || sys.cancel_setup(&device.address));
+            }
+            stop_search(sys);
+        }
+    }
+}
+
+impl Page for AddPage {
+    fn screen(&self) -> Screen {
+        Screen::List
+    }
+
+    fn load(&mut self, cx: &mut Cx) {
+        self.sys = Some(cx.sys.clone());
+        match self.target.clone() {
+            Some(device) => self.start(device, cx),
+            None => {
+                self.search(cx);
+                cx.after(&self.timer, TimerMode::Repeated, Duration::from_millis(700), Self::poll);
+            }
+        }
+    }
+
+    fn key(&mut self, key: Key, cx: &mut Cx) {
+        match key {
+            Key::Back if self.pairing => self.cancel(cx),
+            Key::Back => cx.cmds.push(Cmd::Back),
+            Key::Ok => match self.cursor.current().cloned() {
+                Some(Item::Device(address)) => {
+                    if let Some(device) = self.found.iter().find(|d| d.address == address).cloned() {
+                        self.start(device, cx);
+                    }
+                }
+                Some(Item::Button(Btn::Cancel)) => self.cancel(cx),
+                Some(Item::Button(Btn::Done)) => cx.cmds.push(Cmd::Back),
+                Some(Item::Button(_)) => self.search(cx),
+                None => {}
+            },
+            _ => {
+                self.cursor.press(key);
+            }
+        }
+    }
+
+    fn render(&mut self, window: &AppWindow, cx: &mut Cx) -> Option<Spec> {
+        let mut sheet = Sheet::new(ListView::WIDTH);
+        let current = self.cursor.current().filter(|_| cx.focused);
+        let entry = |d: &Device| Row { icon: icon(d.kind), text: d.name.as_str().into(), ..row() };
+        match &self.target {
+            Some(device) => sheet.card(entry(device), None),
+            None => {
+                let focus = self.found.iter().position(|d| current == Some(&Item::Device(d.address.clone())));
+                sheet.list(self.found.iter().map(entry).collect(), focus, 5, &mut self.offset);
+            }
+        }
+        sheet.gap();
+        let button = self.button();
+        let buttons: Vec<Btn> = button.into_iter().collect();
+        let focus = button.filter(|&b| current == Some(&Item::Button(b)));
+        sheet.buttons(&buttons, focus);
+        let waiting = self.target.is_none() && self.found.is_empty() && self.note == Note::Searching;
+        let (title, name) = match &self.target {
+            Some(d) if self.connect_only => (Title::None, d.name.as_str()),
+            _ => (Title::AddDevice, ""),
+        };
+        self.view.draw(window, Head { title, name, note: self.note, code: &self.code, waiting, ..Head::default() }, sheet);
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_adapter_and_a_failed_search_are_told() {
+        let state = |powered| bt::State { powered, discovering: false, devices: Vec::new() };
+        assert_eq!(note(&state(None), Note::None, true), Note::BluetoothMissing);
+        assert_eq!(note(&state(Some(true)), Note::Failed, true), Note::Failed);
+        assert_eq!(note(&state(Some(true)), Note::None, true), Note::NoDevice);
+    }
+
+    #[test]
+    fn the_first_device_found_takes_the_focus() {
+        let mut page = AddPage::new();
+        page.buttons();
+        page.cursor.set(vec![Item::Device("a".into())], Vec::new());
+        assert_eq!(page.cursor.current(), Some(&Item::Device("a".into())));
+        assert_eq!(page.button(), None);
+    }
+}

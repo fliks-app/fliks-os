@@ -1,0 +1,50 @@
+// Every message about something being done, or that failed.
+import { Theme } from "../theme.slint";
+import { Label } from "basics.slint";
+
+export enum Note {
+    none, connecting, wrong-password, not-found, no-address, timeout, refused, unsupported, unavailable, failed, cancelled,
+    wifi-off, invalid-address,
+    searching, pairing, passkey, trusting, linking, waiting-input, ready, no-input, connect-failed, pairing-refused,
+    busy, last-control, no-device, bluetooth-missing, saved, needed-buttons,
+}
+
+export component StatusLine inherits Label {
+    in property <Note> note;
+    in property <string> code;
+    private property <bool> bad: note != Note.none && note != Note.connecting && note != Note.searching && note != Note.pairing
+        && note != Note.passkey && note != Note.trusting && note != Note.linking && note != Note.waiting-input
+        && note != Note.ready && note != Note.saved && note != Note.cancelled && note != Note.no-device;
+    height: 40px;
+    color: bad ? Theme.error : Theme.mu;
+    overflow: elide;
+    text: note == Note.connecting ? @tr("Connecting…")
+        : note == Note.wrong-password ? @tr("Wrong password")
+        : note == Note.not-found ? @tr("Network not found")
+        : note == Note.no-address ? @tr("No address received")
+        : note == Note.timeout ? @tr("No answer")
+        : note == Note.refused ? @tr("Connection refused")
+        : note == Note.unsupported ? @tr("Network not supported")
+        : note == Note.unavailable ? @tr("Wi-Fi unavailable")
+        : note == Note.failed ? @tr("That did not work")
+        : note == Note.cancelled ? @tr("Cancelled")
+        : note == Note.wifi-off ? @tr("Wi-Fi is off")
+        : note == Note.invalid-address ? @tr("Invalid address")
+        : note == Note.searching ? @tr("Searching…")
+        : note == Note.pairing ? @tr("Pairing…")
+        : note == Note.passkey ? @tr("Type {} on the keyboard, then Enter", root.code)
+        : note == Note.trusting ? @tr("Pairing…")
+        : note == Note.linking ? @tr("Connecting…")
+        : note == Note.waiting-input ? @tr("Almost ready…")
+        : note == Note.ready ? @tr("Ready")
+        : note == Note.no-input ? @tr("Buttons not received. Try again")
+        : note == Note.connect-failed ? @tr("Could not connect")
+        : note == Note.pairing-refused ? @tr("Pairing refused")
+        : note == Note.busy ? @tr("Another pairing is running")
+        : note == Note.last-control ? @tr("Your only remote: add another first")
+        : note == Note.no-device ? @tr("No device found")
+        : note == Note.bluetooth-missing ? @tr("Bluetooth unavailable")
+        : note == Note.saved ? @tr("Saved")
+        : note == Note.needed-buttons ? @tr("Arrows, OK and Back need a button")
+        : "";
+}

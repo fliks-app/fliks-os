@@ -1,0 +1,35 @@
+import { Theme } from "../theme.slint";
+import { Label } from "../components/basics.slint";
+import { Card, Captions } from "../components/tile.slint";
+import { Shelf } from "../components/shelf.slint";
+import { Field } from "../components/field.slint";
+import { KeyboardLine, KeyboardHints } from "../components/keyboard.slint";
+import { Reveal } from "../components/reveal.slint";
+
+export global SearchData {
+    in property <[Card]> results;
+    in property <int> first;
+    in property <bool> none;
+}
+
+export component SearchPage inherits Rectangle {
+    Field { x: 582px; y: 54px; placeholder: @tr("Movie or show title"); }
+    KeyboardLine { x: Theme.rail-content; y: 198px; width: 1688px; }
+    if SearchData.none: Label {
+        x: Theme.rail-content;
+        y: 500px;
+        width: 1688px;
+        height: 40px;
+        horizontal-alignment: center;
+        text: @tr("No results");
+        color: Theme.mu;
+    }
+    if SearchData.results.length > 0: Reveal {
+        x: Theme.rail-content;
+        y: 494px;
+        width: 1732px;
+        height: 420px;
+        Shelf { x: 0; y: 0; cards: SearchData.results; first: SearchData.first; captions: Captions.focused; }
+    }
+    KeyboardHints { x: 0; y: 976px; width: parent.width; }
+}

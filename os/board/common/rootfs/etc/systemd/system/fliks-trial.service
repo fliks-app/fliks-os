@@ -1,0 +1,6 @@
+[Unit]
+Description=Return to the previous system
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/fliks-update check-trial

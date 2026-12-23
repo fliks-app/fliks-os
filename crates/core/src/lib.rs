@@ -1,0 +1,10 @@
+//! Everything the box does that needs neither a screen nor a device: API, session, focus, text entry.
+
+pub mod api;
+pub mod focus;
+pub mod keyboard;
+pub mod memory;
+pub mod models;
+pub mod playback;
+pub mod profile;
+pub mod tracks;

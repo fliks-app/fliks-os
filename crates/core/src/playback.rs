@@ -1,0 +1,880 @@
+//! One playback: open, heartbeat, recovery, release. A worker thread owns the server session;
+//! the UI thread talks to it through [`Playback`], which never blocks.
+
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use crate::api::{Client, Error, encode};
+use crate::models::{List, Season};
+use crate::profile::{DeviceCaps, device_profile};
+use crate::tracks::{self, AudioTrack, Prefs, Subtitle, SubtitleRow, SubtitleStream};
+
+const BEAT: Duration = Duration::from_secs(10);
+const ATTEMPTS: u32 = 3;
+const BACKOFF: Duration = Duration::from_secs(2);
+/// Seconds played past a load's start that earn fresh recovery attempts.
+const HEALTHY: f64 = 5.0;
+/// A position this far from where playing would have led is a seek.
+const SEEK: f64 = 3.0;
+/// How often a steady position is handed to the worker.
+const REPORT: Duration = Duration::from_millis(250);
+
+// ---- what the player and the UI see ----
+
+/// No `Debug`: the URL carries a token.
+#[derive(Clone)]
+pub struct Load {
+    pub url: String,
+    pub start: f64,
+    pub paused: bool,
+    /// mpv's `alang`.
+    pub audio_language: Option<String>,
+}
+
+/// No `Debug`: the URL carries a token.
+#[derive(Clone, PartialEq)]
+pub enum SubtitleSource {
+    /// ffmpeg stream index inside the file being played.
+    Embedded(u32),
+    Url(String),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Position {
+    pub seconds: f64,
+    /// 0 while unknown.
+    pub duration: f64,
+    pub paused: bool,
+}
+
+/// Whether `next`, taken `elapsed` after `last`, is not where playing would have led.
+fn jumped(last: Position, next: Position, elapsed: Duration) -> bool {
+    let played = if last.paused { 0.0 } else { elapsed.as_secs_f64() };
+    (next.seconds - last.seconds - played).abs() > SEEK
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayerEvent {
+    /// The file of the last `load` is open: tracks can be chosen, the position is real.
+    Ready,
+    Ended,
+    Failed,
+}
+
+/// What a player does for the session and the controls. Every call returns at once.
+pub trait Player {
+    /// Opens a file with no subtitle showing. No event of the previous file may be reported afterwards.
+    fn load(&mut self, load: &Load);
+    fn set_paused(&mut self, paused: bool);
+    fn seek(&mut self, seconds: f64);
+    fn stop(&mut self);
+    /// Position in the source's audio list, which the server's HLS renditions keep.
+    fn set_audio(&mut self, index: usize);
+    fn set_subtitle(&mut self, source: Option<&SubtitleSource>);
+    fn position(&self) -> Position;
+    fn poll(&mut self) -> Option<PlayerEvent>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Marker {
+    pub start_seconds: f64,
+    pub end_seconds: f64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+pub struct Markers {
+    pub intro: Option<Marker>,
+    /// The credits.
+    pub outro: Option<Marker>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Quality {
+    pub id: String,
+    pub label: String,
+    pub height: u32,
+    pub low_bandwidth: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NextEpisode {
+    pub episode_id: i64,
+    pub season_number: i32,
+    pub episode_number: i32,
+    pub title: Option<String>,
+    pub still_url: Option<String>,
+}
+
+/// The session as it stands, for the controls.
+#[derive(Debug, Clone, Default)]
+pub struct Info {
+    pub file_id: i64,
+    pub duration: f64,
+    pub direct_play: bool,
+    pub markers: Markers,
+    pub next: Option<NextEpisode>,
+    pub audio: Vec<AudioTrack>,
+    pub audio_index: Option<usize>,
+    pub subtitles: Vec<Subtitle>,
+    pub subtitle_index: Option<usize>,
+    pub qualities: Vec<Quality>,
+    /// The rung the server settled on.
+    pub quality: Option<String>,
+    pub delivery: Delivery,
+}
+
+/// What the server does with the file, for the statistics.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Delivery {
+    pub play_method: String,
+    pub hw_accel: Option<String>,
+    pub output_video_codec: Option<String>,
+    pub output_audio_codec: Option<String>,
+    pub transcode_reasons: Vec<Reason>,
+    pub source: Source,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Reason {
+    pub flag: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Source {
+    pub container: Option<String>,
+    pub format_bit_rate: Option<f64>,
+    pub width: u32,
+    pub height: u32,
+    pub video_codec: Option<String>,
+    pub video_profile: Option<String>,
+    pub video_bit_depth: Option<u32>,
+    pub audio_codec: Option<String>,
+    pub audio_channels: Option<u32>,
+    pub audio_sample_rate: Option<u32>,
+}
+
+/// Another session holding one of the account's slots: `DELETE /api/stream/sessions/{sid}` frees it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Busy {
+    pub sid: String,
+    pub device: String,
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PlaybackError {
+    Offline,
+    SignedOut,
+    /// The file is gone, or not visible to this account.
+    FileMissing,
+    /// The file holds nothing this route can play.
+    Unplayable,
+    /// The account's limit of streams, or of transcodes, is reached.
+    Capacity {
+        transcode: bool,
+        limit: u32,
+        sessions: Vec<Busy>,
+    },
+    /// No playback node can run it.
+    NoNode,
+    /// The streaming engine is down or not ready.
+    Unavailable,
+    /// The session or the player kept failing.
+    Lost,
+    Server(u16),
+}
+
+impl PlaybackError {
+    fn may_pass(&self) -> bool {
+        matches!(self, Self::Offline | Self::Unavailable | Self::Server(_))
+    }
+}
+
+impl From<Error> for PlaybackError {
+    fn from(e: Error) -> Self {
+        match e {
+            Error::Offline(_) => Self::Offline,
+            Error::SignedOut => Self::SignedOut,
+            Error::Status(s) => Self::Server(s),
+            Error::Decode(_) => Self::Server(200),
+        }
+    }
+}
+
+pub enum Notice {
+    /// A load was handed to the player; [`Playback::info`] is fresh.
+    Loading,
+    /// Played to the end; [`Info::next`] says what follows.
+    Ended,
+    /// Terminal. The session is released.
+    Failed(PlaybackError),
+    /// Another device took the playback over.
+    Superseded,
+}
+
+#[derive(Clone, Default)]
+pub struct Request {
+    pub media_id: i64,
+    pub episode_id: Option<i64>,
+    /// `None` resumes where the server says, `Some(0.0)` starts over.
+    pub start_at: Option<f64>,
+    pub quality: Option<String>,
+    pub prefs: Prefs,
+    /// What [`tracks::remembered_audio`] and [`tracks::remembered_subtitle`] stored for this media.
+    pub saved_audio: Option<String>,
+    pub saved_subtitle: Option<String>,
+}
+
+// ---- the handle ----
+
+/// What the player says names the load it is about, so a replaced one is ignored.
+enum Command {
+    Position { load: u64, position: Position, at: Instant },
+    Ended { load: u64 },
+    PlayerFailed { load: u64 },
+    Audio(usize),
+    Subtitle(Option<usize>),
+    Quality(Option<String>),
+}
+
+struct Opened {
+    number: u64,
+    info: Info,
+    load: Load,
+    subtitle: Option<SubtitleSource>,
+}
+
+enum Update {
+    /// The session of the current load is going away.
+    Reopening,
+    Open(Box<Opened>),
+    Subtitle(Option<SubtitleSource>, Option<usize>),
+    Failed(PlaybackError),
+    Superseded,
+}
+
+/// Dropping it ends the session: the worker sends the last position and releases it.
+pub struct Playback {
+    commands: Sender<Command>,
+    updates: Receiver<Update>,
+    worker: JoinHandle<()>,
+    info: Info,
+    subtitle: Option<SubtitleSource>,
+    ready: bool,
+    number: u64,
+    /// Between a release and the next load: the player still plays the old one.
+    stale: bool,
+    sent: Option<(Position, Instant)>,
+}
+
+impl Playback {
+    pub fn start(client: Arc<Client>, caps: DeviceCaps, request: Request) -> Self {
+        let (commands, inbox) = channel();
+        let (out, updates) = channel();
+        let worker = std::thread::spawn(move || work(Machine::new(client, caps, request, out), inbox));
+        Self { commands, updates, worker, info: Info::default(), subtitle: None, ready: false, number: 0, stale: false, sent: None }
+    }
+
+    pub fn info(&self) -> &Info {
+        &self.info
+    }
+
+    /// Ends the session and waits for the server to hear of it: for when the app exits.
+    pub fn shutdown(self) {
+        drop(self.commands);
+        let _ = self.worker.join();
+    }
+
+    fn send(&self, command: Command) {
+        // A finished worker has nothing left to be told.
+        let _ = self.commands.send(command);
+    }
+
+    /// Call on every turn of the UI loop: moves loads and events between the player and the session.
+    pub fn sync(&mut self, player: &mut dyn Player) -> Vec<Notice> {
+        let mut notices = Vec::new();
+        // Read before any new load is applied: these are about the file playing now.
+        let mut events: Vec<PlayerEvent> = std::iter::from_fn(|| player.poll()).collect();
+        while let Ok(update) = self.updates.try_recv() {
+            match update {
+                Update::Reopening => {
+                    self.ready = false;
+                    self.stale = true;
+                }
+                Update::Open(opened) => {
+                    self.ready = false;
+                    self.stale = false;
+                    self.number = opened.number;
+                    self.sent = None;
+                    events.clear();
+                    // The worker may not know yet of a track picked while it reopened.
+                    let audio_index = self.info.audio_index.or(opened.info.audio_index);
+                    self.info = Info { audio_index, ..opened.info };
+                    self.subtitle = opened.subtitle;
+                    player.load(&opened.load);
+                    notices.push(Notice::Loading);
+                }
+                Update::Subtitle(source, index) => {
+                    self.info.subtitle_index = index;
+                    self.subtitle = source;
+                    if self.ready {
+                        player.set_subtitle(self.subtitle.as_ref());
+                    }
+                }
+                Update::Failed(e) => {
+                    self.ready = false;
+                    player.stop();
+                    notices.push(Notice::Failed(e));
+                }
+                Update::Superseded => {
+                    self.ready = false;
+                    player.stop();
+                    notices.push(Notice::Superseded);
+                }
+            }
+        }
+        if self.stale {
+            events.clear();
+        }
+        let load = self.number;
+        for event in events {
+            match event {
+                PlayerEvent::Ready => {
+                    self.ready = true;
+                    if let Some(index) = self.info.audio_index {
+                        player.set_audio(index);
+                    }
+                    player.set_subtitle(self.subtitle.as_ref());
+                }
+                PlayerEvent::Ended => {
+                    self.ready = false;
+                    self.send(Command::Ended { load });
+                    notices.push(Notice::Ended);
+                }
+                PlayerEvent::Failed => {
+                    self.ready = false;
+                    self.send(Command::PlayerFailed { load });
+                }
+            }
+        }
+        if self.ready {
+            let (position, at) = (player.position(), Instant::now());
+            let due = self
+                .sent
+                .is_none_or(|(last, then)| at - then >= REPORT || position.paused != last.paused || jumped(last, position, at - then));
+            if due {
+                self.sent = Some((position, at));
+                self.send(Command::Position { load, position, at });
+            }
+        }
+        notices
+    }
+
+    pub fn select_audio(&mut self, player: &mut dyn Player, index: usize) {
+        if index >= self.info.audio.len() {
+            return;
+        }
+        self.info.audio_index = Some(index);
+        if self.ready {
+            player.set_audio(index);
+        }
+        self.send(Command::Audio(index));
+    }
+
+    /// A track the player cannot draw reopens the session with it burned in.
+    pub fn select_subtitle(&mut self, index: Option<usize>) {
+        self.send(Command::Subtitle(index));
+    }
+
+    /// `None` lets the server decide.
+    pub fn select_quality(&mut self, quality: Option<String>) {
+        self.send(Command::Quality(quality));
+    }
+}
+
+fn work(mut machine: Machine, inbox: Receiver<Command>) {
+    machine.start();
+    while !machine.done {
+        let wait = machine.deadline().map_or(BEAT, |at| at.saturating_duration_since(Instant::now()));
+        match inbox.recv_timeout(wait) {
+            Ok(command) => {
+                machine.handle(command, Instant::now());
+                // What queued up during a request is read before the clock is looked at.
+                while let Ok(command) = inbox.try_recv() {
+                    machine.handle(command, Instant::now());
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+        machine.tick(Instant::now());
+    }
+    machine.finish();
+}
+
+// ---- server answers ----
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct StreamInfo {
+    audio: Vec<AudioTrack>,
+    subtitles: Vec<SubtitleStream>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct File {
+    id: i64,
+    episode_id: Option<i64>,
+    stream_info: Option<StreamInfo>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Title {
+    original_language: Option<String>,
+    files: List<File>,
+    seasons: Option<List<Season>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Answer {
+    session_id: String,
+    play_method: String,
+    play_url: String,
+    start_at_seconds: Option<f64>,
+    duration_seconds: Option<f64>,
+    markers: Option<Markers>,
+    quality: Option<String>,
+    qualities: Option<List<Quality>>,
+    burn_in_dropped: Option<i64>,
+    #[serde(flatten)]
+    rest: serde_json::Map<String, Value>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Refusal {
+    code: Option<String>,
+    limit: u32,
+    sessions: Vec<Busy>,
+}
+
+fn refusal(status: u16, body: &[u8]) -> PlaybackError {
+    let r: Refusal = serde_json::from_slice(body).unwrap_or_default();
+    match (status, r.code.as_deref()) {
+        (404, _) => PlaybackError::FileMissing,
+        (422, _) => PlaybackError::Unplayable,
+        (409, Some(code @ ("stream_user_at_capacity" | "transcode_user_at_capacity"))) => {
+            let transcode = code.starts_with("transcode");
+            PlaybackError::Capacity { transcode, limit: r.limit, sessions: r.sessions }
+        }
+        (503, Some("playback_node_unavailable")) => PlaybackError::NoNode,
+        (503, _) => PlaybackError::Unavailable,
+        _ => PlaybackError::Server(status),
+    }
+}
+
+fn request<T: DeserializeOwned>(client: &Client, method: &str, path: &str, body: Option<&Value>) -> Result<T, PlaybackError> {
+    let (status, bytes) = client.exchange(method, path, body)?;
+    if !(200..300).contains(&status) {
+        return Err(refusal(status, &bytes));
+    }
+    serde_json::from_slice(&bytes).map_err(|_| PlaybackError::Server(status))
+}
+
+fn next_episode(title: &Title, current: i64) -> Option<NextEpisode> {
+    let mut seasons: Vec<&Season> = title.seasons.as_ref()?.0.iter().filter(|s| s.season_number > 0).collect();
+    seasons.sort_by_key(|s| s.season_number);
+    let playable = seasons.into_iter().flat_map(|s| {
+        let mut episodes: Vec<_> = s.episodes.iter().collect();
+        episodes.sort_by_key(|e| e.episode_number);
+        episodes.into_iter().map(|e| (s.season_number, e))
+    });
+    let mut playable = playable.filter(|(_, e)| title.files.0.iter().any(|f| f.episode_id == Some(e.id)));
+    playable.find(|(_, e)| e.id == current)?;
+    playable.next().map(|(season_number, e)| NextEpisode {
+        episode_id: e.id,
+        season_number,
+        episode_number: e.episode_number,
+        title: e.title.clone(),
+        still_url: e.still_url.clone(),
+    })
+}
+
+// ---- the session, driven by a clock it is given ----
+
+struct Machine {
+    client: Arc<Client>,
+    caps: DeviceCaps,
+    request: Request,
+    out: Sender<Update>,
+    /// The number of the last load asked for.
+    load: u64,
+    file_id: i64,
+    token: String,
+    sid: Option<String>,
+    info: Info,
+    /// The row the live session burns into the picture.
+    burned: Option<i64>,
+    position: Position,
+    /// The last position report of the live load; none until the player is ready.
+    seen: Option<Instant>,
+    beaten: Option<Instant>,
+    attempts: u32,
+    loaded_at: f64,
+    retry_at: Option<Instant>,
+    done: bool,
+}
+
+impl Machine {
+    fn new(client: Arc<Client>, caps: DeviceCaps, request: Request, out: Sender<Update>) -> Self {
+        Self {
+            client,
+            caps,
+            request,
+            out,
+            load: 0,
+            file_id: 0,
+            token: String::new(),
+            sid: None,
+            info: Info::default(),
+            burned: None,
+            position: Position::default(),
+            seen: None,
+            beaten: None,
+            attempts: 0,
+            loaded_at: 0.0,
+            retry_at: None,
+            done: false,
+        }
+    }
+
+    fn start(&mut self) {
+        if let Err(e) = self.prepare().and_then(|()| self.open(self.request.start_at)) {
+            self.fail(e);
+        }
+    }
+
+    /// The file and its tracks: read once, kept across reopenings.
+    fn prepare(&mut self) -> Result<(), PlaybackError> {
+        let media = self.request.media_id;
+        let title: Title = request(&self.client, "GET", &format!("/api/media/{media}"), None)?;
+        let file = title.files.0.iter().find(|f| f.episode_id == self.request.episode_id);
+        let file = file.ok_or(PlaybackError::FileMissing)?;
+        self.file_id = file.id;
+        // A title still plays when its subtitle list cannot be read.
+        let rows = self.client.get::<List<SubtitleRow>>(&format!("/api/media/{media}/subtitles"));
+        let rows = rows.map(|l| l.0).unwrap_or_default();
+        let no_streams = StreamInfo::default();
+        let streams = file.stream_info.as_ref().unwrap_or(&no_streams);
+        let prefs = &self.request.prefs;
+        let info = &mut self.info;
+        info.file_id = file.id;
+        info.audio = streams.audio.clone();
+        info.audio_index =
+            tracks::pick_audio(&info.audio, &prefs.audio, title.original_language.as_deref(), self.request.saved_audio.as_deref());
+        info.subtitles = tracks::subtitles(&rows, file.id, &streams.subtitles);
+        let spoken = info.audio_index.and_then(|i| info.audio[i].language.as_deref());
+        info.subtitle_index = tracks::pick_subtitle(&info.subtitles, prefs, spoken, self.request.saved_subtitle.as_deref());
+        info.next = self.request.episode_id.and_then(|e| next_episode(&title, e));
+        Ok(())
+    }
+
+    fn subtitle(&self) -> Option<&Subtitle> {
+        self.info.subtitle_index.and_then(|i| self.info.subtitles.get(i))
+    }
+
+    /// Opens a server session and hands the player its URL.
+    fn open(&mut self, start_at: Option<f64>) -> Result<(), PlaybackError> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Token {
+            stream_token: String,
+        }
+        let body = json!({"mediaFileId": self.file_id});
+        let token: Token = request(&self.client, "POST", "/api/auth/stream-token", Some(&body))?;
+        self.token = encode(&token.stream_token);
+
+        let mut burn = self.subtitle().filter(|s| s.needs_burn_in(true)).map(|s| s.id);
+        let answer = loop {
+            let mut path = format!("/api/stream/{}/playback-info?token={}", self.file_id, self.token);
+            if let Some(start) = start_at {
+                path += &format!("&startAt={}", start as u64);
+            }
+            if let Some(index) = self.info.audio_index {
+                path += &format!("&audioStreamIndex={index}");
+            }
+            if let Some(quality) = &self.request.quality {
+                path += &format!("&startQuality={}", encode(quality));
+            }
+            if let Some(id) = burn {
+                path += &format!("&burnInSubtitleId={id}");
+            }
+            let answer: Answer = request(&self.client, "POST", &path, Some(&device_profile(&self.caps)))?;
+            self.sid = Some(answer.session_id.clone());
+            let direct = answer.play_method == "DirectPlay";
+            match self.subtitle().filter(|s| s.needs_burn_in(direct)) {
+                // Only the answer tells whether the player gets the file itself.
+                Some(sub) if burn.is_none() && answer.burn_in_dropped.is_none() => {
+                    burn = Some(sub.id);
+                    self.release();
+                }
+                _ => break answer,
+            }
+        };
+        if answer.burn_in_dropped.is_some() {
+            burn = None;
+            // A bitmap has no other way to the screen; styled text is still drawn as a file.
+            if self.subtitle().is_some_and(|s| s.image) {
+                self.info.subtitle_index = None;
+            }
+        }
+        self.burned = burn;
+
+        let start = start_at.or(answer.start_at_seconds).unwrap_or(0.0);
+        self.info.direct_play = answer.play_method == "DirectPlay";
+        self.info.duration = answer.duration_seconds.unwrap_or(0.0);
+        self.info.markers = answer.markers.unwrap_or_default();
+        self.info.quality = answer.quality;
+        // Only for display: a field this app does not understand must not stop the film.
+        let delivery = serde_json::from_value(Value::Object(answer.rest)).unwrap_or_default();
+        self.info.delivery = Delivery { play_method: answer.play_method, ..delivery };
+        self.info.qualities = answer.qualities.map(|q| q.0).unwrap_or_default();
+        self.position = Position { seconds: start, duration: self.info.duration, paused: self.position.paused };
+        self.seen = None;
+        self.loaded_at = start;
+
+        let load = Load {
+            url: self.play_url(&answer.play_url, start)?,
+            start,
+            paused: self.position.paused,
+            audio_language: self.info.audio_index.and_then(|i| tracks::language(self.info.audio[i].language.as_deref())),
+        };
+        let subtitle = self.subtitle_source()?;
+        self.update(Update::Open(Box::new(Opened { number: self.load, info: self.info.clone(), load, subtitle })));
+        Ok(())
+    }
+
+    fn server(&self) -> Result<String, PlaybackError> {
+        self.client.server().ok_or(PlaybackError::SignedOut)
+    }
+
+    /// Built here with a fresh token, like every Fliks client; `playUrl` gives the path and `remux`.
+    fn play_url(&self, play_url: &str, start: f64) -> Result<String, PlaybackError> {
+        let (path, query) = play_url.split_once('?').unwrap_or((play_url, ""));
+        let sid = encode(self.sid.as_deref().unwrap_or_default());
+        let mut url = format!("{}{path}?token={}&sid={sid}", self.server()?, self.token);
+        if !self.info.direct_play {
+            if query.split('&').any(|p| p == "remux=1") {
+                url += "&remux=1";
+            } else if let Some(quality) = &self.request.quality {
+                url += &format!("&startQuality={}", encode(quality));
+            }
+            if start >= 1.0 {
+                url += &format!("&startAt={}", start as u64);
+            }
+            url += "&device=desktop";
+        }
+        Ok(url)
+    }
+
+    fn subtitle_source(&self) -> Result<Option<SubtitleSource>, PlaybackError> {
+        let Some(sub) = self.subtitle().filter(|s| self.burned != Some(s.id)) else { return Ok(None) };
+        let path = match sub.stream_index {
+            Some(index) if self.info.direct_play => return Ok(Some(SubtitleSource::Embedded(index))),
+            // A bitmap inside a file the player does not get cannot be shown without a burn-in.
+            Some(_) if sub.image => return Ok(None),
+            Some(index) => format!("embedded/{index}"),
+            None => sub.id.to_string(),
+        };
+        let sid = encode(self.sid.as_deref().unwrap_or_default());
+        let (server, file, token) = (self.server()?, self.file_id, &self.token);
+        Ok(Some(SubtitleSource::Url(format!("{server}/api/stream/{file}/subtitles/{path}/download?token={token}&sid={sid}"))))
+    }
+
+    fn update(&self, update: Update) {
+        // Nobody listens once the handle is dropped.
+        let _ = self.out.send(update);
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        self.retry_at.or_else(|| self.seen.and(self.beaten).map(|at| at + BEAT))
+    }
+
+    fn handle(&mut self, command: Command, now: Instant) {
+        match command {
+            Command::Position { load, position, at } if load == self.load => self.report(position, at, now),
+            Command::Ended { load } if load == self.load => {
+                let end = self.position.duration.max(self.position.seconds);
+                self.position = Position { seconds: end, paused: true, ..self.position };
+                self.beat(now);
+                self.seen = None;
+            }
+            Command::PlayerFailed { load } if load == self.load => self.recover(now),
+            Command::Position { .. } | Command::Ended { .. } | Command::PlayerFailed { .. } => {}
+            Command::Audio(index) => self.info.audio_index = Some(index),
+            Command::Subtitle(index) => {
+                let index = index.filter(|&i| i < self.info.subtitles.len());
+                self.info.subtitle_index = index;
+                let direct = self.info.direct_play;
+                let burn = self.subtitle().filter(|s| s.needs_burn_in(direct)).map(|s| s.id);
+                if burn != self.burned {
+                    self.reopen(now);
+                } else {
+                    match self.subtitle_source() {
+                        Ok(source) => self.update(Update::Subtitle(source, index)),
+                        Err(e) => self.fail(e),
+                    }
+                }
+            }
+            Command::Quality(quality) => {
+                if quality != self.request.quality {
+                    self.request.quality = quality;
+                    self.reopen(now);
+                }
+            }
+        }
+    }
+
+    /// `at` is when the position was taken, which a slow request leaves well behind `now`.
+    fn report(&mut self, next: Position, at: Instant, now: Instant) {
+        let duration = if next.duration > 0.0 { next.duration } else { self.info.duration };
+        let changed = match self.seen {
+            None => true,
+            Some(last) => next.paused != self.position.paused || jumped(self.position, next, at - last),
+        };
+        if next.seconds - self.loaded_at >= HEALTHY {
+            self.attempts = 0;
+        }
+        self.position = Position { duration, ..next };
+        self.seen = Some(at);
+        if changed {
+            self.beat(now);
+        }
+    }
+
+    fn tick(&mut self, now: Instant) {
+        if self.done {
+        } else if self.retry_at.is_some_and(|at| now >= at) {
+            self.retry_at = None;
+            self.recover(now);
+        } else if self.seen.is_some() && self.beaten.is_none_or(|at| now - at >= BEAT) {
+            self.beat(now);
+        }
+    }
+
+    /// Sends the heartbeat; the answer may say the session is gone or taken over.
+    fn beat(&mut self, now: Instant) {
+        let Some(sid) = self.sid.clone() else { return };
+        self.beaten = Some(now);
+        match self.send_beat(&sid) {
+            Ok(answer) if answer["superseded"] == true => {
+                self.release();
+                self.done = true;
+                self.update(Update::Superseded);
+            }
+            Ok(answer) if answer["sessionLost"] == true => self.recover(now),
+            Err(PlaybackError::SignedOut) => self.fail(PlaybackError::SignedOut),
+            // A missed beat costs nothing: the next one carries the newer position.
+            _ => {}
+        }
+    }
+
+    fn send_beat(&self, sid: &str) -> Result<Value, PlaybackError> {
+        let body = json!({
+            "positionSeconds": self.position.seconds,
+            "durationSeconds": self.position.duration,
+            "mediaFileId": self.file_id,
+            "episodeId": self.request.episode_id,
+            "sessionId": sid,
+            "state": if self.position.paused { "paused" } else { "playing" },
+            "quality": self.info.quality,
+            "audioTrackIndex": self.info.audio_index,
+        });
+        let path = format!("/api/playback/media/{}/state", self.request.media_id);
+        let (status, bytes) = self.client.exchange("PUT", &path, Some(&body))?;
+        if status >= 300 {
+            return Err(refusal(status, &bytes));
+        }
+        Ok(serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+
+    fn release(&mut self) {
+        if let Some(sid) = self.sid.take() {
+            // Unreachable server: its own timeout reaps the session.
+            let _ = self.client.exchange("DELETE", &format!("/api/stream/sessions/{}", encode(&sid)), None);
+        }
+    }
+
+    /// Ends the current load: what the player still says about it no longer counts.
+    fn drop_load(&mut self) {
+        self.load += 1;
+        self.seen = None;
+        self.update(Update::Reopening);
+        self.release();
+    }
+
+    /// A new session at the current position, asked for by the viewer.
+    fn reopen(&mut self, now: Instant) {
+        self.attempts = 0;
+        self.retry_at = None;
+        self.drop_load();
+        if let Err(e) = self.open(Some(self.position.seconds)) {
+            self.retry(e, now);
+        }
+    }
+
+    fn recover(&mut self, now: Instant) {
+        if self.attempts >= ATTEMPTS {
+            return self.fail(PlaybackError::Lost);
+        }
+        self.attempts += 1;
+        self.drop_load();
+        if let Err(e) = self.open(Some(self.position.seconds)) {
+            self.retry(e, now);
+        }
+    }
+
+    fn retry(&mut self, e: PlaybackError, now: Instant) {
+        // A session may have opened before the failure.
+        self.release();
+        if e.may_pass() && self.attempts < ATTEMPTS {
+            self.retry_at = Some(now + BACKOFF * self.attempts.max(1));
+        } else {
+            self.fail(e);
+        }
+    }
+
+    fn fail(&mut self, e: PlaybackError) {
+        self.release();
+        self.done = true;
+        self.update(Update::Failed(e));
+    }
+
+    /// The last position, then the release.
+    fn finish(&mut self) {
+        if let Some(sid) = self.sid.clone()
+            && self.beaten.is_some()
+        {
+            self.position.paused = true;
+            let _ = self.send_beat(&sid);
+        }
+        self.release();
+    }
+}
+
+#[cfg(test)]
+mod tests;

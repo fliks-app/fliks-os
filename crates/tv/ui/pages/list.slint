@@ -1,0 +1,52 @@
+// A titled page holding one sheet: a network or device, the search for one, addressing, the first-start steps.
+import { Theme } from "../theme.slint";
+import { Heading, Label } from "../components/basics.slint";
+import { Sheet, Row, SheetButton, Title, TitleText } from "../components/sheet.slint";
+import { StatusLine, Note } from "../components/status.slint";
+import { Spinner } from "../components/spinner.slint";
+
+export global ListData {
+    in property <Title> title;
+    in property <string> name;
+    in property <string> subtitle;
+    in property <[Row]> rows;
+    in property <[SheetButton]> buttons;
+    in property <length> buttons-y;
+    in property <Note> note;
+    in property <bool> waiting;
+    in property <string> code;
+    in property <bool> logo;
+}
+
+export component ListPage inherits Rectangle {
+    if ListData.logo: Image { x: Theme.page-margin; y: 84px; width: 74px; height: 81px; source: @image-url("../fliks.png"); }
+    Heading {
+        x: 368px;
+        y: 96px;
+        width: 1184px;
+        height: 78px;
+        font-size: Theme.title;
+        horizontal-alignment: center;
+        overflow: elide;
+        text: TitleText.of(ListData.title, ListData.name);
+    }
+    Label {
+        x: 368px;
+        y: 186px;
+        width: 1184px;
+        height: 36px;
+        horizontal-alignment: center;
+        color: Theme.mu;
+        text: ListData.subtitle;
+    }
+    Sheet {
+        x: 368px;
+        y: 250px;
+        width: 1184px;
+        rows: ListData.rows;
+        buttons: ListData.buttons;
+        buttons-y: ListData.buttons-y;
+    }
+    if ListData.waiting: Spinner { x: (parent.width - self.width) / 2; y: 496px; }
+    StatusLine { x: 368px; y: 992px; width: 1184px; horizontal-alignment: center; note: ListData.note; code: ListData.code; }
+}

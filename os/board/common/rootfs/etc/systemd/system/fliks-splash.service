@@ -1,0 +1,10 @@
+[Unit]
+Description=Boot logo
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/fliks-splash
+
+[Install]
+WantedBy=sysinit.target

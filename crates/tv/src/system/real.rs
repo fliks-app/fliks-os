@@ -1,0 +1,127 @@
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use fliks_core::api::Client;
+use fliks_setup::{Config, Fault, Setup, Status};
+use fliks_system::bluetooth::{self as bt, Bluetooth, Step};
+use fliks_system::input;
+use fliks_system::network::{self as net, Address, Link, Nearby, Network, Security};
+use fliks_system::remotes::UserMaps;
+
+use super::System;
+
+pub struct Real {
+    product: String,
+    network: Option<Network>,
+    bluetooth: Option<Bluetooth>,
+}
+
+impl Real {
+    pub fn new(product: String) -> Self {
+        let network = Network::system().ok();
+        // Nothing else on the box could turn Wi-Fi back on.
+        let _ = network.as_ref().map(Network::enable_wifi);
+        Self { product, network, bluetooth: Bluetooth::system().ok() }
+    }
+
+    fn net(&self) -> Result<&Network, net::Error> {
+        self.network.as_ref().ok_or(net::Error::Unavailable)
+    }
+
+    fn bt(&self) -> Result<&Bluetooth, bt::Error> {
+        self.bluetooth.as_ref().ok_or(bt::Error::Unavailable)
+    }
+}
+
+impl System for Real {
+    fn product(&self) -> &str {
+        &self.product
+    }
+
+    // ponytail: the Pi 4's limit for every device, by model once there is a second one.
+    fn h264_4k(&self) -> bool {
+        false
+    }
+
+    fn network(&self) -> Result<net::State, net::Error> {
+        self.net()?.state()
+    }
+
+    fn nearby(&self) -> Result<Vec<Nearby>, net::Error> {
+        self.net()?.nearby()
+    }
+
+    fn scan(&self) {
+        // Refused while a scan is already running.
+        let _ = self.net().and_then(Network::scan);
+    }
+
+    fn join(&self, ssid: &[u8], security: Security, password: Option<&str>, hidden: bool) -> Result<(), net::Error> {
+        self.net()?.join(ssid, security, password, hidden)
+    }
+
+    fn cancel_join(&self) {
+        if let Ok(network) = self.net() {
+            network.cancel();
+        }
+    }
+
+    fn forget_network(&self, ssid: &[u8]) -> Result<(), net::Error> {
+        self.net()?.forget(ssid)
+    }
+
+    fn set_address(&self, link: Link, address: &Address) -> Result<(), net::Error> {
+        self.net()?.set_address(link, address)
+    }
+
+    fn is_fixed(&self, link: Link) -> bool {
+        self.net().and_then(|n| n.is_fixed(link)).unwrap_or(false)
+    }
+
+    fn bluetooth(&self) -> Result<bt::State, bt::Error> {
+        self.bt()?.state()
+    }
+
+    fn search(&self, on: bool) -> Result<(), bt::Error> {
+        let bluetooth = self.bt()?;
+        if !on {
+            return bluetooth.stop_discovery();
+        }
+        bluetooth.set_powered(true, &[])?;
+        bluetooth.start_discovery(Duration::from_secs(60))
+    }
+
+    fn setup(&self, address: &str, steps: &Sender<Step>) -> Result<(), bt::Error> {
+        self.bt()?.setup(address, steps)
+    }
+
+    fn cancel_setup(&self, address: &str) {
+        let _ = self.bt().and_then(|b| b.cancel_setup(address));
+    }
+
+    fn rename(&self, address: &str, name: &str) -> Result<(), bt::Error> {
+        self.bt()?.rename(address, name)
+    }
+
+    fn forget_device(&self, address: &str, controls: &[&str]) -> Result<(), bt::Error> {
+        self.bt()?.forget(address, controls)
+    }
+
+    fn phone_offered(&self) -> bool {
+        self.bt().is_ok_and(|b| b.state().is_ok())
+    }
+
+    fn phone_setup(&self, client: Arc<Client>) -> Result<(Setup, Receiver<Status>), Fault> {
+        self.bt().and_then(|b| b.set_powered(true, &[])).map_err(|_| Fault::Unavailable)?;
+        Setup::start(Config::system(client)?)
+    }
+
+    fn inputs(&self) -> Vec<input::Device> {
+        input::devices()
+    }
+
+    fn input(&self, maps: Arc<RwLock<UserMaps>>) -> (Receiver<input::Event>, bool) {
+        super::watch_input(maps)
+    }
+}

@@ -1,0 +1,389 @@
+//! Audio and subtitle choice, the rules of the web and tvOS clients. No I/O.
+
+use serde::Deserialize;
+
+use crate::models::List;
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AudioTrack {
+    pub language: Option<String>,
+    pub language_tag: Option<String>,
+    pub title: Option<String>,
+    pub codec: Option<String>,
+    pub channels: Option<u32>,
+    pub is_default: Option<bool>,
+    pub commentary: Option<bool>,
+    pub audio_description: Option<bool>,
+    pub track_markers: Option<List<String>>,
+}
+
+impl AudioTrack {
+    fn marked(&self, marker: &str) -> bool {
+        self.track_markers.as_ref().is_some_and(|m| m.0.iter().any(|m| m == marker))
+    }
+
+    fn role(&self) -> &'static str {
+        if self.commentary == Some(true) || self.marked("commentary") {
+            "commentary"
+        } else if self.audio_description == Some(true) || self.marked("audioDescription") {
+            "ad"
+        } else {
+            "main"
+        }
+    }
+}
+
+/// A row of `GET /api/media/:id/subtitles`.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SubtitleRow {
+    pub id: i64,
+    pub media_file_id: i64,
+    pub language: Option<String>,
+    pub forced: Option<bool>,
+    pub hearing_impaired: Option<bool>,
+    pub provider_type: Option<String>,
+    pub codec: Option<String>,
+    pub relative_path: Option<String>,
+    pub stream_index: Option<u32>,
+    pub burn_in: Option<bool>,
+}
+
+/// An in-container subtitle stream of `streamInfo`: titles, variants and markers the row lacks.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SubtitleStream {
+    pub stream_index: u32,
+    pub language_tag: Option<String>,
+    pub title: Option<String>,
+    pub track_markers: Option<List<String>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Subtitle {
+    /// The row id, what a burn-in names.
+    pub id: i64,
+    /// Set for an in-container track, `None` for a sidecar file.
+    pub stream_index: Option<u32>,
+    pub language: Option<String>,
+    pub language_tag: Option<String>,
+    pub title: Option<String>,
+    pub codec: String,
+    pub forced: bool,
+    pub hearing_impaired: bool,
+    pub machine_made: bool,
+    pub image: bool,
+    /// Text the server offers to burn in to keep its styling.
+    pub styled: bool,
+}
+
+impl Subtitle {
+    /// mpv draws all of them from the container in direct play, and sidecar text and PGS files.
+    pub fn needs_burn_in(&self, direct_play: bool) -> bool {
+        let embedded = self.stream_index.is_some();
+        if self.image { !(direct_play && (embedded || self.codec == "hdmv_pgs_subtitle")) } else { self.styled && embedded && !direct_play }
+    }
+}
+
+pub fn subtitles(rows: &[SubtitleRow], file_id: i64, streams: &[SubtitleStream]) -> Vec<Subtitle> {
+    let mut seen = Vec::new();
+    let mut out = Vec::new();
+    for row in rows.iter().filter(|r| r.media_file_id == file_id) {
+        let sidecar = row.relative_path.as_ref().is_some_and(|p| !p.is_empty());
+        let stream_index = if sidecar { None } else { row.stream_index };
+        if !sidecar && (stream_index.is_none() || seen.contains(&stream_index)) {
+            continue;
+        }
+        seen.push(stream_index);
+        let stream = streams.iter().find(|s| Some(s.stream_index) == stream_index);
+        let marked = |m: &str| stream.and_then(|s| s.track_markers.as_ref()).is_some_and(|l| l.0.iter().any(|x| x == m));
+        let codec = row.codec.clone().unwrap_or_default();
+        let image = matches!(codec.as_str(), "hdmv_pgs_subtitle" | "dvd_subtitle" | "dvb_subtitle" | "xsub");
+        out.push(Subtitle {
+            id: row.id,
+            stream_index,
+            language: language(row.language.as_deref()),
+            language_tag: stream.and_then(|s| s.language_tag.clone()),
+            title: stream.and_then(|s| s.title.clone()),
+            forced: row.forced == Some(true) || marked("forced"),
+            hearing_impaired: row.hearing_impaired == Some(true) || marked("hearingImpaired"),
+            machine_made: matches!(row.provider_type.as_deref(), Some("translated" | "ocr" | "whisper")),
+            styled: !image && row.burn_in == Some(true),
+            image,
+            codec,
+        });
+    }
+    out
+}
+
+/// ISO 639-2 (both forms) and 639-1 to the 639-1 code.
+const LANGUAGES: &str = "ar ara ara,bg bul bul,ca cat cat,cs cze ces,da dan dan,de ger deu,el gre ell,en eng eng,es spa spa,\
+et est est,eu baq eus,fa per fas,fi fin fin,fr fre fra,he heb heb,hi hin hin,hr hrv hrv,hu hun hun,id ind ind,is ice isl,\
+it ita ita,ja jpn jpn,ko kor kor,lt lit lit,lv lav lav,mk mac mkd,ms may msa,nl dut nld,no nor nor,pl pol pol,pt por por,\
+ro rum ron,ru rus rus,sk slo slk,sl slv slv,sq alb sqi,sr srp srp,sv swe swe,ta tam tam,te tel tel,th tha tha,tr tur tur,\
+uk ukr ukr,vi vie vie,zh chi zho";
+
+/// Canonical code of any tag (`fre`, `fra`, `fr-CA`); `None` when unknown, so it never matches.
+pub fn language(tag: Option<&str>) -> Option<String> {
+    let base = tag?.split(['-', '_']).next()?.to_ascii_lowercase();
+    if base.is_empty() || base == "und" {
+        return None;
+    }
+    let known = LANGUAGES.split(',').find(|row| row.split(' ').any(|code| code == base));
+    Some(known.map_or(base, |row| row[..2].to_string()))
+}
+
+/// `pt_pt` -> `pt-PT`, `zh-hant` -> `zh-Hant`; empty when the tag names no variant.
+fn variant(tag: Option<&str>) -> String {
+    let mut parts = tag.unwrap_or_default().split(['-', '_']).filter(|p| !p.is_empty());
+    let first = parts.next().unwrap_or_default().to_ascii_lowercase();
+    let rest: Vec<String> = parts
+        .map(|p| match p.len() {
+            4 => p[..1].to_ascii_uppercase() + &p[1..].to_ascii_lowercase(),
+            _ => p.to_ascii_uppercase(),
+        })
+        .collect();
+    if rest.is_empty() { String::new() } else { format!("{first}-{}", rest.join("-")) }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum AudioMode {
+    /// The file's default track.
+    #[default]
+    Default,
+    First,
+    Language(String),
+    /// The title's original language.
+    Original,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum SubtitleMode {
+    Off,
+    OnlyForced,
+    #[default]
+    Intelligent,
+    Always,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum HearingImpaired {
+    #[default]
+    Avoid,
+    Any,
+    Prefer,
+}
+
+/// The account's choices on this box. The server stores none of them.
+#[derive(Clone, Debug, Default)]
+pub struct Prefs {
+    pub audio: AudioMode,
+    pub subtitle_mode: SubtitleMode,
+    pub subtitle_language: Option<String>,
+    pub hearing_impaired: HearingImpaired,
+}
+
+/// The stored form of an audio pick, `language:role:channels[:variant]`: it survives another track order.
+pub fn remembered_audio(track: &AudioTrack) -> String {
+    let language = language(track.language.as_deref()).unwrap_or_else(|| "und".into());
+    let channels = track.channels.map(|c| c.to_string()).unwrap_or_default();
+    let key = format!("{language}:{}:{channels}", track.role());
+    match variant(track.language_tag.as_deref()) {
+        v if v.is_empty() => key,
+        v => format!("{key}:{v}"),
+    }
+}
+
+/// Same language (and variant when some track has it), then role, then channels. Never another language.
+fn matching_audio(saved: &str, tracks: &[AudioTrack]) -> Option<usize> {
+    let parts: Vec<&str> = saved.split(':').collect();
+    let wanted = language(parts.first().copied());
+    let mut pool: Vec<usize> = (0..tracks.len()).filter(|&i| language(tracks[i].language.as_deref()) == wanted).collect();
+    let tag = variant(parts.get(3).copied());
+    if !tag.is_empty() && pool.iter().any(|&i| variant(tracks[i].language_tag.as_deref()) == tag) {
+        pool.retain(|&i| variant(tracks[i].language_tag.as_deref()) == tag);
+    }
+    let role = parts.get(1).copied().unwrap_or("main");
+    if pool.iter().any(|&i| tracks[i].role() == role) {
+        pool.retain(|&i| tracks[i].role() == role);
+    }
+    let channels = parts.get(2).copied().unwrap_or_default();
+    let exact = pool.iter().find(|&&i| tracks[i].channels.map(|c| c.to_string()).unwrap_or_default() == channels);
+    exact.or(pool.first()).copied()
+}
+
+/// Position in the file's audio list to start with; `None` only when it has none.
+pub fn pick_audio(tracks: &[AudioTrack], mode: &AudioMode, original: Option<&str>, saved: Option<&str>) -> Option<usize> {
+    if tracks.is_empty() {
+        return None;
+    }
+    if let Some(index) = saved.and_then(|s| matching_audio(s, tracks)) {
+        return Some(index);
+    }
+    let wanted = match mode {
+        AudioMode::Language(l) => language(Some(l)),
+        AudioMode::Original => language(original),
+        _ => None,
+    };
+    let in_language = wanted.and_then(|w| {
+        (0..tracks.len()).filter(|&i| language(tracks[i].language.as_deref()).as_ref() == Some(&w)).min_by_key(|&i| {
+            let t = &tracks[i];
+            let dubbed = *mode == AudioMode::Original && !t.marked("original");
+            (t.role() != "main", dubbed, t.is_default != Some(true))
+        })
+    });
+    let by_default = || (*mode == AudioMode::Default).then(|| tracks.iter().position(|t| t.is_default == Some(true)));
+    in_language.or_else(|| by_default().flatten()).or(Some(0))
+}
+
+/// The stored form of a subtitle pick, `language[:forced][:embedded][:image][:hi][:variant]`, or `off`.
+pub fn remembered_subtitle(pick: Option<&Subtitle>) -> String {
+    let Some(s) = pick else { return "off".into() };
+    let mut value = s.language.clone().unwrap_or_else(|| "und".into());
+    let flags = [(s.forced, "forced"), (s.stream_index.is_some(), "embedded"), (s.image, "image"), (s.hearing_impaired, "hi")];
+    for (_, flag) in flags.iter().filter(|f| f.0) {
+        value = value + ":" + flag;
+    }
+    match variant(s.language_tag.as_deref()) {
+        v if v.is_empty() => value,
+        v => value + ":" + &v,
+    }
+}
+
+/// Forced-ness always holds; embedded, hearing-impaired and image are relaxed in turn.
+fn matching_subtitle(saved: &str, subs: &[Subtitle]) -> Option<usize> {
+    let mut parts = saved.split(':');
+    let wanted = language(parts.next());
+    let flags: Vec<&str> = parts.collect();
+    let has = |f: &str| flags.contains(&f);
+    let (forced, embedded, image, hi) = (has("forced"), has("embedded"), has("image"), has("hi"));
+    let tag = variant(flags.iter().copied().find(|f| f.contains(['-', '_'])));
+    let find = |variant_of: Option<&str>| {
+        (0..subs.len())
+            .filter(|&i| {
+                let s = &subs[i];
+                s.language == wanted && s.forced == forced && (image || !s.image)
+            })
+            .filter(|&i| variant_of.is_none_or(|v| variant(subs[i].language_tag.as_deref()) == v))
+            .min_by_key(|&i| {
+                let s = &subs[i];
+                (s.image != image, s.hearing_impaired != hi, s.stream_index.is_some() != embedded)
+            })
+    };
+    (!tag.is_empty()).then(|| find(Some(&tag))).flatten().or_else(|| find(None))
+}
+
+/// The subtitle to show at start; `None` shows none, never another language.
+/// `audio` is the language of the chosen audio track.
+pub fn pick_subtitle(subs: &[Subtitle], prefs: &Prefs, audio: Option<&str>, saved: Option<&str>) -> Option<usize> {
+    if let Some(saved) = saved {
+        if saved == "off" {
+            return None;
+        }
+        if let Some(index) = matching_subtitle(saved, subs) {
+            return Some(index);
+        }
+    }
+    let audio = language(audio);
+    let preferred = language(prefs.subtitle_language.as_deref());
+    let (wanted, forced, only) = match prefs.subtitle_mode {
+        SubtitleMode::Off => return None,
+        SubtitleMode::OnlyForced => (preferred.or(audio)?, true, true),
+        SubtitleMode::Always => (preferred?, false, false),
+        SubtitleMode::Intelligent => {
+            let wanted = preferred?;
+            let understood = audio.as_ref() == Some(&wanted);
+            (wanted, understood, understood)
+        }
+    };
+    // Bitmap tracks are only ever a remembered pick.
+    (0..subs.len()).filter(|&i| !subs[i].image && subs[i].language.as_ref() == Some(&wanted) && (!only || subs[i].forced)).min_by_key(
+        |&i| {
+            let s = &subs[i];
+            let hearing = match prefs.hearing_impaired {
+                HearingImpaired::Avoid => s.hearing_impaired,
+                HearingImpaired::Prefer => !s.hearing_impaired,
+                HearingImpaired::Any => false,
+            };
+            (s.forced != forced, hearing, s.machine_made)
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn audio(lang: &str, channels: u32) -> AudioTrack {
+        AudioTrack { language: Some(lang.into()), channels: Some(channels), ..Default::default() }
+    }
+
+    fn sub(lang: &str) -> Subtitle {
+        Subtitle { language: language(Some(lang)), codec: "subrip".into(), ..Default::default() }
+    }
+
+    fn prefs(mode: SubtitleMode, lang: &str) -> Prefs {
+        Prefs { subtitle_mode: mode, subtitle_language: Some(lang.into()), ..Default::default() }
+    }
+
+    #[test]
+    fn languages_and_variants_are_canonical() {
+        for tag in ["fr", "fre", "fra", "fr-CA"] {
+            assert_eq!(language(Some(tag)).as_deref(), Some("fr"));
+        }
+        assert_eq!(language(Some("und")), None);
+        assert_eq!(variant(Some("zh_hant")), "zh-Hant");
+        assert_eq!(variant(Some("por")), "");
+    }
+
+    #[test]
+    fn audio_follows_the_memory_then_the_mode_then_the_first() {
+        let mut tracks = vec![audio("eng", 6), audio("fre", 2), audio("fre", 6), audio("fre", 2)];
+        tracks[1].commentary = Some(true);
+        tracks[0].is_default = Some(true);
+        let french = AudioMode::Language("fr".into());
+        assert_eq!(pick_audio(&tracks, &AudioMode::Default, None, None), Some(0));
+        assert_eq!(pick_audio(&tracks, &french, None, None), Some(2));
+        assert_eq!(pick_audio(&tracks, &AudioMode::Original, Some("fr"), None), Some(2));
+        assert_eq!(pick_audio(&tracks, &AudioMode::Language("de".into()), None, None), Some(0));
+        assert_eq!(pick_audio(&tracks, &french, None, Some("fr:main:2")), Some(3));
+        assert_eq!(pick_audio(&tracks, &french, None, Some(&remembered_audio(&tracks[1]))), Some(1));
+        assert_eq!(pick_audio(&tracks, &french, None, Some("de:main:2")), Some(2));
+        assert_eq!(pick_audio(&[], &french, None, None), None);
+    }
+
+    #[test]
+    fn subtitles_follow_the_mode() {
+        let mut subs = vec![sub("fr"), sub("fr"), sub("fr"), sub("en")];
+        subs[0].hearing_impaired = true;
+        subs[2].forced = true;
+        let pick = |mode, audio, saved| pick_subtitle(&subs, &prefs(mode, "fre"), audio, saved);
+        assert_eq!(pick(SubtitleMode::Intelligent, Some("eng"), None), Some(1));
+        assert_eq!(pick(SubtitleMode::Intelligent, Some("fra"), None), Some(2));
+        assert_eq!(pick(SubtitleMode::Always, Some("fra"), None), Some(1));
+        assert_eq!(pick(SubtitleMode::OnlyForced, Some("eng"), None), Some(2));
+        assert_eq!(pick(SubtitleMode::Off, Some("eng"), None), None);
+        assert_eq!(pick(SubtitleMode::Always, None, Some("off")), None);
+        assert_eq!(pick(SubtitleMode::Off, None, Some("en")), Some(3));
+        assert_eq!(pick(SubtitleMode::Off, None, Some("fr:hi")), Some(0));
+        assert_eq!(pick(SubtitleMode::Off, None, Some("fr:forced")), Some(2));
+    }
+
+    #[test]
+    fn a_bitmap_is_only_picked_from_memory_and_burned_when_the_player_cannot_get_it() {
+        let rows: Vec<SubtitleRow> = serde_json::from_str(
+            r#"[{"id":1,"mediaFileId":7,"language":"fre","codec":"hdmv_pgs_subtitle","streamIndex":2,"burnIn":true},
+                {"id":2,"mediaFileId":7,"language":"eng","codec":"ass","streamIndex":3,"burnIn":true},
+                {"id":3,"mediaFileId":7,"language":"eng","codec":"ass","relativePath":"a.ass","burnIn":true},
+                {"id":4,"mediaFileId":8,"language":"eng","codec":"subrip","relativePath":"b.srt"}]"#,
+        )
+        .unwrap();
+        let subs = subtitles(&rows, 7, &[]);
+        assert_eq!(subs.iter().map(|s| s.id).collect::<Vec<_>>(), [1, 2, 3]);
+        assert_eq!(pick_subtitle(&subs, &prefs(SubtitleMode::Always, "fr"), None, None), None);
+        assert_eq!(pick_subtitle(&subs, &Prefs::default(), None, Some(&remembered_subtitle(Some(&subs[0])))), Some(0));
+        assert_eq!(subs.iter().map(|s| s.needs_burn_in(true)).collect::<Vec<_>>(), [false, false, false]);
+        assert_eq!(subs.iter().map(|s| s.needs_burn_in(false)).collect::<Vec<_>>(), [true, true, false]);
+    }
+}
