@@ -72,10 +72,8 @@ pub fn set(server: &Path, on: bool) -> Result<(), Error> {
 pub fn delete(server: &Path) -> Result<(), Error> {
     let bus = zbus::blocking::Connection::system()?;
     // An update goes with it, one that waits for a server turned off included.
-    for unit in UPDATE.iter().rev() {
-        stop(&bus, unit)?;
-    }
-    let done = delete_stopped(&bus, server);
+    let stopped = UPDATE.iter().rev().try_for_each(|unit| stop(&bus, unit));
+    let done = stopped.and_then(|()| delete_stopped(&bus, server));
     systemd(&bus)?.call::<_, _, OwnedObjectPath>("StartUnit", &(UPDATE[1], "replace"))?;
     done
 }

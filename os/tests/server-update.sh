@@ -27,18 +27,22 @@ what=\$(cat "$t/box/server/current.squashfs" 2>/dev/null)
 n=\$(wc -l < "$t/box/looks")
 case "\$1" in
 watched) [ -e "$t/box/watched" ] ;;
-health) case \$what in ok*) ;; slow*) [ "\$n" -gt 100 ] ;; *) false ;; esac ;;
+health) case \$what in ok*) ;; slow*) [ "\$n" -gt 100 ] ;; hung*) "$t/bin/pass" 10; false ;; *) false ;; esac ;;
 liveness) case \$what in dead*) false ;; esac ;;
 esac
 EOF
-# Time passes only here.
+cat > "$t/bin/pass" <<EOF
+#!/bin/sh
+echo "\$((\$(cut -d. -f1 "$t/box/uptime") + \$1)).00 0.00" > "$t/box/uptime"
+EOF
+# Time passes only here, and in an answer that does not come.
 cat > "$t/bin/sleep" <<EOF
 #!/bin/sh
-echo x >> "$t/box/looks"
+echo x >> "$t/box/looks"; "$t/bin/pass" 5
 [ ! -f "$t/box/then" ] || . "$t/box/then"
 EOF
 chmod +x "$t/bin/"*
-up() { PATH="$t/bin:$PATH" FLIKS_ASK="$t/bin/ask" "$os/board/common/rootfs/usr/bin/fliks-update" "$@" 2>&1; }
+up() { PATH="$t/bin:$PATH" FLIKS_ASK="$t/bin/ask" FLIKS_UPTIME="$t/box/uptime" "$os/board/common/rootfs/usr/bin/fliks-update" "$@" 2>&1; }
 give() { cp "$t/b.tar" "$t/drop.tar"; : > "$t/box/looks"; up server "$t/drop.tar"; }
 make() { # version key what-it-does [min-os]
 	printf 'VERSION=%s\nVARIANT=release\n' "$1" > "$t/images/release"
@@ -53,7 +57,7 @@ reset() { # a box on 1.0.0 whose server 7.0.0 runs
 	printf 'VERSION=1.0.0\nVARIANT=release\n' > "$t/box/etc/fliks/release"
 	echo "ok 7.0.0" > "$t/box/server/images/7.0.0.squashfs"; echo "ok 6.0.0" > "$t/box/server/images/6.0.0.squashfs"
 	ln -s images/7.0.0.squashfs "$t/box/server/current.squashfs"
-	touch "$t/box/server/on" "$t/box/run/fliks/idle" "$t/box/calls"; : > "$t/box/looks"
+	touch "$t/box/server/on" "$t/box/run/fliks/idle" "$t/box/calls"; : > "$t/box/looks"; echo "50.00 0.00" > "$t/box/uptime"
 	echo x > "$t/box/server/app/data/backups/pre-migration/one.dump"
 	echo 100 > "$t/box/pid"; echo active > "$t/box/active"
 }
@@ -121,6 +125,12 @@ for state in activating failed; do
 	reset; echo $state > "$t/box/active"; give >/dev/null 2>&1 || true
 	ok "in three minutes, $state" '[ "$(at)" = 7.0.0 ] && [ "$(wc -l < "$t/box/looks")" -lt 40 ]'
 done
+reset; make 7.1.0 main hung; give >/dev/null 2>&1 || true
+ok "an hour, whatever its answers take" '[ "$(at)" = 7.0.0 ] && [ "$(wc -l < "$t/box/looks")" -lt 250 ]'
+reset; make 7.1.0 main dead; mkdir "$t/box/private"; echo secret > "$t/box/private/a.dump"
+echo "[ \$(wc -l < \"$t/box/looks\") != 3 ] || { rm -r \"$t/box/server/app/data/backups/pre-migration\"; ln -s \"$t/box/private\" \"$t/box/server/app/data/backups/pre-migration\"; }" > "$t/box/then"
+give >/dev/null 2>&1 || true
+ok "a link in place of the folder is not followed" '[ "$(at)" = 7.0.0 ] && [ ! -e "$t/box/server/app/restore.dump" ]'
 reset; touch "$t/box/changes"; mkdir "$t/box/private"; ln -s "$t/box/private" "$t/box/server/app/restore.dump"; give >/dev/null 2>&1 || true
 ok "a planted link leads nowhere" '[ -z "$(ls "$t/box/private")" ] && [ "$(cat "$t/box/server/app/restore.dump")" = two ]'
 reset; touch "$t/box/changes"; give >/dev/null 2>&1 || true

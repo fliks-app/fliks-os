@@ -180,13 +180,18 @@ install_bundle() {
 
 current_server() { basename "$(readlink "$home/current.squashfs" 2>/dev/null)" .squashfs; }
 point_to() { ln -sfn "images/$1.squashfs" "$home/current.new" && mv -f "$home/current.new" "$home/current.squashfs" && sync; }
-# What the server saves before it changes its database, the oldest first.
-dumps() { (cd "$home/app/data/backups/pre-migration" 2>/dev/null && ls -tr -- *.dump 2>/dev/null) || true; }
+# Runs a command where the server saves its database before it changes it; nowhere if a link led out of there.
+in_dumps() (
+	at=$(cd "$home" && pwd -P)/app/data/backups/pre-migration
+	cd "$at" 2>/dev/null && [ "$(pwd -P)" = "$at" ] && "$@"
+)
+# The oldest first.
+dumps() { in_dumps sh -c 'ls -tr -- *.dump' 2>/dev/null || true; }
 # The first one of the trial is the database as the old server left it; the server deletes some, this link stays.
 hold_dump() {
 	[ ! -e "$work/before.dump" ] || return 0
 	saved=$(dumps | while read -r d; do grep -qxF "before $d" "$work/trial" || echo "$d"; done | head -n 1)
-	[ -z "$saved" ] || ln "$home/app/data/backups/pre-migration/$saved" "$work/before.dump"
+	[ -z "$saved" ] || in_dumps ln -- "$saved" "$work/before.dump"
 }
 
 install_server() {
@@ -235,14 +240,16 @@ keep_server() {
 	echo "fliks-update: server $version"
 }
 
+uptime_now() { cut -d. -f1 "${FLIKS_UPTIME:-/proc/uptime}"; }
 # An hour at most: it saves its database first, then changes it, on a slow card.
 server_works() {
-	silent=0 looks=0
-	while [ $looks -lt 720 ]; do
+	silent=0 spent=0 now=$(uptime_now)
+	while [ $spent -lt 3600 ]; do
 		sleep 5
+		last=$now now=$(uptime_now)
 		# Turned off meanwhile: the trial waits for it.
 		[ -e "$home/on" ] || continue
-		looks=$((looks + 1))
+		spent=$((spent + now - last))
 		hold_dump
 		! $ask health || return 0
 		# It answers this one during that work. Three minutes of silence in all: it does not start.
