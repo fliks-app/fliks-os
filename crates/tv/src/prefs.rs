@@ -16,8 +16,6 @@ pub struct Settings {
     /// `fr` or `en`; the system's when never chosen.
     pub language: Option<String>,
     pub name: Option<String>,
-    /// Percent.
-    pub volume: Option<u8>,
     #[serde(default)]
     pub sound: audio::Choice,
     /// What the web client keeps in the browser; the server stores none of it.

@@ -118,7 +118,7 @@ pub fn start(
         heard: Vec::new(),
         sound: Default::default(),
     };
-    let volume = Volume::new(cx.prefs.settings.volume);
+    let volume = Volume::new();
     let mut app = App {
         nav: Nav::default(),
         cx,
