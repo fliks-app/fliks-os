@@ -50,7 +50,7 @@ impl App {
             let _ = slint::invoke_from_event_loop(move || {
                 with(move |a| {
                     let waiting = |s| matches!(s, Screen::Welcome | Screen::Phone);
-                    if a.playing.is_none() && a.nav.top().is_some_and(|e| !waiting(e.page.screen())) {
+                    if a.playing.is_none() && a.confirm.is_none() && a.nav.top().is_some_and(|e| !waiting(e.page.screen())) {
                         a.open(Box::new(WelcomePage::again(paired)), Transition::Forward);
                     }
                 });

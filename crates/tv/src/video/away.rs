@@ -35,7 +35,10 @@ impl Away {
     /// Whether a file starts paused. Only a picture waits for the TV: music may be heard elsewhere.
     pub fn load(&mut self, picture: bool, paused: bool) -> bool {
         let held = self.held && picture;
-        self.resume = picture && (self.resume || (held && !paused));
+        if held && !paused {
+            self.wished();
+        }
+        self.resume &= picture;
         paused || held
     }
 
@@ -43,9 +46,18 @@ impl Away {
     pub fn set_paused(&mut self, picture: bool, paused: bool) -> bool {
         let held = self.held && picture;
         if held {
-            self.resume = !paused;
+            if paused {
+                self.resume = false;
+            } else {
+                self.wished();
+            }
         }
         paused || held
+    }
+
+    /// Asked to play with no TV: the time it may be gone starts again.
+    fn wished(&mut self) {
+        (self.resume, self.since) = (true, Some(Instant::now()));
     }
 
     pub fn stop(&mut self) {
@@ -67,6 +79,19 @@ mod tests {
         assert!(!away.back(now + AWAY), "gone too long");
         away.leave(false, now);
         assert!(!away.back(now), "it was paused already");
+    }
+
+    #[test]
+    fn a_film_asked_for_long_after_the_tv_went_still_plays_with_it() {
+        let now = Instant::now();
+        let Some(long_ago) = now.checked_sub(AWAY * 2) else { return };
+        let mut away = Away::default();
+        away.leave(false, long_ago);
+        assert!(away.load(true, false));
+        assert!(away.back(now));
+        away.leave(false, long_ago);
+        assert!(away.set_paused(true, false));
+        assert!(away.back(now));
     }
 
     #[test]
