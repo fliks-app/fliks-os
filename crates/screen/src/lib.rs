@@ -83,6 +83,12 @@ impl Asked {
         self.trial = Some((before, now + TRIAL));
     }
 
+    /// A trial can be kept once what it tries is on screen: only a mode can be missing from it.
+    fn can_keep(&self, current: Mode, tv: Option<u64>) -> bool {
+        let here = self.wanted.chosen.filter(|c| Some(c.0) == tv);
+        self.trial.is_some_and(|(before, _)| before.0 == self.wanted.chosen || here.is_none_or(|(_, key)| current.is(key)))
+    }
+
     /// The film's signal, or HDR10 to look at while it is on trial.
     fn shown_signal(&self) -> Option<Transfer> {
         let trying = self.wanted.hdr.is_some() && self.trial.is_some_and(|(before, _)| before.1 != self.wanted.hdr);
@@ -188,6 +194,8 @@ struct Shared {
     /// The screen's modes and the one in use.
     modes: RefCell<drm::Modes>,
     hdr10: Cell<bool>,
+    /// The screen has said what it takes.
+    described: Cell<bool>,
 }
 
 impl Shared {
@@ -288,6 +296,7 @@ impl Screen {
             reconsider: Cell::new(false),
             modes: RefCell::new(output.modes()),
             hdr10: Cell::new(output.offers_hdr()),
+            described: Cell::new(output.described()),
         });
         shared.backdrop.calm.set(options.calm);
         platform::install(shared.clone(), output, signals, hotplug)?;
@@ -377,10 +386,7 @@ impl Screen {
 
     /// Ends the trial on its mode; false, and back to the one before, when that was never shown.
     pub fn keep(&self) -> bool {
-        let asked = self.0.asked.get();
-        let current = self.modes().1;
-        let here = asked.wanted.chosen.filter(|c| Some(c.0) == self.tv());
-        let shown = asked.trial.is_some() && here.is_none_or(|(_, key)| current.is(key));
+        let shown = self.0.asked.get().can_keep(self.modes().1, self.tv());
         self.ask(|a| {
             if shown {
                 a.trial = None;
@@ -407,6 +413,11 @@ impl Screen {
         };
         self.ask(|a| (a.wanted.chosen, a.wanted.film, a.trial) = (safe, None, None));
         safe.filter(|_| higher)
+    }
+
+    /// Whether the screen has said what it takes: until then it passes for one that takes nothing more.
+    pub fn described(&self) -> bool {
+        self.0.described.get()
     }
 
     /// Whether the screen takes HDR10.
@@ -492,6 +503,24 @@ mod tests {
         assert!(asked.revert() && asked.wanted.chosen.is_none());
         asked.wanted.chosen = choice;
         assert!(!asked.revert() && asked.wanted.chosen == choice);
+    }
+
+    #[test]
+    fn a_stored_mode_that_is_not_shown_does_not_hold_hdr_back() {
+        let now = Instant::now();
+        let current = Mode { width: 1920, height: 1080, refresh: 60.0 };
+        let refused = Some((7, (3840, 2160, 6000)));
+        let mut asked = Asked::default();
+        assert!(!asked.can_keep(current, Some(7)), "no trial");
+        asked.wanted.chosen = refused;
+        asked.try_out(now);
+        asked.wanted.hdr = Some(7);
+        assert!(asked.can_keep(current, Some(7)));
+        asked.revert();
+        asked.wanted.chosen = None;
+        asked.try_out(now);
+        asked.wanted.chosen = refused;
+        assert!(!asked.can_keep(current, Some(7)));
     }
 
     #[test]

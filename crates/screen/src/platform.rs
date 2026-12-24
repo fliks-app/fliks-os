@@ -459,6 +459,7 @@ impl Loop {
         self.shared.connector.set(self.output.connector());
         self.shared.hdmi.set(self.output.hdmi());
         self.shared.hdr10.set(self.output.offers_hdr());
+        self.shared.described.set(self.output.described());
         if !self.output.plugged() {
             eprintln!("screen: unplugged");
             self.next = None;

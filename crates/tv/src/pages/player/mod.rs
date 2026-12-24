@@ -108,8 +108,6 @@ pub struct Session {
     asked: Option<Asked>,
     /// `None` while the previous session is being released.
     playback: Option<Playback>,
-    /// Whether the server was told the TV takes HDR10.
-    pub hdr10: Option<bool>,
     quality: Option<String>,
     /// The place asked for at the start, kept for a second try.
     pub start_at: Option<f64>,
@@ -176,7 +174,6 @@ impl Session {
             target,
             asked: None,
             playback: None,
-            hdr10: None,
             quality: None,
             start_at: None,
             title: None,
@@ -263,7 +260,6 @@ impl Session {
             next_episode: habits.next_episode,
             still_watching: habits.still_watching,
         };
-        self.hdr10 = Some(caps.hdr10);
         let playback = Playback::start(client, caps, request);
         playback.set_rate(SPEEDS[self.speed]);
         self.playback = Some(playback);

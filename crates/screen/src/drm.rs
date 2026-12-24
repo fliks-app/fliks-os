@@ -480,6 +480,11 @@ fn takes(hdr: Hdr, transfer: Transfer) -> bool {
     }
 }
 
+/// What the connector carries of a film's signal: only on the screen HDR was turned on for, if it takes it.
+fn carried(signal: Option<Transfer>, wanted: Wanted, tv: Option<u64>, hdr: Hdr) -> Option<Transfer> {
+    signal.filter(|&t| wanted.hdr_on(tv) && takes(hdr, t))
+}
+
 fn preferred(mode: &drm::control::Mode) -> bool {
     mode.mode_type().contains(drm::control::ModeTypeFlags::PREFERRED)
 }
@@ -583,16 +588,18 @@ impl Output {
         }
         let link = Link::new(&self.card, connector, &self.refused, self.wanted, self.link.mode)?;
         let moved = link.connector != self.link.connector || link.raw_mode != self.link.raw_mode;
-        // Another TV, or other modes on it: taken even when the mode stays.
-        let told = moved || link.tv != self.link.tv || link.modes != self.link.modes;
+        // Another TV, or other things it takes: read even when the mode stays.
+        let told = moved || link.tv != self.link.tv || link.modes != self.link.modes || link.hdr != self.link.hdr;
         if !told || (!self.plugged() && link.raw_mode.is_none()) {
             return Ok(false);
         }
         if self.plugged() && (link.raw_mode.is_none() || link.crtc != self.link.crtc) {
             self.blank();
         }
+        let before = self.signal();
         self.link = link;
-        self.modeset |= moved;
+        // A screen that no longer takes the signal would go on getting it.
+        self.modeset |= moved || self.signal() != before;
         Ok(true)
     }
 
@@ -606,14 +613,9 @@ impl Output {
         self.link.hdr.pq
     }
 
-    /// The HDR signals to use: none unless turned on for this screen.
-    fn hdr(&self) -> Hdr {
-        if self.wanted.hdr_on(self.link.tv) { self.link.hdr } else { Hdr::default() }
-    }
-
     /// The signal the display is set to.
     fn signal(&self) -> Option<Transfer> {
-        self.signal.filter(|&t| takes(self.hdr(), t))
+        carried(self.signal, self.wanted, self.link.tv, self.link.hdr)
     }
 
     /// How bright SDR white is sent: under 1 in an HDR signal, where it would dazzle.
@@ -811,10 +813,9 @@ impl Output {
             let _ = self.card.destroy_property_blob(self.mode_blob);
         }
         self.mode_blob = blob.into();
-        let hdr = self.hdr();
+        let signal = self.signal();
         let link = &self.link;
         if let Some(colour) = link.colour {
-            let signal = self.signal.filter(|&t| takes(hdr, t));
             if self.metadata_blob != 0 {
                 let _ = self.card.destroy_property_blob(std::mem::take(&mut self.metadata_blob));
             }
@@ -957,6 +958,17 @@ mod tests {
     #[test]
     fn the_metadata_is_the_size_the_kernel_reads() {
         assert_eq!(std::mem::size_of::<super::Metadata>(), 32);
+    }
+
+    #[test]
+    fn a_screen_that_no_longer_takes_hdr_gets_none() {
+        use super::{Hdr, Transfer::Pq, Wanted, carried};
+        let wanted = Wanted { hdr: Some(7), ..Wanted::default() };
+        let hdr = Hdr { pq: true, hlg: false };
+        assert_eq!(carried(Some(Pq), wanted, Some(7), hdr), Some(Pq));
+        // What it takes changed, or another screen: the signal differs, so the mode is set again.
+        assert_eq!(carried(Some(Pq), wanted, Some(7), Hdr::default()), None);
+        assert_eq!(carried(Some(Pq), wanted, Some(8), hdr), None);
     }
 
     #[test]

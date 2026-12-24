@@ -61,9 +61,8 @@ impl App {
         self.video.set_zoom(false);
         self.playing = Some(session);
         self.describe(id, target.media);
-        let caps = self.caps();
         let start = move |a: &mut App| {
-            let (status, prefs) = (a.status(), a.tracks());
+            let (status, prefs, caps) = (a.status(), a.tracks(), a.caps());
             a.level_for_new_file();
             if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
                 p.start(a.cx.client.clone(), caps, prefs, &a.cx.prefs.settings.playback, &a.memory, status, load);
@@ -87,10 +86,13 @@ impl App {
 
     /// A film the server prepared for another kind of TV is asked for again.
     pub fn follow_hdr(&mut self) {
-        let hdr10 = self.caps().hdr10;
-        let Some(p) = self.playing.as_ref().filter(|p| p.hdr10.is_some_and(|told| told != hdr10)) else { return };
-        let (target, paused) = (p.target, self.video.position().paused);
-        self.replace(target, None, Load { paused, ..Load::default() });
+        if !self.cx.screen.as_ref().is_some_and(fliks_screen::Screen::described) {
+            return;
+        }
+        let caps = self.caps();
+        if let Some(playback) = self.playing.as_ref().filter(|p| p.runs()).and_then(|p| p.playback.as_ref()) {
+            playback.set_caps(&self.video, caps);
+        }
     }
 
     pub fn caps(&self) -> DeviceCaps {
@@ -205,9 +207,8 @@ impl App {
         if !known {
             self.describe(id, target.media);
         }
-        let caps = self.caps();
         let start = move |a: &mut App| {
-            let (status, prefs) = (a.status(), a.tracks());
+            let (status, prefs, caps) = (a.status(), a.tracks(), a.caps());
             a.level_for_new_file();
             if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
                 p.start(a.cx.client.clone(), caps, prefs, &a.cx.prefs.settings.playback, &a.memory, status, load);
