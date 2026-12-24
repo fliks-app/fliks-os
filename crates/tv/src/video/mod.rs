@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use away::Away;
 use fliks_core::playback::{Load, Player, PlayerEvent, Position, SubtitleSource};
 use fliks_screen::mpv::{Happened, Left, Mpv, Surface};
-use fliks_screen::{Display, Screen};
+use fliks_screen::{Display, Screen, Signal, Transfer};
 use fliks_system::audio::Mix;
 use jump::Jumps;
 use slint::{Timer, TimerMode};
@@ -90,10 +90,22 @@ const RECONNECT: &str =
 /// Observation groups: what the player follows, and what the statistics panel shows.
 const PLAYBACK: u64 = 1;
 const HEALTH: u64 = 2;
-const FOLLOWED: [&str; 9] =
-    ["time-pos", "duration", "pause", "seeking", "paused-for-cache", "sid", "video-params/dw", "video-params/dh", "panscan"];
+const FOLLOWED: [&str; 5] = ["time-pos", "duration", "pause", "seeking", "paused-for-cache"];
 /// What the UI's picture is drawn around: the subtitles, then the video's shape.
-const AROUND: [&str; 4] = ["sid", "video-params/dw", "video-params/dh", "panscan"];
+const AROUND: [&str; 12] = [
+    "sid",
+    "current-tracks/sub/codec",
+    "sub-start",
+    "sub-end",
+    "sub-text",
+    "sub-pos",
+    "sub-font-size",
+    "sub-color",
+    "sub-back-color",
+    "video-params/dw",
+    "video-params/dh",
+    "panscan",
+];
 const SHOWN: [&str; 8] = [
     "video-params/w",
     "video-params/h",
@@ -113,7 +125,7 @@ pub struct Video {
     mpv: Rc<Mpv>,
     surface: Rc<Surface>,
     /// The last values of [`AROUND`].
-    around: RefCell<[Option<String>; 4]>,
+    around: RefCell<[Option<String>; AROUND.len()]>,
     /// The box's display; `None` in a window.
     screen: Option<Screen>,
     hide: Timer,
@@ -187,6 +199,8 @@ impl Video {
                 ("hwdec", "drm,v4l2m2m"),
                 ("gpu-hwdec-interop", "drmprime-overlay"),
                 ("drm-drmprime-video-plane", "primary"),
+                // mpv calls every Dolby Vision picture PQ; the plane shows its base layer, HLG on an iPhone.
+                ("vf", "format:dolbyvision=no"),
                 ("gpu-shader-cache", "no"),
                 // mpv's default keeps 200 MiB of stream.
                 ("demuxer-max-bytes", demuxer.0),
@@ -201,7 +215,7 @@ impl Video {
         options.extend(socket.as_deref().map(|path| ("input-ipc-server", path)));
         let mpv = Rc::new(Mpv::new(&options)?);
         mpv.on_wakeup(notify);
-        FOLLOWED.iter().for_each(|name| mpv.observe(PLAYBACK, name));
+        FOLLOWED.iter().chain(&AROUND).for_each(|name| mpv.observe(PLAYBACK, name));
         let surface = match &screen {
             Some(screen) => screen.show_video(mpv.clone()).map_err(|e| e.to_string())?,
             None => underlay::attach(window, mpv.clone())?,
@@ -237,12 +251,25 @@ impl Video {
         })
     }
 
-    /// Asks the screen for the film's rate, and holds the film while it changes.
+    /// Asks the screen for the film's rate and HDR signal, and holds the film while it changes.
     fn match_rate(&mut self) {
         let Some(screen) = &self.screen else { return };
-        // Asked of mpv: it is not one of the followed values.
+        // Asked of mpv: they are not among the followed values. "out" is after the filters.
         let rate = self.mpv.ask("container-fps").and_then(|v| v.parse().ok());
-        if !screen.film(rate) || self.position().paused {
+        let transfer = match self.mpv.ask("video-out-params/gamma").as_deref() {
+            Some("pq") => Some(Transfer::Pq),
+            Some("hlg") => Some(Transfer::Hlg),
+            _ => None,
+        };
+        let signal = transfer.map(|transfer| {
+            let light = match transfer {
+                Transfer::Pq => light(|name| self.mpv.ask(name)?.parse().ok()),
+                // HLG has no mastering values of its own.
+                Transfer::Hlg => [0; 4],
+            };
+            Signal { transfer, light }
+        });
+        if !screen.film(Some((rate, signal))) || self.position().paused {
             return;
         }
         self.set_paused(true);
@@ -369,9 +396,9 @@ impl Video {
         let around = AROUND.map(|name| self.mpv.get(name));
         if *self.around.borrow() != around {
             if let Some(sid) = &around[0] {
-                self.surface.captions.set(sid != "no");
+                self.surface.captions.set(moving_subtitle(sid, around[1].as_deref()));
             }
-            self.surface.stale.set(true);
+            self.surface.changed();
             *self.around.borrow_mut() = around;
         }
         happened
@@ -669,9 +696,43 @@ impl Drop for Video {
     }
 }
 
+/// The film's mastering values as [`Signal::light`] takes them.
+fn light(value: impl Fn(&str) -> Option<f64>) -> [u16; 4] {
+    let [max, min, cll, fall] =
+        ["max-luma", "min-luma", "max-cll", "max-fall"].map(|n| value(&format!("video-out-params/{n}")).unwrap_or(0.0));
+    // mpv puts PQ's own ceiling where the film says nothing.
+    let max = if max < 9999.0 { max } else { 0.0 };
+    [max, min * 10000.0, cll, fall].map(|v| v.round() as u16)
+}
+
+/// Styled text moves within a line; the other kinds change only when mpv says so.
+fn moving_subtitle(sid: &str, codec: Option<&str>) -> bool {
+    sid != "no" && matches!(codec, None | Some("ass" | "ssa"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_subtitle_that_may_move_is_drawn_at_each_frame() {
+        assert!(moving_subtitle("1", Some("ass")));
+        assert!(moving_subtitle("1", None), "not known yet");
+        assert!(!moving_subtitle("1", Some("subrip")));
+        assert!(!moving_subtitle("1", Some("hdmv_pgs_subtitle")));
+        assert!(!moving_subtitle("no", Some("ass")));
+    }
+
+    #[test]
+    fn a_film_that_says_nothing_of_its_light_gets_none_made_up() {
+        let said = |values: [f64; 4]| {
+            light(move |name| ["max-luma", "min-luma", "max-cll", "max-fall"].iter().position(|n| name.ends_with(n)).map(|i| values[i]))
+        };
+        assert_eq!(said([4000.0, 0.005, 3800.0, 400.0]), [4000, 50, 3800, 400]);
+        // What mpv reports for a PQ film with no metadata.
+        assert_eq!(said([10000.0, 0.000001, 0.0, 0.0]), [0; 4]);
+        assert_eq!(light(|_| None), [0; 4]);
+    }
 
     #[test]
     fn a_turned_film_leaves_the_plane() {

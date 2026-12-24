@@ -16,11 +16,17 @@ type Key3 = (u32, u32, u32);
 enum Item {
     Resolution,
     Rate,
+    Hdr,
 }
 
-/// The mode shown until it is kept; the stored one stays until then.
+enum Tried {
+    Mode(Option<Choice>),
+    Hdr(u64),
+}
+
+/// What the screen shows until it is kept; the stored settings stay until then.
 struct Trial {
-    chosen: Option<Choice>,
+    tried: Tried,
     keep: bool,
 }
 
@@ -35,6 +41,7 @@ impl Default for Picture {
     fn default() -> Self {
         let mut cursor = Cursor::default();
         cursor.set(vec![Item::Resolution, Item::Rate], Vec::new());
+        // HDR joins them on a screen that takes it.
         Self { cursor, offered: Vec::new(), trial: None }
     }
 }
@@ -93,7 +100,10 @@ impl Pane for Picture {
                         screen.revert();
                     }
                     if kept {
-                        cx.prefs.settings.resolution = trial.chosen;
+                        match trial.tried {
+                            Tried::Mode(chosen) => cx.prefs.settings.resolution = chosen,
+                            Tried::Hdr(tv) => cx.prefs.settings.hdr = Some(tv),
+                        }
                         cx.save_prefs();
                     }
                     self.trial = None;
@@ -114,8 +124,20 @@ impl Pane for Picture {
             Some(Item::Rate) => {
                 let on = !cx.prefs.match_rate();
                 cx.prefs.settings.match_rate = Some(on);
-                screen.prefer(cx.prefs.settings.resolution, on);
+                screen.prefer(cx.prefs.settings.resolution, on, cx.prefs.settings.hdr);
                 cx.save_prefs();
+            }
+            // Off at once; on through a trial, as a mode is.
+            Some(Item::Hdr) if screen.hdr10() => {
+                cx.prefs.settings.hdr = None;
+                screen.prefer(cx.prefs.settings.resolution, cx.prefs.match_rate(), None);
+                cx.save_prefs();
+            }
+            Some(Item::Hdr) => {
+                if let Some(tv) = screen.tv() {
+                    screen.try_hdr();
+                    self.trial = Some(Trial { tried: Tried::Hdr(tv), keep: false });
+                }
             }
             None => {}
         }
@@ -127,7 +149,7 @@ impl Pane for Picture {
         let mode = index.checked_sub(1).and_then(|i| self.offered.get(i).copied());
         let chosen = mode.zip(screen.tv()).map(|(mode, tv)| (tv, mode));
         screen.try_mode(chosen);
-        self.trial = Some(Trial { chosen, keep: false });
+        self.trial = Some(Trial { tried: Tried::Mode(chosen), keep: false });
     }
 
     fn draw(&mut self, sheet: &mut Sheet, focused: bool, cx: &mut Cx) -> Note {
@@ -138,7 +160,10 @@ impl Pane for Picture {
         if left.is_none() {
             self.trial = None;
         }
-        let chosen = self.trial.as_ref().map_or(cx.prefs.settings.resolution, |t| t.chosen);
+        let chosen = match &self.trial {
+            Some(Trial { tried: Tried::Mode(chosen), .. }) => *chosen,
+            _ => cx.prefs.settings.resolution,
+        };
         let chosen = here(chosen, screen.tv());
         let mut resolution = choice(Title::Resolution, &options(&offered(&modes), chosen));
         if resolution.value == Title::Automatic {
@@ -146,8 +171,17 @@ impl Pane for Picture {
         }
         let rate = Row { title: Title::MatchRate, switch: true, on: cx.prefs.match_rate(), ..row() };
         let current = current.key();
-        let focus = self.cursor.current().filter(|_| focused && self.trial.is_none());
-        sheet.list(vec![resolution, rate], focus.map(|i| usize::from(*i == Item::Rate)), 2, &mut 0.0);
+        let focus = self.cursor.current().filter(|_| focused && self.trial.is_none()).cloned();
+        let mut items = vec![Item::Resolution, Item::Rate];
+        let mut rows = vec![resolution, rate];
+        if screen.takes_hdr10() {
+            items.push(Item::Hdr);
+            rows.push(Row { title: Title::Hdr, switch: true, on: screen.hdr10(), ..row() });
+        }
+        let focus = focus.and_then(|i| items.iter().position(|item| *item == i));
+        let count = items.len();
+        self.cursor.set(items, Vec::new());
+        sheet.list(rows, focus, count, &mut 0.0);
         if let (Some(trial), Some(left)) = (&self.trial, left) {
             sheet.gap();
             sheet.card(Row { title: Title::KeepPicture, sub: Sub::GoingBack, text: left.to_string().into(), ..row() }, None);

@@ -55,6 +55,9 @@ impl App {
             self.pause_tv_music();
         }
         self.video.display(display);
+        if display.plugged {
+            self.follow_hdr();
+        }
         // Music on a headset is left alone.
         if display.plugged && display.shown && self.heard_on_tv() {
             self.video.reload_sound();

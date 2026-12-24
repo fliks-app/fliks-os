@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 #[derive(Clone, Debug)]
 pub struct DeviceCaps {
     pub name: String,
-    /// The TV's EDID says HDR10.
+    /// The TV's EDID says HDR10 and HLG.
     pub hdr10: bool,
     /// Its decoder takes H.264 above 1080p.
     pub h264_4k: bool,

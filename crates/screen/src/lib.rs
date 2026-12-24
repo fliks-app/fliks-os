@@ -2,6 +2,7 @@
 
 mod backdrop;
 mod drm;
+mod edid;
 mod egl;
 mod hotplug;
 pub mod modes;
@@ -16,6 +17,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 pub use backdrop::Pixels;
+pub use drm::{Signal, Transfer};
 pub use modes::Choice;
 use modes::{Mode, Wanted};
 use mpv::{Mpv, Planes, Render, Surface};
@@ -39,8 +41,8 @@ pub const TRIAL: Duration = Duration::from_secs(15);
 /// The menus' rate comes back this long after a film: the next one may want the film's again.
 const RESTORE: Duration = Duration::from_secs(2);
 
-/// The choice to go back to, and when.
-type Trial = (Option<Choice>, Instant);
+/// The choice and HDR screen to go back to, and when.
+type Trial = ((Option<Choice>, Option<u64>), Instant);
 
 /// What is asked of the screen.
 #[derive(Clone, Copy, Default)]
@@ -50,7 +52,9 @@ struct Asked {
     match_rate: bool,
     /// The mode on trial, what to go back to and when.
     trial: Option<Trial>,
-    /// When the film's rate is let go.
+    /// The HDR signal of the film on screen.
+    signal: Option<Signal>,
+    /// When the film's rate and signal are let go.
     restore: Option<Instant>,
 }
 
@@ -60,6 +64,7 @@ impl Asked {
         let mut changed = self.trial.is_some_and(|(_, until)| now >= until) && self.revert();
         if self.restore.take_if(|at| now >= *at).is_some() {
             self.wanted.film = None;
+            self.signal = None;
             changed = true;
         }
         changed
@@ -68,8 +73,39 @@ impl Asked {
     /// Back to the choice before the trial; false when none was on.
     fn revert(&mut self) -> bool {
         let Some((before, _)) = self.trial.take() else { return false };
-        self.wanted.chosen = before;
+        (self.wanted.chosen, self.wanted.hdr) = before;
         true
+    }
+
+    /// Starts a trial, or goes on with the one running from what it would go back to.
+    fn try_out(&mut self, now: Instant) {
+        let before = self.trial.map_or((self.wanted.chosen, self.wanted.hdr), |t| t.0);
+        self.trial = Some((before, now + TRIAL));
+    }
+
+    /// A trial can be kept once what it tries is on screen: only a mode can be missing from it.
+    fn can_keep(&self, current: Mode, tv: Option<u64>) -> bool {
+        let here = self.wanted.chosen.filter(|c| Some(c.0) == tv);
+        self.trial.is_some_and(|(before, _)| before.0 == self.wanted.chosen || here.is_none_or(|(_, key)| current.is(key)))
+    }
+
+    /// The film's signal, or HDR10 to look at during a trial with HDR on.
+    fn shown_signal(&self) -> Option<Signal> {
+        // Any trial while HDR is on: a film will need this mode with HDR too.
+        let trying = self.wanted.hdr.is_some() && self.trial.is_some();
+        self.signal.or(trying.then_some(Signal { transfer: Transfer::Pq, light: [0; 4] }))
+    }
+
+    /// The film on screen, its rate and HDR signal; with none, what it asked for is let go a moment later.
+    fn film(&mut self, film: Option<(Option<f64>, Option<Signal>)>, now: Instant) {
+        match film {
+            Some((rate, signal)) => {
+                let rate = rate.filter(|r| self.match_rate && *r > 0.0);
+                (self.wanted.film, self.signal, self.restore) = (rate, signal, None);
+            }
+            None if self.wanted.film.is_some() || self.signal.is_some() => self.restore = Some(now + RESTORE),
+            None => {}
+        }
     }
 
     /// When to look at the modes again once a film is gone: not before its rate is let go.
@@ -158,6 +194,9 @@ struct Shared {
     reconsider: Cell<bool>,
     /// The screen's modes and the one in use.
     modes: RefCell<drm::Modes>,
+    hdr10: Cell<bool>,
+    /// The screen has said what it takes.
+    described: Cell<bool>,
 }
 
 impl Shared {
@@ -235,8 +274,9 @@ impl Screen {
         let signals = platform::block_signals()?;
         // Before the connectors are read, so that no plug goes unheard.
         let hotplug = hotplug::open()?;
-        let output = drm::Output::open(options.card.as_deref(), options.ui_lines.unwrap_or(1080))?;
+        let mut output = drm::Output::open(options.card.as_deref(), options.ui_lines.unwrap_or(1080))?;
         let egl = Rc::new(egl::Egl::new(&output)?);
+        output.sdr_only = !egl.reads_in_place();
         let shared = Rc::new(Shared {
             egl,
             ui_size: Cell::new(output.ui_size),
@@ -257,6 +297,8 @@ impl Screen {
             asked: Default::default(),
             reconsider: Cell::new(false),
             modes: RefCell::new(output.modes()),
+            hdr10: Cell::new(output.offers_hdr()),
+            described: Cell::new(output.described()),
         });
         shared.backdrop.calm.set(options.calm);
         platform::install(shared.clone(), output, signals, hotplug)?;
@@ -313,10 +355,10 @@ impl Screen {
         let _ = slint::invoke_from_event_loop(|| {});
     }
 
-    /// The user's standing choice: a mode as [`Mode::key`], none for automatic.
-    pub fn prefer(&self, chosen: Option<Choice>, match_rate: bool) {
+    /// The user's standing choice: a mode as [`Mode::key`], none for automatic, and the screen HDR is on for.
+    pub fn prefer(&self, chosen: Option<Choice>, match_rate: bool, hdr: Option<u64>) {
         self.ask(|a| {
-            (a.wanted.chosen, a.match_rate, a.trial) = (chosen, match_rate, None);
+            (a.wanted.chosen, a.wanted.hdr, a.match_rate, a.trial) = (chosen, hdr, match_rate, None);
             a.wanted.film = a.wanted.film.filter(|_| match_rate);
         });
     }
@@ -324,8 +366,17 @@ impl Screen {
     /// Shows a mode for [`TRIAL`], then goes back unless [`Screen::keep`] is called.
     pub fn try_mode(&self, chosen: Option<Choice>) {
         self.ask(|a| {
-            let before = a.trial.map_or(a.wanted.chosen, |t| t.0);
-            (a.wanted.chosen, a.trial) = (chosen, Some((before, Instant::now() + TRIAL)));
+            a.try_out(Instant::now());
+            a.wanted.chosen = chosen;
+        });
+    }
+
+    /// Shows HDR10 on this screen for [`TRIAL`], then goes back unless [`Screen::keep`] is called.
+    pub fn try_hdr(&self) {
+        let tv = self.tv();
+        self.ask(|a| {
+            a.try_out(Instant::now());
+            a.wanted.hdr = tv;
         });
     }
 
@@ -337,9 +388,7 @@ impl Screen {
 
     /// Ends the trial on its mode; false, and back to the one before, when that was never shown.
     pub fn keep(&self) -> bool {
-        let asked = self.0.asked.get();
-        let current = self.modes().1;
-        let shown = asked.trial.is_some() && asked.wanted.chosen.is_none_or(|(_, key)| current.is(key));
+        let shown = self.0.asked.get().can_keep(self.modes().1, self.tv());
         self.ask(|a| {
             if shown {
                 a.trial = None;
@@ -364,22 +413,36 @@ impl Screen {
             let offered = &self.0.modes.borrow().0;
             modes::choose(offered, self.tv(), Default::default()).is_some_and(|i| !offered[i].mode.modest())
         };
-        self.ask(|a| (a.wanted.chosen, a.wanted.film, a.trial) = (safe, None, None));
+        self.ask(|a| (a.wanted.chosen, a.wanted.film, a.wanted.hdr, a.trial) = (safe, None, None, None));
         safe.filter(|_| higher)
     }
 
-    /// A film of `rate` images per second is on screen; true when the screen is about to change for it.
-    pub fn film(&self, rate: Option<f64>) -> bool {
-        let asked = self.0.asked.get();
-        let Some(rate) = rate.filter(|r| asked.match_rate && *r > 0.0) else {
-            if asked.wanted.film.is_some() {
-                self.ask(|a| a.restore = Some(Instant::now() + RESTORE));
-            }
+    /// Whether the screen has said what it takes: until then it passes for one that takes nothing more.
+    pub fn described(&self) -> bool {
+        self.0.described.get()
+    }
+
+    /// Whether the screen takes HDR10 and HLG.
+    pub fn takes_hdr10(&self) -> bool {
+        self.0.hdr10.get()
+    }
+
+    /// Whether films are to come in HDR10: the screen takes it and it was turned on for it.
+    pub fn hdr10(&self) -> bool {
+        self.takes_hdr10() && self.0.asked.get().wanted.hdr_on(self.tv())
+    }
+
+    /// The film on screen, as its images per second and HDR signal, or none; true when the screen is
+    /// about to change for it.
+    pub fn film(&self, film: Option<(Option<f64>, Option<Signal>)>) -> bool {
+        let before = self.0.asked.get().signal;
+        self.ask(|a| a.film(film, Instant::now()));
+        if film.is_none() {
             return false;
-        };
-        self.ask(|a| (a.wanted.film, a.restore) = (Some(rate), None));
+        }
+        let asked = self.0.asked.get();
         let modes = self.0.modes.borrow();
-        modes::would_change(&modes.0, modes.2, modes.1, Wanted { film: Some(rate), ..asked.wanted })
+        asked.signal != before && self.hdr10() || modes::would_change(&modes.0, modes.2, modes.1, asked.wanted)
     }
 
     /// Puts mpv's picture under the UI, on its own plane, while the surface is active.
@@ -426,21 +489,70 @@ impl Screen {
 mod tests {
     use super::*;
 
+    const PQ: Signal = Signal { transfer: Transfer::Pq, light: [0; 4] };
+
     #[test]
     fn a_trial_and_a_film_end_by_themselves() {
         let (now, later) = (Instant::now(), Instant::now() + Duration::from_secs(60));
         let choice = Some((1, (1920, 1080, 6000)));
         let mut asked = Asked::default();
-        (asked.wanted.chosen, asked.trial, asked.restore) = (choice, Some((None, later)), Some(later));
+        (asked.wanted.chosen, asked.trial, asked.restore) = (choice, Some(((None, None), later)), Some(later));
         asked.wanted.film = Some(24.0);
         assert!(!asked.tick(now));
         assert!(asked.look_at(now) == later, "no return to the film's rate on the way");
         assert!(asked.tick(later));
         assert!(asked.wanted.chosen.is_none() && asked.wanted.film.is_none() && asked.deadline().is_none());
         // A refused mode ends the trial the same way, and only a trial.
-        (asked.wanted.chosen, asked.trial) = (choice, Some((None, later)));
+        (asked.wanted.chosen, asked.trial) = (choice, Some(((None, None), later)));
         assert!(asked.revert() && asked.wanted.chosen.is_none());
         asked.wanted.chosen = choice;
         assert!(!asked.revert() && asked.wanted.chosen == choice);
+    }
+
+    #[test]
+    fn a_stored_mode_that_is_not_shown_does_not_hold_hdr_back() {
+        let now = Instant::now();
+        let current = Mode { width: 1920, height: 1080, refresh: 60.0 };
+        let refused = Some((7, (3840, 2160, 6000)));
+        let mut asked = Asked::default();
+        assert!(!asked.can_keep(current, Some(7)), "no trial");
+        asked.wanted.chosen = refused;
+        asked.try_out(now);
+        asked.wanted.hdr = Some(7);
+        assert!(asked.can_keep(current, Some(7)));
+        asked.revert();
+        asked.wanted.chosen = None;
+        asked.try_out(now);
+        asked.wanted.chosen = refused;
+        assert!(!asked.can_keep(current, Some(7)));
+    }
+
+    #[test]
+    fn a_film_with_no_signal_is_not_the_same_as_no_film() {
+        let now = Instant::now();
+        let mut asked = Asked::default();
+        asked.film(Some((Some(24.0), Some(PQ))), now);
+        asked.film(None, now);
+        assert!(asked.signal == Some(PQ) && asked.restore.is_some(), "held for the next film");
+        // An SDR film drops it at once, rate matched or not.
+        asked.film(Some((Some(24.0), None)), now);
+        assert!(asked.signal.is_none() && asked.restore.is_none() && asked.wanted.film.is_none());
+    }
+
+    #[test]
+    fn hdr_is_shown_while_on_trial_and_left_unless_kept() {
+        let now = Instant::now();
+        let mut asked = Asked::default();
+        asked.try_out(now);
+        asked.wanted.hdr = Some(7);
+        assert_eq!(asked.shown_signal(), Some(PQ));
+        assert!(asked.wanted.hdr_on(Some(7)) && !asked.wanted.hdr_on(Some(8)) && !asked.wanted.hdr_on(None));
+        assert!(asked.tick(now + TRIAL));
+        assert!(asked.wanted.hdr.is_none() && asked.shown_signal().is_none());
+        // A mode tried with HDR kept is shown in HDR.
+        asked.wanted.hdr = Some(7);
+        assert_eq!(asked.shown_signal(), None);
+        asked.try_out(now);
+        assert_eq!(asked.shown_signal(), Some(PQ));
     }
 }

@@ -12,6 +12,7 @@ use drm::control::dumbbuffer::DumbBuffer;
 use drm::control::{Device as _, Event, FbCmd2Flags, ResourceHandle, connector, crtc, framebuffer, plane};
 
 use crate::backdrop::Pixels;
+use crate::edid;
 use crate::modes::{self, Mode, Offered, Wanted};
 use crate::{Context, Result, error};
 
@@ -118,6 +119,64 @@ type Properties = HashMap<String, u32>;
 
 pub struct Card(File);
 
+/// The values that switch a connector and its video plane between SDR and BT.2020.
+#[derive(Clone, Copy)]
+struct Colour {
+    sdr: u64,
+    bt2020: u64,
+    bt709_video: u64,
+    bt2020_video: u64,
+    max_bpc: u64,
+}
+
+/// The HDR signal of a film.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transfer {
+    Pq,
+    Hlg,
+}
+
+/// What a film asks of the connector: its transfer and what its maker said of its brightness.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Signal {
+    pub transfer: Transfer,
+    /// Mastering maximum (nits) and minimum (0.0001 nits), MaxCLL and MaxFALL (nits); 0 is "not known".
+    pub light: [u16; 4],
+}
+
+/// The kernel's `hdr_output_metadata`: CTA-861's static metadata, in BT.2020.
+#[repr(C)]
+struct Metadata {
+    kind: u32,
+    eotf: u8,
+    descriptor: u8,
+    primaries: [[u16; 2]; 3],
+    white: [u16; 2],
+    max_mastering: u16,
+    min_mastering: u16,
+    max_cll: u16,
+    max_fall: u16,
+}
+
+impl Metadata {
+    fn of(Signal { transfer, light: [max_mastering, min_mastering, max_cll, max_fall] }: Signal) -> Self {
+        Self {
+            kind: 0,
+            eotf: match transfer {
+                Transfer::Pq => 2,
+                Transfer::Hlg => 3,
+            },
+            descriptor: 0,
+            primaries: [[35400, 14600], [8500, 39850], [6550, 2300]],
+            white: [15635, 16450],
+            max_mastering,
+            min_mastering,
+            max_cll,
+            max_fall,
+        }
+    }
+}
+
 impl AsFd for Card {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.0.as_fd()
@@ -139,6 +198,29 @@ impl Card {
             .collect()
     }
 
+    /// `None` when this kernel cannot switch the connector to BT.2020.
+    fn colour(&self, connector: connector::Handle, video: plane::Handle) -> Option<Colour> {
+        self.property(connector, "HDR_OUTPUT_METADATA")?;
+        let Some((_, drm::control::property::ValueType::UnsignedRange(_, max_bpc))) = self.property(connector, "max bpc") else {
+            return None;
+        };
+        Some(Colour {
+            sdr: self.choice(connector, "Colorspace", "Default")?,
+            bt2020: self.choice(connector, "Colorspace", "BT2020_RGB")?,
+            bt709_video: self.choice(video, "COLOR_ENCODING", "ITU-R BT.709 YCbCr")?,
+            bt2020_video: self.choice(video, "COLOR_ENCODING", "ITU-R BT.2020 YCbCr")?,
+            max_bpc: max_bpc.min(12),
+        })
+    }
+
+    /// The value of an enum property's choice.
+    fn choice(&self, object: impl ResourceHandle, name: &str, choice: &str) -> Option<u64> {
+        let (_, kind) = self.property(object, name)?;
+        let drm::control::property::ValueType::Enum(values) = kind else { return None };
+        let (_, choices) = values.values();
+        choices.iter().find(|c| c.name().to_bytes() == choice.as_bytes()).map(|c| c.value())
+    }
+
     fn property(&self, object: impl ResourceHandle, name: &str) -> Option<(u64, drm::control::property::ValueType)> {
         let set = self.get_properties(object).ok()?;
         let (ids, values) = set.as_props_and_values();
@@ -148,18 +230,16 @@ impl Card {
         })
     }
 
-    /// The maker, product and serial number of the screen's description.
-    fn identity(&self, connector: connector::Handle) -> Option<u64> {
-        let (blob, _) = self.property(connector, "EDID")?;
-        let edid = self.get_property_blob(blob).ok()?;
-        Some(u64::from_le_bytes(edid.get(8..16)?.try_into().ok()?))
-    }
-
     /// Every connector, as it is now.
     fn connectors(&self) -> Vec<connector::Info> {
         let Ok(resources) = self.resource_handles() else { return Vec::new() };
         resources.connectors().iter().filter_map(|&c| self.get_connector(c, true).ok()).collect()
     }
+}
+
+/// The maker, product and serial number of a screen's description.
+fn identity(edid: &[u8]) -> Option<u64> {
+    Some(u64::from_le_bytes(edid.get(8..16)?.try_into().ok()?))
 }
 
 fn plugged_in(connector: &connector::Info) -> bool {
@@ -301,6 +381,9 @@ struct Link {
     modes: Vec<drm::control::Mode>,
     /// `None` while nothing is plugged in.
     raw_mode: Option<drm::control::Mode>,
+    /// What both the screen and the kernel can do of HDR.
+    hdr: bool,
+    colour: Option<Colour>,
     mode: Mode,
     /// Tells this screen from another, from its own description.
     tv: Option<u64>,
@@ -345,7 +428,11 @@ impl Link {
         }
 
         let modes = if plugged_in(connector) { left(&usable(connector), refused) } else { Vec::new() };
-        let tv = card.identity(connector.handle()).filter(|_| plugged_in(connector));
+        let colour = card.colour(connector.handle(), primary.ok_or_else(|| error("no primary plane"))?);
+        let described = card.property(connector.handle(), "EDID").and_then(|(blob, _)| card.get_property_blob(blob).ok());
+        let described = described.filter(|_| plugged_in(connector));
+        let tv = described.as_deref().and_then(identity);
+        let hdr = described.filter(|_| colour.is_some()).is_some_and(|e| edid::hdr(&e));
         let raw_mode = modes::choose(&offered(&modes), tv, wanted).map(|i| modes[i]);
         Ok(Self {
             connector: connector.handle(),
@@ -358,6 +445,8 @@ impl Link {
             hdmi: (connector.interface() == connector::Interface::HDMIA).then(|| connector.interface_id()),
             modes,
             raw_mode,
+            hdr,
+            colour,
             mode: raw_mode.as_ref().map_or(last, mode_of),
             tv,
         })
@@ -375,8 +464,13 @@ pub struct Output {
     link: Link,
     /// The modes the display would not set on this screen.
     refused: Vec<drm::control::Mode>,
+    /// The graphics driver cannot convert the UI, so no HDR signal is sent.
+    pub(crate) sdr_only: bool,
     wanted: Wanted,
     mode_blob: u64,
+    metadata_blob: u64,
+    /// The HDR signal the display is set to.
+    signal: Option<Signal>,
     modeset: bool,
     pub ui_size: (u32, u32),
     /// The most lines the UI is drawn with on this board.
@@ -386,6 +480,11 @@ pub struct Output {
     shown: Option<gbm::BufferObject<()>>,
     flipping: Option<gbm::BufferObject<()>>,
     pub gbm: gbm::Device<std::os::fd::OwnedFd>,
+}
+
+/// What the connector carries of a film's signal: only on the screen HDR was turned on for, if it takes it.
+fn carried(signal: Option<Signal>, wanted: Wanted, tv: Option<u64>, hdr: bool) -> Option<Signal> {
+    signal.filter(|_| hdr && wanted.hdr_on(tv))
 }
 
 fn preferred(mode: &drm::control::Mode) -> bool {
@@ -437,8 +536,11 @@ impl Output {
             card,
             link,
             refused: Vec::new(),
+            sdr_only: false,
             wanted: Wanted::default(),
             mode_blob: 0,
+            metadata_blob: 0,
+            signal: None,
             modeset: true,
             ui_size,
             ui_lines,
@@ -489,22 +591,42 @@ impl Output {
         }
         let link = Link::new(&self.card, connector, &self.refused, self.wanted, self.link.mode)?;
         let moved = link.connector != self.link.connector || link.raw_mode != self.link.raw_mode;
-        // Another TV, or other modes on it: taken even when the mode stays.
-        let told = moved || link.tv != self.link.tv || link.modes != self.link.modes;
+        // Another TV, or other things it takes: read even when the mode stays.
+        let told = moved || link.tv != self.link.tv || link.modes != self.link.modes || link.hdr != self.link.hdr;
         if !told || (!self.plugged() && link.raw_mode.is_none()) {
             return Ok(false);
         }
         if self.plugged() && (link.raw_mode.is_none() || link.crtc != self.link.crtc) {
             self.blank();
         }
+        let before = self.signal();
         self.link = link;
-        self.modeset |= moved;
+        // A screen that no longer takes the signal would go on getting it.
+        self.modeset |= moved || self.signal() != before;
         Ok(true)
     }
 
-    /// False for a screen that has not said what it takes: the kernel then only offers small modes.
+    /// The screen has sent its description, or there is none. Its preferred mode may be one we cannot drive.
     pub fn described(&self) -> bool {
-        !self.plugged() || self.link.modes.iter().any(preferred)
+        !self.plugged() || self.link.tv.is_some()
+    }
+
+    /// The screen takes HDR10 and HLG, whether or not it was turned on for it.
+    pub fn offers_hdr(&self) -> bool {
+        self.link.hdr && !self.sdr_only
+    }
+
+    /// The signal the display is set to.
+    pub(crate) fn signal(&self) -> Option<Signal> {
+        carried(self.signal, self.wanted, self.link.tv, self.offers_hdr())
+    }
+
+    /// Back to SDR; true when that changes the signal.
+    pub fn drop_signal(&mut self) -> bool {
+        let dropped = self.signal().is_some();
+        self.signal = None;
+        self.modeset |= dropped;
+        dropped
     }
 
     /// A picture of the UI is on screen, or on its way.
@@ -523,16 +645,19 @@ impl Output {
     }
 
     /// Follows what is asked; true when that is another mode than the one set.
-    pub fn ask(&mut self, wanted: Wanted) -> bool {
-        self.wanted = wanted;
+    pub fn ask(&mut self, wanted: Wanted, signal: Option<Signal>) -> bool {
+        let before = self.signal();
+        (self.wanted, self.signal) = (wanted, signal);
         let chosen = modes::choose(&offered(&self.link.modes), self.link.tv, wanted).map(|i| self.link.modes[i]);
-        if chosen.is_none() || chosen == self.link.raw_mode {
-            return false;
+        let moves = chosen.is_some() && chosen != self.link.raw_mode;
+        if moves {
+            self.link.raw_mode = chosen;
+            self.link.mode = chosen.as_ref().map_or(self.link.mode, mode_of);
         }
-        self.link.raw_mode = chosen;
-        self.link.mode = chosen.as_ref().map_or(self.link.mode, mode_of);
-        self.modeset = true;
-        true
+        // Both, so that one change of the display carries them.
+        let changes = moves || self.signal() != before;
+        self.modeset |= changes;
+        changes
     }
 
     /// Gives up a mode the display refused to set; false when there is no other.
@@ -548,7 +673,7 @@ impl Output {
         }
         self.link.modes = left(&self.link.modes, &self.refused);
         self.link.raw_mode = None;
-        self.ask(self.wanted)
+        self.ask(self.wanted, self.signal)
     }
 
     /// Sets the mode again with the next commit, after [`Output::blank`].
@@ -648,7 +773,8 @@ impl Output {
     /// Puts a picture on the backdrop's plane `overlay`, 0 or 1, or empties it.
     pub fn place(&self, request: &Request, overlay: usize, picture: Option<&Picture>, alpha: f64, zoom: f64) -> Result<()> {
         let plane = &self.link.overlays[overlay];
-        let Some(picture) = picture else {
+        // Its pixels are SDR and go to the display as they are: nothing shows rather than wrong colours.
+        let Some(picture) = picture.filter(|_| self.signal().is_none()) else {
             request.set(plane.handle, &plane.properties, "FB_ID", 0)?;
             return request.set(plane.handle, &plane.properties, "CRTC_ID", 0);
         };
@@ -682,10 +808,34 @@ impl Output {
             let _ = self.card.destroy_property_blob(self.mode_blob);
         }
         self.mode_blob = blob.into();
+        let signal = self.signal();
+        if self.metadata_blob != 0 {
+            let _ = self.card.destroy_property_blob(std::mem::take(&mut self.metadata_blob));
+        }
+        if let Some(signal) = signal.filter(|_| self.link.colour.is_some()) {
+            self.metadata_blob = self.card.create_property_blob(&Metadata::of(signal)).context("HDR metadata blob")?.into();
+        }
+        self.add_colour(request, signal.is_some())?;
         let link = &self.link;
         request.set(link.connector, &link.connector_properties, "CRTC_ID", self.crtc().into())?;
         request.set(link.crtc, &link.crtc_properties, "MODE_ID", self.mode_blob)?;
         request.set(link.crtc, &link.crtc_properties, "ACTIVE", 1)?;
+        Ok(())
+    }
+
+    /// The connector's and the video plane's colours, as HDR with the blob of the last metadata, or SDR.
+    fn add_colour(&self, request: &Request, hdr: bool) -> Result<()> {
+        let link = &self.link;
+        let Some(colour) = link.colour else { return Ok(()) };
+        let (space, depth, video) =
+            if hdr { (colour.bt2020, colour.max_bpc, colour.bt2020_video) } else { (colour.sdr, 8, colour.bt709_video) };
+        let connector = &link.connector_properties;
+        request.set(link.connector, connector, "HDR_OUTPUT_METADATA", self.metadata_blob)?;
+        request.set(link.connector, connector, "Colorspace", space)?;
+        request.set(link.connector, connector, "max bpc", depth)?;
+        if let Some(plane) = link.planes.iter().find(|p| p.handle == link.primary) {
+            request.set(plane.handle, &plane.properties, "COLOR_ENCODING", video)?;
+        }
         Ok(())
     }
 
@@ -753,10 +903,18 @@ impl Output {
     }
 
     pub fn disable(&mut self) {
+        // The connector keeps its signal once the app is gone: back to SDR first.
+        let hdr = self.metadata_blob != 0;
+        if hdr {
+            let _ = self.card.destroy_property_blob(std::mem::take(&mut self.metadata_blob));
+        }
         let off = || -> Result<()> {
             let request = Request::new()?;
             self.planes_off(&request)?;
-            request.commit(self.fd(), 0).context("switching the planes off")
+            if hdr {
+                self.add_colour(&request, false)?;
+            }
+            request.commit(self.fd(), if hdr { ALLOW_MODESET } else { 0 }).context("switching the planes off")
         };
         if let Err(e) = off() {
             eprintln!("screen: {e}");
@@ -804,6 +962,22 @@ mod tests {
         assert_eq!(request.len(), all);
         assert!(request.cut_refused(from, |r| r.len() == from));
         assert_eq!(request.len(), from);
+    }
+
+    #[test]
+    fn the_metadata_is_the_size_the_kernel_reads() {
+        assert_eq!(std::mem::size_of::<super::Metadata>(), 32);
+    }
+
+    #[test]
+    fn a_screen_that_no_longer_takes_hdr_gets_none() {
+        use super::{Signal, Transfer::Pq, Wanted, carried};
+        let wanted = Wanted { hdr: Some(7), ..Wanted::default() };
+        let pq = Some(Signal { transfer: Pq, light: [0; 4] });
+        assert_eq!(carried(pq, wanted, Some(7), true), pq);
+        // What it takes changed, or another screen: the signal differs, so the mode is set again.
+        assert_eq!(carried(pq, wanted, Some(7), false), None);
+        assert_eq!(carried(pq, wanted, Some(8), true), None);
     }
 
     #[test]

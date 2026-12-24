@@ -40,6 +40,8 @@ pub struct Settings {
     pub resolution: Option<fliks_screen::Choice>,
     /// Off when never chosen: the TV's sound after a change of rate is not proven.
     pub match_rate: Option<bool>,
+    /// The TV HDR was tried and kept on.
+    pub hdr: Option<u64>,
     /// What a newer version wrote, kept for when it comes back.
     #[serde(flatten)]
     pub other: serde_json::Map<String, Value>,
