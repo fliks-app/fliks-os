@@ -650,7 +650,7 @@ pub(crate) mod tests {
     use std::io::{BufRead, BufReader, Read};
     use std::net::TcpListener;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
     /// A tiny server: `answer(method and path, authorization, body)` gives the status and the JSON.
     pub(crate) fn serve(answer: impl Fn(&str, &str, &str) -> (u16, String) + Send + Sync + 'static) -> String {
@@ -691,7 +691,9 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn client(name: &str, server: &str, tokens: Option<(&str, &str)>) -> Client {
-        let file = std::env::temp_dir().join(format!("fliks-core-{}-{name}/session.json", std::process::id()));
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let (pid, n) = (std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let file = std::env::temp_dir().join(format!("fliks-core-{pid}-{n}-{name}/session.json"));
         let client = Client::open(file).unwrap();
         client
             .update(|s| {

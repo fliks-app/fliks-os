@@ -93,6 +93,8 @@ pub enum Cmd {
     SignIn,
     /// A new account was approved.
     Approved(Approval),
+    /// Signs in under the phone page, which stays.
+    PhoneApproved(Approval),
     Home,
     ChangeServer,
     /// Something shown on the root page was changed.
