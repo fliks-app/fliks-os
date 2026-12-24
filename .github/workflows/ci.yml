@@ -63,8 +63,10 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -c clippy,rustfmt
       - run: cargo fmt --check
-      - run: |
-          sudo apt-get update -q
+      # A mirror that hangs is cut off and asked once more.
+      - timeout-minutes: 8
+        run: |
+          sudo timeout 3m apt-get update -q || sudo timeout 3m apt-get update -q
           sudo apt-get install -y -q --no-install-recommends libmpv-dev libdrm-dev libgbm-dev libegl-dev libfontconfig-dev
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Both ways: the app that ships has no `dev` feature.
@@ -112,8 +114,9 @@ jobs:
           # Variables read through eval (tests) or by the caller (a sourced file) look unused.
           shellcheck -S warning -e SC2034 os/tests/*.sh
           shellcheck -S warning -e SC2034 -s sh scripts/mpv-source.sh
-      - run: |
-          sudo apt-get update -q
+      - timeout-minutes: 8
+        run: |
+          sudo timeout 3m apt-get update -q || sudo timeout 3m apt-get update -q
           sudo apt-get install -y -q --no-install-recommends squashfs-tools mtools dosfstools
       - run: scripts/tests/box.sh
       - run: os/tests/update.sh
