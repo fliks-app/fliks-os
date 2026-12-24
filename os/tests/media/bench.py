@@ -25,11 +25,6 @@ HOLD = 14 * 60  # seconds the box is kept before it goes back to its owner
 NETWORK_SHARE = 0.7  # a title needing more of the link than this is the network's fault, not the box's
 RATE_PORT = int(PORT) + 1
 RATE_BYTES = 32 << 20
-ON_BOX = "/run/fliks/bench"  # in RAM: the box's own sign-in is never touched
-DROPIN = "/run/systemd/system/fliks-app.service.d/zzzz-bench.conf"
-RESTART = ("systemctl daemon-reload; systemctl reset-failed fliks-app; rm -f /run/fliks/healthy /run/fliks/mpv.sock; "
-           "systemctl restart fliks-app; for i in $(seq 60); do [ -e /run/fliks/healthy ] && break; sleep 0.5; done; "
-           "[ -e /run/fliks/healthy ]")
 
 
 class Api:
@@ -246,30 +241,30 @@ COLUMNS = ["library", "file", "mbps", "verdict", "method", "total_s", "open_s", 
            "dec_dropped", "late", "mistimed", "avsync_s", "audio_out", "cpu_pct", "rss_mb", "temp_c", "error"]
 
 
-def sign_in(api, lock):
-    """The box's own session on the bench server, in RAM beside the owner's."""
+def sign_in(api, folder):
+    """A test config holding the box's own session, so the owner's is never touched."""
     tokens = api.login()
+    config = pathlib.Path(folder) / "fliks-tv"
+    config.mkdir()
     session = {"server": f"http://127.0.0.1:{PORT}", "tokens": {k: tokens[k] for k in ("accessToken", "refreshToken")}}
     for name, content in (("session.json", session), ("settings.json", {"language": "en", "name": "Bench"})):
-        # Through stdin: a token never shows in a process list.
-        subprocess.run([str(BOX), "sh", f"mkdir -p {ON_BOX}/config/fliks-tv {ON_BOX}/cache && cat > {ON_BOX}/config/fliks-tv/{name} "
-                        f"&& chown -R fliks: {ON_BOX}"], input=json.dumps(content), text=True, check=True,
-                       pass_fds=[lock.fileno()], capture_output=True)
+        (config / name).write_text(json.dumps(content))
 
 
 def hold_box(api, lock, queue, seconds, out, link):
     """One hold: the bench app and sign-in go on, titles play until the time is up, the owner's app comes back."""
     started = time.monotonic()
-    box(lock, "run", "--release")
     forward, zeros = None, rate_server()
     try:
-        sign_in(api, lock)
+        with tempfile.TemporaryDirectory() as config:
+            sign_in(api, config)
+            box(lock, "run", "--release", "--server", f"127.0.0.1:{PORT}", "--config", config)
         with tempfile.TemporaryDirectory() as tmp:
             path = f"{tmp}/mpv.sock"
-            # The box reaches the server only through this tunnel; mpv's socket comes back the other way.
+            # mpv's socket comes here, and the box reaches the zeros of the rate measure.
             forward = subprocess.Popen(["ssh", "-N", "-o", "BatchMode=yes", "-o", "ControlPath=none", "-o", "ExitOnForwardFailure=yes",
-                                        "-L", f"{path}:/run/fliks/mpv.sock", "-R", f"127.0.0.1:{PORT}:127.0.0.1:{PORT}",
-                                        "-R", f"127.0.0.1:{RATE_PORT}:127.0.0.1:{zeros.server_port}", *box_destination()])
+                                        "-L", f"{path}:/run/fliks/mpv.sock", "-R", f"127.0.0.1:{RATE_PORT}:127.0.0.1:{zeros.server_port}",
+                                        *box_destination()])
             time.sleep(1.5)
             if forward.poll() is not None:
                 raise SystemExit("no tunnel to the box")
@@ -277,8 +272,6 @@ def hold_box(api, lock, queue, seconds, out, link):
                 link.append(link_rate(lock))
                 print(f"link: {link[0]} Mb/s")
                 out.write(f"# link {link[0]} Mb/s\n")
-            box(lock, "sh", f"mkdir -p {DROPIN.rsplit('/', 1)[0]} && printf '%s\\n' '[Service]' "
-                            f"'Environment=XDG_CONFIG_HOME={ON_BOX}/config XDG_CACHE_HOME={ON_BOX}/cache' > {DROPIN}; {RESTART}")
             mpv = Mpv(path)
             target = None
             for _ in range(20):
@@ -311,7 +304,6 @@ def hold_box(api, lock, queue, seconds, out, link):
         zeros.server_close()
         if forward:
             forward.terminate()
-        box(lock, "sh", f"rm -rf {DROPIN} {ON_BOX}", check=False)
         box(lock, "restore", check=False)
 
 
