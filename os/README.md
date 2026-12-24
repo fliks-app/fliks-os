@@ -110,6 +110,9 @@ written counts as damaged; `state=replace` means formatting failed too.
 os/scripts/make-update.sh <images dir> 0.2.0 ~/.config/fliks-os/update.key update.tar <its URL>
 ```
 
+A box whose image is older than signed bundles cannot read this one: write its card again, or
+make it one bundle the way its own tree did.
+
 It refuses a development image (`FLIKS_DEV_BUNDLE=1` signs one, with a development key) and takes
 `FLIKS_MIN_SERVER=x.y.z`: a release takes it from `os/min-server`, the oldest Fliks server this
 version works with, empty for any. The bundle is a tar:

@@ -43,7 +43,8 @@ reset() { # a box freshly written with 1.0.0, running slot A
 	  printf '[all]\ntryboot_a_b=1\nboot_partition=2\n[tryboot]\nboot_partition=3\n'
 	  head -c 4096 /dev/zero; } > "$t/parts/select"
 	dt partition 2; dt tryboot 0
-	rm -rf "$t/work" "$t/then" "$t/minutes" "$t/source" "$t/fliks-data.state"; echo 100 > "$t/pid"; echo default > "$t/route"
+	rm -rf "$t/work" "$t/then" "$t/minutes" "$t/source" "$t/fliks-data.state" "$t/fliks-update.installing"
+	echo 100 > "$t/pid"; echo default > "$t/route"
 	mkdir -p "$t/fliks"; : > "$t/fliks/idle"
 	image 1.0.0; keys
 }
@@ -113,6 +114,22 @@ out=$(install) || true
 ok "one boot image for both slots accepted" 'echo "$out" | grep -q REBOOT && same "$t/images/boot-b.vfat" "$t/parts/bootB"'
 reset; image 1.0.0 dev; FLIKS_DEV_BUNDLE=1 bundle 1.1.0 main dev; out=$(install) || true
 ok "development box takes a development bundle" 'echo "$out" | grep -q REBOOT'
+
+echo "--- something plays at the end of the writing"
+reset; bundle 1.1.0 main; rm "$t/fliks/idle"
+cat > "$t/then" <<-THEN
+	cp "$t/work/state" "$t/during"
+	[ ! -e "$t/fliks-update.installing" ] || echo yes > "$t/marker"
+	[ "\$(wc -l < "$t/minutes")" != 2 ] || : > "$t/fliks/idle"
+THEN
+out=$(install) || true
+ok "waits for the end, then restarts" 'echo "$out" | grep -q REBOOT && [ "$(wc -l < "$t/minutes")" = 2 ]'
+ok "while waiting: a power cut counts a failed try" '[ "$(tr "\n" " " < "$t/during")" = "result=failed version=1.1.0 tries=1 " ]'
+ok "while waiting: said to be installing" '[ -e "$t/marker" ]'
+reset; bundle 1.1.0 main; rm "$t/fliks/idle"; echo 0 > "$t/pid"
+ok "a stopped app is not waited for" 'install | grep -q REBOOT'
+reset; echo junk > "$t/b.tar"; install >/dev/null 2>&1 || true
+ok "a failed install is no longer installing" '[ ! -e "$t/fliks-update.installing" ]'
 
 echo "--- trial, confirmation and return"
 trial() { # install 1.1.0 from A and boot it
