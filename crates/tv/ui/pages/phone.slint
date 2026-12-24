@@ -31,13 +31,13 @@ export global PhoneData {
     public pure function reason(fault: PhoneFault) -> string {
         return fault == PhoneFault.wrong-password ? @tr("Wrong password")
             : fault == PhoneFault.network-not-found ? @tr("Network not found")
-            : fault == PhoneFault.no-address ? @tr("No address received")
+            : fault == PhoneFault.no-address ? @tr("Restart your router")
             : fault == PhoneFault.join-failed ? @tr("Connection failed")
-            : fault == PhoneFault.server-unreachable ? @tr("Server unreachable")
-            : fault == PhoneFault.code-expired ? @tr("Sign-in not approved")
+            : fault == PhoneFault.server-unreachable ? @tr("Fliks is not answering")
+            : fault == PhoneFault.code-expired ? @tr("Account not linked")
             : fault == PhoneFault.version ? @tr("Update the app")
             : fault == PhoneFault.phone-lost ? @tr("Bring your phone closer")
-            : fault == PhoneFault.too-many-codes ? @tr("Too many codes")
+            : fault == PhoneFault.too-many-codes ? @tr("Too many tries")
             : fault == PhoneFault.timed-out ? @tr("Time is up")
             : fault == PhoneFault.unavailable ? @tr("Bluetooth unavailable")
             : "";

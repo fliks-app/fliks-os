@@ -6,7 +6,7 @@ export enum Note {
     none, connecting, wrong-password, not-found, no-address, timeout, refused, unsupported, unavailable, failed, cancelled,
     wifi-off, invalid-address,
     searching, pairing, passkey, trusting, linking, waiting-input, ready, no-input, connect-failed, pairing-refused,
-    busy, last-control, no-device, bluetooth-missing, saved, needed-buttons,
+    busy, last-control, no-device, bluetooth-missing, saved, needed-buttons, reset-again, cable,
 }
 
 export component StatusLine inherits Label {
@@ -14,37 +14,39 @@ export component StatusLine inherits Label {
     in property <string> code;
     private property <bool> bad: note != Note.none && note != Note.connecting && note != Note.searching && note != Note.pairing
         && note != Note.passkey && note != Note.trusting && note != Note.linking && note != Note.waiting-input
-        && note != Note.ready && note != Note.saved && note != Note.cancelled && note != Note.no-device;
+        && note != Note.ready && note != Note.saved && note != Note.cancelled && note != Note.no-device && note != Note.reset-again && note != Note.cable;
     height: 40px;
     color: bad ? Theme.error : Theme.mu;
     overflow: elide;
     text: note == Note.connecting ? @tr("Connecting…")
         : note == Note.wrong-password ? @tr("Wrong password")
         : note == Note.not-found ? @tr("Network not found")
-        : note == Note.no-address ? @tr("No address received")
-        : note == Note.timeout ? @tr("No answer")
-        : note == Note.refused ? @tr("Connection refused")
+        : note == Note.no-address ? @tr("Restart your router")
+        : note == Note.timeout ? @tr("The network is not answering. Try again")
+        : note == Note.refused ? @tr("Could not connect. Check the password")
         : note == Note.unsupported ? @tr("Network not supported")
-        : note == Note.unavailable ? @tr("Wi-Fi unavailable")
-        : note == Note.failed ? @tr("That did not work")
+        : note == Note.unavailable ? @tr("No Wi-Fi here. Plug in a network cable")
+        : note == Note.failed ? @tr("It failed. Try again")
         : note == Note.cancelled ? @tr("Cancelled")
         : note == Note.wifi-off ? @tr("Wi-Fi is off")
         : note == Note.invalid-address ? @tr("Invalid address")
         : note == Note.searching ? @tr("Searching…")
-        : note == Note.pairing ? @tr("Pairing…")
+        : note == Note.pairing ? @tr("Connecting…")
         : note == Note.passkey ? @tr("Type {} on the keyboard, then Enter", root.code)
-        : note == Note.trusting ? @tr("Pairing…")
+        : note == Note.trusting ? @tr("Connecting…")
         : note == Note.linking ? @tr("Connecting…")
         : note == Note.waiting-input ? @tr("Almost ready…")
         : note == Note.ready ? @tr("Ready")
-        : note == Note.no-input ? @tr("Buttons not received. Try again")
+        : note == Note.no-input ? @tr("The remote is not answering. Try again")
         : note == Note.connect-failed ? @tr("Could not connect")
-        : note == Note.pairing-refused ? @tr("Pairing refused")
-        : note == Note.busy ? @tr("Another pairing is running")
-        : note == Note.last-control ? @tr("Your only remote: add another first")
+        : note == Note.pairing-refused ? @tr("Could not connect. Try again")
+        : note == Note.busy ? @tr("Please wait, connecting")
+        : note == Note.last-control ? @tr("Your only remote: connect another first")
         : note == Note.no-device ? @tr("No device found")
         : note == Note.bluetooth-missing ? @tr("Bluetooth unavailable")
         : note == Note.saved ? @tr("Saved")
-        : note == Note.needed-buttons ? @tr("Arrows, OK and Back need a button")
+        : note == Note.reset-again ? @tr("OK again: back to the original buttons")
+        : note == Note.cable ? @tr("Or plug a network cable into the box")
+        : note == Note.needed-buttons ? @tr("Arrows, OK and Back are required")
         : "";
 }
