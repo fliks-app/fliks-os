@@ -8,8 +8,9 @@ define FLIKS_APP_INSTALL_TARGET_CMDS
 	$(if $(FLIKS_LICENSES),$(INSTALL) -D -m 0644 $(FLIKS_LICENSES) $(TARGET_DIR)/usr/share/fliks/licenses.txt)
 endef
 
+# Fixed: they own /data/fliks on the boxes in use, whatever users a later image adds.
 define FLIKS_APP_USERS
-	fliks -1 fliks -1 * /data/fliks /bin/false video,render,input,audio,bluetooth Fliks
+	fliks 103 fliks 111 * /data/fliks /bin/false video,render,input,audio,bluetooth Fliks
 endef
 
 $(eval $(generic-package))
