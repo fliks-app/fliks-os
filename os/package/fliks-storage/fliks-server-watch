@@ -1,0 +1,23 @@
+#!/bin/sh
+# Starts the box's own server again when it stops answering. Out of memory and without swap,
+# the kernel slows it down for ever rather than kill anything.
+set -eu
+ask=${FLIKS_ASK:-/usr/libexec/fliks-fetch ask}
+# However long it takes to start: only one that answered can stop doing so.
+until $ask liveness; do sleep 10; done
+points=0
+# Three minutes of silence, with the ten seconds each question may take. A server that crawls answers
+# now and then: more than one silence in three gets there too.
+while [ $points -lt 18 ]; do
+	sleep 10
+	# An update has its own patience, and may start another version.
+	if [ -e "${FLIKS_RUN:-/run}/fliks-server.installing" ]; then
+		points=0
+	elif ! $ask liveness; then
+		points=$((points + 2))
+	elif [ $points -gt 0 ]; then
+		points=$((points - 1))
+	fi
+done
+echo "<4>fliks-server no longer answers, starting it again"
+systemctl restart --no-block fliks-server.service

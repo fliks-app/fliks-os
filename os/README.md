@@ -146,6 +146,7 @@ is in the image, and nothing runs while `/data/server/on` is absent.
 | `run-hosting.mount` | the file, read-only, on `/run/hosting`; stopping it stops the two others |
 | `fliks-db.service` | runs `/box/db` as `fliks-db`; its `/data` is `/data/server/db` |
 | `fliks-server.service` | runs `/box/server` as `fliks-server`; its `/data` is `/data/server/app`, and it sees `/media` |
+| `fliks-server-watch.service` | starts it again after three minutes without an answer: out of memory, it only waits |
 | `hosting.slice` | half of the memory at most, and the processor after the app |
 
 What the file and the box agree on: those two commands, the folders above, the pid in

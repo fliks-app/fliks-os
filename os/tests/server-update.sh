@@ -162,4 +162,19 @@ ok "during a bad trial: back, with the database" '[ "$(at)" = 7.0.0 ] && [ "$(ca
 reset; make 7.1.0 main ok; touch "$t/box/watched"; cut 2; rm "$t/box/watched"; up server >/dev/null
 ok "before the change: still the old one, counted" '[ "$(at)" = 7.0.0 ] && [ "$(state)" = "result=failed version=7.1.0 tries=1 " ]'
 
+echo "--- no longer answers"
+watch() { : > "$t/box/looks"; FLIKS_ASK="$t/bin/ask" PATH="$t/bin:$PATH" timeout 5 "$os/package/fliks-storage/fliks-server-watch" >/dev/null || true; }
+file=$t/box/server/images/7.0.0.squashfs
+reset; echo "[ \$(wc -l < \"$t/box/looks\") != 5 ] || echo dead > \"$file\"" > "$t/box/then"; watch
+ok "started again, after nine silences" 'grep -q "^restart .*fliks-server.service" "$t/box/calls" && [ "$(wc -l < "$t/box/looks")" = 13 ]'
+every() { echo "n=\$(wc -l < \"$t/box/looks\"); [ \$n -lt 200 ] || kill \$PPID; [ \$((n % $1)) = 0 ] && echo dead > \"$file\" || echo ok > \"$file\"" > "$t/box/then"; }
+reset; every 2; watch
+ok "started again when it answers every other time" 'grep -q "^restart " "$t/box/calls" && [ "$(wc -l < "$t/box/looks")" -lt 45 ]'
+reset; every 3; watch
+ok "not for one silence in three" '[ ! -s "$t/box/calls" ]'
+reset; echo dead > "$file"; echo "[ \$(wc -l < \"$t/box/looks\") != 50 ] || kill \$PPID" > "$t/box/then"; watch
+ok "not while it starts" '[ ! -s "$t/box/calls" ]'
+reset; touch "$t/box/run/fliks-server.installing"; echo "echo dead > \"$file\"; [ \$(wc -l < \"$t/box/looks\") != 50 ] || kill \$PPID" > "$t/box/then"; watch
+ok "not during an update" '[ ! -s "$t/box/calls" ]'
+
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

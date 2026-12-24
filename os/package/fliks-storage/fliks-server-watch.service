@@ -1,0 +1,17 @@
+[Unit]
+Description=Starts the box's own server again when it stops answering
+ConditionPathExists=/data/server/on
+PartOf=fliks-server.service
+After=fliks-server.service
+
+[Service]
+Type=exec
+ExecStart=/usr/libexec/fliks-server-watch
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes

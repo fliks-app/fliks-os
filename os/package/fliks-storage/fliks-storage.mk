@@ -18,10 +18,11 @@ define FLIKS_STORAGE_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0644 $(@D)/dbus.conf $(TARGET_DIR)/usr/share/dbus-1/system.d/media.fliks.Storage.conf
 	$(INSTALL) -D -m 0644 $(@D)/udev.rules $(TARGET_DIR)/usr/lib/udev/rules.d/70-fliks-storage.rules
 	$(INSTALL) -D -m 0755 $(@D)/fliks-announce $(TARGET_DIR)/usr/libexec/fliks-announce
+	$(INSTALL) -D -m 0755 $(@D)/fliks-server-watch $(TARGET_DIR)/usr/libexec/fliks-server-watch
 	$(INSTALL) -D -m 0644 $(@D)/fliks.service.xml $(TARGET_DIR)/etc/avahi/services/fliks.service
 endef
 define FLIKS_STORAGE_INSTALL_INIT_SYSTEMD
-	for u in fliks-storage.service fliks-storage.path media.mount fliks-db.service fliks-server.service run-hosting.mount hosting.slice fliks-server-update.path fliks-server-update.service fliks-announce.service; do \
+	for u in fliks-storage.service fliks-storage.path media.mount fliks-db.service fliks-server.service run-hosting.mount hosting.slice fliks-server-update.path fliks-server-update.service fliks-server-watch.service fliks-announce.service; do \
 		$(INSTALL) -D -m 0644 $(@D)/$$u $(TARGET_DIR)/usr/lib/systemd/system/$$u || exit 1; \
 	done
 endef

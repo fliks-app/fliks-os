@@ -106,10 +106,24 @@ kill -9 "$s"; start=$(up); sleep 3; ready 120 && [ "$(pid fliks-server)" != "$s"
 kill -9 "$d"; start=$(up); sleep 3
 until_ok 180 "[ \"\$(systemctl is-active fliks-db)\" = active ]" && ready 120 && echo "ok   the database is back after $(($(up) - start)) s" || { fail "database killed"; logs 30; }
 
+echo "=== out of memory"
+slice=/sys/fs/cgroup/hosting.slice
+held() { awk '$1 == "anon" { print $2 }' $slice/memory.stat; }
+watching=$(pid fliks-server-watch)
+want "watched" active "$(systemctl is-active fliks-server-watch)"
+# A program the kernel may not kill takes all but 30 MB: the server stops or crawls, and nothing is killed.
+take=$((max - $(held) - 30 * 1048576)); s=$(pid fliks-server); start=$(up)
+sh -c "echo \$\$ > $slice/fliks-server.service/cgroup.procs; echo -1000 > /proc/self/oom_score_adj; { head -c $take /dev/zero; sleep 3000; } | tail -c $take > /dev/null" &
+until_ok 900 '[ "$(pid fliks-server)" != "$s" ]' || { fail "nothing ends it"; logs 20; }
+echo "ended after $(($(up) - start)) s, $(($(held) / 1048576)) MB held, $(grep oom_kill\  $slice/memory.events)"
+want "by the watch" 1 "$(journalctl -b --no-pager -o cat -u fliks-server-watch | grep -c "no longer answers")"
+ready 300 && echo "ok   it answers again after $(($(up) - start)) s" || { fail "it does not come back"; logs 30; }
+want "watched again" yes "$(until_ok 30 "p=\$(pid fliks-server-watch); [ \$p != 0 ] && [ \$p != $watching ]" && echo yes)"
+
 echo "=== off and on"
 want "turned off" "" "$(call SetServer b false)"
 until_ok 60 '! grep -q " /run/hosting " /proc/self/mountinfo' || { fail "its files are still held"; logs 20; }
-for u in fliks-server fliks-db fliks-announce run-hosting.mount; do want "$u" inactive "$(systemctl is-active $u)"; done
+for u in fliks-server fliks-db fliks-announce fliks-server-watch run-hosting.mount; do want "$u" inactive "$(systemctl is-active $u)"; done
 want "no process left" "" "$(ps -o user,comm | grep -E '^(fliks-db|fliks-server|97[01]) ')"
 case $(tail -3 /data/server/db/log/*.log) in *"shut down"*) echo "ok   the database was closed properly" ;; *) fail "the database was cut"; tail -5 /data/server/db/log/*.log ;; esac
 systemctl start fliks-server; want "stays off at the next start of the box" inactive "$(systemctl is-active fliks-server fliks-db | sort -u)"
