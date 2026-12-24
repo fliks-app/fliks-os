@@ -343,6 +343,7 @@ impl App {
     fn go_home(&mut self) {
         // They may be those of another server.
         self.cx.images.clear();
+        self.cx.images.forget_files();
         self.cx.images.retry_failed();
         self.reset(Box::new(HomePage::new()));
     }
@@ -451,8 +452,7 @@ impl App {
         self.adopt_choices();
         self.reset(Box::new(Blank));
         let (client, closing) = (self.cx.client.clone(), std::mem::take(&mut self.closing));
-        std::thread::spawn(move || {
-            closing.into_iter().for_each(|c| drop(c.join()));
+        after_release(closing, move || {
             let failed = work(&client).is_err();
             let _ = slint::invoke_from_event_loop(move || {
                 with(|a| {
@@ -471,6 +471,21 @@ impl App {
         } else {
             self.change_account(|c| c.sign_in(approval));
         }
+    }
+
+    /// Like `approved`, but the phone page stays to say "Done".
+    fn phone_approved(&mut self, approval: Approval) {
+        if self.playing.is_some() {
+            return self.approved(approval);
+        }
+        self.adopt_choices();
+        self.end_music();
+        let (client, closing) = (self.cx.client.clone(), std::mem::take(&mut self.closing));
+        after_release(closing, move || {
+            if client.sign_in(approval).is_err() {
+                let _ = slint::invoke_from_event_loop(|| with(|a| a.show_toast(2)));
+            }
+        });
     }
 
     pub fn expired(&mut self) {
@@ -613,6 +628,7 @@ impl App {
                     Cmd::OpenBar => self.open_bar(),
                     Cmd::SignIn => self.expired(),
                     Cmd::Approved(approval) => self.approved(approval),
+                    Cmd::PhoneApproved(approval) => self.phone_approved(approval),
                     Cmd::Home => self.go_home(),
                     Cmd::ChangeServer => self.change_server(),
                     Cmd::Changed => self.changed = true,
@@ -954,6 +970,14 @@ impl App {
     }
 }
 
+/// Runs `work` on a thread of its own, once what played is released.
+fn after_release(closing: Vec<JoinHandle<()>>, work: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(move || {
+        closing.into_iter().for_each(|c| drop(c.join()));
+        work();
+    });
+}
+
 /// The key to act on; `paused` is the player's state, `None` without one.
 fn transport(key: Key, paused: Option<bool>) -> Option<Key> {
     match key {
@@ -990,6 +1014,17 @@ mod tests {
     #[test]
     fn a_held_arrow_of_a_tv_remote_is_held() {
         assert!(HELD > Duration::from_millis(125));
+    }
+
+    #[test]
+    fn a_sign_in_waits_for_what_played_to_be_released() {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let (done, signed) = std::sync::mpsc::channel();
+        let closing = std::thread::spawn(move || held.recv().unwrap());
+        after_release(vec![closing], move || done.send(()).unwrap());
+        assert!(signed.recv_timeout(Duration::from_millis(50)).is_err());
+        release.send(()).unwrap();
+        signed.recv_timeout(Duration::from_secs(5)).unwrap();
     }
 
     #[test]
