@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use fliks_system::bluetooth::{self as bt, Device, Kind, Step};
-use fliks_system::input::{self, Action};
+use fliks_system::input;
 use fliks_system::network::{self as net, Address, Connected, Ethernet, Ip, Link, Nearby, Security, Wifi};
 use fliks_system::remotes::{DeviceId, UserMaps};
 
@@ -93,10 +93,12 @@ impl Fake {
         true
     }
 
+    #[cfg(feature = "dev")]
     fn press(&self, code: u16, repeats: usize) {
         let world = self.lock();
         let Some((tx, maps)) = &world.input else { return };
         let key = maps.read().unwrap_or_else(PoisonError::into_inner).key(FIRE_TV, code);
+        use input::Action;
         let actions = [Action::Press].into_iter().chain(std::iter::repeat_n(Action::Repeat, repeats)).chain([Action::Release]);
         for action in actions {
             let _ = tx.send(input::Event::Button { device: FIRE_TV, code, key, action });
@@ -314,6 +316,7 @@ impl System for Fake {
         (rx, false)
     }
 
+    #[cfg(feature = "dev")]
     fn command(&self, command: &str, arg: &str) {
         match command {
             "cable" => self.lock().cable = arg == "on",

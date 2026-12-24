@@ -27,6 +27,19 @@ cargo run --release -p fliks-tv
 Arrow keys, Enter and Escape stand for the remote. On a PC the network and Bluetooth settings are
 simulated: your own connections are never touched.
 
+## Try it on a box
+
+A box flashed with the `dev` image and reachable by SSH. Name it in `FLIKS_BOX`, in
+`~/.config/fliks-os/box` or as the SSH alias `fliks-box`.
+
+```sh
+scripts/box run        # build, run on the box; `scripts/box restore` undoes it
+scripts/box help       # logs, state, screenshots, frame timings, reservation
+```
+
+The dev script (`FLIKS_TV_SCRIPT`), the control pipe and mpv's socket exist only with
+`--features dev`; `scripts/check-release-app.sh <binary>` proves a binary has none.
+
 ## License
 
 [AGPL-3.0](LICENSE). The Figtree font is under the [OFL](crates/tv/ui/fonts/OFL.txt).

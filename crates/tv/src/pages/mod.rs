@@ -200,6 +200,7 @@ pub trait Page: Any {
     }
 
     /// For the dev script.
+    #[cfg_attr(not(feature = "dev"), allow(dead_code))]
     fn code(&self) -> Option<&str> {
         None
     }

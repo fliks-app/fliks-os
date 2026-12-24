@@ -586,6 +586,7 @@ impl App {
     }
 
     /// The code on screen, for the dev script.
+    #[cfg(feature = "dev")]
     pub fn code(&self) -> Option<&str> {
         self.nav.top()?.page.code()
     }

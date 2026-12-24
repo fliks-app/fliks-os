@@ -22,6 +22,7 @@ type Orders = Sender<bool>;
 type Started = Result<Receiver<Status>, Fault>;
 
 /// Made-up statuses for the dev script.
+#[cfg(feature = "dev")]
 fn sample(which: &str) -> Status {
     use Fault as F;
     use Progress::{Done, Failed, Running, Waiting};
@@ -121,6 +122,7 @@ impl PhonePage {
         Self { worker: Some(worker(cx.sys.clone(), cx.client.clone())), ..Self::of(blank()) }
     }
 
+    #[cfg(feature = "dev")]
     pub fn dev(which: &str) -> Self {
         Self::of(sample(which))
     }

@@ -50,6 +50,7 @@ pub trait System: Send + Sync {
     /// Button events, and whether navigation comes from them: on a PC the window's keys already do it.
     fn input(&self, maps: Arc<RwLock<UserMaps>>) -> (Receiver<input::Event>, bool);
     /// Fake only, for the dev script.
+    #[cfg(feature = "dev")]
     fn command(&self, _command: &str, _arg: &str) {}
 }
 
