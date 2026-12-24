@@ -27,7 +27,8 @@ box restore             back to the app that was there before
 box log [journalctl options]
 box state               display, temperature, memory, CPU
 box shot [--video] <file.png>   the UI, or the video picture
-box frames <seconds> <capture.png>   UI frame timings and what was on screen
+box frames <seconds> <capture.png> [keys]
+                        UI frame timings and what was on screen; keys as "down;wait 500;right"
 box drops               mpv counters
 box sh <command>        a command on the box
 box take <why> <minutes>, box release
@@ -62,7 +63,7 @@ ssh_setup() {
 r() {
     local dest opts
     ssh_setup
-    timeout 900 ssh "${opts[@]}" -o ControlPath=none "$dest" "$@"
+    timeout "${limit:-900}" ssh "${opts[@]}" -o ControlPath=none "$dest" "$@"
 }
 
 close_tunnel() {
@@ -90,7 +91,7 @@ running='readlink /proc/$(systemctl show -P MainPID fliks-app)/exe'
 restore() {
     local before now
     before=$(r "cat $dir/before 2>/dev/null || true")
-    r "rm -rf $dropin $dir $control $settings; $restart"
+    r "rm -rf $dropin $dir $control $settings /run/fliks/shot.png /run/fliks/mpv.sock; $restart"
     close_tunnel
     [ -n "$before" ] || return 0
     sleep 3
@@ -147,10 +148,10 @@ run() {
     fi
 }
 
-# Writes a script to the dev app's pipe.
+# Writes a script to the dev app's pipe; with no reader the write blocks, hence the short limit.
 send() {
-    r "[ -p $control ] || { echo 'no dev app: box run first' >&2; exit 1; }
-       timeout 5 sh -c 'printf %s \"\$0\" > $control' '$1'"
+    limit=10 r "[ -p $control ] || { echo 'no dev app: box run first' >&2; exit 1; }
+       printf %s '$1' > $control"
 }
 
 # Sends a script and prints the line it logs, starting with $2.
@@ -225,8 +226,9 @@ state) hold; state ;;
 shot) hold; free; shot "$@" ;;
 frames)
     hold; free
-    [ $# -eq 2 ] && [[ $1 =~ ^[0-9]+$ ]] || die "frames <seconds> <capture.png>"
-    ask "frames start;wait $(($1 * 1000));frames ui" "frames ui" $(($1 * 2 + 20))
+    [ $# -ge 2 ] && [[ $1 =~ ^[0-9]+$ ]] || die "frames <seconds> <capture.png> [keys]"
+    # Nothing is drawn on a still screen: the keys make it move.
+    ask "frames start;${3:+$3;}wait $(($1 * 1000));frames ui" "frames ui" $(($1 * 2 + 20))
     shot "$2"
     ;;
 drops) hold; free; ask mpv mpv: 10 ;;
