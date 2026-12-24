@@ -1,0 +1,11 @@
+[package]
+name = "fliks-fetch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fliks-core = { path = "../core" }
+rustix = { version = "1", features = ["fs", "process"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }

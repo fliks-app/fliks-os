@@ -1,0 +1,485 @@
+//! The rules: what to fetch, from where, and when to hand it to the updater.
+
+use std::collections::HashMap;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use fliks_core::api::Client;
+use ureq::tls::TlsConfig;
+
+const EVERY: u64 = 6 * 3600;
+const JITTER: u64 = 3600;
+const IDLE: u64 = 2 * 3600;
+const TRIES: u32 = 3;
+/// Room `fliks-update` needs beside the bundle to unpack a boot image.
+const UNPACK: u64 = 150 << 20;
+/// A manifest is a few hundred bytes.
+const SMALL: u64 = 64 << 10;
+const WHOLE_DOWNLOAD: Duration = Duration::from_secs(2 * 3600);
+
+pub struct Config {
+    pub etc: PathBuf,
+    /// The app's folder: session, flags, and the bundle.
+    pub data: PathBuf,
+    /// What `fliks-update` says of the last version it tried.
+    pub result: PathBuf,
+    pub run: PathBuf,
+    pub app_run: PathBuf,
+    pub url: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            etc: "/etc".into(),
+            data: "/data/fliks".into(),
+            result: "/data/update/state".into(),
+            run: "/run/fliks-fetch".into(),
+            app_run: "/run/fliks".into(),
+            url: "https://os.fliks.media".into(),
+        }
+    }
+}
+
+pub struct Now {
+    /// Seconds since the start: the box has no clock to trust.
+    pub uptime: u64,
+    /// The app gave up after crashing in a loop: nobody is watching.
+    pub app_failed: bool,
+}
+
+/// `key=value` lines; other lines are kept apart.
+fn values(text: &str) -> HashMap<&str, &str> {
+    text.lines().filter_map(|l| l.split_once('=')).collect()
+}
+
+fn read(path: impl AsRef<Path>) -> String {
+    fs::read_to_string(path).unwrap_or_default()
+}
+
+fn number(v: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = v.split('.').map(|p| p.bytes().all(|b| b.is_ascii_digit()).then(|| p.parse().ok()).flatten());
+    let n = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some(n)
+}
+
+#[derive(Debug)]
+struct Manifest {
+    version: String,
+    min_server: Option<String>,
+    url: String,
+    size: u64,
+    /// Name and sha256 of each member of the bundle.
+    sums: Vec<(String, String)>,
+    text: Vec<u8>,
+}
+
+/// Why nothing is fetched, as written in the status file.
+type Reason = &'static str;
+
+struct Device<'a> {
+    cfg: &'a Config,
+    model: String,
+    channel: &'static str,
+    /// The server the box is signed in to, if any.
+    server: Option<Client>,
+}
+
+impl<'a> Device<'a> {
+    fn open(cfg: &'a Config) -> Self {
+        let model = values(&read(cfg.etc.join("fliks-device"))).get("model").unwrap_or(&"").to_string();
+        let channel = if read(cfg.data.join("update/channel")).trim() == "beta" { "beta" } else { "stable" };
+        let session = cfg.data.join("config/fliks-tv/session.json");
+        // `open` creates a missing session: not ours to do.
+        let server = session.exists().then(|| Client::with_timeout(session, WHOLE_DOWNLOAD).ok()).flatten();
+        Self { cfg, model, channel, server: server.filter(Client::signed_in) }
+    }
+
+    fn path(&self, file: &str) -> String {
+        format!("{}/{}/{file}", self.model, self.channel)
+    }
+
+    /// No certificate check: the signature protects the content, and a wrong clock must not block.
+    fn internet(&self, url: &str, from: u64, whole: Duration) -> Option<ureq::http::Response<ureq::Body>> {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .tls_config(TlsConfig::builder().disable_verification(true).build())
+            .timeout_connect(Some(Duration::from_secs(15)))
+            .timeout_recv_response(Some(Duration::from_secs(30)))
+            .timeout_global(Some(whole))
+            .user_agent("fliks")
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let mut req = agent.get(url).header("Accept-Encoding", "identity");
+        if from > 0 {
+            req = req.header("Range", format!("bytes={from}-"));
+        }
+        req.call().ok()
+    }
+
+    fn server_get(&self, file: &str, from: u64) -> Option<ureq::http::Response<ureq::Body>> {
+        self.server.as_ref()?.download(&format!("/api/box/update/{}", self.path(file)), from).ok()
+    }
+
+    /// The signed manifest of one source: `None` if it does not answer.
+    fn published(&self, server: bool) -> Option<(Vec<u8>, Vec<u8>)> {
+        let get = |file: &str| {
+            let res = if server {
+                self.server_get(file, 0)
+            } else {
+                self.internet(&format!("{}/v1/{}", self.cfg.url, self.path(file)), 0, Duration::from_secs(60))
+            }?;
+            let mut body = Vec::new();
+            (res.status() == 200).then(|| res.into_body().into_reader().take(SMALL).read_to_end(&mut body).ok())??;
+            Some(body)
+        };
+        Some((get("manifest")?, get("manifest.sig")?))
+    }
+
+    /// Nothing in a manifest is read before this.
+    fn verified(&self, manifest: &[u8], sig: &[u8]) -> Option<Manifest> {
+        let file = self.cfg.run.join("manifest");
+        let sig_file = self.cfg.run.join("manifest.sig");
+        fs::write(&file, manifest).and_then(|()| fs::write(&sig_file, sig)).ok()?;
+        let signed = ["fliks/update.pub", "fliks/update-spare.pub"].iter().any(|key| {
+            Command::new("openssl")
+                .args(["dgst", "-sha256", "-verify"])
+                .arg(self.cfg.etc.join(key))
+                .arg("-signature")
+                .args([&sig_file, &file])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        });
+        if !signed {
+            return None;
+        }
+        let text = std::str::from_utf8(manifest).ok()?;
+        let v = values(text);
+        let release = read(self.cfg.etc.join("fliks/release"));
+        let variant = values(&release).get("VARIANT").copied();
+        let wanted = [("format", Some("1")), ("kind", Some("os")), ("model", Some(&*self.model)), ("variant", variant)];
+        if wanted.iter().any(|(key, value)| v.get(key).copied() != *value) {
+            return None;
+        }
+        // Names go to tar as arguments.
+        let plain = |n: &str| !n.starts_with('-') && n.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+        let sums: Vec<_> = text
+            .lines()
+            .filter_map(|l| l.split_once("  "))
+            .filter(|(sum, name)| sum.len() == 64 && plain(name))
+            .map(|(sum, name)| (name.into(), sum.into()))
+            .collect();
+        let url = v.get("url")?.to_string();
+        let version = v.get("version")?.to_string();
+        number(&version)?;
+        let size = v.get("size")?.parse().ok()?;
+        let min_server = v.get("min_server").map(|s| s.to_string());
+        (!sums.is_empty()).then(|| Manifest { version, min_server, url, size, sums, text: manifest.to_vec() })
+    }
+
+    /// Internet first, then the server. A source whose manifest does not verify does not count.
+    fn latest(&self) -> Result<(Manifest, Vec<u8>), Reason> {
+        let mut reason = "no_source";
+        for server in [false, true] {
+            let Some((manifest, sig)) = self.published(server) else { continue };
+            match self.verified(&manifest, &sig) {
+                Some(m) => return Ok((m, sig)),
+                None => reason = "refused",
+            }
+        }
+        Err(reason)
+    }
+
+    /// Why this version is not for the box now.
+    fn unwanted(&self, m: &Manifest) -> Option<Reason> {
+        let release = read(self.cfg.etc.join("fliks/release"));
+        let running = values(&release).get("VERSION").and_then(|v| number(v));
+        if running.is_none_or(|running| number(&m.version).is_none_or(|v| v <= running)) {
+            return Some("current");
+        }
+        let result = read(&self.cfg.result);
+        let result = values(&result);
+        if result.get("version") == Some(&&*m.version) {
+            let tries: u32 = result.get("tries").and_then(|t| t.parse().ok()).unwrap_or(0);
+            let forgiven = read(self.cfg.data.join("update/forgiven"));
+            let forgiven = forgiven.split_once(' ').filter(|f| f.0 == m.version).and_then(|f| f.1.trim().parse().ok());
+            if tries >= TRIES + forgiven.unwrap_or(0) {
+                return Some("failed");
+            }
+        }
+        let min = m.min_server.as_deref().and_then(number)?;
+        // Without a server there is nothing to break.
+        let server = self.server.as_ref()?;
+        match server.get::<HashMap<String, String>>("/api/system/version") {
+            // A `-dev` server has every feature.
+            Ok(a) if a.get("version").is_some_and(|v| v.ends_with("-dev") || number(v).is_some_and(|v| v >= min)) => None,
+            _ => Some("server_old"),
+        }
+    }
+}
+
+/// Is there a source to update from? The updater asks before and after an update.
+pub fn probe(cfg: &Config) -> bool {
+    let b = Device::open(cfg);
+    b.published(false).is_some() || b.published(true).is_some()
+}
+
+/// What survives between two steps, until the box restarts.
+#[derive(Default)]
+struct Memory {
+    next_check: u64,
+    /// The idle file's time, and when it was first seen.
+    idle: (u64, u64),
+    now: bool,
+    verified: bool,
+}
+
+impl Memory {
+    fn load(cfg: &Config) -> Self {
+        let text = read(cfg.run.join("memory"));
+        let v = values(&text);
+        let get = |k| v.get(k).and_then(|n| n.parse().ok()).unwrap_or(0);
+        Self { next_check: get("next_check"), idle: (get("mtime"), get("seen")), now: get("now") == 1, verified: get("verified") == 1 }
+    }
+
+    fn save(&self, cfg: &Config) -> io::Result<()> {
+        let Self { next_check, idle: (mtime, seen), now, verified } = self;
+        let text = format!("next_check={next_check}\nmtime={mtime}\nseen={seen}\nnow={}\nverified={}\n", *now as u8, *verified as u8);
+        fs::write(cfg.run.join("memory"), text)
+    }
+}
+
+/// Written aside then renamed: the app never reads half a file.
+fn status(cfg: &Config, state: &str, version: &str, more: &str) -> io::Result<()> {
+    let tmp = cfg.run.join("status.new");
+    let version = if version.is_empty() { String::new() } else { format!("version={version}\n") };
+    fs::write(&tmp, format!("state={state}\n{version}{more}"))?;
+    fs::rename(tmp, cfg.run.join("status"))
+}
+
+/// Present while nothing plays; its time is when the box was last used.
+fn idle_file(cfg: &Config) -> Option<u64> {
+    let time = fs::metadata(cfg.app_run.join("idle")).and_then(|m| m.modified()).ok()?;
+    time.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_nanos() as u64)
+}
+
+fn take(path: &Path) -> bool {
+    fs::remove_file(path).is_ok()
+}
+
+/// One pass: check when due, download while idle, hand over after two idle hours.
+pub fn step(cfg: &Config, now: &Now) -> io::Result<()> {
+    let update = cfg.data.join("update");
+    fs::create_dir_all(&update)?;
+    fs::create_dir_all(&cfg.run)?;
+    let mut mem = Memory::load(cfg);
+    let check = take(&update.join("check"));
+    let pressed = take(&update.join("now"));
+    mem.now |= pressed;
+    let retry = take(&update.join("retry"));
+    if retry {
+        let result = read(&cfg.result);
+        let result = values(&result);
+        if let (Some(version), Some(tries)) = (result.get("version"), result.get("tries").and_then(|t| t.parse::<u32>().ok())) {
+            // Three more from where it stands.
+            fs::write(update.join("forgiven"), format!("{version} {tries}"))?;
+        }
+    }
+    let idle = idle_file(cfg);
+    match idle {
+        Some(time) if time != mem.idle.0 => mem.idle = (time, now.uptime),
+        Some(_) => {}
+        None => mem.idle = (0, 0),
+    }
+    // Something plays: "Update now" no longer holds.
+    if idle.is_none() && !now.app_failed {
+        mem.now = false;
+    }
+    let result = read(&cfg.result);
+    let trial = values(&result).contains_key("version") && !values(&result).contains_key("result");
+    // The updater has a bundle, or the running version is not settled.
+    let done = if update.join("bundle.tar").exists() || trial { Ok(()) } else { advance(cfg, now, &mut mem, check || retry || pressed) };
+    mem.save(cfg)?;
+    done
+}
+
+fn advance(cfg: &Config, now: &Now, mem: &mut Memory, asked: bool) -> io::Result<()> {
+    let update = cfg.data.join("update");
+    let (offer, offer_sig, part) = (update.join("manifest"), update.join("manifest.sig"), update.join("bundle.part"));
+    let b = Device::open(cfg);
+    let forget = || {
+        for file in [&offer, &offer_sig, &part] {
+            take(file);
+        }
+    };
+
+    if asked || now.uptime >= mem.next_check {
+        status(cfg, "checking", "", "")?;
+        let mut random = [0; 8];
+        fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
+        mem.next_check = now.uptime + EVERY + u64::from_ne_bytes(random) % JITTER;
+        match b.latest() {
+            Ok((m, sig)) => match b.unwanted(&m) {
+                Some(reason) => {
+                    forget();
+                    mem.now = false;
+                    match reason {
+                        "current" => status(cfg, "idle", "", "")?,
+                        _ => status(cfg, "idle", &m.version, &format!("reason={reason}\n"))?,
+                    }
+                }
+                None => {
+                    if fs::read(&offer).ok().as_deref() != Some(&*m.text) {
+                        forget();
+                        mem.verified = false;
+                    }
+                    fs::write(&offer, &m.text)?;
+                    fs::write(&offer_sig, sig)?;
+                    status(cfg, "idle", &m.version, "")?;
+                }
+            },
+            // What was already found stays on offer.
+            Err(reason) => {
+                eprintln!("<4>fliks-fetch: {reason}");
+                status(cfg, "error", "", &format!("reason={reason}\n"))?;
+            }
+        }
+    }
+
+    let (Ok(text), Ok(sig)) = (fs::read(&offer), fs::read(&offer_sig)) else {
+        mem.now = false;
+        return Ok(());
+    };
+    // Verified again: the app's user can write these files.
+    let Some(m) = b.verified(&text, &sig) else {
+        forget();
+        return Ok(());
+    };
+
+    let automatic = !update.join("off").exists();
+    let idle = idle_file(cfg).is_some() || now.app_failed;
+    let have = fs::metadata(&part).map(|f| f.len()).ok();
+    if !mem.verified || have != Some(m.size) {
+        mem.verified = false;
+        if !idle || !(automatic || mem.now) {
+            return Ok(());
+        }
+        if let Err(reason) = fetch(&b, &m, &part, now.app_failed) {
+            if reason == "playing" {
+                return status(cfg, "idle", &m.version, "");
+            }
+            eprintln!("<4>fliks-fetch: {} {reason}", m.version);
+            // "Update now" does not retry every minute what cannot work.
+            mem.now &= reason == "download";
+            return status(cfg, "error", &m.version, &format!("reason={reason}\n"));
+        }
+        mem.verified = true;
+    }
+    status(cfg, "ready", &m.version, "")?;
+
+    let long_idle = idle_file(cfg) == Some(mem.idle.0) && now.uptime.saturating_sub(mem.idle.1) >= IDLE;
+    if now.app_failed || mem.now && idle_file(cfg).is_some() || automatic && long_idle {
+        eprintln!("<5>fliks-fetch: installing {}", m.version);
+        fs::File::open(&part)?.sync_all()?;
+        fs::rename(&part, update.join("bundle.tar"))?;
+        // A next try waits for the next check.
+        forget();
+        mem.now = false;
+        mem.verified = false;
+    }
+    Ok(())
+}
+
+/// Completes `part` from the manifest's address, then from the server, and checks it.
+fn fetch(b: &Device, m: &Manifest, part: &Path, app_failed: bool) -> Result<(), Reason> {
+    let have = || fs::metadata(part).map_or(0, |f| f.len());
+    if have() > m.size {
+        take(part);
+    }
+    let dir = part.parent().ok_or("download")?;
+    let disk = rustix::fs::statvfs(dir).map_err(|_| "space")?;
+    let wanted = (m.size - have()).saturating_add(m.size).saturating_add(UNPACK);
+    if disk.f_bavail.saturating_mul(disk.f_frsize) < wanted {
+        return Err("space");
+    }
+    for server in [false, true] {
+        let from = have();
+        if from == m.size {
+            break;
+        }
+        let res = if server { b.server_get("bundle", from) } else { b.internet(&m.url, from, WHOLE_DOWNLOAD) };
+        let Some(res) = res else { continue };
+        let append = match res.status().as_u16() {
+            206 => true,
+            200 => false,
+            416 => {
+                take(part);
+                continue;
+            }
+            _ => continue,
+        };
+        receive(b.cfg, m, part, res.into_body().into_reader(), append, app_failed)?;
+    }
+    if have() != m.size {
+        return Err("download");
+    }
+    // ponytail: a published bundle that never checks out is fetched again every 6 h.
+    if !intact(m, part) {
+        take(part);
+        return Err("corrupted");
+    }
+    Ok(())
+}
+
+/// Appends what comes, never past the signed size. A cut keeps what arrived.
+fn receive(cfg: &Config, m: &Manifest, part: &Path, mut body: impl Read, append: bool, app_failed: bool) -> Result<(), Reason> {
+    let mut out = fs::File::options().create(true).write(true).append(append).truncate(!append).open(part).map_err(|_| "space")?;
+    let mut have = out.metadata().map_err(|_| "space")?.len();
+    let mut buffer = vec![0; 64 << 10];
+    let (mut looked, mut shown) = (Instant::now(), u64::MAX);
+    loop {
+        let percent = have.saturating_mul(100) / m.size.max(1);
+        if percent != shown {
+            shown = percent;
+            let _ = status(cfg, "downloading", &m.version, &format!("percent={percent}\n"));
+        }
+        if looked.elapsed() >= Duration::from_secs(1) {
+            looked = Instant::now();
+            if !app_failed && idle_file(cfg).is_none() {
+                return Err("playing");
+            }
+        }
+        let n = match body.read(&mut buffer) {
+            Ok(0) | Err(_) => return Ok(()),
+            Ok(n) => n,
+        };
+        have += n as u64;
+        if have > m.size {
+            drop(out);
+            take(part);
+            return Err("oversized");
+        }
+        out.write_all(&buffer[..n]).map_err(|_| "space")?;
+    }
+}
+
+/// The bundle carries the same manifest, and members that match it.
+fn intact(m: &Manifest, part: &Path) -> bool {
+    let member = |name: &str| {
+        let mut tar = Command::new("tar");
+        tar.arg("-xOf").arg(part).arg(name).stderr(Stdio::null());
+        tar
+    };
+    member("manifest").output().is_ok_and(|o| o.status.success() && o.stdout == m.text)
+        && m.sums.iter().all(|(name, sum)| {
+            let Ok(mut tar) = member(name).stdout(Stdio::piped()).spawn() else { return false };
+            let Some(out) = tar.stdout.take() else { return false };
+            let digest = Command::new("sha256sum").stdin(out).output();
+            tar.wait().is_ok_and(|s| s.success()) && digest.is_ok_and(|d| d.stdout.starts_with(sum.as_bytes()))
+        })
+}
