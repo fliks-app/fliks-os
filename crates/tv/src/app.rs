@@ -2,6 +2,7 @@
 //! and when a page takes the screen.
 
 mod first_run;
+mod remote;
 pub mod volume;
 
 use std::cell::RefCell;
@@ -16,6 +17,7 @@ use fliks_core::focus::Key;
 use fliks_core::keyboard::Keyboard;
 use fliks_core::memory::Memory;
 use fliks_core::models::Kind;
+use fliks_core::remote::Answer;
 use fliks_system::bluetooth as bt;
 use fliks_system::input::{self, Action};
 use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
@@ -85,6 +87,13 @@ pub fn start(
             let _ = slint::invoke_from_event_loop(move || with(|a| a.input(event)));
         }
     });
+    let name = Arc::new(RwLock::new(prefs.name().to_string()));
+    let (driven, shown) = (client.clone(), name.clone());
+    std::thread::spawn(move || {
+        fliks_core::remote::listen(&driven, &shown, |event| {
+            let _ = slint::invoke_from_event_loop(move || with(|a| a.remote(event)));
+        });
+    });
     let cx = Cx {
         id: 0,
         client,
@@ -94,6 +103,7 @@ pub fn start(
         cmds: Vec::new(),
         sys,
         prefs,
+        name,
         maps,
         top: 0,
         last: RemoteKey::None,
@@ -108,6 +118,7 @@ pub fn start(
         toast: (0, false),
         toast_timer: Timer::default(),
         volume,
+        answer: None,
         screen: screen.clone(),
         video: Video::new(window, screen, || drop(slint::invoke_from_event_loop(woken)))?,
         memory: Memory::open(crate::config_dir().join("choices.json")),
@@ -165,6 +176,8 @@ pub struct App {
     pub toast: (i32, bool),
     toast_timer: Timer,
     pub volume: Volume,
+    /// To the last command of another app.
+    pub answer: Option<Answer>,
     pub video: Video,
     /// The box's display, which shows the backdrop by itself.
     pub screen: Option<fliks_screen::Screen>,

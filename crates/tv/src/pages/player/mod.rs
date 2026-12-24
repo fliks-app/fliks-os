@@ -14,8 +14,9 @@ use fliks_core::api::Client;
 use fliks_core::focus::Key;
 use fliks_core::memory::{Memory, Picks};
 use fliks_core::models::Media;
-use fliks_core::playback::{Notice, Playback, PlaybackError, Player, Position, Request};
+use fliks_core::playback::{Notice, Playback, PlaybackError, Player, Position, Request, Status};
 use fliks_core::profile::DeviceCaps;
+use fliks_core::remote::{self, Load};
 use fliks_core::tracks::{remembered_audio, remembered_subtitle};
 use slint::{Timer, VecModel};
 
@@ -25,7 +26,7 @@ use controls::{Action, Context, Controls, Menu};
 use preview::Sheet;
 
 /// What to play: a film, or an episode of a series.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Target {
     pub media: i64,
     pub episode: Option<i64>,
@@ -54,6 +55,8 @@ pub struct Session {
     /// Tells a late answer from the current player.
     pub id: u64,
     pub target: Target,
+    /// The command that asked for it, until the picture shows.
+    asked: Option<String>,
     /// `None` while the previous session is being released.
     playback: Option<Playback>,
     quality: Option<String>,
@@ -83,6 +86,7 @@ impl Session {
         Self {
             id,
             target,
+            asked: None,
             playback: None,
             quality: None,
             title: None,
@@ -103,12 +107,19 @@ impl Session {
         }
     }
 
-    pub fn start(&mut self, client: Arc<Client>, caps: DeviceCaps, memory: &Memory, start_at: Option<f64>) {
+    /// `asked` is the command of another app this answers.
+    pub fn start(&mut self, client: Arc<Client>, caps: DeviceCaps, memory: &Memory, status: Status, asked: Option<String>, load: Load) {
         let Picks { audio, subtitle } = memory.get(&key(&client, self.target.media));
+        self.asked = asked;
         let request = Request {
             media_id: self.target.media,
             episode_id: self.target.episode,
-            start_at,
+            start_at: load.at,
+            file_id: load.file,
+            paused: load.paused,
+            audio: load.audio,
+            subtitle: load.subtitle,
+            status,
             quality: self.quality.clone(),
             saved_audio: audio,
             saved_subtitle: subtitle,
@@ -116,6 +127,19 @@ impl Session {
         };
         self.trouble = None;
         self.playback = Some(Playback::start(client, caps, request));
+    }
+
+    pub fn report(&self, status: Status) {
+        self.playback.iter().for_each(|p| p.report(status.clone()));
+    }
+
+    pub fn taken_over(&self, sid: &str) {
+        self.playback.iter().for_each(|p| p.taken_over(sid.into()));
+    }
+
+    /// The command whose title cannot be played.
+    pub fn unanswered(&mut self) -> Option<String> {
+        if self.trouble.is_some() { self.asked.take() } else { None }
     }
 
     pub fn take(&mut self) -> Option<Playback> {
@@ -180,6 +204,7 @@ impl Session {
             return None;
         }
         self.picture_since.get_or_insert(now);
+        self.asked = None;
         self.position = video.position();
         let cx = self.context();
         let outro = self.playback.as_ref().and_then(|p| p.info().markers.outro);
@@ -248,6 +273,50 @@ impl Session {
             Action::Choose(menu, row) => self.choose(menu, row, client, memory, video),
         }
         None
+    }
+
+    /// A command of another app, once a picture shows; the error is what that app is told.
+    pub fn command(
+        &mut self,
+        action: remote::Action,
+        client: &Client,
+        memory: &mut Memory,
+        video: &mut Video,
+    ) -> Result<Option<Leave>, &'static str> {
+        let playback = self.playback.as_ref().filter(|_| video.has_picture() && self.trouble.is_none()).ok_or("no_player")?;
+        let info = playback.info();
+        let (menu, row) = match action {
+            remote::Action::Next => return self.next().map(|n| Some(Leave::Next(n))).ok_or("no_next"),
+            remote::Action::Seek(to) => {
+                let end = self.context().duration;
+                self.seek(video, if end > 0.0 { to.clamp(0.0, end) } else { to.max(0.0) });
+                return Ok(None);
+            }
+            remote::Action::Play | remote::Action::Pause | remote::Action::Toggle => {
+                let paused = match action {
+                    remote::Action::Toggle => !video.position().paused,
+                    action => action == remote::Action::Pause,
+                };
+                video.set_paused(paused);
+                self.position.paused = paused;
+                return Ok(None);
+            }
+            remote::Action::Audio(index) => (Menu::Audio, Some(index).filter(|&i| i < info.audio.len()).ok_or("no_track")?),
+            remote::Action::Subtitle(None) => (Menu::Subtitles, 0),
+            remote::Action::Subtitle(Some(key)) => {
+                (Menu::Subtitles, 1 + info.subtitles.iter().position(|s| s.key() == key).ok_or("no_track")?)
+            }
+            remote::Action::Quality(None) => (Menu::Quality, 0),
+            remote::Action::Quality(Some(id)) => (Menu::Quality, 1 + info.qualities.iter().position(|q| q.id == id).ok_or("no_quality")?),
+            // The app's own: they need no picture.
+            remote::Action::Load(_)
+            | remote::Action::Browse { .. }
+            | remote::Action::Stop
+            | remote::Action::Volume(_)
+            | remote::Action::Mute(_) => return Err("no_player"),
+        };
+        self.choose(menu, row, client, memory, video);
+        Ok(None)
     }
 
     fn choose(&mut self, menu: Menu, row: usize, client: &Client, memory: &mut Memory, video: &mut Video) {

@@ -7,4 +7,5 @@ pub mod memory;
 pub mod models;
 pub mod playback;
 pub mod profile;
+pub mod remote;
 pub mod tracks;

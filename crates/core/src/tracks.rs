@@ -79,6 +79,11 @@ pub struct Subtitle {
 }
 
 impl Subtitle {
+    /// The name every Fliks app gives this track.
+    pub fn key(&self) -> String {
+        self.stream_index.map_or_else(|| format!("ext-{}", self.id), |i| format!("emb-{i}"))
+    }
+
     /// mpv draws all of them from the container in direct play, and sidecar text and PGS files.
     pub fn needs_burn_in(&self, direct_play: bool) -> bool {
         let embedded = self.stream_index.is_some();

@@ -98,6 +98,8 @@ pub struct Cx {
     pub cmds: Vec<Cmd>,
     pub sys: Arc<dyn System>,
     pub prefs: Prefs,
+    /// This device's name, for the thread that registers it.
+    pub name: Arc<RwLock<String>>,
     pub maps: Arc<RwLock<UserMaps>>,
     /// The page on screen.
     pub top: u64,
@@ -219,6 +221,9 @@ impl Cx {
     }
 
     pub fn save_prefs(&mut self) {
+        if let Ok(mut name) = self.name.write() {
+            *name = self.prefs.name().into();
+        }
         if self.prefs.save().is_err() {
             self.cmds.push(Cmd::ActionFailed);
         }

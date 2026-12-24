@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use crate::api::{Client, Error, encode};
 use crate::models::{List, Season};
 use crate::profile::{DeviceCaps, device_profile};
+use crate::remote;
 use crate::tracks::{self, AudioTrack, Prefs, Subtitle, SubtitleRow, SubtitleStream};
 
 const BEAT: Duration = Duration::from_secs(10);
@@ -234,6 +235,23 @@ pub struct Request {
     /// What [`tracks::remembered_audio`] and [`tracks::remembered_subtitle`] stored for this media.
     pub saved_audio: Option<String>,
     pub saved_subtitle: Option<String>,
+    /// What another app asked for with the title; the file only when it still exists.
+    pub file_id: Option<i64>,
+    pub paused: bool,
+    pub audio: Option<usize>,
+    /// A [`Subtitle::key`]; `Some(None)` for no subtitle.
+    pub subtitle: Option<Option<String>>,
+    pub status: Status,
+}
+
+/// What the heartbeat tells the apps that drive this device, besides the playback.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Status {
+    /// Percent.
+    pub volume: u8,
+    pub muted: bool,
+    /// The last remote command and what became of it.
+    pub answer: Option<remote::Answer>,
 }
 
 // ---- the handle ----
@@ -246,6 +264,8 @@ enum Command {
     Audio(usize),
     Subtitle(Option<usize>),
     Quality(Option<String>),
+    Status(Status),
+    TakenOver(String),
 }
 
 struct Opened {
@@ -401,6 +421,16 @@ impl Playback {
     pub fn select_quality(&mut self, quality: Option<String>) {
         self.send(Command::Quality(quality));
     }
+
+    /// Told to the server at once.
+    pub fn report(&self, status: Status) {
+        self.send(Command::Status(status));
+    }
+
+    /// Another device took the server session `sid`: nothing happens when it is not this one.
+    pub fn taken_over(&self, sid: String) {
+        self.send(Command::TakenOver(sid));
+    }
 }
 
 fn work(mut machine: Machine, inbox: Receiver<Command>) {
@@ -533,6 +563,8 @@ struct Machine {
     /// The last position report of the live load; none until the player is ready.
     seen: Option<Instant>,
     beaten: Option<Instant>,
+    /// Something the apps that drive this device wait for.
+    due: bool,
     attempts: u32,
     loaded_at: f64,
     retry_at: Option<Instant>,
@@ -541,6 +573,7 @@ struct Machine {
 
 impl Machine {
     fn new(client: Arc<Client>, caps: DeviceCaps, request: Request, out: Sender<Update>) -> Self {
+        let position = Position { paused: request.paused, ..Position::default() };
         Self {
             client,
             caps,
@@ -552,9 +585,10 @@ impl Machine {
             sid: None,
             info: Info::default(),
             burned: None,
-            position: Position::default(),
+            position,
             seen: None,
             beaten: None,
+            due: false,
             attempts: 0,
             loaded_at: 0.0,
             retry_at: None,
@@ -572,8 +606,9 @@ impl Machine {
     fn prepare(&mut self) -> Result<(), PlaybackError> {
         let media = self.request.media_id;
         let title: Title = request(&self.client, "GET", &format!("/api/media/{media}"), None)?;
-        let file = title.files.0.iter().find(|f| f.episode_id == self.request.episode_id);
-        let file = file.ok_or(PlaybackError::FileMissing)?;
+        let mut files = title.files.0.iter().filter(|f| f.episode_id == self.request.episode_id);
+        let named = files.clone().find(|f| Some(f.id) == self.request.file_id);
+        let file = named.or_else(|| files.next()).ok_or(PlaybackError::FileMissing)?;
         self.file_id = file.id;
         // A title still plays when its subtitle list cannot be read.
         let rows = self.client.get::<List<SubtitleRow>>(&format!("/api/media/{media}/subtitles"));
@@ -586,9 +621,13 @@ impl Machine {
         info.audio = streams.audio.clone();
         info.audio_index =
             tracks::pick_audio(&info.audio, &prefs.audio, title.original_language.as_deref(), self.request.saved_audio.as_deref());
+        info.audio_index = self.request.audio.filter(|&i| i < info.audio.len()).or(info.audio_index);
         info.subtitles = tracks::subtitles(&rows, file.id, &streams.subtitles);
         let spoken = info.audio_index.and_then(|i| info.audio[i].language.as_deref());
         info.subtitle_index = tracks::pick_subtitle(&info.subtitles, prefs, spoken, self.request.saved_subtitle.as_deref());
+        if let Some(asked) = &self.request.subtitle {
+            info.subtitle_index = asked.as_ref().and_then(|key| info.subtitles.iter().position(|s| s.key() == *key));
+        }
         info.next = self.request.episode_id.and_then(|e| next_episode(&title, e));
         Ok(())
     }
@@ -715,6 +754,9 @@ impl Machine {
     }
 
     fn handle(&mut self, command: Command, now: Instant) {
+        if self.done {
+            return;
+        }
         match command {
             Command::Position { load, position, at } if load == self.load => self.report(position, at, now),
             Command::Ended { load } if load == self.load => {
@@ -725,10 +767,20 @@ impl Machine {
             }
             Command::PlayerFailed { load } if load == self.load => self.recover(now),
             Command::Position { .. } | Command::Ended { .. } | Command::PlayerFailed { .. } => {}
-            Command::Audio(index) => self.info.audio_index = Some(index),
+            Command::Audio(index) => {
+                self.info.audio_index = Some(index);
+                self.due = true;
+            }
+            Command::Status(status) => {
+                self.request.status = status;
+                self.due = true;
+            }
+            Command::TakenOver(sid) if self.sid.as_ref() == Some(&sid) => self.superseded(),
+            Command::TakenOver(_) => {}
             Command::Subtitle(index) => {
                 let index = index.filter(|&i| i < self.info.subtitles.len());
                 self.info.subtitle_index = index;
+                self.due = true;
                 let direct = self.info.direct_play;
                 let burn = self.subtitle().filter(|s| s.needs_burn_in(direct)).map(|s| s.id);
                 if burn != self.burned {
@@ -771,7 +823,7 @@ impl Machine {
         } else if self.retry_at.is_some_and(|at| now >= at) {
             self.retry_at = None;
             self.recover(now);
-        } else if self.seen.is_some() && self.beaten.is_none_or(|at| now - at >= BEAT) {
+        } else if self.seen.is_some() && (self.due || self.beaten.is_none_or(|at| now - at >= BEAT)) {
             self.beat(now);
         }
     }
@@ -780,12 +832,9 @@ impl Machine {
     fn beat(&mut self, now: Instant) {
         let Some(sid) = self.sid.clone() else { return };
         self.beaten = Some(now);
+        self.due = false;
         match self.send_beat(&sid) {
-            Ok(answer) if answer["superseded"] == true => {
-                self.release();
-                self.done = true;
-                self.update(Update::Superseded);
-            }
+            Ok(answer) if answer["superseded"] == true => self.superseded(),
             Ok(answer) if answer["sessionLost"] == true => self.recover(now),
             Err(PlaybackError::SignedOut) => self.fail(PlaybackError::SignedOut),
             // A missed beat costs nothing: the next one carries the newer position.
@@ -793,7 +842,17 @@ impl Machine {
         }
     }
 
+    fn superseded(&mut self) {
+        self.release();
+        self.done = true;
+        self.update(Update::Superseded);
+    }
+
     fn send_beat(&self, sid: &str) -> Result<Value, PlaybackError> {
+        let Status { volume, muted, answer } = &self.request.status;
+        let rung = |q: &Quality| json!({"id": q.id, "label": q.label, "lowBandwidth": q.low_bandwidth == Some(true)});
+        let automatic = json!({"id": "auto", "label": "Auto"});
+        let qualities: Vec<Value> = std::iter::once(automatic).chain(self.info.qualities.iter().map(rung)).collect();
         let body = json!({
             "positionSeconds": self.position.seconds,
             "durationSeconds": self.position.duration,
@@ -803,6 +862,14 @@ impl Machine {
             "state": if self.position.paused { "paused" } else { "playing" },
             "quality": self.info.quality,
             "audioTrackIndex": self.info.audio_index,
+            "subtitleId": self.subtitle().map(Subtitle::key),
+            "qualities": qualities,
+            "hasNext": self.info.next.is_some(),
+            "supportsVolume": true,
+            "volume": f64::from(*volume) / 100.0,
+            "muted": muted,
+            "lastCmdId": answer.as_ref().map(|a| &a.id),
+            "lastCmdRefused": answer.as_ref().and_then(|a| a.refused),
         });
         let path = format!("/api/playback/media/{}/state", self.request.media_id);
         let (status, bytes) = self.client.exchange("PUT", &path, Some(&body))?;
