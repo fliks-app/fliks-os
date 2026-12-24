@@ -184,6 +184,8 @@ impl App {
 
     /// Screen off and nothing plays on; what was there stays.
     pub fn sleep(&mut self) {
+        // Songs still being looked up would start in the dark.
+        self.cx.sought.forget();
         // Before the returns below: music started while asleep stops too.
         self.pause_music();
         self.screen_off();
