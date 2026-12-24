@@ -27,7 +27,7 @@ os/build.sh pi4 release
 
 - `os/board/common/`: root filesystem, services, updater, package patches, `logo.png` (the app's loading page shows
   the same file); `os/configs/common.fragment`.
-- `os/board/pi4/`: firmware and kernel settings, partitions, `/etc/fliks-device`;
+- `os/board/pi4/`: firmware and kernel settings, kernel patches, partitions, `/etc/fliks-device`;
   `os/configs/pi4_defconfig`.
 
 A new device provides `configs/<name>_defconfig` and `board/<name>/` with its `pins.sh`, image

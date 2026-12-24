@@ -12,4 +12,4 @@ sed -i \
 	-e "s|^MPV_SITE = .*|MPV_SITE = \$(call github,${repo%/*},mpv,\$(MPV_VERSION))|" \
 	-e '/-Dsdl2=/s/.*/\t# no sdl2 option in mpv 0.42/' \
 	package/mpv/mpv.mk
-echo "sha256  d44e2aa44547092345b44ae54327f42ca218084038fd95a34f8cd5e8f7b7717f  mpv-$MPV_COMMIT.tar.gz" >> package/mpv/mpv.hash
+echo "sha256  a5fb438a70a235606ed486bfa7b80ff75eaf2d5146221220c5ca2c4ec1583afa  mpv-$MPV_COMMIT.tar.gz" >> package/mpv/mpv.hash
