@@ -351,6 +351,12 @@ impl Screen {
         });
     }
 
+    /// For a picture nobody can see: 1080p60, or automatic on a screen without it.
+    pub fn recover(&self) {
+        let safe = self.tv().zip(modes::safe(&self.0.modes.borrow().0));
+        self.ask(|a| (a.wanted.chosen, a.wanted.film, a.trial) = (safe, None, None));
+    }
+
     /// A film of `rate` images per second is on screen; true when the screen is about to change for it.
     pub fn film(&self, rate: Option<f64>) -> bool {
         let asked = self.0.asked.get();

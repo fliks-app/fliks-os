@@ -53,6 +53,11 @@ pub(crate) fn choose(offered: &[Offered], tv: Option<u64>, wanted: Wanted) -> Op
     Some(wanted.film.and_then(|film| for_film(offered, offered[base].mode, film)).unwrap_or(base))
 }
 
+/// The mode every TV is expected to show.
+pub(crate) fn safe(offered: &[Offered]) -> Option<(u32, u32, u32)> {
+    offered.iter().map(|o| o.mode).find(|m| (m.width, m.height, m.refresh.round() as u32) == (1920, 1080, 60)).map(|m| m.key())
+}
+
 /// Whether asking `wanted` moves the screen away from `current`.
 pub(crate) fn would_change(offered: &[Offered], tv: Option<u64>, current: Mode, wanted: Wanted) -> bool {
     choose(offered, tv, wanted).is_some_and(|i| offered[i].mode != current)
@@ -126,6 +131,12 @@ mod tests {
 
     fn chosen(offered: &[Offered], wanted: Wanted) -> (u32, u32, u32) {
         offered[choose(offered, Some(7), wanted).unwrap()].mode.key()
+    }
+
+    #[test]
+    fn the_safe_mode_is_1080p60_or_none() {
+        assert_eq!(safe(&tv()), Some((1920, 1080, 6000)));
+        assert_eq!(safe(&list(&[(3840, 2160, 60.0), (1920, 1080, 50.0), (1280, 720, 60.0)])), None);
     }
 
     #[test]

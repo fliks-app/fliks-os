@@ -5,6 +5,7 @@ mod bar;
 mod battery;
 mod first_run;
 pub mod music;
+mod recover;
 mod remote;
 mod sound;
 pub mod standby;
@@ -166,6 +167,7 @@ pub fn start(
         confirm: None,
         toast: (0, false),
         toast_timer: Timer::default(),
+        back_held: Default::default(),
         volume,
         answer: None,
         popup: false,
@@ -313,6 +315,8 @@ pub struct App {
     /// Which message, and whether it is up.
     pub toast: (i32, bool),
     toast_timer: Timer,
+    /// The Back being held, and its wait.
+    back_held: (Option<recover::Button>, Timer),
     pub volume: Volume,
     /// What a playback button did to the music is on screen.
     popup: bool,
@@ -836,6 +840,9 @@ impl App {
             return self.greet(device);
         }
         let input::Event::Button { device, code, key, action } = event else { return };
+        // A keyboard's Backspace deletes while typing.
+        let back = key == Some(Key::Back) && !(code == 14 && self.typing());
+        self.hold_back((device, code), back, action);
         if self.stirs(device, code, action) {
             return;
         }
