@@ -9,7 +9,7 @@ use fliks_core::playback::Player;
 use fliks_core::profile::DeviceCaps;
 use fliks_core::remote::{Asked, Load};
 use fliks_core::tracks::Prefs;
-use slint::{ComponentHandle, TimerMode};
+use slint::{ComponentHandle, Timer, TimerMode};
 
 use super::controls::Watching;
 use super::preview::Sheet;
@@ -25,6 +25,8 @@ const TICK: Duration = Duration::from_millis(250);
 const QUIET: Duration = Duration::from_secs(1);
 /// The backdrop has faded into the picture by then.
 const RELEASE: Duration = Duration::from_millis(500);
+/// `Motion.slow`: the page is at rest by then.
+const CLOSED: Duration = Duration::from_millis(400);
 
 /// Releases a session off the UI thread, then says so.
 fn release(end: impl FnOnce() + Send + 'static, then: impl FnOnce(&mut App) + Send + 'static) -> JoinHandle<()> {
@@ -74,6 +76,7 @@ impl App {
         self.video.set_speed(1.0);
         self.video.set_zoom(false);
         self.playing = Some(session);
+        self.nav.set_kind(Transition::Player);
         self.describe(id, target.media);
         let start = move |a: &mut App| {
             let (status, prefs, caps) = (a.status(), a.tracks(), a.caps());
@@ -149,28 +152,39 @@ impl App {
         self.cx.sleep = kept_after_leaving(self.cx.sleep);
         self.write_choices(Duration::ZERO);
         self.cx.sought.give_up(session.asked.take());
-        self.video.stop();
+        self.video.close();
+        // The page may not be the one the film was opened from.
+        self.nav.set_kind(Transition::Player);
         // The music that may follow plays at its own pace.
         self.video.set_speed(1.0);
         self.nav.due_again(0);
         if session.released {
             self.restore();
         }
+        let closed = Instant::now();
         match session.take() {
             Some(playback) => {
                 self.closing.retain(|h| !h.is_finished());
                 self.closing.push(release(
                     || playback.shutdown(),
-                    |a| {
-                        a.returned_from_player();
+                    move |a| {
+                        a.return_once_closed(closed);
                         then(a);
                     },
                 ));
             }
             None => {
-                self.returned_from_player();
+                self.return_once_closed(closed);
                 then(self);
             }
+        }
+    }
+
+    /// Not before the movement is over: the page would change under it.
+    fn return_once_closed(&mut self, closed: Instant) {
+        match CLOSED.checked_sub(closed.elapsed()) {
+            Some(left) => Timer::single_shot(left, || app::with(App::returned_from_player)),
+            None => self.returned_from_player(),
         }
     }
 

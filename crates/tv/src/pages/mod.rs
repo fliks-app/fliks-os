@@ -433,7 +433,11 @@ impl Cx {
 
     pub fn apply_motion(&self) {
         let calm = self.sys.abilities().calm || self.prefs.settings.reduce_motion;
-        self.window.upgrade().iter().for_each(|w| w.global::<Motion>().set_calm(calm));
+        let still = self.sys.abilities().calm;
+        self.window.upgrade().iter().for_each(|w| {
+            w.global::<Motion>().set_calm(calm);
+            w.global::<Motion>().set_still(still);
+        });
         self.screen.iter().for_each(|s| s.set_calm(calm));
     }
 

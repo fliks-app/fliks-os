@@ -38,9 +38,6 @@ type OnDisplay = Rc<dyn Fn(Display)>;
 
 /// How long a picture on trial stays before the one before it comes back.
 pub const TRIAL: Duration = Duration::from_secs(15);
-/// The menus' rate comes back this long after a film: the next one may want the film's again.
-const RESTORE: Duration = Duration::from_secs(2);
-
 /// The choice and HDR screen to go back to, and when.
 type Trial = ((Option<Choice>, Option<u64>), Instant);
 
@@ -96,14 +93,14 @@ impl Asked {
         self.signal.or(trying.then_some(Signal { transfer: Transfer::Pq, light: [0; 4] }))
     }
 
-    /// The film on screen, its rate and HDR signal; with none, what it asked for is let go a moment later.
+    /// The film on screen, its rate and HDR signal; with none, what it asked for is let go at once.
     fn film(&mut self, film: Option<(Option<f64>, Option<Signal>)>, now: Instant) {
         match film {
             Some((rate, signal)) => {
                 let rate = rate.filter(|r| self.match_rate && *r > 0.0);
                 (self.wanted.film, self.signal, self.restore) = (rate, signal, None);
             }
-            None if self.wanted.film.is_some() || self.signal.is_some() => self.restore = Some(now + RESTORE),
+            None if self.wanted.film.is_some() || self.signal.is_some() => self.restore = Some(now),
             None => {}
         }
     }
@@ -160,6 +157,8 @@ pub struct Options {
     pub card: Option<PathBuf>,
     /// The most lines the UI is drawn with; 1080 when absent.
     pub ui_lines: Option<u32>,
+    /// A film that ends is cut to the backdrop instead of staying on its plane under it.
+    pub cut_on_close: bool,
 }
 
 /// What the app and the event loop share.
@@ -168,6 +167,8 @@ struct Shared {
     /// Size the UI is drawn at; the display hardware scales it to the mode.
     ui_size: Cell<(u32, u32)>,
     ui_visible: Cell<bool>,
+    /// The plane shows the last picture of a film that ended: mpv is not drawn over it.
+    held: Cell<bool>,
     /// The UI's visibility or the video changed: a frame is due.
     dirty: Cell<bool>,
     video: RefCell<Option<Video>>,
@@ -201,7 +202,7 @@ impl Shared {
     /// Draws the video, when one is on and this frame goes to the display.
     fn draw_video(&self) -> bool {
         let video = self.video.borrow();
-        let drawn = video.as_ref().filter(|v| v.surface.active.get() && !self.request.get().is_null());
+        let drawn = video.as_ref().filter(|v| v.surface.active.get() && !self.held.get() && !self.request.get().is_null());
         match drawn.and_then(|v| v.render.as_ref()) {
             Some(render) => {
                 render.draw(self.ui_size.get());
@@ -279,6 +280,7 @@ impl Screen {
             egl,
             ui_size: Cell::new(output.ui_size),
             ui_visible: Cell::new(true),
+            held: Cell::new(false),
             dirty: Cell::new(false),
             video: RefCell::new(None),
             backdrop: Default::default(),
@@ -298,7 +300,7 @@ impl Screen {
             hdr10: Cell::new(output.offers_hdr()),
             described: Cell::new(output.described()),
         });
-        platform::install(shared.clone(), output, signals, hotplug)?;
+        platform::install(shared.clone(), output, signals, hotplug, options.cut_on_close)?;
         Ok(Self(shared))
     }
 

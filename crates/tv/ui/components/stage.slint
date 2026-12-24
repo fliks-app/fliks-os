@@ -6,8 +6,10 @@ import { Ui } from "../ui.slint";
 export component Stage inherits Rectangle {
     private property <float> shown: StageState.leaving || StageState.player ? 0 : 1;
     animate shown {
-        // Calm: the page is swapped at once.
-        duration: Motion.calm ? 0ms : StageState.leaving ? Motion.quick : StageState.player ? Motion.slow
+        // To and from a film, one movement both ways, and a plain fade when calm.
+        duration: StageState.kind == Transition.player ? (Motion.still ? 0ms : Motion.slow)
+            // Calm: the page is swapped at once.
+            : Motion.calm ? 0ms : StageState.leaving ? Motion.quick
             // Its parts arrive by themselves.
             : StageState.kind == Transition.open ? 0ms : Motion.base;
         easing: StageState.leaving ? Motion.leave : Motion.enter;
@@ -15,12 +17,11 @@ export component Stage inherits Rectangle {
     private property <Transition> kind: StageState.kind;
     private property <bool> leaving: StageState.leaving;
     // Where the page goes to, or comes from, when it is not shown. Back mirrors forward.
-    private property <float> far-scale: StageState.player ? 1 + Motion.zoom
+    private property <float> far-scale: kind == Transition.player ? 1 + Motion.zoom
         : kind == Transition.forward ? (leaving ? 1 + Motion.depth : 1 - Motion.depth)
         : kind == Transition.back ? (leaving ? 1 - Motion.depth : 1 + Motion.depth)
         : 1;
-    private property <length> far-y: StageState.player ? 0px
-        : kind == Transition.forward ? (leaving ? 0px : Motion.shift / 2)
+    private property <length> far-y: kind == Transition.forward ? (leaving ? 0px : Motion.shift / 2)
         : kind == Transition.back ? (leaving ? Motion.shift / 2 : 0px)
         : kind == Transition.open ? -Motion.sink
         : kind == Transition.close ? (leaving ? Motion.sink : -Motion.sink)
@@ -55,9 +56,11 @@ export component Stage inherits Rectangle {
 
 // The picture behind every page; the upper layer cross-fades over the lower one.
 export component Backdrop inherits Rectangle {
+    // Its own colour, to fade over a film's last picture with no backdrop to show.
+    background: Theme.bg;
     opacity: StageState.picture ? 0 : 1;
     visible: self.opacity > 0;
-    animate opacity { duration: Motion.calm ? 0ms : Motion.slow; easing: Motion.enter; }
+    animate opacity { duration: Motion.still ? 0ms : Motion.slow; easing: Motion.enter; }
     transform-scale: StageState.player ? 1 + Motion.zoom : 1;
     animate transform-scale { duration: Motion.slow; easing: Motion.enter; }
     Image {

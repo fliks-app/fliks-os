@@ -35,6 +35,10 @@ pub struct Abilities {
     pub max_bitrate: u64,
     /// Pictures while seeking: their whole sheet is decoded at once, 100 MiB and more for a long film.
     pub seek_pictures: bool,
+    /// The page and its pictures stay in memory under a film.
+    pub keep_page: bool,
+    /// The film's last picture stays on screen while the page comes back over it.
+    pub hold_picture: bool,
 }
 
 impl Default for Abilities {
@@ -50,6 +54,8 @@ impl Default for Abilities {
             upload_bytes: 3 * MIB,
             demuxer: ("48MiB", "16MiB"),
             seek_pictures: true,
+            keep_page: true,
+            hold_picture: true,
             small_pictures: false,
             file_bytes: 4 * MIB,
             max_bitrate: 0,
@@ -89,6 +95,7 @@ impl Abilities {
         self.upload_bytes = MIB;
         self.demuxer = ("24MiB", "8MiB");
         self.seek_pictures = false;
+        self.keep_page = false;
         self.small_pictures = true;
         // A 4K original still passes.
         self.decoded_bytes = 32 * MIB as u64;
@@ -103,6 +110,8 @@ impl Abilities {
                 "motion=calm" => self.calm = true,
                 "memory=low" => self.low_memory(),
                 "hevc=no" => self.hevc = false,
+                "page=drop" => self.keep_page = false,
+                "close=cut" => self.hold_picture = false,
                 _ => {}
             }
         }
@@ -137,5 +146,8 @@ mod tests {
         assert!(small.calm && !small.hevc);
         assert_eq!(small.ui_lines, 720);
         assert_eq!((small.picture_workers, small.picture_bytes), (2, 48 * MIB));
+        assert!(!small.keep_page && small.hold_picture);
+        let flipped = Abilities::from("page=drop\nclose=cut\n", 1845, true);
+        assert!(!flipped.keep_page && !flipped.hold_picture);
     }
 }

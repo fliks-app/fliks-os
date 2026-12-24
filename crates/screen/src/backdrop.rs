@@ -18,6 +18,20 @@ const ARRIVAL: f64 = 0.05;
 /// Frames after which nothing on its way to the display uses a removed picture any more.
 const RETIRED: u8 = 3;
 
+/// `Motion.enter`, cubic-bezier(0.2, 0.7, 0.2, 1): the page over the picture moves on it too.
+fn enter(x: f64) -> f64 {
+    let curve = |a: f64, b: f64, t: f64| 3.0 * a * t * (1.0 - t).powi(2) + 3.0 * b * t * t * (1.0 - t) + t.powi(3);
+    if x >= 1.0 {
+        return 1.0;
+    }
+    let (mut low, mut high) = (0.0, 1.0);
+    for _ in 0..30 {
+        let t = (low + high) / 2.0;
+        if curve(0.2, 0.2, t) < x { low = t } else { high = t }
+    }
+    curve(0.7, 1.0, low)
+}
+
 /// What the app asks for; the event loop follows.
 #[derive(Default)]
 pub struct Wanted {
@@ -25,7 +39,7 @@ pub struct Wanted {
     /// The video is on screen: the picture leaves.
     pub covered: Cell<bool>,
     pub zoomed: Cell<bool>,
-    /// A weak board: no zoom nor fade.
+    /// No zoom, and a new picture takes the place of the old one at once.
     pub calm: Cell<bool>,
 }
 
@@ -42,8 +56,8 @@ impl Tween {
     }
 
     fn at(&self, now: Instant) -> f64 {
-        let left = 1.0 - (now.duration_since(self.since).as_secs_f64() / MOVE.as_secs_f64()).min(1.0);
-        self.to + (self.from - self.to) * left.powi(3)
+        let spent = (now.duration_since(self.since).as_secs_f64() / MOVE.as_secs_f64()).min(1.0);
+        self.from + (self.to - self.from) * enter(spent)
     }
 
     fn go(&mut self, to: f64, now: Instant) {
@@ -77,6 +91,16 @@ impl Backdrop {
         self.lower.is_some() && self.shown.at(Instant::now()) > 0.0
     }
 
+    /// Fully in front of the film.
+    pub fn covers(&self) -> bool {
+        self.shown.at(Instant::now()) >= 1.0
+    }
+
+    /// In front at once.
+    pub fn cover_now(&mut self) {
+        self.shown = Tween::still(1.0, Instant::now());
+    }
+
     /// Adds the picture to the next frame's request; true while it moves.
     pub fn frame(&mut self, output: &Output, request: &Request, wanted: &Wanted) -> Result<bool> {
         self.retired.retain_mut(|(picture, frames)| {
@@ -89,11 +113,7 @@ impl Backdrop {
         let now = Instant::now();
         let calm = wanted.calm.get();
         let shown = if wanted.covered.get() { 0.0 } else { 1.0 };
-        if calm {
-            self.shown = Tween::still(shown, now);
-        } else {
-            self.shown.go(shown, now);
-        }
+        self.shown.go(shown, now);
         self.zoom.go(if wanted.zoomed.get() && !calm { ZOOM } else { 0.0 }, now);
         let gone = self.shown.at(now) == 0.0;
         if let Some((picture, _)) = self.upper.take_if(|(_, fade)| gone || !fade.moving(now)) {
@@ -136,9 +156,12 @@ mod tests {
         assert!(!tween.moving(start));
         tween.go(1.0, start);
         let half = start + MOVE / 2;
-        assert!((tween.at(half) - 0.875).abs() < 1e-9 && tween.moving(half));
+        let there = tween.at(half);
+        // Slint's own values for this curve.
+        assert!((enter(0.2) - 0.638).abs() < 0.001 && (there - 0.930).abs() < 0.001 && tween.moving(half));
+        assert_eq!(enter(1.0), 1.0);
         tween.go(0.0, half);
-        assert!((tween.at(half) - 0.875).abs() < 1e-9);
+        assert!((tween.at(half) - there).abs() < 1e-9);
         assert_eq!((tween.at(half + MOVE), tween.moving(half + MOVE)), (0.0, false));
     }
 }
