@@ -2,9 +2,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
-use fliks_core::api::{Client, Error};
+use fliks_core::api::{Client, Error, User};
 use fliks_core::focus::{Focus, Key, Vertical};
 use fliks_core::models::{Likes, Media, Resume};
+use fliks_core::spoiler::{self, Hidden};
 use fliks_screen::mpv::redact;
 use slint::{ComponentHandle, VecModel};
 
@@ -263,6 +264,11 @@ impl SeriesPage {
         self.watched.as_ref().is_some_and(|w| w.contains(&id))
     }
 
+    /// What this episode's row must not show.
+    fn hidden(&self, user: Option<&User>, id: i64) -> Hidden {
+        spoiler::hidden(user, self.seen(id))
+    }
+
     /// Whether "mark all" has something to do: the server leaves the specials alone.
     fn markable(&self) -> bool {
         let seasons = self.media.seasons.iter().filter(|s| s.season_number > 0);
@@ -501,14 +507,17 @@ impl Page for SeriesPage {
         sync(&self.season_rows, seasons.collect());
         let episodes = self.media.seasons.get(self.season).map_or(&[][..], |s| &s.episodes);
         let start = self.first.saturating_sub(1);
+        let user = cx.client.user();
         let rows = slots(start, episodes.len(), SLOTS).into_iter().map(|index| {
             let Some((i, episode)) = index.and_then(|i| Some((i, episodes.get(i)?))) else { return EpisodeRow::default() };
             let watched = self.seen(episode.id);
-            let still = episode.still_url.as_deref().map(|u| Spec::new(u, 304, 171, Fit::Cover(12)));
+            let hidden = self.hidden(user.as_ref(), episode.id);
+            // Not asked for at all: a picture half drawn is a spoiler too.
+            let still = episode.still_url.as_deref().filter(|_| !hidden.still).map(|u| Spec::new(u, 304, 171, Fit::Cover(12)));
             EpisodeRow {
                 number: episode.episode_number,
-                title: episode.title.as_deref().unwrap_or_default().into(),
-                overview: episode.overview.as_deref().unwrap_or_default().into(),
+                title: episode.title.as_deref().filter(|_| !hidden.title).unwrap_or_default().into(),
+                overview: episode.overview.as_deref().filter(|_| !hidden.overview).unwrap_or_default().into(),
                 image: draw::ready(&mut cx.images, still).0,
                 minutes: episode.runtime.unwrap_or(0),
                 progress: if watched { 0.0 } else { self.progress.get(&episode.id).map_or(0.0, |p| p / 100.0) },
@@ -563,6 +572,18 @@ mod tests {
         page.set_media(media());
         page.apply(|page| page.watched = Some(watched));
         page
+    }
+
+    #[test]
+    fn an_episode_is_hidden_until_it_is_known_to_be_seen() {
+        let asks = serde_json::from_value::<User>(serde_json::json!({"id": 1, "username": "a", "hideSpoilers": true})).unwrap();
+        let mut page = SeriesPage::new(Media::default());
+        page.set_media(media());
+        assert!(page.hidden(Some(&asks), 1).title, "not known yet");
+        let page = read(vec![1]);
+        assert_eq!(page.hidden(Some(&asks), 1), Hidden::default());
+        assert!(page.hidden(Some(&asks), 2).still);
+        assert_eq!(page.hidden(Some(&User::default()), 2), Hidden::default());
     }
 
     #[test]

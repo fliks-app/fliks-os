@@ -10,4 +10,5 @@ pub mod playback;
 pub mod portal;
 pub mod profile;
 pub mod remote;
+pub mod spoiler;
 pub mod tracks;

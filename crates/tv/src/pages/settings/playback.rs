@@ -1,7 +1,8 @@
+use fliks_core::api::Error;
 use fliks_core::focus::Key;
 use fliks_core::tracks::{AudioMode, HearingImpaired, Prefs, SubtitleMode, language};
 
-use super::Pane;
+use super::{Pane, run};
 use crate::cursor::Cursor;
 use crate::pages::{ChoicePage, Cmd, Cx, choice};
 use crate::prefs::{self, Playback as Settings, SubtitleStyle};
@@ -50,6 +51,7 @@ enum Item {
     SkipIntro,
     SkipCredits,
     StillWatching,
+    Spoilers,
 }
 
 const ITEMS: [Item; 15] = [
@@ -68,6 +70,7 @@ const ITEMS: [Item; 15] = [
     Item::SkipIntro,
     Item::SkipCredits,
     Item::StillWatching,
+    Item::Spoilers,
 ];
 
 pub struct Playback {
@@ -104,6 +107,21 @@ fn audio_mode(tracks: &Prefs) -> usize {
         AudioMode::Language(_) => 2,
         AudioMode::First => 3,
     }
+}
+
+fn hide_spoilers(cx: &mut Cx) {
+    let client = cx.client.clone();
+    let Some(user) = client.user() else { return };
+    let (path, body) = (format!("/api/users/{}", user.id), serde_json::json!({"hideSpoilers": !user.hide_spoilers}));
+    let change = move || {
+        client.call("PUT", &path, &body)?;
+        client.identify()
+    };
+    run(cx, change, |_: &mut Playback, cx, done| match done {
+        Ok(_) => {}
+        Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
+        Err(_) => cx.cmds.push(Cmd::ActionFailed),
+    });
 }
 
 fn checked(titles: &[Title], current: usize) -> Vec<Row> {
@@ -217,6 +235,10 @@ impl Pane for Playback {
                 cx.save_prefs();
                 true
             }
+            Key::Ok if item == Item::Spoilers => {
+                hide_spoilers(cx);
+                true
+            }
             Key::Ok if item != Item::Height => {
                 let (tracks, playback) = (cx.prefs.tracks(&prefs::account(&cx.client)), &cx.prefs.settings.playback);
                 let (title, rows) = options(item, &tracks, &playback.subtitles, playback.quality.as_deref());
@@ -246,6 +268,12 @@ impl Pane for Playback {
             rows.extend(head.map(|head| Row { kind: crate::RowKind::Header, head, ..row() }));
             if current == Some(&item) {
                 focus = Some(rows.len());
+            }
+            // The account's own choice, not the box's: it is kept on the server.
+            if item == Item::Spoilers {
+                let on = cx.client.user().is_some_and(|u| u.hide_spoilers);
+                rows.push(Row { title: Title::HideSpoilers, sub: Sub::HidesSpoilers, switch: true, on, ..row() });
+                continue;
             }
             if let Some((title, &mut on)) = switched(item, &mut settings) {
                 let sub = if item == Item::Replay { Sub::Replay } else { Sub::None };

@@ -2,6 +2,7 @@
 
 use std::time::Instant;
 
+use fliks_core::api::User;
 use fliks_core::playback::{Playback, PlaybackError, Quality};
 use fliks_core::tracks::{Subtitle, language};
 use slint::{ComponentHandle, ModelRc};
@@ -189,7 +190,7 @@ impl Session {
         self.list(menu).into_iter().find(|c| c.current).unwrap_or_else(|| PlayerChoice { off: true, ..PlayerChoice::default() })
     }
 
-    pub(super) fn render(&mut self, window: &AppWindow, video: &Video) {
+    pub(super) fn render(&mut self, window: &AppWindow, video: &Video, account: Option<&User>) {
         let picture = video.has_picture();
         let data = window.global::<PlayerData>();
         let trouble = self.trouble.as_ref();
@@ -238,7 +239,9 @@ impl Session {
         {
             data.set_next_season(n.season_number);
             data.set_next_episode(n.episode_number);
-            data.set_next_title(n.title.as_deref().unwrap_or_default().into());
+            // Whether it was seen is not known here: an account that hides titles hides this one.
+            let hidden = fliks_core::spoiler::hidden(account, false);
+            data.set_next_title(n.title.as_deref().filter(|_| !hidden.title).unwrap_or_default().into());
         }
         data.set_stats(self.stats.is_some() && picture);
         let measured = video.watch_health(self.stats.is_some() && picture);

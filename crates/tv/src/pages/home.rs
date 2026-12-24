@@ -4,6 +4,7 @@ use std::rc::Rc;
 use fliks_core::api::{Client, Error, MUSIC, Result, VIDEOS};
 use fliks_core::focus::{Focus, Key, Vertical};
 use fliks_core::models::{ContinueItem, Kind, Library, List, Media};
+use fliks_core::spoiler;
 use fliks_screen::mpv::redact;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
@@ -357,6 +358,8 @@ impl Page for HomePage {
         data.set_loaded(self.loaded);
         let row = self.focus.row();
         let size = cx.size();
+        // What is in "Continue watching" was not seen.
+        let hidden = spoiler::hidden(cx.client.user().as_ref(), false);
         let images = &mut cx.images;
 
         if let Some(item) = self.item((0, 0)) {
@@ -388,7 +391,10 @@ impl Page for HomePage {
             sync(&self.covers[r].covers, Vec::new());
             let items = line.items.iter().map(|item| Shown {
                 media: self.media(item),
-                resume: item.resume.as_ref().map(|r| (r.label.as_str(), r.minutes, r.progress)),
+                resume: item.resume.as_ref().map(|r| {
+                    let label = if hidden.title { spoiler::number_only(&r.label) } else { &r.label };
+                    (label, r.minutes, r.progress)
+                }),
             });
             let follow = (here && cx.focused).then_some(&self.follow);
             shelf.draw(images, items, self.focus.col_of(r), follow, near, size);
@@ -500,8 +506,8 @@ fn first_rows<A, B>(started: Result<A>, recent: Result<B>) -> Result<(Option<A>,
 /// The three first calls, together: only the list of libraries is needed.
 fn head(c: &Client) -> Result<Head> {
     std::thread::scope(|s| {
-        // Once per sign-in: the top bar shows the name.
-        s.spawn(|| c.user().is_none().then(|| c.identify()));
+        // Each time: the name in the top bar, and a choice about spoilers made elsewhere.
+        s.spawn(|| c.identify());
         let resumed = s.spawn(|| c.get::<List<ContinueItem>>("/api/playback/continue-watching"));
         let added = s.spawn(|| recent(c, VIDEOS, ""));
         let mut libraries = c.get::<List<Library>>("/api/libraries/mine")?.0;
