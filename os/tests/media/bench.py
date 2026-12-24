@@ -328,7 +328,13 @@ def play_one(api, mpv, lock, target, title, seconds, check=False):
     if before[1] is not None and after[1] is not None and fps:
         row["frames_pct"] = round(100 * (after[1] - before[1]) / (fps * took))
     moved = before[2] is not None and after[2] is not None and after[2] > before[2]
-    row["sound"] = "yes" if moved and mpv.get("current-ao") not in (None, "null") else "no"
+    ao = mpv.get("current-ao")
+    row["sound"] = "yes" if moved and ao not in (None, "null") else "no"
+    if row["sound"] == "no":
+        # A rerun may have sound again: keep what this run saw.
+        state = box(lock, "sh", "cat /proc/asound/card*/pcm0p/sub0/status; "
+                                "journalctl -u fliks-app --since -60s -o cat --no-pager | grep '^mpv ' | tail -3; true")
+        row["error"] = f"audio-pts {before[2]} to {after[2]}, ao {ao}, {' / '.join(state.split())}"[:600]
     for key, name in (("decoder", "hwdec-current"), ("dropped", "frame-drop-count"), ("dec_dropped", "decoder-frame-drop-count"),
                       ("late", "vo-delayed-frame-count"), ("width", "video-params/w"), ("audio_out", "audio-out-params/channel-count"),
                       ("avsync_s", "avsync")):
