@@ -5,6 +5,8 @@ data=${FLIKS_DATA:-/data}
 [ -e "$data/fliks/reset" ] || exit 0
 # A reset that fails must not come back later unasked; a power cut leaves the request and starts over.
 trap 'rm -f "$data/fliks/reset"' EXIT
-for dir in fliks/config fliks/cache fliks/update nm/connections nm/state bluetooth; do
+# The app's folder goes whole, hidden files included: what it or a bad film left there must not stay.
+[ ! -d "$data/fliks" ] || find "$data/fliks" -mindepth 1 -maxdepth 1 ! -name reset -exec rm -rf {} +
+for dir in nm/connections nm/state bluetooth; do
 	[ ! -d "$data/$dir" ] || find "$data/$dir" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 done
