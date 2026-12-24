@@ -285,6 +285,7 @@ Both take a board, `pi4` by default.
 - `os/tests/qemu.sh pi4 own-disk`, `own-disk-first`: an SD card and its twin on USB; update, erase and
   a damaged `/data` stay on the card.
 - `os/tests/qemu.sh pi4 storage`: disks unplugged while they are read, wrong password, a NAS that goes silent.
+- `os/tests/qemu.sh pi4 trial-data`: a system on trial whose `/data` does not mount restarts and writes nothing.
 - `os/tests/hybrid.sh`: growing `/data` keeps a Pi 3 image's MBR entry (after a release build).
 - `os/tests/media/make-clips.sh`: short clips in many formats (ffmpeg), in `~/.cache/fliks-os/media/bench`.
 - `os/tests/media/bench-server.sh up [name=folder ...]` then `down`: a throwaway Fliks with those clips

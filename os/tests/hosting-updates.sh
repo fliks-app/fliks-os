@@ -1,6 +1,6 @@
 #!/bin/sh
 # Two signed updates of a server file, for tests/hosting-guest.sh: hosting-updates.sh SERVER_FILE OUT
-# good.tar is the same server; broken.tar changes the database like a migration, then never starts.
+# good.tar and again.tar are the same server; broken.tar changes the database like a migration, then never starts.
 set -eu
 os=$(cd "$(dirname "$0")/.." && pwd)
 file=$1 out=$2
@@ -15,6 +15,7 @@ bundle() {
 }
 ln "$file" "$t/images/server.squashfs" 2>/dev/null || cp "$file" "$t/images/server.squashfs"
 bundle good 1.1.0
+bundle again 1.1.1
 unsquashfs -q -n -d "$t/root" "$file" >/dev/null
 chmod u+w "$t/root/box" "$t/root/box/server"
 cat > "$t/root/box/server" <<'SERVER'
@@ -33,4 +34,4 @@ rm "$t/images/server.squashfs"
 mksquashfs "$t/root" "$t/images/server.squashfs" -all-root -comp zstd -Xcompression-level 1 -quiet -no-progress
 bundle broken 1.2.0
 cp "$t/key/update.pub" "$t/"
-tar -C "$t" -cf "$out" update.pub good.tar broken.tar
+tar -C "$t" -cf "$out" update.pub good.tar again.tar broken.tar
