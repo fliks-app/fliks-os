@@ -120,14 +120,28 @@ until_ok 180 "[ \"\$(systemctl is-active fliks-db)\" = active ]" && ready 120 &&
 echo "=== out of memory"
 slice=/sys/fs/cgroup/hosting.slice
 held() { awk '$1 == "anon" { print $2 }' $slice/memory.stat; }
-watching=$(pid fliks-server-watch)
+kills() { awk '$1 == "oom_kill" { print $2 }' $slice/memory.events; }
+silences() { journalctl -b --no-pager -o cat -u fliks-server-watch | grep -c "no longer answers"; }
 want "watched" active "$(systemctl is-active fliks-server-watch)"
-# A program the kernel may not kill takes all but 30 MB: the server stops or crawls, and nothing is killed.
-take=$((max - $(held) - 30 * 1048576)); s=$(pid fliks-server); start=$(up)
+# A program the kernel may not kill takes all but 30 MB: either the kernel kills some of the server,
+# or it only crawls until the watch ends it.
+take=$((max - $(held) - 30 * 1048576)); s=$(pid fliks-server) killed=$(kills) silent=$(silences) start=$(up)
 sh -c "echo \$\$ > $slice/fliks-server.service/cgroup.procs; echo -1000 > /proc/self/oom_score_adj; { head -c $take /dev/zero; sleep 3000; } | tail -c $take > /dev/null" &
-until_ok 900 '[ "$(pid fliks-server)" != "$s" ]' || { fail "nothing ends it"; logs 20; }
-echo "ended after $(($(up) - start)) s, $(($(held) / 1048576)) MB held, $(grep oom_kill\  $slice/memory.events)"
-want "by the watch" 1 "$(journalctl -b --no-pager -o cat -u fliks-server-watch | grep -c "no longer answers")"
+until_ok 900 '[ "$(pid fliks-server)" != "$s" ] || [ "$(kills)" != "$killed" ]' || { fail "nothing ends it"; logs 20; }
+echo "ended after $(($(up) - start)) s: $(($(kills) - killed)) killed by the kernel, $(($(silences) - silent)) ended by the watch"
+# With the memory each one held.
+journalctl -b -k --no-pager -o cat | grep -o 'Killed process.*' | tail -3 | cut -c1-160
+# Gone with the server, unless the kernel left its first program alive.
+for p in $(cat $slice/fliks-server.service/cgroup.procs 2>/dev/null); do [ "$(cat "/proc/$p/oom_score_adj" 2>/dev/null)" != -1000 ] || kill -9 "$p"; done
+ready 300 && echo "ok   it answers again after $(($(up) - start)) s" || { fail "it does not come back"; logs 30; }
+
+echo "=== hung"
+# The watch counts silences only once it has had an answer.
+sleep 30; s=$(pid fliks-server) watching=$(pid fliks-server-watch) silent=$(silences) start=$(up)
+kill -STOP "$s" || fail "not stopped: $s"
+until_ok 400 '[ "$(pid fliks-server)" != "$s" ]' || { fail "nothing ends it"; kill -CONT "$s"; logs 20; }
+echo "ended after $(($(up) - start)) s"
+want "by the watch, once" $((silent + 1)) "$(silences)"
 ready 300 && echo "ok   it answers again after $(($(up) - start)) s" || { fail "it does not come back"; logs 30; }
 want "watched again" yes "$(until_ok 30 "p=\$(pid fliks-server-watch); [ \$p != 0 ] && [ \$p != $watching ]" && echo yes)"
 
