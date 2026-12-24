@@ -14,6 +14,7 @@ use slint::{Timer, TimerMode};
 
 use crate::AppWindow;
 use crate::app::volume::Level;
+use crate::prefs::{MARGIN_MAX, SubtitleStyle};
 
 /// An end of file this far before the end is a stream that broke off.
 const CUT_SHORT: f64 = 30.0;
@@ -52,6 +53,8 @@ pub struct Video {
     screen: Option<Screen>,
     hide: Timer,
     watching: Cell<bool>,
+    /// Percent of the picture under plain subtitles.
+    margin: Cell<u32>,
     /// mpv's playlist entry of the last `load`; events of any other are dropped.
     entry: i64,
     /// The entry chained behind it.
@@ -122,13 +125,14 @@ impl Video {
             Some(screen) => screen.show_video(mpv.clone()).map_err(|e| e.to_string())?,
             None => underlay::attach(window, mpv.clone())?,
         };
-        let (hide, watching) = (Timer::default(), Cell::new(false));
+        let (hide, watching, margin) = (Timer::default(), Cell::new(false), Cell::new(0));
         Ok(Self {
             mpv,
             surface,
             screen,
             hide,
             watching,
+            margin,
             entry: -1,
             chained: None,
             broke: None,
@@ -148,6 +152,16 @@ impl Video {
         for (name, value) in [("audio-device", mix.device.as_str()), ("audio-channels", mix.channels), ("audio-spdif", &mix.spdif)] {
             self.mpv.command(&["set", name, value]);
         }
+    }
+
+    pub fn set_subtitle_style(&self, style: &SubtitleStyle) {
+        self.margin.set(style.margin);
+        style.properties().iter().for_each(|(name, value)| self.mpv.command(&["set", name, value]));
+    }
+
+    /// Seconds later the subtitles show; negative for earlier.
+    pub fn set_subtitle_delay(&self, seconds: f64) {
+        self.mpv.command(&["set", "sub-delay", &format!("{seconds:.1}")]);
     }
 
     pub fn on_box(&self) -> bool {
@@ -300,7 +314,10 @@ impl Player for Video {
         self.mpv.command(&["set", "aid", &(index + 1).to_string()]);
     }
 
-    fn set_subtitle(&mut self, source: Option<&SubtitleSource>) {
+    fn set_subtitle(&mut self, source: Option<&SubtitleSource>, plain: bool) {
+        // Sticky: styled text and pictures stay where their author put them.
+        let margin = if plain { self.margin.get().min(MARGIN_MAX) } else { 0 };
+        self.mpv.command(&["set", "sub-pos", &(100 - margin).to_string()]);
         match source {
             None => self.mpv.command(&["set", "sid", "no"]),
             Some(SubtitleSource::Url(url)) => self.mpv.command(&["sub-add", url, "select"]),

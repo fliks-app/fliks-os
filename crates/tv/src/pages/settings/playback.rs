@@ -1,23 +1,229 @@
 use fliks_core::focus::Key;
+use fliks_core::tracks::{AudioMode, HearingImpaired, Prefs, SubtitleMode, language};
 
 use super::Pane;
-use crate::Note;
-use crate::pages::Cx;
-use crate::sheet::Sheet;
+use crate::cursor::Cursor;
+use crate::pages::{ChoicePage, Cmd, Cx, choice};
+use crate::prefs::{self, SubtitleStyle};
+use crate::sheet::{Sheet, row};
+use crate::{Head, Note, Row, Title};
 
-pub struct Playback;
+/// The web client's list.
+const LANGUAGES: [&str; 37] = [
+    "en", "fr", "de", "es", "it", "pt", "ja", "ko", "zh", "ru", "ar", "nl", "pl", "tr", "sv", "da", "no", "fi", "hi", "cs", "ro", "hu",
+    "th", "vi", "he", "el", "uk", "bg", "hr", "sr", "sl", "sk", "ca", "eu", "gl", "id", "ms",
+];
+const AUDIO_MODES: [Title; 4] = [Title::AudioDefault, Title::AudioOriginal, Title::AudioPreferred, Title::AudioFirst];
+const SUBTITLE_MODES: [(SubtitleMode, Title); 4] = [
+    (SubtitleMode::Off, Title::Never),
+    (SubtitleMode::OnlyForced, Title::ForcedOnly),
+    (SubtitleMode::Intelligent, Title::WhenNeeded),
+    (SubtitleMode::Always, Title::Always),
+];
+const HEARING: [(HearingImpaired, Title); 3] =
+    [(HearingImpaired::Avoid, Title::Avoid), (HearingImpaired::Any, Title::Either), (HearingImpaired::Prefer, Title::Prefer)];
+const SIZES: [Title; 5] = [Title::VerySmall, Title::Small, Title::Medium, Title::Large, Title::VeryLarge];
+const COLORS: [Title; 4] = [Title::White, Title::Yellow, Title::Green, Title::Cyan];
+const BACKGROUNDS: [Title; 3] = [Title::NoBackground, Title::Translucent, Title::Black];
+const VISIBLE: usize = 7;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Item {
+    AudioMode,
+    AudioLanguage,
+    Mode,
+    Language,
+    Hearing,
+    Size,
+    Color,
+    Background,
+    Height,
+}
+
+const ITEMS: [Item; 9] = [
+    Item::AudioMode,
+    Item::AudioLanguage,
+    Item::Mode,
+    Item::Language,
+    Item::Hearing,
+    Item::Size,
+    Item::Color,
+    Item::Background,
+    Item::Height,
+];
+
+pub struct Playback {
+    cursor: Cursor<Item>,
+    /// The row whose choice page is open.
+    open: Item,
+    offset: f32,
+}
+
+impl Default for Playback {
+    fn default() -> Self {
+        let mut cursor = Cursor::default();
+        cursor.set(ITEMS.to_vec(), Vec::new());
+        Self { cursor, open: Item::AudioMode, offset: 0.0 }
+    }
+}
+
+/// The mode as a place in `AUDIO_MODES`; the language is its own row.
+fn audio_mode(tracks: &Prefs) -> usize {
+    match tracks.audio {
+        AudioMode::Default => 0,
+        AudioMode::Original => 1,
+        AudioMode::Language(_) => 2,
+        AudioMode::First => 3,
+    }
+}
+
+fn checked(titles: &[Title], current: usize) -> Vec<Row> {
+    titles.iter().enumerate().map(|(i, &title)| Row { title, check: i == current, ..row() }).collect()
+}
+
+fn languages(current: Option<&str>) -> Vec<Row> {
+    let current = language(current);
+    let any = Row { title: Title::AnyLanguage, check: current.is_none(), ..row() };
+    let named = LANGUAGES.iter().map(|&code| Row {
+        title: Title::LanguageCode,
+        text: code.into(),
+        check: current.as_deref() == Some(code),
+        ..row()
+    });
+    std::iter::once(any).chain(named).collect()
+}
+
+fn audio_language(tracks: &Prefs) -> Option<&str> {
+    match &tracks.audio {
+        AudioMode::Language(l) if !l.is_empty() => Some(l),
+        _ => None,
+    }
+}
+
+fn options(item: Item, tracks: &Prefs, style: &SubtitleStyle) -> (Title, Vec<Row>) {
+    match item {
+        Item::AudioMode => (Title::AudioMode, checked(&AUDIO_MODES, audio_mode(tracks))),
+        Item::AudioLanguage => (Title::AudioLanguage, languages(audio_language(tracks))),
+        Item::Mode => {
+            let current = SUBTITLE_MODES.iter().position(|m| m.0 == tracks.subtitle_mode).unwrap_or(0);
+            (Title::SubtitleMode, checked(&SUBTITLE_MODES.map(|m| m.1), current))
+        }
+        Item::Language => (Title::SubtitleLanguage, languages(tracks.subtitle_language.as_deref())),
+        Item::Hearing => {
+            let current = HEARING.iter().position(|h| h.0 == tracks.hearing_impaired).unwrap_or(0);
+            (Title::Hearing, checked(&HEARING.map(|h| h.1), current))
+        }
+        Item::Size => (Title::SubSize, checked(&SIZES, style.size)),
+        Item::Color => (Title::SubColor, checked(&COLORS, style.color)),
+        Item::Background => (Title::SubBackground, checked(&BACKGROUNDS, style.background)),
+        Item::Height => (Title::SubHeight, Vec::new()),
+    }
+}
+
+fn pick(item: Item, index: usize, tracks: &mut Prefs, style: &mut SubtitleStyle) {
+    let code = index.checked_sub(1).and_then(|i| LANGUAGES.get(i)).map(|l| l.to_string());
+    match item {
+        Item::AudioMode => {
+            let known = match &tracks.audio {
+                AudioMode::Language(l) => l.clone(),
+                _ => String::new(),
+            };
+            tracks.audio = match index {
+                1 => AudioMode::Original,
+                2 => AudioMode::Language(known),
+                3 => AudioMode::First,
+                _ => AudioMode::Default,
+            };
+        }
+        // Choosing a language is asking for it.
+        Item::AudioLanguage => tracks.audio = code.map_or(AudioMode::Default, AudioMode::Language),
+        Item::Mode => tracks.subtitle_mode = SUBTITLE_MODES.get(index).map_or_else(Default::default, |m| m.0),
+        Item::Language => tracks.subtitle_language = code,
+        Item::Hearing => tracks.hearing_impaired = HEARING.get(index).map_or_else(Default::default, |h| h.0),
+        Item::Size => style.size = index,
+        Item::Color => style.color = index,
+        Item::Background => style.background = index,
+        Item::Height => {}
+    }
+}
+
+/// The signed-in person's.
+fn tracks(cx: &Cx) -> Prefs {
+    cx.prefs.settings.playback.languages.get(&cx.client.account()).cloned().unwrap_or_default()
+}
 
 impl Pane for Playback {
-    // Drop once it has a row.
-    fn shown(&self) -> bool {
-        false
+    fn key(&mut self, key: Key, cx: &mut Cx) -> bool {
+        let Some(&item) = self.cursor.current() else { return false };
+        match key {
+            Key::Left | Key::Right if item == Item::Height => {
+                let margin = &mut cx.prefs.settings.playback.subtitles.margin;
+                *margin = match key {
+                    Key::Left => margin.saturating_sub(5),
+                    _ => (*margin + 5).min(prefs::MARGIN_MAX),
+                };
+                cx.save_prefs();
+                true
+            }
+            Key::Ok if item != Item::Height => {
+                let (title, rows) = options(item, &tracks(cx), &cx.prefs.settings.playback.subtitles);
+                self.open = item;
+                cx.cmds.push(Cmd::Open(Box::new(ChoicePage::new(title, rows))));
+                true
+            }
+            Key::Ok => true,
+            _ => self.cursor.press(key),
+        }
     }
 
-    fn key(&mut self, _key: Key, _cx: &mut Cx) -> bool {
-        false
-    }
-
-    fn draw(&mut self, _sheet: &mut Sheet, _focused: bool, _cx: &mut Cx) -> Note {
+    fn draw(&mut self, sheet: &mut Sheet, focused: bool, cx: &mut Cx) -> Note {
+        let (tracks, style) = (tracks(cx), cx.prefs.settings.playback.subtitles);
+        let current = self.cursor.current().filter(|_| focused);
+        let mut rows = Vec::new();
+        let mut focus = None;
+        for item in ITEMS {
+            let head = match item {
+                Item::AudioMode => Some(Head::AudioTrack),
+                Item::Mode => Some(Head::Subtitles),
+                _ => None,
+            };
+            rows.extend(head.map(|head| Row { kind: crate::RowKind::Header, head, ..row() }));
+            if current == Some(&item) {
+                focus = Some(rows.len());
+            }
+            let (title, choices) = options(item, &tracks, &style);
+            rows.push(match item {
+                Item::Height => Row { title, stepper: true, value_text: format!("{} %", style.margin).into(), ..row() },
+                _ => choice(title, &choices),
+            });
+        }
+        sheet.list(rows, focus, VISIBLE, &mut self.offset);
         Note::None
+    }
+
+    fn chosen(&mut self, index: usize, cx: &mut Cx) {
+        let account = cx.client.account();
+        let playback = &mut cx.prefs.settings.playback;
+        pick(self.open, index, playback.languages.entry(account).or_default(), &mut playback.subtitles);
+        cx.save_prefs();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_picked_is_what_stays_checked() {
+        let (mut tracks, mut style) = (Prefs::default(), SubtitleStyle::default());
+        for item in ITEMS.into_iter().filter(|&i| i != Item::Height) {
+            let count = options(item, &tracks, &style).1.len();
+            for index in 0..count {
+                pick(item, index, &mut tracks, &mut style);
+                let checked = options(item, &tracks, &style).1.iter().position(|o| o.check);
+                // "Preferred" without a language reads as itself, "Any" language leaves that mode.
+                assert_eq!(checked, Some(index), "item {} index {index}", item as usize);
+            }
+        }
     }
 }

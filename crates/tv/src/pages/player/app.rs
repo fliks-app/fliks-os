@@ -8,6 +8,7 @@ use fliks_core::models::Media;
 use fliks_core::playback::Player;
 use fliks_core::profile::DeviceCaps;
 use fliks_core::remote::{Asked, Load};
+use fliks_core::tracks::Prefs;
 use slint::{ComponentHandle, TimerMode};
 
 use super::preview::Sheet;
@@ -45,13 +46,15 @@ impl App {
         let mut session = Session::new(id, target);
         session.asked = asked;
         session.timer.start(TimerMode::Repeated, TICK, || app::with(App::player_tick));
+        self.video.set_subtitle_delay(0.0);
+        self.video.set_subtitle_style(&self.cx.prefs.settings.playback.subtitles);
         self.playing = Some(session);
         self.describe(id, target.media);
         let caps = self.caps();
         let start = move |a: &mut App| {
-            let status = a.status();
+            let (status, prefs) = (a.status(), a.tracks());
             if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
-                p.start(a.cx.client.clone(), caps, &a.memory, status, load);
+                p.start(a.cx.client.clone(), caps, prefs, &a.memory, status, load);
             }
         };
         // A film ends the music for good, like in every Fliks app.
@@ -73,6 +76,12 @@ impl App {
     pub fn caps(&self) -> DeviceCaps {
         // ponytail: no HDR until the screen says what the TV takes.
         DeviceCaps { name: self.cx.prefs.name().into(), hdr10: false, h264_4k: self.cx.sys.h264_4k() }
+    }
+
+    /// The signed-in person's preferred languages.
+    fn tracks(&self) -> Prefs {
+        let languages = &self.cx.prefs.settings.playback.languages;
+        languages.get(&self.cx.client.account()).cloned().unwrap_or_default()
     }
 
     fn describe(&self, id: u64, media: i64) {
@@ -149,6 +158,12 @@ impl App {
         session.asked = asked;
         session.released = old.released;
         let known = old.target.media == target.media;
+        // The delay is the title's: the next episode and a retry keep it.
+        if known {
+            session.delay = old.delay;
+        } else {
+            self.video.set_subtitle_delay(0.0);
+        }
         session.title = old.title.take().filter(|_| known);
         session.stats = old.stats;
         session.timer.start(TimerMode::Repeated, TICK, || app::with(App::player_tick));
@@ -158,9 +173,9 @@ impl App {
         }
         let caps = self.caps();
         let start = move |a: &mut App| {
-            let status = a.status();
+            let (status, prefs) = (a.status(), a.tracks());
             if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
-                p.start(a.cx.client.clone(), caps, &a.memory, status, load);
+                p.start(a.cx.client.clone(), caps, prefs, &a.memory, status, load);
             }
         };
         match playback {
