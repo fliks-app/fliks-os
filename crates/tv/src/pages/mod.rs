@@ -7,6 +7,7 @@ mod address;
 mod addressing;
 mod artist;
 mod bluetooth;
+mod buttons;
 mod cast;
 mod choice;
 mod code;

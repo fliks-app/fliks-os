@@ -1525,15 +1525,3 @@ msgstr "Votre télécommande est prête"
 
 msgid "“{}” is set"
 msgstr "« {} » : c’est enregistré"
-
-msgid "Arrows, OK and Back are required"
-msgstr "Flèches, OK et Retour obligatoires"
-
-msgid "No such button? Wait"
-msgstr "Touche absente ? Attendez"
-
-msgid "No such button? Press OK"
-msgstr "Touche absente ? Appuyez sur OK"
-
-msgid "Hold a button to leave"
-msgstr "Maintenez une touche pour quitter"

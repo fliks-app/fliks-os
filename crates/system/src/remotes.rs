@@ -103,6 +103,12 @@ impl UserMaps {
         self.0.entry(id.to_string()).or_default().insert(code, Learnt(key));
     }
 
+    /// The codes of `id` that were taught `key`.
+    pub fn taught(&self, id: DeviceId, key: Key) -> impl Iterator<Item = u16> {
+        let codes = self.0.get(&id.to_string()).into_iter().flatten();
+        codes.filter(move |(_, l)| l.0 == key).map(|(&code, _)| code)
+    }
+
     pub fn reset(&mut self, id: DeviceId) {
         self.0.remove(&id.to_string());
     }

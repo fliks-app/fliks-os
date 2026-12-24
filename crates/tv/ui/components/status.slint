@@ -6,7 +6,7 @@ export enum Note {
     none, connecting, wrong-password, not-found, no-address, timeout, refused, unsupported, unavailable, failed, cancelled,
     wifi-off, invalid-address,
     searching, pairing, passkey, trusting, linking, waiting-input, ready, no-input, connect-failed, pairing-refused,
-    busy, last-control, no-device, bluetooth-missing, saved, needed-buttons, reset-again, cable, sign-in-page, black-screen, no-press,
+    busy, last-control, no-device, bluetooth-missing, saved, reset-again, cable, sign-in-page, black-screen, no-press,
 }
 
 export component StatusLine inherits Label {
@@ -50,7 +50,6 @@ export component StatusLine inherits Label {
         : note == Note.cable ? @tr("Or plug a network cable into the box")
         : note == Note.black-screen ? @tr("Black screen? Hold the Back button for 10 s")
         : note == Note.no-press ? @tr("No button received. Some buttons send nothing to the box")
-        : note == Note.needed-buttons ? @tr("Arrows, OK and Back are required")
         : note == Note.sign-in-page ? @tr("This Wi-Fi won't work here. Choose another")
         : "";
 }

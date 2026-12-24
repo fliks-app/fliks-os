@@ -189,3 +189,40 @@ msgstr "Ou branchez un câble réseau à la box · Or plug a network cable into 
 
 msgid "Arrows, OK and Back are required"
 msgstr "Flèches, OK et Retour obligatoires · Arrows, OK and Back are required"
+
+msgid "Press the “{}” button"
+msgstr "Appuyez · Press : « {} »"
+
+msgid "{} of {}"
+msgstr "{0} / {1}"
+
+msgctxt "round"
+msgid "“{}” is set"
+msgstr "« {0} » : enregistré · “{0}” is set"
+
+msgid "This button is already “{}”. Press another one"
+msgstr "Cette touche est déjà « {0} » · This button is already “{0}”"
+
+msgid "No Back button? Wait {} s"
+msgstr "Pas de touche Retour ? Attendez {0} s · No Back button? Wait {0} s"
+
+msgid "To cancel, wait {} s"
+msgstr "Pour annuler, attendez {0} s · To cancel, wait {0} s"
+
+msgid "Your remote is ready"
+msgstr "Votre télécommande est prête · Your remote is ready"
+
+msgid "Up"
+msgstr "Haut · Up"
+
+msgid "Down"
+msgstr "Bas · Down"
+
+msgid "Left"
+msgstr "Gauche · Left"
+
+msgid "Right"
+msgstr "Droite · Right"
+
+msgid "Back"
+msgstr "Retour · Back"
