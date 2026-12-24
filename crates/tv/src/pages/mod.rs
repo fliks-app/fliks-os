@@ -33,6 +33,7 @@ use fliks_core::api::{Client, Error, Result};
 use fliks_core::focus::Key;
 use fliks_core::keyboard::{Event, Keyboard};
 use fliks_core::models::{Kind, Library, Media};
+use fliks_system::audio;
 use fliks_system::input;
 use fliks_system::remotes::{DeviceId, UserMaps};
 use slint::{ComponentHandle, Timer, TimerMode, Weak};
@@ -119,6 +120,8 @@ pub struct Cx {
     /// The last button a remote sent, and the remotes that sent one.
     pub last: RemoteKey,
     pub heard: Vec<DeviceId>,
+    /// Where the sound goes, for films, music and the volume alike.
+    pub sound: audio::Sound,
 }
 
 impl Cx {
