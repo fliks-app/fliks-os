@@ -1,6 +1,6 @@
 image select.vfat {
 	vfat {
-		files = { "autoboot.txt" }
+		files = { #SELECT_FILES# }
 	}
 	size = 8M
 }

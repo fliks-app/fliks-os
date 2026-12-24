@@ -11,7 +11,10 @@ if [ -e "$TARGET_DIR/usr/bin/dropbear" ]; then
 fi
 rm -f rpi-firmware/cmdline.txt
 files=$(for f in *.dtb rpi-firmware/* Image; do printf '\\t\\t\\t"%s",\\n' "$f"; done)
-sed "s|#BOOT_FILES#|$files|" "$board/genimage.cfg.in" > genimage.cfg
+# Up to the Pi 3 the chip reads bootcode.bin from the first partition, which reads autoboot.txt.
+select='"autoboot.txt"'
+[ ! -f rpi-firmware/bootcode.bin ] || select="$select, \"rpi-firmware/bootcode.bin\""
+sed -e "s|#SELECT_FILES#|$select|" -e "s|#BOOT_FILES#|$files|" "$board/genimage.cfg.in" > genimage.cfg
 tmp=$(mktemp -d)
 rm -rf "$BUILD_DIR/genimage.tmp"
 genimage --rootpath "$tmp" --tmppath "$BUILD_DIR/genimage.tmp" --inputpath . --outputpath . --config genimage.cfg

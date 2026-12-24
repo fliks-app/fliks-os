@@ -3,12 +3,13 @@
 # Needs sh, bash, openssl, gzip and coreutils.
 set -eu
 os=$(cd "$(dirname "$0")/.." && pwd)
+board=${1:-pi4} # update.sh [BOARD]
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/etc/fliks" "$t/parts" "$t/dt" "$t/images" "$t/bin"
 export FLIKS_KEY_PASS=
 for k in main spare dev other; do "$os/scripts/keygen.sh" "$t/$k" >/dev/null 2>&1; done
-printf 'model=pi4\nname=Fliks Box\n' > "$t/etc/fliks-device"
+cp "$os/board/$board/rootfs/etc/fliks-device" "$t/etc/"
 head -c 300000 /dev/urandom > "$t/images/boot-a.vfat"
 head -c 300000 /dev/urandom > "$t/images/boot-b.vfat"
 head -c 900000 /dev/urandom > "$t/images/rootfs.squashfs"
@@ -30,7 +31,7 @@ printf '#!/bin/sh\n[ -f "%s/source" ]\n' "$t" > "$t/probe"
 chmod +x "$t/bin/"* "$t/probe"
 
 export FLIKS_ETC="$t/etc" FLIKS_PARTS="$t/parts" FLIKS_DT="$t/dt" FLIKS_WORK="$t/work"
-export FLIKS_RUN="$t" FLIKS_BOOT="$os/board/pi4/rootfs/usr/libexec/fliks-boot" FLIKS_PROBE="$t/probe" FLIKS_REBOOT="echo REBOOT"
+export FLIKS_RUN="$t" FLIKS_BOOT="$os/board/rpi/rootfs/usr/libexec/fliks-boot" FLIKS_PROBE="$t/probe" FLIKS_REBOOT="echo REBOOT"
 up() { PATH="$t/bin:$PATH" "$os/board/common/rootfs/usr/bin/fliks-update" "$@" 2>&1; }
 install() { cp "$t/b.tar" "$t/drop.tar"; up install "$t/drop.tar"; } # the updater consumes what it is given
 dt() { printf "\000\000\000\00$2" > "$t/dt/$1"; }
@@ -99,7 +100,7 @@ ok "a refused bundle is gone" '[ ! -e "$t/drop.tar" ] && [ ! -e "$t/work/bundle.
 
 echo "--- accepted bundles"
 reset; FLIKS_MIN_SERVER=4.2.0 bundle 1.1.0 main; tar -C "$t" -xf "$t/b.tar" manifest
-ok "manifest holds its keys" 'for k in format=1 kind=os variant=release model=pi4 version=1.1.0 min_server=4.2.0 url=https://example.org/b.tar "size=$(stat -c %s "$t/b.tar")"; do grep -qx "$k" "$t/manifest" || exit 1; done'
+ok "manifest holds its keys" 'for k in format=1 kind=os variant=release model=$board version=1.1.0 min_server=4.2.0 url=https://example.org/b.tar "size=$(stat -c %s "$t/b.tar")"; do grep -qx "$k" "$t/manifest" || exit 1; done'
 forge 's/^format=1/&\nsomething=new/'; out=$(install) || true
 ok "unknown lines are ignored" 'echo "$out" | grep -q "REBOOT --reboot-argument=0 tryboot"'
 ok "from A: writes B, tries it" 'same "$t/images/boot-b.vfat" "$t/parts/bootB" && same "$t/images/rootfs.squashfs" "$t/parts/rootB"'

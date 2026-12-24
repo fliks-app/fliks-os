@@ -43,7 +43,7 @@ update=$(
 	cp /etc/fliks-device etc/; printf 'VERSION=0.1.0\nVARIANT=release\n' > etc/fliks/release
 	for f in boot-a.vfat boot-b.vfat root.squashfs; do head -c 3000000 /dev/urandom > $f; done
 	gzip boot-a.vfat boot-b.vfat
-	{ printf 'format=1\nkind=os\nvariant=release\nmodel=pi4\nversion=0.2.0\n'; sha256sum boot-a.vfat.gz boot-b.vfat.gz root.squashfs; } > manifest
+	{ printf 'format=1\nkind=os\nvariant=release\nversion=0.2.0\n'; grep '^model=' etc/fliks-device; sha256sum boot-a.vfat.gz boot-b.vfat.gz root.squashfs; } > manifest
 	openssl dgst -sha256 -sign key -out manifest.sig manifest
 	tar -cf b.tar manifest manifest.sig boot-a.vfat.gz boot-b.vfat.gz root.squashfs
 	printf '\000\000\000\002' > dt/partition; printf '\000\000\000\000' > dt/tryboot

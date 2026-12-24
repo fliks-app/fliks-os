@@ -3,6 +3,9 @@
 The system of Fliks devices, built with Buildroot: power on, logo, app. No console, no login, no
 desktop. One device today: `pi4`, the Fliks Box on a Raspberry Pi 4.
 
+A `pi3` board (3B and 3B+) builds with `os/build.sh pi3`. It is not supported: it has never run on
+a real Pi 3.
+
 ## Build
 
 Needs Docker, about 30 GB of disk and one to three hours for the first build. Everything goes to
@@ -31,12 +34,14 @@ os/build.sh pi4 release
 
 - `os/board/common/`: root filesystem, services, updater, package patches, `logo.png` (the app's loading page shows
   the same file); `os/configs/common.fragment`.
-- `os/board/pi4/`: firmware and kernel settings, kernel patches, partitions, boot script,
-  `/etc/fliks-device`;
-  `os/configs/pi4_defconfig`.
+- `os/board/rpi/`: what the Raspberry Pi boards share: kernel settings and patches, partitions,
+  boot script, `cmdline.txt`; `os/configs/rpi.fragment`.
+- `os/board/pi4/`, `os/board/pi3/`: `config.txt`, the board's own kernel settings,
+  `/etc/fliks-device`; `os/configs/<board>_defconfig`.
 
-A new device provides `configs/<name>_defconfig` and `board/<name>/` with its `pins.sh`, image
-script, `/etc/fliks-device` (`model=`, `name=`), `/usr/libexec/fliks-boot` and patches.
+A new device provides `configs/<name>_defconfig` and `board/<name>/` with its `/etc/fliks-device`
+(`model=`, `name=`). One that is no Raspberry Pi also needs its own `pins.sh`, image script,
+`/usr/libexec/fliks-boot` and patches.
 
 ## Flash
 
@@ -66,7 +71,7 @@ Never give a dev image to anyone.
 
 | # | Name | Content |
 |---|---|---|
-| 1 | select | `autoboot.txt`: which boot partition to use |
+| 1 | select | `autoboot.txt`: which boot partition to use; `bootcode.bin` on a Pi 3 |
 | 2, 3 | bootA, bootB | firmware, kernel, `config.txt`, `cmdline.txt`; 128 MB each |
 | 4, 5 | rootA, rootB | read-only squashfs, 512 MB each |
 | 6 | spare | empty, 64 MB |
@@ -131,13 +136,24 @@ installs an older version: a bad release is fixed by a newer one.
 
 ## Tests
 
+Both take a board, `pi4` by default.
+
 - `os/tests/update.sh`: updater rules, with files standing in for partitions.
-- `os/tests/qemu.sh`: user space in QEMU with a generic kernel (after a release build).
+- `os/tests/qemu.sh`: after a release build. `pi3` boots its own kernel on QEMU's `raspi3b`; `pi4`
+  its user space with a generic kernel.
+
 - `os/tests/media/make-clips.sh`: short clips in many formats (ffmpeg), in `~/.cache/fliks-os/media/bench`.
 - `os/tests/media/bench-server.sh up [name=folder ...]` then `down`: a throwaway Fliks with those clips
   and other folders, read only. User `bench`, password in `admin-password` beside the clips.
 - `os/tests/media/play-all.sh`: plays each title on the dev box (`scripts/box`, SSH tunnel), with its own
   sign-in in RAM, and writes `results.tsv`. A title above 70 % of the measured link is marked `network`.
+
+## Unknown on a Pi 3
+
+- Whether it boots from a GPT card at all. Raspberry Pi documents GPT for USB drives only, and
+  users report that a Pi 3 needs a hybrid MBR entry for the first partition.
+- Whether `autoboot.txt` and `tryboot` then bring the previous system back. The firmware has both.
+- Ethernet, sound, video decoding, display, Wi-Fi, Bluetooth, CEC.
 
 ## To check on the real board
 
