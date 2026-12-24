@@ -26,8 +26,6 @@ pub struct Real {
 impl Real {
     pub fn new(product: String) -> Self {
         let network = Network::system().ok();
-        // Nothing else on the box could turn Wi-Fi back on.
-        let _ = network.as_ref().map(Network::enable_wifi);
         Self { product, network, bluetooth: Bluetooth::system().ok(), bus: audio::bus() }
     }
 
