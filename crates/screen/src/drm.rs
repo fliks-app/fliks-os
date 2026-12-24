@@ -603,9 +603,9 @@ impl Output {
         Ok(true)
     }
 
-    /// False for a screen that has not said what it takes: the kernel then only offers small modes.
+    /// The screen has sent its description, or there is none. Its preferred mode may be one we cannot drive.
     pub fn described(&self) -> bool {
-        !self.plugged() || self.link.modes.iter().any(preferred)
+        !self.plugged() || self.link.tv.is_some()
     }
 
     /// The screen takes HDR10, whether or not it was turned on for it.
