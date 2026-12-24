@@ -55,14 +55,28 @@ fn people(c: &Client, text: &str) -> Result<Vec<Person>> {
         let directing = s.spawn(|| ask("Directing"));
         (ask("Acting"), directing.join().expect("people"))
     });
-    Ok(once(acting?.0, directing?.0))
+    match (acting, directing) {
+        (Err(e), Err(_)) => Err(e),
+        (acting, directing) => Ok(merged(acting.map(|l| l.0).unwrap_or_default(), directing.map(|l| l.0).unwrap_or_default())),
+    }
 }
 
-/// Those who play, then those who only direct.
-fn once(mut acting: Vec<Person>, directing: Vec<Person>) -> Vec<Person> {
-    let new: Vec<Person> = directing.into_iter().filter(|d| !acting.iter().any(|a| a.id == d.id)).collect();
-    acting.extend(new);
-    acting
+/// Alternated, so that a director is not behind fifty actors; a server before 7.2 ignores the trade asked.
+fn merged(acting: Vec<Person>, directing: Vec<Person>) -> Vec<Person> {
+    let (mut acting, mut directing) = (acting.into_iter(), directing.into_iter());
+    let mut all: Vec<Person> = Vec::new();
+    loop {
+        let pair = [acting.next(), directing.next()];
+        if pair.iter().all(Option::is_none) {
+            return all;
+        }
+        for person in pair.into_iter().flatten() {
+            let works = person.departments.iter().any(|d| d == "Acting" || d == "Directing");
+            if works && !all.iter().any(|p| p.id == person.id) {
+                all.push(person);
+            }
+        }
+    }
 }
 
 fn find(c: &Client, text: &str, with_music: bool) -> Result<Results> {
@@ -116,7 +130,13 @@ impl SearchPage {
         }
     }
 
-    fn set(&mut self, results: Results, answered: String) {
+    fn set(&mut self, mut results: Results, answered: String) {
+        // The same query asked again: its people are here already, and may have answered first.
+        if self.peopled == answered {
+            results.people = std::mem::take(&mut self.results.people);
+        } else {
+            self.peopled.clear();
+        }
         self.results = results;
         self.answered = answered;
         self.count_rows();
@@ -338,10 +358,21 @@ mod tests {
     }
 
     #[test]
-    fn a_director_who_plays_is_there_once_among_the_actors() {
-        let named = |id| Person { id, ..person("p") };
-        let all = once(vec![named(1), named(2)], vec![named(2), named(3)]);
-        assert_eq!(all.iter().map(|p| p.id).collect::<Vec<_>>(), [1, 2, 3]);
+    fn actors_and_directors_alternate_once_each() {
+        let named = |id, trade: &str| Person { id, departments: vec![trade.into()], ..person("p") };
+        let acting = vec![named(1, "Acting"), named(2, "Acting"), named(4, "Writing")];
+        let all = merged(acting, vec![named(3, "Directing"), named(2, "Acting")]);
+        assert_eq!(all.iter().map(|p| p.id).collect::<Vec<_>>(), [1, 3, 2]);
+    }
+
+    #[test]
+    fn people_stay_when_their_query_is_asked_again() {
+        let mut page = SearchPage::new();
+        page.set(Results::default(), "mat".into());
+        page.late = Some(("mat".into(), vec![person("p")]));
+        page.place_people();
+        page.set(Results::default(), "mat".into());
+        assert_eq!(page.results.people.len(), 1);
     }
 
     #[test]
