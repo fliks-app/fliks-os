@@ -30,6 +30,10 @@ const LATE_TRIES: u32 = 120;
 const CUT_SHORT: f64 = 30.0;
 /// Seconds played past a load's start that earn fresh recovery attempts.
 const HEALTHY: f64 = 5.0;
+/// What the resume place may add to the start, the other reads done.
+const GRACE: Duration = Duration::from_millis(250);
+/// A resumed film starts this far before the kept place.
+const RECAP: f64 = 10.0;
 /// A position this far from where playing would have led is a seek.
 const SEEK: f64 = 3.0;
 /// How often a steady position is handed to the worker.
@@ -98,6 +102,10 @@ pub trait Player {
     fn line_up(&mut self, load: Option<&Load>);
     fn set_paused(&mut self, paused: bool);
     fn seek(&mut self, seconds: f64);
+    /// Never short of the place: a marker or a chapter.
+    fn seek_exact(&mut self, seconds: f64) {
+        self.seek(seconds);
+    }
     fn stop(&mut self);
     /// Position in the source's audio list, which the server's HLS renditions keep.
     fn set_audio(&mut self, index: usize);
@@ -123,6 +131,12 @@ pub struct Markers {
     pub intro: Option<Marker>,
     /// The credits.
     pub outro: Option<Marker>,
+}
+
+/// `by` seconds before `at`, but never back into an intro or credits already over.
+pub fn stepped_back(at: f64, by: f64, markers: Markers) -> f64 {
+    let over = [markers.intro, markers.outro].into_iter().flatten().map(|m| m.end_seconds).filter(|&end| end <= at);
+    over.fold((at - by).max(0.0), f64::max)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -179,12 +193,18 @@ pub struct Info {
     /// The quality asked for could not be served: the file plays as it is.
     pub quality_refused: bool,
     pub delivery: Delivery,
+    /// The place a resume stepped back from, until the viewer moves.
+    pub kept: Option<f64>,
 }
 
 impl Info {
     /// Text the player draws in its own style.
     pub fn plain_subtitle(&self) -> bool {
-        let sub = self.subtitle_index.and_then(|i| self.subtitles.get(i));
+        self.plain(self.subtitle_index)
+    }
+
+    fn plain(&self, index: Option<usize>) -> bool {
+        let sub = index.and_then(|i| self.subtitles.get(i));
         sub.is_some_and(|s| !s.image && !s.styled && !matches!(s.codec.as_str(), "ass" | "ssa"))
     }
 }
@@ -333,6 +353,8 @@ pub struct Request {
     /// A [`Subtitle::key`]; `Some(None)` for no subtitle.
     pub subtitle: Option<Option<String>>,
     pub status: Status,
+    /// [`Info::kept`] of the session this one takes over.
+    pub kept: Option<f64>,
 }
 
 /// What the heartbeat tells the apps that drive this device, besides the playback.
@@ -370,6 +392,7 @@ enum Command {
     },
     /// The place and the pause asked for, which the picture may not show yet.
     Seek(f64),
+    Forget,
     Pause(bool),
     Audio(usize),
     Subtitle(Option<usize>),
@@ -392,6 +415,8 @@ struct Opened {
     info: Info,
     load: Load,
     subtitle: Option<SubtitleSource>,
+    /// Where each track of this session is read from, for a replay.
+    sources: Vec<Option<SubtitleSource>>,
 }
 
 enum Update {
@@ -415,6 +440,8 @@ pub struct Playback {
     worker: JoinHandle<()>,
     info: Info,
     subtitle: Option<SubtitleSource>,
+    sources: Vec<Option<SubtitleSource>>,
+    prefs: Prefs,
     ready: bool,
     /// Asked for while nothing was open.
     paused: Option<bool>,
@@ -439,6 +466,7 @@ impl Playback {
     fn spawn(client: Arc<Client>, caps: DeviceCaps, request: Request, old: Option<JoinHandle<()>>) -> Self {
         let (commands, inbox) = channel();
         let (out, updates) = channel();
+        let prefs = request.prefs.clone();
         // Made here: it plays for the account in use now.
         let machine = Machine::new(client, caps, request, out);
         let worker = std::thread::spawn(move || {
@@ -453,6 +481,8 @@ impl Playback {
             worker,
             info: Info::default(),
             subtitle: None,
+            sources: Vec::new(),
+            prefs,
             ready: false,
             paused: None,
             number: 0,
@@ -559,7 +589,7 @@ impl Playback {
                     // The worker may not know yet of a track picked while it reopened.
                     let audio_index = self.info.audio_index.or(opened.info.audio_index);
                     self.info = Info { audio_index, ..opened.info };
-                    self.subtitle = opened.subtitle;
+                    (self.subtitle, self.sources) = (opened.subtitle, opened.sources);
                     player.load(&opened.load);
                     notices.push(Notice::Loading);
                 }
@@ -656,6 +686,12 @@ impl Playback {
         }
     }
 
+    /// The viewer moved: the place a resume stepped back from no longer counts.
+    pub fn forget_kept(&mut self) {
+        self.info.kept = None;
+        self.send(Command::Forget);
+    }
+
     pub fn select_audio(&mut self, player: &mut dyn Player, index: usize) {
         if index >= self.info.audio.len() {
             return;
@@ -670,6 +706,23 @@ impl Playback {
     /// A track the player cannot draw reopens the session with it burned in.
     pub fn select_subtitle(&mut self, index: Option<usize>) {
         self.send(Command::Subtitle(index));
+    }
+
+    /// Shows a track for a passage seen again and says which. Not the viewer's pick: the server and
+    /// the lists never hear of it.
+    pub fn show_replay(&self, player: &mut dyn Player) -> Option<usize> {
+        let info = &self.info;
+        let spoken = info.audio_index.and_then(|i| info.audio.get(i)?.language.as_deref());
+        let index = tracks::pick_replay(&info.subtitles, info.subtitle_index, &self.prefs, spoken, info.direct_play);
+        let source = index.and_then(|i| self.sources.get(i)?.as_ref()).filter(|_| self.ready);
+        source.map(|source| player.set_subtitle(Some(source), info.plain(index))).and(index)
+    }
+
+    /// Back to what the viewer chose.
+    pub fn end_replay(&self, player: &mut dyn Player) {
+        if self.ready {
+            player.set_subtitle(self.subtitle.as_ref(), self.info.plain_subtitle());
+        }
     }
 
     /// `None` lets the server decide.
@@ -717,6 +770,10 @@ fn work(mut machine: Machine, inbox: Receiver<Command>) {
         machine.tick(Instant::now());
     }
     machine.finish();
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
 
 // ---- server answers ----
@@ -840,6 +897,8 @@ struct Machine {
     wanted_paused: Option<bool>,
     /// This film already closed short with its size known and not read to.
     ran_out: bool,
+    /// The place of before a resume's step back, saved again if left before reaching it.
+    kept: Option<f64>,
     /// The last position report of the live load; none until the player is ready.
     seen: Option<Instant>,
     beaten: Option<Instant>,
@@ -860,6 +919,7 @@ struct Machine {
 impl Machine {
     fn new(client: Arc<Client>, caps: DeviceCaps, request: Request, out: Sender<Update>) -> Self {
         let position = Position { paused: request.paused, ..Position::default() };
+        let kept = request.kept;
         Self {
             turn: request.turn.unwrap_or_else(|| client.turn()),
             client,
@@ -879,6 +939,7 @@ impl Machine {
             target: None,
             wanted_paused: None,
             ran_out: false,
+            kept,
             seen: None,
             beaten: None,
             due: false,
@@ -905,6 +966,7 @@ impl Machine {
             return Ok(());
         }
         let media = self.request.media_id;
+        let resume = self.request.start_at.is_none().then(|| self.ask_resume_place());
         let (client, turn) = (self.client.clone(), self.turn);
         let (title, rows) = std::thread::scope(|s| {
             let path = format!("/api/media/{media}/subtitles");
@@ -913,6 +975,9 @@ impl Machine {
             (request::<Title>(client, turn, "GET", &format!("/api/media/{media}"), None), rows.join())
         });
         let title = title?;
+        if let Some(place) = resume.and_then(|r| r.recv_timeout(GRACE).ok()).flatten() {
+            self.kept = Some(place);
+        }
         let mut files = title.files.0.iter().filter(|f| f.episode_id == self.request.episode_id);
         let named = files.clone().find(|f| Some(f.id) == self.request.file_id);
         let file = named.or_else(|| files.next()).ok_or(PlaybackError::FileMissing)?;
@@ -941,6 +1006,27 @@ impl Machine {
         info.next = self.request.episode_id.and_then(|e| next_episode(&title, e));
         self.choose_subtitle(true);
         Ok(())
+    }
+
+    /// Where the server would resume, on a thread of its own: a late answer leaves it to say so.
+    fn ask_resume_place(&self) -> Receiver<Option<f64>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct State {
+            position_seconds: f64,
+            completed: bool,
+        }
+        let episode = self.request.episode_id.map_or_else(String::new, |e| format!("?episodeId={e}"));
+        let path = format!("{}{episode}", self.state_path());
+        let (client, turn) = (self.client.clone(), self.turn);
+        let (out, answer) = channel();
+        std::thread::spawn(move || {
+            let state = request::<State>(&client, turn, "GET", &path, None).ok();
+            // The server's own rule for a place worth resuming.
+            let place = state.filter(|s| !s.completed && s.position_seconds > 10.0).map(|s| s.position_seconds);
+            let _ = out.send(place);
+        });
+        answer
     }
 
     /// The one asked for by hand, else the default for how the file is delivered.
@@ -1039,16 +1125,22 @@ impl Machine {
 
     /// Opens a server session and hands the player its URL.
     fn open(&mut self, start_at: Option<f64>) -> Result<(), PlaybackError> {
+        // A resume opens the session where it will play, or the conversion starts twice.
+        let asked = start_at.or_else(|| self.kept.map(|at| stepped_back(at, RECAP, Markers::default())));
         let answer = match self.request.track {
             Some(track) => self.open_track(track.item_id, start_at)?,
-            None => self.open_title(start_at)?,
+            None => self.open_title(asked)?,
         };
         self.queue_told = self.queue.is_null();
 
-        let start = start_at.or(answer.start_at_seconds).unwrap_or(0.0);
+        self.info.markers = answer.markers.unwrap_or_default();
+        let start = match (start_at, self.kept) {
+            (None, Some(kept)) => stepped_back(kept, RECAP, self.info.markers),
+            _ => start_at.or(answer.start_at_seconds).unwrap_or(0.0),
+        };
+        self.info.kept = self.kept;
         self.info.direct_play = answer.play_method == "DirectPlay";
         self.info.duration = answer.duration_seconds.unwrap_or(0.0);
-        self.info.markers = answer.markers.unwrap_or_default();
         self.info.chapters = answer.chapters.map(|c| c.0).unwrap_or_default();
         self.info.quality = answer.quality;
         // Only for display: a field this app does not understand must not stop the film.
@@ -1061,7 +1153,7 @@ impl Machine {
         self.loaded_at = start;
 
         let load = Load {
-            url: self.play_url(&answer.play_url, start)?,
+            url: self.play_url(&answer.play_url, asked.unwrap_or(start))?,
             start,
             paused: self.wanted_paused.unwrap_or(self.position.paused),
             audio_language: self.info.audio_index.and_then(|i| tracks::language(self.info.audio[i].language.as_deref())),
@@ -1069,8 +1161,9 @@ impl Machine {
             direct: self.info.direct_play,
         };
         let subtitle = self.subtitle_source()?;
+        let sources = self.info.subtitles.iter().map(|s| self.source_of(s)).collect::<Result<_, _>>()?;
         eprintln!("player: answer");
-        self.update(Update::Open(Box::new(Opened { number: self.load, info: self.info.clone(), load, subtitle })));
+        self.update(Update::Open(Box::new(Opened { number: self.load, info: self.info.clone(), load, subtitle, sources })));
         Ok(())
     }
 
@@ -1098,7 +1191,11 @@ impl Machine {
     }
 
     fn subtitle_source(&self) -> Result<Option<SubtitleSource>, PlaybackError> {
-        let Some(sub) = self.subtitle().filter(|s| self.burned != Some(s.id)) else { return Ok(None) };
+        let sub = self.subtitle().filter(|s| self.burned != Some(s.id));
+        sub.map_or(Ok(None), |sub| self.source_of(sub))
+    }
+
+    fn source_of(&self, sub: &Subtitle) -> Result<Option<SubtitleSource>, PlaybackError> {
         let path = match sub.stream_index {
             Some(index) if self.info.direct_play => return Ok(Some(SubtitleSource::Embedded(index))),
             // A bitmap inside a file the player does not get cannot be shown without a burn-in.
@@ -1139,6 +1236,7 @@ impl Machine {
             | Command::Unplayable { .. }
             | Command::Unreached { .. } => {}
             Command::Seek(to) => self.target = Some(to),
+            Command::Forget => self.kept = None,
             Command::Pause(paused) => self.wanted_paused = Some(paused),
             Command::Audio(index) => {
                 let old = self.pick(self.info.direct_play);
@@ -1213,6 +1311,7 @@ impl Machine {
             Some(last) => next.paused != self.position.paused || jumped(self.position, next, at - last),
         };
         self.shown = true;
+        self.kept = self.kept.filter(|&kept| next.seconds < kept);
         if next.seconds - self.loaded_at >= HEALTHY {
             (self.attempts, self.ran_out) = (0, false);
         }
@@ -1303,7 +1402,19 @@ impl Machine {
     }
 
     fn send_beat(&self, sid: Option<&str>) -> Result<Value, PlaybackError> {
-        let (status, bytes) = self.client.exchange(self.turn, "PUT", &self.state_path(), Some(&self.beat_body(sid)))?;
+        self.put_state(&self.beat_body(sid))
+    }
+
+    fn send_closing(&self, dated: bool) -> Result<Value, PlaybackError> {
+        let mut body = self.beat_body(self.sid.as_deref());
+        if dated {
+            body["playedAt"] = json!(now_ms());
+        }
+        self.put_state(&body)
+    }
+
+    fn put_state(&self, body: &Value) -> Result<Value, PlaybackError> {
+        let (status, bytes) = self.client.exchange(self.turn, "PUT", &self.state_path(), Some(body))?;
         if status >= 300 {
             return Err(refusal(status, &bytes));
         }
@@ -1416,8 +1527,7 @@ impl Machine {
     /// Sends the missed position once the server is back. `playedAt` lets it drop it for a newer one.
     fn send_late(&self) {
         let mut body = self.beat_body(None);
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-        body["playedAt"] = json!(now.as_millis() as u64);
+        body["playedAt"] = json!(now_ms());
         let (client, path, turn) = (self.client.clone(), self.state_path(), self.turn);
         std::thread::spawn(move || {
             for _ in 0..LATE_TRIES {
@@ -1438,7 +1548,10 @@ impl Machine {
         // Also after a failed stretch, without a session.
         if self.beaten.is_some() {
             self.position.paused = true;
-            if self.send_beat(self.sid.as_deref()).is_err_and(|e| e.outage()) {
+            let kept = self.kept.filter(|&kept| kept > self.position.seconds);
+            self.position.seconds = kept.unwrap_or(self.position.seconds);
+            // `playedAt` gets it saved where the server would otherwise skip a paused beat.
+            if self.send_closing(kept.is_some()).is_err_and(|e| e.outage()) {
                 self.send_late();
             }
             self.beaten = None;

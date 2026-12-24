@@ -43,6 +43,11 @@ fn give_memory_back() {
     });
 }
 
+/// The saved place another version or a retry still owes: not once past it, nor where a place was asked.
+fn carried(kept: Option<f64>, again: bool, given: bool, at: f64) -> Option<f64> {
+    kept.filter(|&kept| again && !given && at < kept)
+}
+
 impl App {
     pub fn play(&mut self, target: Target) {
         self.launch(target, None, Load::default());
@@ -191,16 +196,18 @@ impl App {
         self.video.stop();
         let again = old.target == target;
         let resume = (again && old.position.seconds >= 1.0).then_some(old.position.seconds);
+        let given = load.at.is_some();
         load.at = load.at.or(resume).or(old.start_at.filter(|_| again));
         // A retry keeps the version that was playing.
         let playing = old.playback.as_ref().map(|p| p.info().file_id).filter(|&file| again && file > 0);
         load.file = load.file.or(playing);
         self.players += 1;
         let id = self.players;
+        let kept = carried(old.kept, again, given, old.position.seconds);
         let playback = old.take();
         self.cx.sought.give_up(old.asked.take());
         let mut session = Session::new(id, target);
-        session.asked = asked;
+        (session.asked, session.kept) = (asked, kept);
         session.released = old.released;
         let known = old.target.media == target.media;
         if !known {
@@ -410,6 +417,15 @@ mod tests {
         assert_eq!(session.quality.as_deref(), Some("480p"));
         session.take().unwrap().shutdown();
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_saved_place_follows_the_same_title_only_while_it_is_owed() {
+        assert_eq!(carried(Some(125.0), true, false, 115.0), Some(125.0));
+        assert_eq!(carried(Some(125.0), true, false, 0.0), Some(125.0), "nothing opened yet");
+        assert_eq!(carried(Some(125.0), true, true, 60.0), None, "the phone gave a place");
+        assert_eq!(carried(Some(125.0), true, false, 130.0), None);
+        assert_eq!(carried(Some(125.0), false, false, 0.0), None, "another title");
     }
 
     #[test]

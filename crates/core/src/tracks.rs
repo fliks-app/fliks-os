@@ -332,6 +332,33 @@ pub fn pick_subtitle(subs: &[Subtitle], prefs: &Prefs, audio: Option<&str>, save
     )
 }
 
+/// What to show for a passage seen again, `current` being off or forced: a full track in the forced
+/// one's language, else in the sound's, else in the account's.
+pub fn pick_replay(subs: &[Subtitle], current: Option<usize>, prefs: &Prefs, audio: Option<&str>, direct: bool) -> Option<usize> {
+    let current = current.and_then(|i| subs.get(i));
+    // A full one shows already, and a burned one stays in the picture.
+    if current.is_some_and(|s| !s.forced || s.needs_burn_in(direct)) {
+        return None;
+    }
+    // Never one that needs a burn-in: that would open the film again.
+    let usable = |s: &Subtitle| !s.forced && !s.needs_burn_in(direct);
+    let languages = match current {
+        Some(forced) => [forced.language.clone(), None],
+        None => [language(audio), language(prefs.subtitle_language.as_deref())],
+    };
+    languages.into_iter().flatten().find_map(|wanted| {
+        (0..subs.len()).filter(|&i| subs[i].language.as_ref() == Some(&wanted) && usable(&subs[i])).min_by_key(|&i| {
+            let s = &subs[i];
+            let hearing = match prefs.hearing_impaired {
+                HearingImpaired::Avoid => s.hearing_impaired,
+                HearingImpaired::Prefer => !s.hearing_impaired,
+                HearingImpaired::Any => false,
+            };
+            (s.image, hearing, s.machine_made)
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -422,6 +449,23 @@ mod tests {
         assert_eq!(converted(&subs[..1], Some("fr:embedded:image")), Some(0), "a remembered one is burned in");
         // A VobSub beside the file needs a conversion even in direct play.
         assert_eq!(pick(&[image("dvd_subtitle", None)], "eng"), None);
+    }
+
+    #[test]
+    fn a_replay_shows_a_full_track_of_the_sound_s_language_else_the_account_s() {
+        let mut subs = vec![sub("fr"), sub("en"), sub("en"), sub("en")];
+        subs[1].forced = true;
+        subs[2].hearing_impaired = true;
+        let pick = |subs: &[Subtitle], audio| pick_replay(subs, None, &prefs(SubtitleMode::Off, "fr"), audio, true);
+        let with = |current| pick_replay(&subs, Some(current), &prefs(SubtitleMode::Off, "fr"), Some("ger"), true);
+        assert_eq!((with(1), with(0)), (Some(3), None), "forced gives its language's full one; a full one is left");
+        assert_eq!(pick(&subs, Some("eng")), Some(3), "not the forced one, nor the one for the deaf");
+        assert_eq!(pick(&subs, Some("ger")), Some(0), "the account's");
+        assert_eq!(pick(&subs, None), Some(0));
+        assert_eq!(pick(&subs[1..2], Some("eng")), None, "forced only");
+        let picture = Subtitle { image: true, codec: "hdmv_pgs_subtitle".into(), stream_index: Some(2), ..sub("fr") };
+        assert_eq!(pick(std::slice::from_ref(&picture), None), Some(0));
+        assert_eq!(pick_replay(&[picture], None, &prefs(SubtitleMode::Off, "fr"), None, false), None, "would be burned in");
     }
 
     #[test]
