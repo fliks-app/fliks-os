@@ -3,7 +3,7 @@ Description=The box's own Fliks server
 ConditionPathExists=/data/server/on
 Requires=fliks-data.service
 # Not Requires=: a database that starts at its second try would leave the server stopped.
-Wants=fliks-db.service
+Wants=fliks-db.service fliks-announce.service
 After=fliks-data.service fliks-db.service NetworkManager.service media.mount
 StartLimitIntervalSec=0
 

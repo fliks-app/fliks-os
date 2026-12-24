@@ -57,6 +57,7 @@ ok "a release image passes" '[ $code = 0 ]' || true
 [ $code = 0 ] || echo "$out"
 refused "SSH server" "development files" 'touch root/usr/bin/dropbear'
 refused "authorized keys" "development files" 'mkdir -p root/root/.ssh && touch root/root/.ssh/authorized_keys'
+refused "SSH announced" "announced on the network: ssh.service" 'mkdir -p root/etc/avahi/services && touch root/etc/avahi/services/ssh.service root/etc/avahi/services/fliks.service'
 refused "gdb" "development files" 'touch root/usr/bin/gdb'
 refused "ctl" "development files" 'touch root/usr/bin/ctl'
 refused "script in the app" "FLIKS_TV_SCRIPT" 'echo FLIKS_TV_SCRIPT >> root/usr/bin/fliks-tv'

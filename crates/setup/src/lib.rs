@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use fliks_core::api::{Approval, Client};
 use fliks_system::device;
+use fliks_system::hosting::{self, Host};
 use fliks_system::network::Network;
 use zbus::blocking::{Connection, connection::Builder};
 
@@ -96,6 +97,8 @@ pub struct Timing {
     pub pairing: Duration,
     pub code_poll: Duration,
     pub server_retry: Duration,
+    /// How long the box's own server may take to start: the first time creates its database.
+    pub host_start: Duration,
     pub tick: Duration,
 }
 
@@ -109,6 +112,7 @@ impl Default for Timing {
             pairing: secs(30),
             code_poll: secs(2),
             server_retry: secs(2),
+            host_start: secs(20 * 60),
             tick: Duration::from_millis(500),
         }
     }
@@ -121,6 +125,7 @@ pub struct Config {
     pub bus: Connection,
     pub network: Network,
     pub client: Arc<Client>,
+    pub host: Arc<dyn Host>,
     pub timing: Timing,
 }
 
@@ -133,6 +138,7 @@ impl Config {
             bus: bus.map_err(|_| Fault::Unavailable)?,
             network: Network::system().map_err(|_| Fault::Unavailable)?,
             client,
+            host: Arc::new(hosting::System),
             timing: Timing::default(),
         })
     }

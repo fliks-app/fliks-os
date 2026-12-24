@@ -37,6 +37,9 @@ media=$(awk -F: '$1 == "fliks-media" { print $3 }' "$root/etc/group")
 owner=$(awk -F: '$1 == "fliks" { print $3 ":" $4 }' "$root/etc/passwd")
 [ "$owner" = 103:111 ] || fail "the app's user is $owner, /data/fliks belongs to 103:111"
 
+found=$(find "$root/etc/avahi/services" -type f ! -name fliks.service 2>/dev/null | sed 's|.*/||' | tr '\n' ' ')
+[ -z "$found" ] || fail "announced on the network: $found"
+
 open=$(awk -F: '$2 !~ /^[*!]/ { print $1 }' "$root/etc/shadow" | tr '\n' ' ')
 [ -z "$open" ] || fail "accounts with a password or none: $open"
 for u in getty@ serial-getty@ autovt@; do

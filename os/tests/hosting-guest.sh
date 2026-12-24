@@ -41,6 +41,7 @@ awk '$4 == "07" { print "udp", $2 }' /proc/net/udp /proc/net/udp6
 until_ok 30 'ip route | grep -q default'
 me=$(ip -4 -o addr show | awk '$2 != "lo" { sub("/.*", "", $4); print $4; exit }')
 wget -q -O /dev/null "http://$me:4848/" && echo "ok   the web page at $me" || fail "no web page at $me"
+until_ok 30 'journalctl -b --no-pager -o cat -u fliks-announce | grep -q "successfully established"' && echo "ok   announced" || { fail "not announced"; journalctl -b --no-pager -o cat -u fliks-announce | tail -10; }
 
 echo "=== what the server can see"
 s=$(pid fliks-server) d=$(pid fliks-db)
@@ -101,7 +102,7 @@ until_ok 180 "[ \"\$(systemctl is-active fliks-db)\" = active ]" && ready 120 &&
 echo "=== off and on"
 want "turned off" "" "$(call SetServer b false)"
 until_ok 60 '! grep -q " /run/hosting " /proc/self/mountinfo' || { fail "its files are still held"; logs 20; }
-for u in fliks-server fliks-db run-hosting.mount; do want "$u" inactive "$(systemctl is-active $u)"; done
+for u in fliks-server fliks-db fliks-announce run-hosting.mount; do want "$u" inactive "$(systemctl is-active $u)"; done
 want "no process left" "" "$(ps -o user,comm | grep -E '^(fliks-db|fliks-server|97[01]) ')"
 case $(tail -3 /data/server/db/log/*.log) in *"shut down"*) echo "ok   the database was closed properly" ;; *) fail "the database was cut"; tail -5 /data/server/db/log/*.log ;; esac
 systemctl start fliks-server; want "stays off at the next start of the box" inactive "$(systemctl is-active fliks-server fliks-db | sort -u)"

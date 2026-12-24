@@ -1678,3 +1678,9 @@ msgstr "Supprimer le serveur ?"
 
 msgid "Its library goes too. Your films stay"
 msgstr "Sa bibliothèque part aussi. Vos films restent"
+
+msgid "Add your films"
+msgstr "Ajoutez vos films"
+
+msgid "From your phone or your computer"
+msgstr "Depuis votre téléphone ou votre ordinateur"

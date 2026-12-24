@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use fliks_core::api::Client;
 use fliks_core::focus::Key;
-use fliks_system::hosting::{self, Own};
+use fliks_system::hosting::{self, Own, Phase};
 use fliks_system::updates::{Reason, State};
 use slint::{ComponentHandle, Image, Rgb8Pixel, SharedPixelBuffer, Timer, TimerMode};
 
@@ -39,38 +39,14 @@ impl Seen {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Phase {
-    Downloading(u8),
-    Installing,
-    /// On the box, and has to be turned on.
-    Off,
-    Starting,
-    /// Waits for its first account.
-    Ready,
-    /// It has accounts: sign in.
-    Known,
-    Failed(Title),
-}
-
-fn phase(seen: &Seen) -> Phase {
-    let Some(own) = &seen.own else { return Phase::Failed(Title::HostUnavailable) };
-    match (own.installed, own.on, seen.awaits) {
-        (true, false, _) => Phase::Off,
-        (true, true, None) => Phase::Starting,
-        (true, true, Some(true)) => Phase::Ready,
-        (true, true, Some(false)) => Phase::Known,
-        (false, ..) => match seen.brought {
-            State::Downloading(percent) => Phase::Downloading(percent),
-            State::Ready | State::Installing => Phase::Installing,
-            State::Failed(reason) => Phase::Failed(match reason {
-                Reason::Space => Title::UpdateNoSpace,
-                Reason::SystemOld => Title::HostBoxOld,
-                Reason::NoSource => Title::HostNoInternet,
-                _ => Title::UpdateDownloadFailed,
-            }),
-            State::Unknown | State::Current | State::Available | State::Checking => Phase::Downloading(0),
-        },
+fn reason(phase: Phase) -> Title {
+    match phase {
+        Phase::Unavailable => Title::HostUnavailable,
+        Phase::NotBrought(Reason::Space) => Title::UpdateNoSpace,
+        Phase::NotBrought(Reason::SystemOld) => Title::HostBoxOld,
+        Phase::NotBrought(Reason::NoSource) => Title::HostNoInternet,
+        Phase::NotBrought(_) => Title::UpdateDownloadFailed,
+        _ => Title::None,
     }
 }
 
@@ -89,6 +65,8 @@ pub struct HostPage {
     settings: bool,
     /// Turned on by this page.
     started: bool,
+    /// It should have started long ago.
+    late: bool,
 }
 
 impl HostPage {
@@ -117,7 +95,7 @@ impl HostPage {
 
     fn seen(&mut self, cx: &mut Cx, seen: Seen) {
         self.busy = false;
-        let mut now = phase(&seen);
+        let mut now = hosting::phase(seen.own.as_ref(), seen.brought, seen.awaits);
         if now == Phase::Off {
             self.started = true;
             self.look(cx, |sys| {
@@ -126,9 +104,9 @@ impl HostPage {
             now = Phase::Starting;
         }
         if now != Phase::Starting {
-            self.since = None;
+            (self.since, self.late) = (None, false);
         } else if self.since.get_or_insert_with(Instant::now).elapsed() > START {
-            now = Phase::Failed(Title::HostNotStarting);
+            self.late = true;
         }
         self.code = seen.own.map(|o| o.code).unwrap_or_default();
         self.address = seen.address.map(|a| format!("http://{a}:{}", hosting::PORT)).unwrap_or_default();
@@ -187,8 +165,8 @@ impl Page for HostPage {
                 }
                 cx.cmds.push(Cmd::Back);
             }
-            (Key::Ok, Some(Phase::Failed(_))) if !self.busy => {
-                (self.phase, self.since) = (None, None);
+            (Key::Ok, Some(phase)) if !self.busy && (self.late || reason(phase) != Title::None) => {
+                (self.phase, self.since, self.late) = (None, None, false);
                 self.look(cx, |sys| match sys.own_server() {
                     Some(own) if own.installed => {
                         sys.host(false);
@@ -207,13 +185,14 @@ impl Page for HostPage {
     fn render(&mut self, window: &AppWindow, _cx: &mut Cx) {
         let data = window.global::<HostData>();
         let (view, percent, reason) = match self.phase {
+            _ if self.late => (HostView::Failed, 0, Title::HostNotStarting),
             None => (HostView::Downloading, 0, Title::None),
             Some(Phase::Downloading(percent)) => (HostView::Downloading, percent, Title::None),
             Some(Phase::Installing) => (HostView::Installing, 0, Title::None),
             Some(Phase::Known) if self.settings => (HostView::Address, 0, Title::None),
             Some(Phase::Off | Phase::Starting | Phase::Known) => (HostView::Starting, 0, Title::None),
             Some(Phase::Ready) => (HostView::Ready, 0, Title::None),
-            Some(Phase::Failed(reason)) => (HostView::Failed, 0, reason),
+            Some(failed @ (Phase::Unavailable | Phase::NotBrought(_))) => (HostView::Failed, 0, reason(failed)),
         };
         if self.drawn != self.address {
             self.picture = picture(&self.address).unwrap_or_default();
@@ -231,30 +210,6 @@ impl Page for HostPage {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn seen(installed: bool, on: bool, brought: State, awaits: Option<bool>) -> Seen {
-        Seen { own: Some(Own { installed, on, code: String::new() }), brought, awaits, address: None }
-    }
-
-    #[test]
-    fn each_step_follows_what_the_box_says() {
-        let of = |installed, on, brought, awaits| phase(&seen(installed, on, brought, awaits));
-        assert_eq!(of(false, false, State::Unknown, None), Phase::Downloading(0));
-        assert_eq!(of(false, false, State::Downloading(45), None), Phase::Downloading(45));
-        assert_eq!(of(false, false, State::Installing, None), Phase::Installing);
-        assert_eq!(of(false, false, State::Failed(Reason::Space), None), Phase::Failed(Title::UpdateNoSpace));
-        assert_eq!(of(true, false, State::Current, None), Phase::Off);
-        assert_eq!(of(true, true, State::Current, None), Phase::Starting);
-        assert_eq!(of(true, true, State::Current, Some(true)), Phase::Ready);
-        assert_eq!(of(true, true, State::Current, Some(false)), Phase::Known);
-        // An update that failed later says nothing of a server that runs.
-        assert_eq!(of(true, true, State::Failed(Reason::Download), Some(true)), Phase::Ready);
-    }
-
-    #[test]
-    fn a_box_without_the_helper_cannot_host() {
-        assert_eq!(phase(&Seen { own: None, ..seen(false, false, State::Unknown, None) }), Phase::Failed(Title::HostUnavailable));
-    }
 
     #[test]
     fn the_address_becomes_a_picture() {

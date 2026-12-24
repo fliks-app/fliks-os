@@ -7,13 +7,19 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use fliks_core::api::{self, Approval, Client, PairingStatus};
+use fliks_system::hosting::{self, Host, Phase};
 use fliks_system::network::{self, Network, Security};
+use fliks_system::updates::Reason;
 
 use crate::flow::Event;
 use crate::protocol::{Fault, Join};
 
 pub enum Progress {
     Joined,
+    Downloading(u8),
+    Starting,
+    /// The box's own server is up: its address, and the code of its first account if it has none.
+    Hosting(String, Option<String>),
     /// The code the phone is to approve.
     Code(String),
     Over(Result<(), Fault>),
@@ -25,7 +31,9 @@ pub struct Job {
     pub events: Sender<Event>,
     /// The interface stores the sign-in.
     pub approved: Sender<Approval>,
+    pub host: Arc<dyn Host>,
     pub server_retry: Duration,
+    pub host_start: Duration,
     pub code_poll: Duration,
     /// Tells the events of this attempt from those of one it replaced.
     pub number: u32,
@@ -34,9 +42,10 @@ pub struct Job {
 }
 
 impl Job {
-    pub fn start(self, server: String, name: String, wifi: Option<Join>) {
+    /// Without `server`, this box is the one.
+    pub fn start(self, server: Option<String>, name: String, wifi: Option<Join>) {
         thread::spawn(move || {
-            if let Some(result) = self.run(&server, &name, wifi.as_ref()).transpose() {
+            if let Some(result) = self.run(server.as_deref(), &name, wifi.as_ref()).transpose() {
                 self.say(Progress::Over(result));
             }
         });
@@ -51,12 +60,16 @@ impl Job {
     }
 
     /// `None` when cancelled.
-    fn run(&self, server: &str, name: &str, wifi: Option<&Join>) -> Result<Option<()>, Fault> {
+    fn run(&self, server: Option<&str>, name: &str, wifi: Option<&Join>) -> Result<Option<()>, Fault> {
         if let Some(wifi) = wifi {
             self.join(wifi)?;
             self.say(Progress::Joined);
         }
-        let Some(server) = self.find(server)? else { return Ok(None) };
+        let found = match server {
+            Some(server) => self.find(server)?,
+            None => self.serve()?,
+        };
+        let Some(server) = found else { return Ok(None) };
         let pairing = self.client.pairing_request_on(&server, name).map_err(|e| match e {
             api::Error::Offline(_) => Fault::ServerUnreachable,
             _ => Fault::CodeExpired,
@@ -94,6 +107,49 @@ impl Job {
             network::Error::NoAddress => Fault::NoAddress,
             _ => Fault::JoinFailed,
         })
+    }
+
+    /// Brings the box's own server and starts it.
+    fn serve(&self) -> Result<Option<String>, Fault> {
+        let (mut starting, mut turned) = (None, false);
+        // What an earlier try said is not about this one.
+        if self.host.own().is_some_and(|own| !own.installed) {
+            self.host.bring();
+        }
+        loop {
+            let own = self.host.own();
+            let on = own.as_ref().is_some_and(|o| o.on);
+            let awaits = on.then(|| self.client.awaits_admin(self.host.url()).ok()).flatten();
+            let phase = hosting::phase(own.as_ref(), self.host.brought(), awaits);
+            if self.cancelled() {
+                // Nobody has an account on it: it does not stay on for nothing.
+                if turned && phase != Phase::Known {
+                    self.host.turn(false);
+                }
+                return Ok(None);
+            }
+            match phase {
+                Phase::Unavailable => return Err(Fault::StartFailed),
+                Phase::NotBrought(Reason::Space) => return Err(Fault::NoSpace),
+                Phase::NotBrought(_) => return Err(Fault::DownloadFailed),
+                Phase::Downloading(percent) => self.say(Progress::Downloading(percent)),
+                Phase::Installing => self.say(Progress::Downloading(100)),
+                Phase::Off | Phase::Starting => {
+                    self.say(Progress::Starting);
+                    turned |= phase == Phase::Off && self.host.turn(true);
+                    if starting.get_or_insert_with(Instant::now).elapsed() > self.host_start {
+                        return Err(Fault::StartFailed);
+                    }
+                }
+                Phase::Ready | Phase::Known => {
+                    let address = self.network.state().ok().and_then(|n| n.address()).ok_or(Fault::NoAddress)?;
+                    let code = own.map(|o| o.code).filter(|_| phase == Phase::Ready);
+                    self.say(Progress::Hosting(format!("http://{address}:{}", hosting::PORT), code));
+                    return Ok(Some(self.host.url().into()));
+                }
+            }
+            thread::sleep(self.server_retry);
+        }
     }
 
     /// A link just up may not resolve names yet.

@@ -3,6 +3,7 @@
 use zbus::blocking::{Connection, Proxy};
 
 use crate::bus::{Props, error_name, prop};
+use crate::updates::{Reason, State, Updates};
 
 /// Where the app finds it, like any other server.
 pub const URL: &str = "http://127.0.0.1:4848";
@@ -155,6 +156,73 @@ where
     Ok(proxy(&Connection::system()?)?.call(method, args)?)
 }
 
+/// What making this box a server takes: `fliks-storage` and `fliks-fetch`, or a double in tests.
+pub trait Host: Send + Sync {
+    /// `None`: this box cannot host.
+    fn own(&self) -> Option<Own>;
+    fn turn(&self, on: bool) -> bool;
+    /// Where bringing its file is at.
+    fn brought(&self) -> State;
+    fn bring(&self);
+    fn url(&self) -> &str {
+        URL
+    }
+}
+
+pub struct System;
+
+impl Host for System {
+    fn own(&self) -> Option<Own> {
+        state().ok()
+    }
+
+    fn turn(&self, on: bool) -> bool {
+        turn(on).is_ok()
+    }
+
+    fn brought(&self) -> State {
+        Updates::server().read().state
+    }
+
+    fn bring(&self) {
+        let _ = Updates::server().retry();
+        let _ = Updates::server().install_now();
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// This box cannot host.
+    Unavailable,
+    Downloading(u8),
+    Installing,
+    /// On the box, and has to be turned on.
+    Off,
+    Starting,
+    /// Waits for its first account.
+    Ready,
+    /// It has accounts: sign in.
+    Known,
+    NotBrought(Reason),
+}
+
+/// `awaits`: whether the server still waits for its first account; `None` until it answers.
+pub fn phase(own: Option<&Own>, brought: State, awaits: Option<bool>) -> Phase {
+    let Some(own) = own else { return Phase::Unavailable };
+    match (own.installed, own.on, awaits) {
+        (true, false, _) => Phase::Off,
+        (true, true, None) => Phase::Starting,
+        (true, true, Some(true)) => Phase::Ready,
+        (true, true, Some(false)) => Phase::Known,
+        (false, ..) => match brought {
+            State::Downloading(percent) => Phase::Downloading(percent),
+            State::Ready | State::Installing => Phase::Installing,
+            State::Failed(reason) => Phase::NotBrought(reason),
+            State::Unknown | State::Current | State::Available | State::Checking => Phase::Downloading(0),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,5 +233,21 @@ mod tests {
         assert_eq!(name("Films"), "Films");
         assert_eq!(name("/volume1/Films/"), "Films");
         assert_eq!(name("Vidéos\\Séries"), "Séries");
+    }
+
+    #[test]
+    fn each_step_follows_what_the_box_says() {
+        let of = |installed, on, brought, awaits| phase(Some(&Own { installed, on, code: String::new() }), brought, awaits);
+        assert_eq!(of(false, false, State::Unknown, None), Phase::Downloading(0));
+        assert_eq!(of(false, false, State::Downloading(45), None), Phase::Downloading(45));
+        assert_eq!(of(false, false, State::Installing, None), Phase::Installing);
+        assert_eq!(of(false, false, State::Failed(Reason::Space), None), Phase::NotBrought(Reason::Space));
+        assert_eq!(of(true, false, State::Current, None), Phase::Off);
+        assert_eq!(of(true, true, State::Current, None), Phase::Starting);
+        assert_eq!(of(true, true, State::Current, Some(true)), Phase::Ready);
+        assert_eq!(of(true, true, State::Current, Some(false)), Phase::Known);
+        // An update that failed later says nothing of a server that runs.
+        assert_eq!(of(true, true, State::Failed(Reason::Download), Some(true)), Phase::Ready);
+        assert_eq!(phase(None, State::Unknown, None), Phase::Unavailable);
     }
 }

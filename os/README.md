@@ -129,6 +129,7 @@ Only root and `fliks` may call it, on the system bus: `media.fliks.Storage`, obj
 | `RemoveShare(name)` | |
 | `Server()` | `installed`, `on`, `running`, `code` for the first account; whether it is ready is for `/api/system/health` to say |
 | `SetServer(bool)` | the box's own server, on or off; off keeps its data. `Error.NotFound` without its file |
+| `DeleteServer()` | the box's own server and its library; the disks are let go. `Error.Busy` during an update |
 
 ```sh
 busctl call media.fliks.Storage /media/fliks/Storage media.fliks.Storage Disks
