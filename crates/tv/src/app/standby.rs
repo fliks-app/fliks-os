@@ -39,7 +39,7 @@ const SLEEP: u16 = 142;
 
 pub struct Standby {
     cec: Cec,
-    asleep: bool,
+    pub(super) asleep: bool,
     /// Asleep because the TV went off: the TV coming back ends it.
     by_tv: bool,
     /// Something plays: the idle file is then absent.
@@ -191,6 +191,8 @@ impl App {
 
     fn screen_off(&mut self) {
         self.cx.sleep = None;
+        // A Play still waiting would start in the dark, also with music left on another output.
+        self.cx.sought.forget();
         if self.standby.asleep || (self.playing.is_none() && !self.may_cover()) {
             return;
         }

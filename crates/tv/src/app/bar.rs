@@ -66,12 +66,15 @@ impl App {
                 self.tab_timer.stop();
                 self.section(sections[at]);
             }
-            Key::Ok if sections[at] == Section::Playing => self.show_playing(),
-            Key::Ok => {
+            Key::Ok | Key::Down if sections[at] == Section::Playing => self.show_playing(),
+            // Who goes down from the account wants the page, not "Who is watching?".
+            Key::Down if sections[at] == Section::Account => self.bar = None,
+            // Down opens what it points at, as on a tab.
+            Key::Ok | Key::Down => {
                 self.bar = None;
                 self.section(sections[at]);
             }
-            Key::Down | Key::Menu => self.bar = None,
+            Key::Menu => self.bar = None,
             Key::Back if self.place() == Some(0) && at == 0 => self.bar = None,
             Key::Back => {
                 self.bar = Some(Section::Home);

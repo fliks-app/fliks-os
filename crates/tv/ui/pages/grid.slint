@@ -97,7 +97,7 @@ export component GridPage inherits Rectangle {
         Timer {
             interval: 16ms;
             running: GridData.loaded && made < 3;
-            triggered => { made += 0.2; }
+            triggered => { made += 0.1; }
         }
         private property <float> gone: GridData.leaving ? 1 : 0;
         animate gone { duration: Motion.quick; easing: Motion.leave; }
@@ -122,13 +122,16 @@ export component GridPage inherits Rectangle {
                     height: GridData.pitch-y - 28px;
                     visible: card.shown;
                     if made >= 3 || made > abs(card.row - GridData.scroll / GridData.pitch-y) + card.x / root.width: Rectangle {
-                        Tile { x: 0; y: 0; width: parent.width; height: parent.height - 56px; card: card; }
+                        Tile { x: 0; y: 0; width: parent.width; height: parent.height - 66px; card: card; }
                         Label {
                             x: 0;
                             // Under a focused tile the text moves out of the ring.
-                            y: parent.height - 56px + (card.focused ? 24px : 14px);
+                            y: parent.height - 66px + (card.focused ? 24px : 14px);
                             width: parent.width;
-                            height: 34px;
+                            // Two lines under the focused one: the films of a saga differ at the end.
+                            height: card.focused ? 60px : 34px;
+                            vertical-alignment: top;
+                            wrap: card.focused ? word-wrap : no-wrap;
                             text: card.title;
                             font-size: Theme.caption;
                             color: card.focused ? Theme.tx : Theme.mu;

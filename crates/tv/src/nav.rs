@@ -1,5 +1,7 @@
 //! The page stack, and which of its pages is on screen while one replaces another.
 
+use std::time::Instant;
+
 use crate::Transition;
 
 pub struct Entry<P> {
@@ -10,6 +12,8 @@ pub struct Entry<P> {
     pub failure_focus: usize,
     /// Already on screen once: what it holds does not arrive again.
     visited: bool,
+    /// When the page last read its data on coming back; `None` when it is due again.
+    pub read: Option<Instant>,
 }
 
 /// State changes at once; drawing follows: the drawn page leaves, then the top one enters.
@@ -31,7 +35,7 @@ impl<P> Default for Nav<P> {
 impl<P> Nav<P> {
     pub fn push(&mut self, page: P, kind: Transition) -> u64 {
         self.next += 1;
-        self.stack.push(Entry { id: self.next, page, failure: 0, failure_focus: 0, visited: false });
+        self.stack.push(Entry { id: self.next, page, failure: 0, failure_focus: 0, visited: false, read: Some(Instant::now()) });
         self.kind = kind;
         self.next
     }

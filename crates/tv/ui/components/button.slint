@@ -82,10 +82,16 @@ export component PlayButton inherits Button {
     text: seconds > 0 ? @tr("Resume at {}", time) : @tr("Play");
 }
 
+export component RestartButton inherits Button {
+    has-icon: true;
+    icon: @image-url("../icons/restart.svg");
+    hint: @tr("From the start");
+}
+
 export component LikeButton inherits Button {
     in property <bool> liked;
     has-icon: true;
-    icon: @image-url("../icons/heart.svg");
-    hint: liked ? @tr("Liked") : @tr("Like");
+    icon: liked ? @image-url("../icons/heart-filled.svg") : @image-url("../icons/heart.svg");
+    hint: liked ? @tr("Unlike") : @tr("Like");
     icon-color: liked ? Theme.pr : self.focused ? Theme.bg : Theme.tx;
 }

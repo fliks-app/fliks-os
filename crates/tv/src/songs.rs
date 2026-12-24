@@ -10,7 +10,7 @@ use crate::draw::{self, slots, sync};
 use crate::images::Images;
 
 /// A song, with the cover of its album or with its number, and the name of a disc.
-const WITH_COVER: f32 = 92.0;
+pub const WITH_COVER: f32 = 92.0;
 const NUMBERED: f32 = 80.0;
 const DISC: f32 = 60.0;
 

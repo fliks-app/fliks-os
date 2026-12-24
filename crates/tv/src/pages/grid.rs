@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use fliks_core::api::{Client, MUSIC, Result, encode};
+use fliks_core::api::{Client, Error, MUSIC, Result, encode};
 use fliks_core::focus::{Focus, Key};
 use fliks_core::models::{Genre, Kind, Library, List, Media, Page as Paged};
 use fliks_core::music::queue::Queue;
@@ -12,9 +12,10 @@ use super::{Cmd, Cx, MARGIN, Page, Section, artist::ArtistPage, disc::DiscPage, 
 use crate::covers::{Thing, cover};
 use crate::cursor::Cursor;
 use crate::draw::{self, slots, sync};
+use crate::prefs;
 use crate::sheet::{Sheet, row};
 use crate::shelf::Follow;
-use crate::songs::{Line, SongList};
+use crate::songs::{Line, SongList, WITH_COVER};
 use crate::{AppWindow, Card, Cover, CoverKind, GridData, Head, Row, RowIcon, RowKind, Screen, Title, View};
 
 /// Rows of cells kept alive: those in view and one before, one after.
@@ -38,6 +39,17 @@ enum Item {
     Artist(Artist),
     Song(Box<Track>),
     Playlist(Playlist),
+}
+
+impl Item {
+    fn id(&self) -> i64 {
+        match self {
+            Self::Title(media) => media.id,
+            Self::Artist(artist) => artist.id,
+            Self::Song(track) => track.item_id,
+            Self::Playlist(list) => list.id,
+        }
+    }
 }
 
 /// What has focus: an item, or a control above them.
@@ -72,6 +84,11 @@ impl View {
         }
     }
 
+    /// Films and shows: the sort picked there is kept for the next time.
+    fn video(self) -> bool {
+        matches!(self, Self::Titles | Self::Movies | Self::Shows)
+    }
+
     /// The first is how it opens.
     fn sorts(self) -> &'static [Title] {
         match self {
@@ -89,7 +106,7 @@ impl View {
     /// The width of a column, about, how much taller than wide a picture is, and the text under it.
     fn shape(self) -> (f32, f32, f32) {
         match self {
-            Self::Titles | Self::Movies | Self::Shows => (250.0, 1.5, 56.0),
+            Self::Titles | Self::Movies | Self::Shows => (250.0, 1.5, 66.0),
             Self::Artists => (250.0, 1.0, 48.0),
             _ => (300.0, 1.0, 76.0),
         }
@@ -172,6 +189,10 @@ impl GridPage {
     }
 
     fn query(&self) -> String {
+        self.path(self.pages + 1, PAGE_SIZE)
+    }
+
+    fn path(&self, page: usize, limit: usize) -> String {
         let (sort, order) = match self.sort {
             Title::ByTitle => ("title", "ASC"),
             Title::ByAlbum => ("album", "ASC"),
@@ -182,7 +203,7 @@ impl GridPage {
             _ => ("added", "DESC"),
         };
         let genre = self.genre.as_deref().map(|g| format!("&genre={}", encode(g))).unwrap_or_default();
-        let range = format!("libraryId={}&limit={PAGE_SIZE}&page={}", self.library, self.pages + 1);
+        let range = format!("libraryId={}&limit={limit}&page={page}", self.library);
         let titles = |kind: &str| format!("/api/media?{range}{kind}&sortBy={sort}&sortOrder={order}{genre}");
         match self.view {
             View::Titles => titles(""),
@@ -193,6 +214,52 @@ impl GridPage {
             View::Songs => format!("/api/tracks?{range}&sortBy={sort}&sortOrder={order}"),
             View::Playlists => "/api/playlists".into(),
         }
+    }
+
+    /// The saved choice is for a list read from its start, not for its further pages.
+    fn take_sort(&mut self, saved: u8) {
+        if self.pages == 0 && self.view.video() {
+            self.sort = self.view.sorts().get(usize::from(saved)).copied().unwrap_or(Title::ByAdded);
+        }
+    }
+
+    /// Reads again all that is shown, in one go; the focus stays on its item.
+    fn refresh(&mut self, cx: &mut Cx) {
+        // The server caps a page of artists and songs: longer lists stay as they are.
+        if self.pages == 0 || self.loading || self.pages > 1 && matches!(self.view, View::Artists | View::Songs) {
+            return;
+        }
+        let path = self.path(1, self.pages * PAGE_SIZE);
+        let (asked, view) = (path.clone(), self.view);
+        cx.extra(
+            move |c| ask(c, view, &path),
+            move |page: &mut Self, _, found| {
+                if !page.loading && page.view == view && page.path(1, page.pages * PAGE_SIZE) == asked {
+                    page.replace(found);
+                }
+            },
+        );
+    }
+
+    fn replace(&mut self, (items, total): (Vec<Item>, Option<usize>)) {
+        let at = self.at();
+        let id = self.items.get(at).map(Item::id);
+        self.total = total.unwrap_or(items.len());
+        self.items = items;
+        self.focus.resize_grid(self.items.len(), self.cols);
+        let at = self.items.iter().position(|i| Some(i.id()) == id).unwrap_or(at.min(self.items.len().saturating_sub(1)));
+        self.focus.set(at / self.cols, at % self.cols);
+    }
+
+    /// Rewind and Forward move by a screen.
+    fn jump(&mut self, key: Key) -> bool {
+        let pitch = if self.view == View::Songs { WITH_COVER } else { self.pitch() };
+        let rows = (VIEW / pitch).ceil().max(1.0) as usize;
+        let row = self.focus.row();
+        let last = self.items.len().div_ceil(self.cols).saturating_sub(1);
+        let to = if key == Key::Rewind { row.saturating_sub(rows) } else { (row + rows).min(last) };
+        self.focus.set(to, self.focus.col());
+        to != row
     }
 
     fn add(&mut self, (items, total): (Vec<Item>, Option<usize>)) {
@@ -276,7 +343,14 @@ impl GridPage {
         match self.picks.current().cloned() {
             Some(Pick::View(view)) => return self.show(view, cx),
             Some(Pick::Genre(genre)) => self.genre = genre,
-            Some(Pick::Sort(sort)) => self.sort = sort,
+            Some(Pick::Sort(sort)) => {
+                self.sort = sort;
+                if self.view.video() {
+                    let at = self.view.sorts().iter().position(|&s| s == sort).unwrap_or(0) as u8;
+                    cx.prefs.settings.sorts.insert(prefs::account(&cx.client), at);
+                    cx.save_prefs();
+                }
+            }
             None => return,
         }
         self.pages = 0;
@@ -457,24 +531,43 @@ impl Page for GridPage {
     }
 
     fn load(&mut self, cx: &mut Cx) {
+        self.take_sort(cx.prefs.settings.sorts.get(&prefs::account(&cx.client)).copied().unwrap_or(0));
         self.loading = true;
         let path = self.query();
         let (asked, view) = (path.clone(), self.view);
-        cx.fetch(
-            move |c| ask(c, view, &path),
-            move |page: &mut Self, _, found| {
-                // An answer to an older choice is stale.
+        let work = move |c: &Client| ask(c, view, &path);
+        // An answer to an older choice is stale.
+        if self.pages == 0 {
+            cx.fetch(work, move |page: &mut Self, _, found| {
                 if page.query() == asked {
                     page.add(found);
                 }
-            },
-        );
+            });
+        } else {
+            // The titles shown stay when the next ones cannot be had: the next key asks again.
+            cx.spawn(work, move |page: &mut Self, cx, found| {
+                if page.query() != asked {
+                    return;
+                }
+                match found {
+                    Ok(found) => page.add(found),
+                    Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
+                    Err(_) => page.loading = false,
+                }
+            });
+        }
         if self.genres.is_empty() {
             let path = format!("/api/media/genres?libraryId={}", self.library);
             cx.spawn(
                 move |c| c.get::<List<Genre>>(&path),
                 |page: &mut Self, _, found| page.genres = found.map(|l| l.0.into_iter().map(|g| g.genre).collect()).unwrap_or_default(),
             );
+        }
+    }
+
+    fn returned(&mut self, changed: bool, cx: &mut Cx) {
+        if changed {
+            self.refresh(cx);
         }
     }
 
@@ -488,10 +581,10 @@ impl Page for GridPage {
             Key::Back => cx.cmds.push(Cmd::Back),
             Key::Up if self.focus.row() == 0 => self.zone = self.controls()[0],
             _ => {
-                if self.focus.press(key) {
+                if self.focus.press(key) || matches!(key, Key::Rewind | Key::Forward) && self.jump(key) {
                     self.follow.moved(cx, |page: &mut Self, _| page.follow.settle());
                 }
-                let near_end = (self.focus.row() + 4) * self.cols >= self.items.len();
+                let near_end = (self.focus.row() + 8) * self.cols >= self.items.len();
                 if near_end && !self.loading && self.items.len() < self.total {
                     self.load(cx);
                 }
@@ -550,6 +643,55 @@ impl Page for GridPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn films(ids: &[i64]) -> (Vec<Item>, Option<usize>) {
+        let item = |&id| Item::Title(Box::new(Media { id, kind: Kind::Movie, ..Media::default() }));
+        (ids.iter().map(item).collect(), Some(ids.len()))
+    }
+
+    fn page() -> GridPage {
+        GridPage::new(Library { id: 1, name: String::new(), media_types: Vec::new() })
+    }
+
+    #[test]
+    fn a_sort_picked_elsewhere_waits_for_the_list_to_start_over() {
+        let mut page = page();
+        page.take_sort(1);
+        page.add(films(&[]));
+        page.take_sort(2);
+        assert!(page.sort == Title::ByTitle);
+        page.pages = 0;
+        page.take_sort(2);
+        assert!(page.sort == Title::ByYear);
+    }
+
+    #[test]
+    fn forward_and_rewind_move_a_screen_and_stop_at_the_ends() {
+        let mut page = page();
+        page.cols = 2;
+        page.width = 200.0;
+        page.add(films(&[1, 2, 3, 4, 5, 6, 7, 8, 9]));
+        assert!(page.jump(Key::Forward));
+        assert_eq!(page.focus.row(), 2);
+        assert!(page.jump(Key::Forward) && !page.jump(Key::Forward));
+        assert_eq!(page.focus.row(), 4);
+        assert!(page.jump(Key::Rewind));
+        assert_eq!(page.focus.row(), 2);
+        assert!(page.jump(Key::Rewind) && !page.jump(Key::Rewind));
+        assert_eq!(page.focus.row(), 0);
+    }
+
+    #[test]
+    fn a_refresh_keeps_the_focus_on_its_title() {
+        let mut page = page();
+        page.cols = 2;
+        page.add(films(&[1, 2, 3]));
+        page.focus.set(1, 0);
+        page.replace(films(&[9, 1, 2, 3]));
+        assert_eq!(page.at(), 3);
+        page.replace(films(&[9]));
+        assert_eq!(page.at(), 0);
+    }
 
     #[test]
     fn the_columns_fill_the_page() {

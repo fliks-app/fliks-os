@@ -54,7 +54,11 @@ export component Shelf inherits Rectangle {
                 spacing: Theme.gap;
                 Label { text: root.caption.meta.title; font-size: 32px; font-weight: 700; max-width: 700px; overflow: elide; }
                 if root.caption.label != "": Label { text: root.caption.label; color: Theme.mu; }
-                if root.caption.minutes > 0: Label { text: @tr("{} min left", root.caption.minutes); color: Theme.mu; }
+                if root.caption.minutes > 0: Label {
+                    text: root.caption.minutes >= 60 ? @tr("{} h {} min left", floor(root.caption.minutes / 60), mod(root.caption.minutes, 60))
+                        : @tr("{} min left", root.caption.minutes);
+                    color: Theme.mu;
+                }
                 if root.caption.minutes == 0: MetaLine { height: parent.height; meta: root.caption.meta; ink: Theme.mu; }
             }
             Label {

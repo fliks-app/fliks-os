@@ -71,6 +71,21 @@ impl JoinPage {
         Self::build(Vec::new(), Security::Wpa2, true, false)
     }
 
+    /// Which text is being typed, for the draft.
+    fn which(&self) -> String {
+        if self.naming { "network name".into() } else { format!("password of {:?}", self.ssid) }
+    }
+
+    fn keep(&self, cx: &mut Cx) {
+        cx.draft = Some((self.which(), self.keyboard.text.clone()));
+    }
+
+    fn restore(&mut self, cx: &mut Cx) {
+        if let Some((_, text)) = cx.draft.as_ref().filter(|(which, _)| *which == self.which()) {
+            self.keyboard = Keyboard::new(text, 0, true);
+        }
+    }
+
     fn join(&mut self, cx: &mut Cx) {
         self.joining = true;
         self.on_reveal = false;
@@ -88,7 +103,10 @@ impl JoinPage {
                 }
                 page.joining = false;
                 match result {
-                    Ok(()) => cx.cmds.push(Cmd::Back),
+                    Ok(()) => {
+                        cx.draft = None;
+                        cx.cmds.push(Cmd::Back);
+                    }
                     Err(e) => {
                         page.note = notes::network(&e);
                         // A saved password that no longer works is asked again.
@@ -108,6 +126,8 @@ impl Page for JoinPage {
     fn load(&mut self, cx: &mut Cx) {
         if self.direct {
             self.join(cx);
+        } else {
+            self.restore(cx);
         }
     }
 
@@ -126,11 +146,17 @@ impl Page for JoinPage {
                 }
             }
             Key::Back if self.hidden && !self.naming => {
+                self.keep(cx);
                 self.naming = true;
                 self.on_reveal = false;
                 self.keyboard = Keyboard::new(&String::from_utf8_lossy(&self.ssid), 0, true);
             }
-            Key::Back => cx.cmds.push(Cmd::Back),
+            Key::Back => {
+                if !self.direct {
+                    self.keep(cx);
+                }
+                cx.cmds.push(Cmd::Back);
+            }
             // Open or saved and it failed: the button tries again.
             Key::Ok if self.direct => self.join(cx),
             _ if self.direct => {}
@@ -155,6 +181,7 @@ impl Page for JoinPage {
                 self.ssid = self.keyboard.text.clone().into_bytes();
                 self.naming = false;
                 self.keyboard = Keyboard::new("", 0, true);
+                self.restore(cx);
             }
             Event::Submit if !self.naming => self.join(cx),
             Event::Changed => {
