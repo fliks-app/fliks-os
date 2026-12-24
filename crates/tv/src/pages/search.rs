@@ -114,9 +114,13 @@ impl SearchPage {
         );
     }
 
-    /// Back to the letters; `false` when already there.
+    /// Back to the letters, from where Down enters the first row; `false` when already there.
     fn leave_results(&mut self) -> bool {
-        std::mem::take(&mut self.in_results)
+        let left = std::mem::take(&mut self.in_results);
+        if left {
+            self.focus.set(0, self.focus.col_of(0));
+        }
+        left
     }
 
     fn open(&self, cx: &mut Cx) {
@@ -248,8 +252,11 @@ mod tests {
     #[test]
     fn back_goes_to_the_letters_then_leaves() {
         let mut page = SearchPage::new();
+        page.focus = Focus::new(&[3, 3, 3], Vertical::Remember);
+        page.focus.set(2, 1);
         page.in_results = true;
         assert!(page.leave_results());
+        assert_eq!((page.in_results, page.focus.row()), (false, 0), "Down enters the first row");
         assert!(!page.leave_results(), "the next Back is the page's");
     }
 }
