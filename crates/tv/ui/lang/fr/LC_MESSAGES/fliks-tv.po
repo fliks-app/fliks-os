@@ -777,8 +777,8 @@ msgstr "Dolby et DTS vers l'ampli"
 msgid "Output"
 msgstr "Sortie"
 
-msgid "Night mode"
-msgstr "Mode nuit"
+msgid "Reduce loud sounds"
+msgstr "Réduire les sons forts"
 
 msgid "Clearer voices"
 msgstr "Voix plus claires"
