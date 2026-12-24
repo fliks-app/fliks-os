@@ -85,6 +85,7 @@ impl Keyboard {
         match (self.row(), self.col()) {
             (MODES, layer) => {
                 self.set_layer(layer);
+                self.focus.set(LINE, 1);
                 Event::None
             }
             (SUBMIT, _) => Event::Submit,
@@ -131,6 +132,15 @@ mod tests {
         k.press(Key::Right);
         k.press(Key::Ok);
         assert_eq!(k.text, " ");
+    }
+
+    #[test]
+    fn a_chosen_layer_takes_focus_back_to_the_line() {
+        let mut k = Keyboard::new("", 0, true);
+        k.press(Key::Up);
+        k.press(Key::Right);
+        k.press(Key::Ok);
+        assert_eq!((k.layer(), k.row(), k.col()), (1, 1, 1));
     }
 
     #[test]

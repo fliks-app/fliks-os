@@ -49,26 +49,14 @@ msgstr "Titre d’un film ou d’une série"
 msgid "No results"
 msgstr "Aucun résultat"
 
-msgid "Server address"
-msgstr "Adresse du serveur"
-
 msgid "Example: 192.168.1.10:3000"
 msgstr "Exemple : 192.168.1.10:3000"
-
-msgid "Server not found"
-msgstr "Serveur introuvable"
 
 msgid "Searching…"
 msgstr "Recherche…"
 
 msgid "Continue"
 msgstr "Continuer"
-
-msgid "Quick sign-in"
-msgstr "Connexion rapide"
-
-msgid "Open Fliks on a signed-in phone or computer and enter this code on the “Sign-in requests” page."
-msgstr "Ouvrez Fliks sur un téléphone ou un ordinateur connecté et saisissez ce code sur la page « Demandes de connexion »."
 
 msgid "Change server"
 msgstr "Changer de serveur"
@@ -385,9 +373,6 @@ msgstr "Aucun appareil trouvé"
 msgid "Bluetooth unavailable"
 msgstr "Bluetooth indisponible"
 
-msgid "This device: {} · Expires in {} min"
-msgstr "Cet appareil : {} · Expire dans {} min"
-
 msgid "Hide"
 msgstr "Masquer"
 
@@ -469,23 +454,14 @@ msgstr "Avance rapide"
 msgid "Press the “{}” button"
 msgstr "Appuyez sur la touche « {} »"
 
-msgid "Pair your remote"
-msgstr "Associez votre télécommande"
-
 msgid "Bring the remote close to the TV."
 msgstr "Rapprochez la télécommande de la TV."
-
-msgid "Hold the Home button for 10 seconds."
-msgstr "Maintenez la touche Accueil pendant 10 secondes."
 
 msgid "{} of {}"
 msgstr "{} sur {}"
 
 msgid "Wait to skip. Hold a button to cancel."
 msgstr "Attendez pour passer. Maintenez une touche pour annuler."
-
-msgid "The TV remote and a USB keyboard work too."
-msgstr "La télécommande de la TV et un clavier USB fonctionnent aussi."
 
 msgid "Connection failed"
 msgstr "Connexion impossible"
@@ -508,9 +484,6 @@ msgstr "Temps écoulé"
 msgid "Expires in {} s"
 msgstr "Expire dans {} s"
 
-msgid "Type this number in the app"
-msgstr "Saisissez ce nombre dans l’application"
-
 msgid "Connected to “{}”"
 msgstr "Connecté à « {} »"
 
@@ -531,9 +504,6 @@ msgstr "Configurez avec la télécommande"
 
 msgid "Start again"
 msgstr "Recommencer"
-
-msgid "To pair the remote, hold its Home button."
-msgstr "Pour associer la télécommande, maintenez sa touche Accueil."
 
 msgid "Arrows, OK and Back need a button"
 msgstr "Il faut une touche pour les flèches, OK et Retour"
@@ -1043,3 +1013,57 @@ msgstr "Pile de la télécommande faible"
 
 msgid "Nothing to show"
 msgstr "Rien à afficher"
+
+msgid "TV"
+msgstr "TV"
+
+msgid "Fliks is not answering"
+msgstr "Fliks ne répond pas"
+
+msgid "No Wi-Fi. Choose your network"
+msgstr "Pas de Wi-Fi. Choisissez votre réseau"
+
+msgid "Choose Wi-Fi"
+msgstr "Choisir le Wi-Fi"
+
+msgid "Your Fliks address"
+msgstr "Adresse de votre Fliks"
+
+msgid "Ask whoever runs your Fliks"
+msgstr "Demandez à la personne qui gère votre Fliks"
+
+msgid "Address not found. Check it"
+msgstr "Adresse introuvable. Vérifiez-la"
+
+msgid "Set up with a phone"
+msgstr "Configurer avec un téléphone"
+
+msgid "Link your account"
+msgstr "Reliez votre compte"
+
+msgid "On a phone signed in to Fliks: Sign-in requests, then this code"
+msgstr "Sur un téléphone connecté à Fliks : Demandes de connexion, puis ce code"
+
+msgid "Or ask a relative to approve this code from your account"
+msgstr "Ou demandez à un proche de valider ce code depuis votre compte"
+
+msgid "Connect your remote"
+msgstr "Connectez votre télécommande"
+
+msgid "Hold its pairing button (often Home, 10 s)."
+msgstr "Maintenez sa touche d’association (souvent Accueil, 10 s)."
+
+msgid "Or press OK on the TV’s remote"
+msgstr "Ou appuyez sur OK sur celle de la TV"
+
+msgid "TV remote not answering? Turn on Anynet+, Simplink or Bravia Sync"
+msgstr "La télécommande de la TV ne répond pas ? Activez Anynet+, Simplink ou Bravia Sync"
+
+msgid "Remote: hold Home (or its pairing button)"
+msgstr "Télécommande : maintenez Accueil (ou sa touche d’association)"
+
+msgid "Enter this number on the phone"
+msgstr "Saisissez ce nombre sur le téléphone"
+
+msgid "Press a button on your remote"
+msgstr "Appuyez sur une touche de votre télécommande"

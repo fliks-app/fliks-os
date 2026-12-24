@@ -1,0 +1,182 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: mul\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgid "Press a button on your remote"
+msgstr "Appuyez sur une touche de votre télécommande\nPress a button on your remote"
+
+msgid "Connect your remote"
+msgstr "Connectez votre télécommande\nConnect your remote"
+
+msgid "Bring the remote close to the TV."
+msgstr "Rapprochez la télécommande de la TV.\nBring the remote close to the TV."
+
+msgid "Hold its pairing button (often Home, 10 s)."
+msgstr "Maintenez sa touche d’association (souvent Accueil, 10 s).\nHold its pairing button (often Home, 10 s)."
+
+msgid "Or press OK on the TV’s remote"
+msgstr "Ou appuyez sur OK sur celle de la TV\nOr press OK on the TV’s remote"
+
+msgid "TV remote not answering? Turn on Anynet+, Simplink or Bravia Sync"
+msgstr "La télécommande de la TV ne répond pas ? Activez Anynet+, Simplink ou Bravia Sync\nTV remote not answering? Turn on Anynet+, Simplink or Bravia Sync"
+
+msgid "Wrong password"
+msgstr "Mot de passe incorrect · Wrong password"
+
+msgid "Network not found"
+msgstr "Réseau introuvable · Network not found"
+
+msgid "No address received"
+msgstr "Aucune adresse reçue · No address received"
+
+msgid "Connection failed"
+msgstr "Connexion impossible · Connection failed"
+
+msgid "Server unreachable"
+msgstr "Serveur injoignable · Server unreachable"
+
+msgid "Sign-in not approved"
+msgstr "Connexion non approuvée · Sign-in not approved"
+
+msgid "Update the app"
+msgstr "Mettez l’application à jour · Update the app"
+
+msgid "Bring your phone closer"
+msgstr "Rapprochez votre téléphone · Bring your phone closer"
+
+msgid "Too many codes"
+msgstr "Trop de codes · Too many codes"
+
+msgid "Time is up"
+msgstr "Temps écoulé · Time is up"
+
+msgid "Bluetooth unavailable"
+msgstr "Bluetooth indisponible · Bluetooth unavailable"
+
+msgid "Continue with the remote"
+msgstr "Continuer avec la télécommande · Continue with the remote"
+
+msgid "Set up your {}"
+msgstr "Configurez votre {0}\nSet up your {0}"
+
+msgid "Open Fliks on your phone."
+msgstr "Ouvrez Fliks sur votre téléphone.\nOpen Fliks on your phone."
+
+msgid "In Settings, tap “Add a Fliks device”."
+msgstr "Dans Paramètres, touchez « Ajouter un appareil Fliks ».\nIn Settings, tap “Add a Fliks device”."
+
+msgid "Remote: hold Home (or its pairing button)"
+msgstr "Télécommande : maintenez Accueil (ou sa touche d’association)\nRemote: hold Home (or its pairing button)"
+
+msgid "Enter this code on your phone"
+msgstr "Saisissez ce code sur votre téléphone\nEnter this code on your phone"
+
+msgid "Expires in {} s"
+msgstr "Expire dans {0} s · Expires in {0} s"
+
+msgid "Enter this number on the phone"
+msgstr "Saisissez ce nombre sur le téléphone\nEnter this number on the phone"
+
+msgid "Setting up “{}”"
+msgstr "Configuration de « {0} »\nSetting up “{0}”"
+
+msgid "Connected to “{}”"
+msgstr "Connecté à « {0} » · Connected to “{0}”"
+
+msgid "Network cable"
+msgstr "Câble réseau · Network cable"
+
+msgid "Fliks server"
+msgstr "Serveur Fliks · Fliks server"
+
+msgid "Your account"
+msgstr "Votre compte · Your account"
+
+msgid "Number: {}"
+msgstr "Nombre : {0} · Number: {0}"
+
+msgid "Fix it on your phone."
+msgstr "Corrigez-le sur votre téléphone. · Fix it on your phone."
+
+msgid "Keep your phone close."
+msgstr "Gardez votre téléphone à proximité. · Keep your phone close."
+
+msgid "“{}” is ready"
+msgstr "« {0} » est prête\n“{0}” is ready"
+
+msgid "Phone setup stopped"
+msgstr "Configuration arrêtée\nPhone setup stopped"
+
+msgid "Set up with the remote"
+msgstr "Configurez avec la télécommande\nSet up with the remote"
+
+msgid "Start again"
+msgstr "Recommencer · Start again"
+
+msgid "Connecting…"
+msgstr "Connexion… · Connecting…"
+
+msgid "No answer"
+msgstr "Pas de réponse · No answer"
+
+msgid "Connection refused"
+msgstr "Connexion refusée · Connection refused"
+
+msgid "Network not supported"
+msgstr "Réseau non pris en charge · Network not supported"
+
+msgid "Wi-Fi unavailable"
+msgstr "Wi-Fi indisponible · Wi-Fi unavailable"
+
+msgid "That did not work"
+msgstr "Cela n’a pas fonctionné · That did not work"
+
+msgid "Cancelled"
+msgstr "Annulé · Cancelled"
+
+msgid "Wi-Fi is off"
+msgstr "Le Wi-Fi est désactivé · Wi-Fi is off"
+
+msgid "Invalid address"
+msgstr "Adresse non valide · Invalid address"
+
+msgid "Searching…"
+msgstr "Recherche… · Searching…"
+
+msgid "Pairing…"
+msgstr "Association… · Pairing…"
+
+msgid "Type {} on the keyboard, then Enter"
+msgstr "Tapez {0} sur le clavier, puis Entrée · Type {0} on the keyboard, then Enter"
+
+msgid "Almost ready…"
+msgstr "Presque prêt… · Almost ready…"
+
+msgid "Ready"
+msgstr "Prêt · Ready"
+
+msgid "Buttons not received. Try again"
+msgstr "Touches non reçues. Réessayez · Buttons not received. Try again"
+
+msgid "Could not connect"
+msgstr "Connexion impossible · Could not connect"
+
+msgid "Pairing refused"
+msgstr "Association refusée · Pairing refused"
+
+msgid "Another pairing is running"
+msgstr "Une association est déjà en cours · Another pairing is running"
+
+msgid "Your only remote: add another first"
+msgstr "Votre seule télécommande : ajoutez-en une autre · Your only remote: add another first"
+
+msgid "No device found"
+msgstr "Aucun appareil trouvé · No device found"
+
+msgid "Saved"
+msgstr "Enregistré · Saved"
+
+msgid "Arrows, OK and Back need a button"
+msgstr "Il faut une touche pour les flèches, OK et Retour · Arrows, OK and Back need a button"

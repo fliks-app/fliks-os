@@ -7,6 +7,8 @@ import { KeyboardData, KeyboardLine, KeyboardHints } from "../components/keyboar
 export global AddressData {
     // 0 none, 1 not found, 2 searching
     in property <int> state;
+    in property <bool> phone;
+    in property <bool> on-phone;
 }
 
 export component AddressPage inherits Rectangle {
@@ -17,7 +19,16 @@ export component AddressPage inherits Rectangle {
         height: 70px;
         horizontal-alignment: center;
         font-size: Theme.title;
-        text: @tr("Server address");
+        text: @tr("Your Fliks address");
+    }
+    Label {
+        x: 0;
+        y: 262px;
+        width: parent.width;
+        height: 36px;
+        horizontal-alignment: center;
+        color: Theme.mu;
+        text: @tr("Ask whoever runs your Fliks");
     }
     Field { x: (parent.width - self.width) / 2; y: 308px; placeholder: @tr("Example: 192.168.1.10:3000"); }
     Label {
@@ -26,7 +37,7 @@ export component AddressPage inherits Rectangle {
         width: parent.width;
         height: 36px;
         horizontal-alignment: center;
-        text: AddressData.state == 1 ? @tr("Server not found") : AddressData.state == 2 ? @tr("Searching…") : "";
+        text: AddressData.state == 1 ? @tr("Address not found. Check it") : AddressData.state == 2 ? @tr("Searching…") : "";
         color: AddressData.state == 1 ? Theme.error : Theme.mu;
     }
     KeyboardLine { x: Theme.page-margin; y: 500px; width: parent.width - 2 * Theme.page-margin; }
@@ -35,6 +46,12 @@ export component AddressPage inherits Rectangle {
         y: 800px;
         text: @tr("Continue");
         focused: KeyboardData.row == 2;
+    }
+    if AddressData.phone: Button {
+        x: (parent.width - self.width) / 2;
+        y: 890px;
+        text: @tr("Set up with a phone");
+        focused: AddressData.on-phone;
     }
     KeyboardHints { x: 0; y: 976px; width: parent.width; }
 }

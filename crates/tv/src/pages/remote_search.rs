@@ -25,6 +25,10 @@ pub struct RemoteSearch {
     pub code: String,
     /// No control works over Bluetooth: one is being looked for.
     pub wanted: bool,
+    /// Unattended: paired remotes first, and forgotten only once they keep refusing.
+    pub keep: bool,
+    /// Times a remote on the air refused its pairing.
+    refused: u32,
     attempt: u32,
     pause: u32,
     failures: usize,
@@ -32,10 +36,12 @@ pub struct RemoteSearch {
     sys: Option<Arc<dyn System>>,
 }
 
-/// New remotes first, then the paired ones that are not ready; each failure passes to the next.
-fn pick(devices: &[Device], failures: usize) -> Option<Device> {
-    let mut remotes: Vec<_> = devices.iter().filter(|d| d.kind == Kind::Remote && !d.ready).collect();
-    remotes.sort_by_key(|d| d.paired);
+/// New remotes first, or paired ones with `keep`, which then waits for one to be on the air.
+/// Each failure passes to the next.
+fn pick(devices: &[Device], failures: usize, keep: bool) -> Option<Device> {
+    let wanted = |d: &&Device| d.kind == Kind::Remote && !d.ready && (!keep || !d.paired || d.seen);
+    let mut remotes: Vec<_> = devices.iter().filter(wanted).collect();
+    remotes.sort_by_key(|d| d.paired != keep);
     remotes.get(failures.checked_rem(remotes.len())?).map(|&d| d.clone())
 }
 
@@ -81,7 +87,7 @@ impl RemoteSearch {
                 };
                 search.wanted = wanted;
                 search.note = if wanted { Note::Searching } else { Note::None };
-                if let Some(remote) = pick(&state.devices, search.failures).filter(|_| wanted) {
+                if let Some(remote) = pick(&state.devices, search.failures, search.keep).filter(|_| wanted) {
                     search.attempt += 1;
                     search.note = Note::Pairing;
                     let address = remote.address.clone();
@@ -114,7 +120,10 @@ fn done<P: Searches>(page: &mut P, cx: &mut Cx, attempt: u32, result: Result<(),
     (search.note, search.pause) = (notes::bluetooth(&e), PAUSE);
     search.failures += 1;
     // A remote that was reset is on the air but refuses its old pairing: start over.
-    if let Some(remote) = search.target.take().filter(|d| d.paired && d.seen) {
+    let Some(remote) = search.target.take().filter(|d| d.paired && d.seen) else { return };
+    search.refused += 1;
+    if !search.keep || search.refused >= 3 {
+        search.refused = 0;
         let sys = cx.sys.clone();
         std::thread::spawn(move || sys.forget_device(&remote.address, &[]));
     }
@@ -143,8 +152,10 @@ mod tests {
             seen: false,
         };
         let devices = [remote("old", true, false), remote("works", true, true), remote("new", false, false)];
-        let picked = |n| pick(&devices, n).map(|d| d.address);
+        let picked = |n| pick(&devices, n, false).map(|d| d.address);
         assert_eq!([picked(0), picked(1), picked(2)].map(Option::unwrap), ["new", "old", "new"]);
-        assert_eq!(pick(&[], 3), None);
+        assert_eq!(pick(&[], 3, false), None);
+        // A paired remote that is silent is left alone.
+        assert_eq!(pick(&devices, 0, true).map(|d| d.address).unwrap(), "new");
     }
 }
