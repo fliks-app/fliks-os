@@ -34,7 +34,7 @@ FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends qemu-system-arm && rm -rf /var/lib/apt/lists/*
 DOCKER
 run_cmd() { # guest-side command finding and running the script, then the kernel command line
-	printf "root=PARTLABEL=rootA rootfstype=squashfs ro rootwait console=$1,115200 loglevel=4 panic=5 systemd.run=\"/bin/sh -c 'sleep 45; %s'\" systemd.run_success_action=poweroff systemd.run_failure_action=poweroff" \
+	printf "root=PARTLABEL=rootA rootfstype=squashfs ro rootwait console=$1,115200 loglevel=4 panic=5 $3 systemd.run=\"/bin/sh -c 'sleep 45; %s'\" systemd.run_success_action=poweroff systemd.run_failure_action=poweroff" \
 		"$(printf %s "$2" | base64 -w0 | sed 's/.*/echo & | base64 -d | sh/')"
 }
 if [ "$board" = pi3 ]; then
@@ -42,7 +42,8 @@ if [ "$board" = pi3 ]; then
 	spare=$(sfdisk -d "$q/disk.img" | sed -n 's/.*start= *\([0-9]*\),.*name="spare".*/\1/p')
 	dd if="$q/guest.sh" of="$q/disk.img" bs=512 seek="$spare" conv=notrunc 2>/dev/null
 	cp "$images/Image" "$images/bcm2710-rpi-3-b.dtb" "$q/"
-	cmd=$(run_cmd ttyAMA0 'tr -d \\000 </dev/disk/by-partlabel/spare >/run/guest.sh; sh /run/guest.sh >/dev/console 2>&1')
+	# QEMU resets the machine as soon as the watchdog is armed; its PL011 is ttyAMA1 with this DTB.
+	cmd=$(run_cmd ttyAMA1 'tr -d \\000 </dev/disk/by-partlabel/spare >/run/guest.sh; sh /run/guest.sh >/dev/console 2>&1' systemd.watchdog_sec=0)
 	set -- -M raspi3b -kernel /q/Image -dtb /q/bcm2710-rpi-3-b.dtb -drive if=sd,file=/q/disk.img,format=raw
 else
 	# The guest script is found by its first bytes: virtio disks have no stable order.
