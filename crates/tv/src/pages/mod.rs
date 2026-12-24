@@ -33,6 +33,7 @@ mod welcome;
 mod who;
 
 use std::any::Any;
+use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
@@ -219,6 +220,22 @@ impl Sought {
     }
 }
 
+/// Each page's last `fetch`: an older one that fails late says nothing.
+#[derive(Default)]
+pub struct Fetches(HashMap<u64, u64>);
+
+impl Fetches {
+    fn begin(&mut self, page: u64) -> u64 {
+        let last = self.0.entry(page).or_default();
+        *last += 1;
+        *last
+    }
+
+    fn fails(&self, page: u64, fetch: u64) -> bool {
+        self.0.get(&page) == Some(&fetch)
+    }
+}
+
 /// What a page works with.
 pub struct Cx {
     /// The page being served.
@@ -236,6 +253,7 @@ pub struct Cx {
     /// The libraries the top bar shows, as the home page last read them.
     pub libraries: Vec<Library>,
     pub cmds: Vec<Cmd>,
+    pub fetches: Fetches,
     /// A phone's sign-in is on its way.
     pub signing_in: bool,
     /// A film or music plays.
@@ -448,14 +466,15 @@ impl Cx {
 
     /// A page's data: shown as a failure when it cannot be had.
     pub fn fetch<P: Page, T: Send + 'static>(
-        &self,
+        &mut self,
         work: impl FnOnce(&Client) -> Result<T> + Send + 'static,
         done: impl FnOnce(&mut P, &mut Cx, T) + Send + 'static,
     ) {
         let (id, client) = (self.id, self.client.clone());
+        let fetch = self.fetches.begin(id);
         std::thread::spawn(move || {
             let answer = work(&client);
-            let _ = slint::invoke_from_event_loop(move || app::with(|app| app.data(id, done, answer)));
+            let _ = slint::invoke_from_event_loop(move || app::with(|app| app.data(id, fetch, done, answer)));
         });
     }
 
@@ -557,7 +576,7 @@ impl App {
         self.on_page(id, |page, cx| done(page, cx, answer));
     }
 
-    pub fn data<P: Page, T>(&mut self, id: u64, done: impl FnOnce(&mut P, &mut Cx, T), answer: Result<T>) {
+    pub fn data<P: Page, T>(&mut self, id: u64, fetch: u64, done: impl FnOnce(&mut P, &mut Cx, T), answer: Result<T>) {
         match answer {
             Ok(data) => {
                 if let Some(entry) = self.nav.get_mut(id) {
@@ -574,6 +593,9 @@ impl App {
                 let Some(entry) = self.nav.get_mut(id) else { return };
                 if matches!(e, Error::SignedOut) {
                     return self.cx.cmds.push(Cmd::SignIn);
+                }
+                if !self.cx.fetches.fails(id, fetch) {
+                    return;
                 }
                 if entry.failure == 0 {
                     eprintln!("page load failed: {}", redact(&format!("{e:?}")));
@@ -639,6 +661,7 @@ impl Cx {
             running: false,
             libraries: Vec::new(),
             cmds: Vec::new(),
+            fetches: Default::default(),
             signing_in: false,
             plays: false,
             music: None,
@@ -661,6 +684,14 @@ impl Cx {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_fetch_that_fails_late_does_not_cover_a_newer_one() {
+        let mut fetches = Fetches::default();
+        let (old, new, other) = (fetches.begin(1), fetches.begin(1), fetches.begin(2));
+        assert!(!fetches.fails(1, old));
+        assert!(fetches.fails(1, new) && fetches.fails(2, other));
+    }
 
     #[test]
     fn a_silent_server_is_asked_less_and_less() {

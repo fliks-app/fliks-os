@@ -30,6 +30,8 @@ struct Server {
     away: AtomicBool,
     /// The resume place is not answered in time.
     slow: AtomicBool,
+    /// What the next heartbeats are answered, before the usual.
+    proxy: Mutex<Vec<u16>>,
 }
 
 impl Server {
@@ -67,6 +69,9 @@ fn server(name: &str) -> (Arc<Server>, Arc<Client>) {
             "/api/media/5/subtitles" => (200, SUBS.into()),
             "/api/auth/stream-token" if state.away.load(Ordering::SeqCst) => (502, "{}".into()),
             "/api/auth/stream-token" => (201, r#"{"streamToken":"st","expiresAt":1}"#.into()),
+            "/api/playback/media/5/state" if !state.proxy.lock().unwrap().is_empty() => {
+                (state.proxy.lock().unwrap().remove(0), "<html>off</html>".into())
+            }
             "/api/playback/media/5/state" if state.away.load(Ordering::SeqCst) => (502, "{}".into()),
             "/api/playback/media/5/state" if target.starts_with("GET ") && state.slow.load(Ordering::SeqCst) => {
                 std::thread::sleep(Duration::from_secs(5));
@@ -867,6 +872,25 @@ fn a_position_the_server_missed_is_sent_once_it_is_back() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(server.beat()["positionSeconds"], 200.0);
+    cleanup(&client);
+}
+
+#[test]
+fn a_position_a_proxy_refused_is_sent_until_the_server_has_it() {
+    let (server, client) = server("late-proxy");
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    report(&mut m, 200.0, false, Instant::now());
+    let before = server.beats();
+    *server.proxy.lock().unwrap() = vec![530, 520, 429];
+    m.finish();
+    let limit = Instant::now() + Duration::from_secs(10);
+    while server.beats() < before + 4 {
+        assert!(Instant::now() < limit, "given up after {} tries", server.beats() - before);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(server.beat()["positionSeconds"], 200.0);
+    assert!(!server.beat()["playedAt"].is_null());
     cleanup(&client);
 }
 

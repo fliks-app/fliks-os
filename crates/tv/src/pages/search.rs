@@ -167,6 +167,8 @@ impl SearchPage {
     fn search(&mut self, cx: &mut Cx) {
         let query = self.keyboard.text.clone();
         if query.trim().is_empty() {
+            // The request for the erased text must not fail the page.
+            cx.fetches.begin(cx.id);
             return self.set(Results::default(), String::new());
         }
         let text = query.trim().to_owned();
