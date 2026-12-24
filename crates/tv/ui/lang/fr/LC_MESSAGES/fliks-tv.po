@@ -46,6 +46,12 @@ msgstr "Reste {} min"
 msgid "Nothing here yet"
 msgstr "Rien ici pour l’instant"
 
+msgid "All watched"
+msgstr "Tout est vu"
+
+msgid "Not watched"
+msgstr "Non vus"
+
 msgid "Movie, show or music"
 msgstr "Film, série ou musique"
 

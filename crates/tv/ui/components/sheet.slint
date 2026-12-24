@@ -14,7 +14,7 @@ export enum Sub {
 export enum Title {
     none, server, account, network, device-name, language, version, wired, wifi, address, gateway, dns, mode,
     addressing, choose-language, add-device, rename, network-name, password-of, forget,
-    every-genre, by-added, by-title, by-year, by-artist, by-album, by-plays, by-played,
+    every-genre, unwatched, by-added, by-title, by-year, by-artist, by-album, by-plays, by-played,
     movies, shows, albums, artists, songs, playlists,
     all-titles, collections, video-playlists, favourites, history, cast,
     // One block per settings section: add under its own comment.
@@ -75,6 +75,7 @@ export global TitleText {
             : title == Title.rename ? @tr("Rename")
             : title == Title.network-name ? @tr("Network name")
             : title == Title.every-genre ? @tr("All")
+            : title == Title.unwatched ? @tr("Not watched")
             : title == Title.by-added ? @tr("Recently added")
             : title == Title.by-title ? @tr("Title")
             : title == Title.by-year ? @tr("Year")
