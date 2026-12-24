@@ -1,23 +1,125 @@
+use std::time::{Duration, Instant};
+
 use fliks_core::focus::Key;
 
 use super::Pane;
-use crate::Note;
-use crate::pages::Cx;
-use crate::sheet::Sheet;
+use crate::cursor::Cursor;
+use crate::pages::{ChoicePage, Cmd, Cx, choice};
+use crate::sheet::{Sheet, row};
+use crate::{Btn, Head, Note, Row, RowKind, Title};
 
-pub struct Power;
+/// Minutes; 0 is never.
+const SAVER: [u32; 5] = [0, 2, 5, 10, 30];
+const SLEEP: [u32; 7] = [0, 15, 30, 45, 60, 90, 120];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Item {
+    Saver,
+    Sleep,
+    PauseWithTv,
+    WakeTv,
+    TvVolume,
+    Standby,
+    Restart,
+}
+
+const LIST: [Item; 5] = [Item::Saver, Item::Sleep, Item::PauseWithTv, Item::WakeTv, Item::TvVolume];
+
+pub struct Power {
+    cursor: Cursor<Item>,
+    /// The row whose choice page is open.
+    choosing: Item,
+}
+
+impl Default for Power {
+    fn default() -> Self {
+        let mut cursor = Cursor::default();
+        cursor.set(LIST.to_vec(), vec![Item::Standby, Item::Restart]);
+        Self { cursor, choosing: Item::Saver }
+    }
+}
+
+fn minutes(all: &[u32], current: u32) -> Vec<Row> {
+    all.iter()
+        .map(|&m| {
+            let check = m == current;
+            match m {
+                0 => Row { title: Title::Off, check, ..row() },
+                _ => Row { text: format!("{m} min").into(), check, ..row() },
+            }
+        })
+        .collect()
+}
+
+fn options(item: Item, cx: &Cx) -> Vec<Row> {
+    match item {
+        Item::Sleep => minutes(&SLEEP, cx.sleep.map_or(0, |s| s.0)),
+        _ => minutes(&SAVER, cx.prefs.settings.power.saver),
+    }
+}
+
+fn title(item: Item) -> Title {
+    match item {
+        Item::Sleep => Title::SleepTimer,
+        _ => Title::ScreenSaver,
+    }
+}
 
 impl Pane for Power {
-    // Drop once it has a row.
-    fn shown(&self) -> bool {
-        false
+    fn key(&mut self, key: Key, cx: &mut Cx) -> bool {
+        if key != Key::Ok {
+            return self.cursor.press(key);
+        }
+        let Some(&item) = self.cursor.current() else { return true };
+        let power = &mut cx.prefs.settings.power;
+        match item {
+            Item::Saver | Item::Sleep => {
+                self.choosing = item;
+                cx.cmds.push(Cmd::Open(Box::new(ChoicePage::new(title(item), options(item, cx)))));
+                return true;
+            }
+            Item::Standby => cx.cmds.push(Cmd::Standby),
+            Item::Restart => cx.cmds.push(Cmd::Restart),
+            Item::PauseWithTv => power.pause_with_tv = !power.pause_with_tv,
+            Item::WakeTv => power.wake_tv = !power.wake_tv,
+            Item::TvVolume => power.tv_volume = !power.tv_volume,
+        }
+        if LIST.contains(&item) {
+            cx.save_prefs();
+        }
+        true
     }
 
-    fn key(&mut self, _key: Key, _cx: &mut Cx) -> bool {
-        false
+    fn chosen(&mut self, index: usize, cx: &mut Cx) {
+        if self.choosing == Item::Sleep {
+            let after = |m: u32| (m, Instant::now() + Duration::from_secs(u64::from(m) * 60));
+            cx.sleep = SLEEP.get(index).copied().filter(|&m| m > 0).map(after);
+        } else if let Some(&m) = SAVER.get(index) {
+            cx.prefs.settings.power.saver = m;
+            cx.save_prefs();
+        }
     }
 
-    fn draw(&mut self, _sheet: &mut Sheet, _focused: bool, _cx: &mut Cx) -> Note {
+    fn draw(&mut self, sheet: &mut Sheet, focused: bool, cx: &mut Cx) -> Note {
+        let current = self.cursor.current().copied().filter(|_| focused);
+        let power = cx.prefs.settings.power;
+        let on = |title, on| Row { title, switch: true, on, ..row() };
+        let mut rows = vec![
+            choice(Title::ScreenSaver, &options(Item::Saver, cx)),
+            choice(Title::SleepTimer, &options(Item::Sleep, cx)),
+            on(Title::PauseWithTv, power.pause_with_tv),
+            on(Title::WakeTv, power.wake_tv),
+            on(Title::TvVolume, power.tv_volume),
+        ];
+        rows.insert(2, Row { kind: RowKind::Header, head: Head::Tv, ..row() });
+        let focus = LIST.iter().position(|&i| current == Some(i)).map(|i| if i < 2 { i } else { i + 1 });
+        sheet.list(rows, focus, 6, &mut 0.0);
+        let button = match current {
+            Some(Item::Standby) => Some(Btn::Standby),
+            Some(Item::Restart) => Some(Btn::Restart),
+            _ => None,
+        };
+        sheet.buttons(&[Btn::Standby, Btn::Restart], button);
         Note::None
     }
 }

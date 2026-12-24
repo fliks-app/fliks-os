@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use fliks_system::audio;
 use fliks_system::bluetooth::{self as bt, Device, Kind, Step};
+use fliks_system::cec;
 use fliks_system::input;
 use fliks_system::network::{self as net, Address, Connected, Ethernet, Ip, Link, Nearby, Security, Wifi};
 use fliks_system::remotes::{DeviceId, UserMaps};
@@ -38,6 +39,29 @@ pub struct Fake {
     cancels: AtomicU64,
     /// No window to take keys from: read the input devices.
     pub real_input: bool,
+}
+
+/// A TV on CEC that turns the volume buttons down.
+struct Tv;
+
+impl cec::Adapter for Tv {
+    fn address(&self) -> Option<(u8, u16)> {
+        Some((4, 0x1000))
+    }
+
+    fn ask(&self, message: &[u8], _reply: u8) -> bool {
+        self.transmit(message)
+    }
+
+    fn transmit(&self, message: &[u8]) -> bool {
+        eprintln!("fake cec: {message:02x?}");
+        message.get(1) != Some(&0x44)
+    }
+
+    fn receive(&self) -> Option<Vec<u8>> {
+        thread::sleep(Duration::from_secs(3600));
+        None
+    }
 }
 
 fn network(name: &str, signal: u8, security: Security, known: bool) -> Nearby {
@@ -307,6 +331,15 @@ impl System for Fake {
         }
         self.lock().devices.retain(|d| d.address != address);
         Ok(())
+    }
+
+    fn cec(&self) -> Arc<dyn cec::Adapter> {
+        Arc::new(Tv)
+    }
+
+    fn restart(&self) -> bool {
+        eprintln!("fake: restart");
+        true
     }
 
     fn inputs(&self) -> Vec<input::Device> {

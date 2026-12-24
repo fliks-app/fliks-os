@@ -1,0 +1,325 @@
+//! Standby, the screen saver, the sleep timer, and what goes to and comes from the TV.
+
+use std::fs::OpenOptions;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+use fliks_core::focus::Key;
+use fliks_core::playback::Player;
+use fliks_system::audio::Kind;
+use fliks_system::cec::{self, Cec, Event};
+use fliks_system::input::Action;
+use fliks_system::remotes::DeviceId;
+use serde::{Deserialize, Serialize};
+use slint::{ComponentHandle, Timer, TimerMode};
+
+use super::{APP, App, with};
+use crate::StandbyData;
+use crate::system::System;
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Power {
+    /// Minutes before the screen saver; 0 for never.
+    pub saver: u32,
+    pub pause_with_tv: bool,
+    pub wake_tv: bool,
+    pub tv_volume: bool,
+}
+
+impl Default for Power {
+    fn default() -> Self {
+        Self { saver: 5, pause_with_tv: true, wake_tv: true, tv_volume: true }
+    }
+}
+
+/// The saver's art and clock go elsewhere this often.
+const MOVE: Duration = Duration::from_secs(30);
+const SLEEP: u16 = 142;
+
+pub struct Standby {
+    cec: Cec,
+    asleep: bool,
+    /// Asleep because the TV went off: the TV coming back ends it.
+    by_tv: bool,
+    /// Something plays: the idle file is then absent.
+    plays: bool,
+    saver: bool,
+    /// The last button, command or second of playback.
+    busy: Instant,
+    /// What the idle file says.
+    told: Instant,
+    idle_file: PathBuf,
+    /// The button that woke the box does nothing else.
+    waking: Option<(DeviceId, u16)>,
+    /// The TV does not take the volume buttons.
+    refused: bool,
+    place: i32,
+    moved: Instant,
+    _timer: Timer,
+}
+
+impl Standby {
+    pub fn start(sys: &dyn System) -> Self {
+        let (cec, heard) = cec::start(sys.cec());
+        std::thread::spawn(move || {
+            for event in heard {
+                let _ = slint::invoke_from_event_loop(move || with(|a| a.tv(event)));
+            }
+        });
+        let timer = Timer::default();
+        timer.start(TimerMode::Repeated, Duration::from_secs(1), || tick(Instant::now()));
+        let now = Instant::now();
+        let run = std::env::var_os("RUNTIME_DIRECTORY").map_or_else(|| "/run/fliks".into(), PathBuf::from);
+        let idle_file = run.join("idle");
+        // Kept from before: an app that crashes in a loop must still look idle.
+        let _ = OpenOptions::new().write(true).create_new(true).open(&idle_file);
+        let (asleep, by_tv, plays, saver, waking, refused, place) = (false, false, false, false, None, false, 0);
+        Self { cec, asleep, by_tv, plays, saver, busy: now, told: now, idle_file, waking, refused, place, moved: now, _timer: timer }
+    }
+}
+
+/// Draws only when something changes, unlike `with`.
+fn tick(now: Instant) {
+    APP.with_borrow_mut(|app| {
+        if let Some(app) = app
+            && app.idle(now)
+        {
+            app.update();
+        }
+    });
+}
+
+/// The update fetcher reads this file: absent while something plays, its time the last use.
+fn say_idle(file: &Path, plays: bool) {
+    if plays {
+        let _ = std::fs::remove_file(file);
+        return;
+    }
+    let opened = OpenOptions::new().write(true).create(true).truncate(false).open(file);
+    let _ = opened.and_then(|f| f.set_modified(SystemTime::now()));
+}
+
+/// A film left paused is covered too.
+fn saver_due(minutes: u32, plays: bool, idle: Duration) -> bool {
+    minutes > 0 && !plays && idle >= Duration::from_secs(u64::from(minutes) * 60)
+}
+
+impl App {
+    /// True when something changed on screen.
+    fn idle(&mut self, now: Instant) -> bool {
+        // A film left paused, or stopped on an error, does not keep the box busy.
+        let plays = self.playing.as_ref().is_some_and(|s| s.runs()) && !self.standby.asleep && !self.video.position().paused;
+        let covers = self.may_cover();
+        let standby = &mut self.standby;
+        if plays {
+            standby.busy = now;
+        }
+        if plays != standby.plays || standby.busy > standby.told {
+            (standby.plays, standby.told) = (plays, standby.busy);
+            say_idle(&standby.idle_file, plays);
+        }
+        if self.cx.sleep.is_some_and(|(_, end)| now >= end) {
+            self.sleep();
+            return true;
+        }
+        let standby = &mut self.standby;
+        if standby.asleep {
+            return false;
+        }
+        if standby.saver {
+            // A film that resumes by itself is not left under the saver.
+            if plays {
+                standby.saver = false;
+                return true;
+            }
+            if now.saturating_duration_since(standby.moved) < MOVE {
+                return false;
+            }
+            (standby.place, standby.moved) = ((standby.place + 1) % 4, now);
+            return true;
+        }
+        let idle = now.saturating_duration_since(standby.busy);
+        standby.saver = covers && saver_due(self.cx.prefs.settings.power.saver, plays, idle);
+        standby.moved = now;
+        standby.saver
+    }
+
+    /// Never over the setup, a sign-in code or a failure: without a paired remote, nothing would
+    /// bring the picture back.
+    fn may_cover(&mut self) -> bool {
+        self.signed_in() && self.nav.top_mut().is_some_and(|e| e.failure == 0)
+    }
+
+    /// At start: the TV may be on another input.
+    pub(super) fn take_input(&mut self) {
+        if self.cx.prefs.settings.power.wake_tv && self.cx.sys.powered_on() {
+            self.standby.cec.claim();
+        }
+    }
+
+    /// The dev script's: as if a day had gone by.
+    #[cfg(feature = "dev")]
+    pub fn pretend_idle(&mut self) {
+        self.idle(Instant::now() + Duration::from_secs(86_400));
+    }
+
+    /// Screen off and nothing plays on; what was there stays.
+    pub fn sleep(&mut self) {
+        self.cx.sleep = None;
+        if self.standby.asleep || (self.playing.is_none() && !self.may_cover()) {
+            return;
+        }
+        (self.standby.asleep, self.standby.saver, self.standby.by_tv) = (true, false, false);
+        self.standby.cec.set_asleep(true);
+        self.confirm = None;
+        // Held even while it loads. Music that plays under the pages has to be paused here too.
+        if let Some(session) = self.playing.as_mut() {
+            session.hold(&mut self.video);
+            self.player_tick();
+        }
+    }
+
+    /// Counts as use of the box.
+    pub(super) fn used(&mut self) {
+        self.standby.busy = Instant::now();
+    }
+
+    /// A button or a command: ends standby or the screen saver, false when there was neither.
+    pub fn wake(&mut self) -> bool {
+        self.used();
+        let standby = &mut self.standby;
+        if !standby.asleep && !standby.saver {
+            return false;
+        }
+        let was_asleep = std::mem::take(&mut standby.asleep);
+        standby.saver = false;
+        if was_asleep {
+            standby.cec.set_asleep(false);
+            standby.refused = false;
+            if self.cx.prefs.settings.power.wake_tv {
+                standby.cec.wake();
+            }
+        }
+        true
+    }
+
+    /// Takes the buttons that only wake the box.
+    pub(super) fn stirs(&mut self, device: DeviceId, code: u16, action: Action) -> bool {
+        // "Sleep", which a TV also sends as "power off", never wakes.
+        if code == SLEEP && self.standby.asleep {
+            return true;
+        }
+        if self.standby.waking == Some((device, code)) {
+            // Held or let go: still the press that woke the box.
+            if action != Action::Press {
+                if action == Action::Release {
+                    self.standby.waking = None;
+                }
+                return true;
+            }
+            self.standby.waking = None;
+        }
+        if !self.standby.asleep && !self.standby.saver {
+            return false;
+        }
+        if action == Action::Press {
+            self.wake();
+            self.standby.waking = Some((device, code));
+        }
+        true
+    }
+
+    pub fn tv(&mut self, event: Event) {
+        match event {
+            Event::Standby => {
+                if self.cx.prefs.settings.power.pause_with_tv {
+                    self.sleep();
+                }
+                // Even after "Sleep now": the TV coming back then wakes the box.
+                self.standby.by_tv = self.standby.asleep;
+            }
+            Event::Selected => drop(self.wake()),
+            // Ends the standby the TV began, and leaves the input alone.
+            Event::Asked if self.standby.asleep && self.standby.by_tv => {
+                self.standby.asleep = false;
+                self.standby.cec.set_asleep(false);
+                self.standby.cec.answer();
+                self.used();
+            }
+            Event::Asked => {}
+            Event::Refused(key) => {
+                self.standby.refused = true;
+                self.box_volume_key(key);
+            }
+        }
+    }
+
+    /// Sends a volume button to the TV; false when the box has to act on it.
+    pub(super) fn tv_volume(&mut self, key: Key) -> bool {
+        // A headset or a USB card has its own level.
+        let on_tv = self.cx.sound.current().is_none_or(|o| o.kind == Kind::Tv);
+        let sent = on_tv && self.cx.prefs.settings.power.tv_volume && !self.standby.refused;
+        if sent {
+            self.standby.cec.volume(key);
+        }
+        sent
+    }
+
+    pub(super) fn restart(&mut self) {
+        let sys = self.cx.sys.clone();
+        std::thread::spawn(move || {
+            if !sys.restart() {
+                let _ = slint::invoke_from_event_loop(|| with(|a| a.show_toast(2)));
+            }
+        });
+    }
+
+    pub(super) fn render_standby(&mut self) {
+        let Some(window) = self.cx.window.upgrade() else { return };
+        let data = window.global::<StandbyData>();
+        data.set_asleep(self.standby.asleep);
+        data.set_saver(self.standby.saver);
+        data.set_place(self.standby.place);
+        if self.standby.saver
+            && let Some(image) = self.backdrop.spec.clone().and_then(|spec| self.cx.images.get(spec))
+        {
+            data.set_art(image);
+        }
+        if self.standby.asleep || self.standby.saver {
+            // The cover is drawn by the UI, which the box stops drawing over a video.
+            self.video.overlay(true);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_saver_waits_and_never_covers_a_film() {
+        let minutes = |m: u64| Duration::from_secs(m * 60);
+        assert!(!saver_due(5, false, minutes(4)));
+        assert!(saver_due(5, false, minutes(5)));
+        assert!(!saver_due(5, true, minutes(60)), "never over a film that plays");
+        assert!(!saver_due(0, false, minutes(60)));
+    }
+
+    #[test]
+    fn the_idle_file_is_gone_while_something_plays() {
+        let file = std::env::temp_dir().join(format!("fliks-idle-{}", std::process::id()));
+        let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+        say_idle(&file, false);
+        OpenOptions::new().write(true).open(&file).unwrap().set_modified(old).unwrap();
+        // What `start` does.
+        let _ = OpenOptions::new().write(true).create_new(true).open(&file);
+        assert_eq!(file.metadata().unwrap().modified().unwrap(), old);
+        say_idle(&file, false);
+        assert!(file.metadata().unwrap().modified().unwrap() > old);
+        say_idle(&file, true);
+        assert!(!file.exists());
+        say_idle(&file, false);
+        std::fs::remove_file(file).unwrap();
+    }
+}

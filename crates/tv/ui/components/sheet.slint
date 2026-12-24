@@ -6,7 +6,7 @@ import { Button } from "button.slint";
 
 export enum RowKind { card, item, header }
 export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, language, name, address, gateway, dns, mode, version, screen, speaker }
-export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output, audio-track, subtitles }
+export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output, audio-track, subtitles, tv }
 export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
     reachable, unreachable, auto, fixed,
@@ -25,6 +25,7 @@ export enum Title {
     never, forced-only, when-needed, always, avoid, either, prefer,
     very-small, small, medium, large, very-large, white, yellow, green, cyan, no-background, translucent, black,
     // power
+    off, screen-saver, sleep-timer, pause-with-tv, wake-tv, tv-volume,
     // system
 }
 
@@ -36,7 +37,7 @@ export struct Row {
     value: Title, value-text: string, switch: bool, on: bool, stepper: bool,
 }
 
-export enum Btn { none, connect, forget, rename, cancel, other-network, advanced, add-device, sign-out, learn, done, search-again, continue, apply, reset-buttons }
+export enum Btn { none, connect, forget, rename, cancel, other-network, advanced, add-device, sign-out, learn, done, search-again, continue, apply, reset-buttons, standby, restart }
 export struct SheetButton { label: Btn, focused: bool }
 
 // Static titles of rows and pages; `text` wins when it holds a name.
@@ -108,6 +109,12 @@ export global TitleText {
             : title == Title.translucent ? @tr("Translucent")
             : title == Title.black ? @tr("Black")
             // power
+            : title == Title.off ? @tr("Off")
+            : title == Title.screen-saver ? @tr("Screen saver")
+            : title == Title.sleep-timer ? @tr("Turn off after")
+            : title == Title.pause-with-tv ? @tr("Pause when the TV turns off")
+            : title == Title.wake-tv ? @tr("Turn the TV on with the box")
+            : title == Title.tv-volume ? @tr("Volume buttons control the TV")
             // system
             : text;
     }
@@ -156,6 +163,7 @@ export component RowView inherits Rectangle {
             : data.head == Head.output ? @tr("Output")
             : data.head == Head.audio-track ? @tr("Audio")
             : data.head == Head.subtitles ? @tr("Subtitles")
+            : data.head == Head.tv ? @tr("TV")
             : "";
     }
     if data.kind != RowKind.header: Rectangle {
@@ -307,6 +315,8 @@ export component Sheet inherits Rectangle {
                 : button.label == Btn.continue ? @tr("Continue")
                 : button.label == Btn.apply ? @tr("Apply")
                 : button.label == Btn.reset-buttons ? @tr("Reset")
+                : button.label == Btn.standby ? @tr("Sleep now")
+                : button.label == Btn.restart ? @tr("Restart")
                 : "";
         }
     }

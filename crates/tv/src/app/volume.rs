@@ -56,9 +56,21 @@ impl App {
     /// Acts on a volume button, wherever the user is; false for any other.
     pub fn volume_key(&mut self, key: Key) -> bool {
         let Some(level) = self.volume.level.after(key) else { return false };
+        if !self.tv_volume(key) {
+            self.box_volume(level);
+        }
+        true
+    }
+
+    pub(super) fn box_volume_key(&mut self, key: Key) {
+        if let Some(level) = self.volume.level.after(key) {
+            self.box_volume(level);
+        }
+    }
+
+    fn box_volume(&mut self, level: Level) {
         self.set_level(level);
         self.report();
-        true
     }
 
     pub fn set_level(&mut self, level: Level) {
