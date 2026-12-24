@@ -1099,10 +1099,16 @@ fn blames_wifi(page_in_the_way: bool, portal: impl FnOnce() -> bool) -> bool {
     page_in_the_way && portal()
 }
 
+/// A silent server holds a release for long: past this, the account changes anyway.
+const RELEASE_WAIT: Duration = Duration::from_secs(5);
+
 /// Runs `work` on a thread of its own, once what played is released.
 fn after_release(closing: Vec<JoinHandle<()>>, work: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
-        closing.into_iter().for_each(|c| drop(c.join()));
+        let asked = Instant::now();
+        while asked.elapsed() < RELEASE_WAIT && !closing.iter().all(JoinHandle::is_finished) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         work();
     });
 }
