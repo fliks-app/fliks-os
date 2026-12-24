@@ -16,6 +16,7 @@ reset() {
 	mkdir -p "$r/usr/libexec" "$r/etc/systemd/system/timers.target.wants" "$r/etc/systemd/system/multi-user.target.wants"
 	printf '\177ELF fetcher' > "$r/usr/libexec/fliks-fetch"
 	printf '\177ELF storage' > "$r/usr/libexec/fliks-storage"
+	printf '\177ELF find' > "$r/usr/libexec/fliks-find"
 	echo 'fliks-media:x:972:' > "$r/etc/group"
 	ln -s fliks-fetch "$r/usr/libexec/fliks-probe"
 	ln -s ../fliks-fetch.timer "$r/etc/systemd/system/timers.target.wants/fliks-fetch.timer"
@@ -77,6 +78,7 @@ refused "mpv socket in the app" "FLIKS_TV_MPV_SOCKET" 'echo FLIKS_TV_MPV_SOCKET 
 refused "placeholder app" "no app" 'echo "#!/bin/sh" > root/usr/bin/fliks-tv'
 refused "no fetcher" "no fetcher" 'rm root/usr/libexec/fliks-fetch'
 refused "no storage helper" "no storage helper" 'rm root/usr/libexec/fliks-storage'
+refused "no search" "no search of network disks" 'rm root/usr/libexec/fliks-find'
 refused "the group of the disks moved" "belong to 972" 'sed -i s/972/112/ root/etc/group'
 refused "probe replaced" "fliks-probe is not" 'rm root/usr/libexec/fliks-probe && touch root/usr/libexec/fliks-probe'
 refused "timer off" "not enabled" 'rm root/etc/systemd/system/timers.target.wants/fliks-fetch.timer'
