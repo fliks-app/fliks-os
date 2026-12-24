@@ -8,8 +8,10 @@ use std::time::{Duration, Instant};
 use fliks_core::api::{Approval, Client};
 use fliks_core::focus::Key;
 use fliks_setup::{Code, Fault, Progress, Status, Step};
+use fliks_system::input::Event;
 use slint::{ComponentHandle, Timer, TimerMode, VecModel};
 
+use super::learn::teach_unknown;
 use super::remote_search::{RemoteSearch, Searches};
 use super::{Cmd, Cx, Page};
 use crate::draw::sync;
@@ -273,6 +275,11 @@ impl Page for PhonePage {
     /// Back from the remote's way.
     fn returned(&mut self, _changed: bool, _cx: &mut Cx) {
         self.order(true);
+    }
+
+    fn input(&mut self, event: &Event, cx: &mut Cx) -> bool {
+        // Only on the first start: later, the remote in hand works.
+        !self.again && teach_unknown(event, cx)
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {

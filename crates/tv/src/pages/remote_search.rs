@@ -38,11 +38,13 @@ pub struct RemoteSearch {
 
 /// New remotes first, then the paired ones; each failure passes to the next. Unattended, a box that
 /// knows a remote only takes that one back, and another box only takes a new one close to it.
+/// Some remotes say they are keyboards: one held close is taken after them, when a person asks.
 fn pick(devices: &[Device], failures: usize, unattended: bool) -> Option<Device> {
     let known = devices.iter().any(|d| d.kind == Kind::Remote && d.paired);
     let allowed = |d: &Device| !unattended || if known { d.paired && d.seen } else { d.near };
-    let mut remotes: Vec<_> = devices.iter().filter(|d| d.kind == Kind::Remote && !d.ready && allowed(d)).collect();
-    remotes.sort_by_key(|d| d.paired);
+    let remote = |d: &Device| d.kind == Kind::Remote || !unattended && d.kind == Kind::Keyboard && d.near;
+    let mut remotes: Vec<_> = devices.iter().filter(|d| remote(d) && !d.ready && allowed(d)).collect();
+    remotes.sort_by_key(|d| (d.kind != Kind::Remote, d.paired));
     remotes.get(failures.checked_rem(remotes.len())?).map(|&d| d.clone())
 }
 
@@ -172,6 +174,11 @@ mod tests {
         assert_eq!(pick(&devices[2..], 0, true).map(|d| d.address).unwrap(), "new");
         devices[2].near = false;
         assert!(pick(&devices[2..], 0, true).is_none());
+        // A keyboard: after the remotes, only close, and never unattended.
+        let keyboard = |near| Device { kind: Kind::Keyboard, near, ..remote("keys", false, false) };
+        let all = [keyboard(true), remote("new", false, false)];
+        assert_eq!([0, 1].map(|n| pick(&all, n, false).unwrap().address), ["new", "keys"]);
+        assert!(pick(&[keyboard(false)], 0, false).is_none() && pick(&[keyboard(true)], 0, true).is_none());
         assert!(!forgets(true, 100) && !forgets(false, 2) && forgets(false, 3));
     }
 }

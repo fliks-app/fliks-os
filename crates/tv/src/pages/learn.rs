@@ -30,6 +30,15 @@ pub struct LearnPage {
     note: Note,
 }
 
+/// A button nobody knows, during the first setup: teaching the buttons gives this remote its OK.
+pub fn teach_unknown(event: &Event, cx: &mut Cx) -> bool {
+    let unknown = matches!(event, Event::Button { key: None, action: Action::Press, .. });
+    if unknown {
+        cx.cmds.push(Cmd::Open(Box::new(LearnPage::default())));
+    }
+    unknown
+}
+
 impl LearnPage {
     fn wait(&mut self, cx: &mut Cx) {
         cx.after(&self.timer, TimerMode::SingleShot, IDLE, Self::skip);
