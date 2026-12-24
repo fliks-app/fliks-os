@@ -85,7 +85,10 @@ impl App {
             self.restore();
         }
         match session.take() {
-            Some(playback) => self.closing.push(release(playback, App::returned_from_player)),
+            Some(playback) => {
+                self.closing.retain(|h| !h.is_finished());
+                self.closing.push(release(playback, App::returned_from_player));
+            }
             None => self.returned_from_player(),
         }
     }
@@ -138,7 +141,10 @@ impl App {
             }
         };
         match playback {
-            Some(playback) => self.closing.push(release(playback, start)),
+            Some(playback) => {
+                self.closing.retain(|h| !h.is_finished());
+                self.closing.push(release(playback, start));
+            }
             None => start(self),
         }
     }
