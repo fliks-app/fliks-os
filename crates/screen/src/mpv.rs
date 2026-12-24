@@ -147,16 +147,23 @@ fn check(code: c_int, what: &str) -> Result<(), String> {
 }
 
 /// The log goes into the problem report: no token, session number nor server address.
-fn redact(text: &str) -> String {
-    const HIDDEN: [(&str, &str); 4] = [("token=", "&"), ("sid=", "&"), ("://", "/?"), ("resolve hostname ", ":")];
+pub fn redact(text: &str) -> String {
+    const QUOTES: [char; 3] = ['"', '\'', '\\'];
+    // A key, and what ends its value besides a space or a quote.
+    const HIDDEN: [(&str, &str); 7] =
+        [("token=", "&"), ("sid=", "&"), ("://", "/?"), ("hostname ", ""), ("for name ", ";"), ("DnsName(", ")"), ("IpAddress(", ")")];
     let mut out = String::new();
     let mut rest = text;
     while let Some((at, key, ends)) = HIDDEN.iter().filter_map(|&(k, e)| Some((rest.find(k)?, k, e))).min_by_key(|h| h.0) {
-        out.push_str(&rest[..at + key.len()]);
+        let value = rest[at + key.len()..].trim_start_matches(QUOTES);
+        out.push_str(&rest[..rest.len() - value.len()]);
         out.push('…');
-        let tail = &rest[at + key.len()..];
-        let end = tail.find(|c: char| ends.contains(c) || c == '\'' || c == '"' || c.is_whitespace());
-        rest = &tail[end.unwrap_or(tail.len())..];
+        let end = value.find(|c: char| ends.contains(c) || QUOTES.contains(&c) || c.is_whitespace()).unwrap_or(value.len());
+        // "resolve hostname nas: …" keeps its colon; an IPv6 address has its own.
+        if value[..end].ends_with(':') {
+            out.push(':');
+        }
+        rest = &value[end..];
     }
     out + rest
 }
@@ -561,5 +568,8 @@ mod tests {
         assert_eq!(line, "Failed to open http://…/b?token=…&sid=… and 'x?token=…'.");
         let line = super::redact("Failed to resolve hostname nas.local: unknown, tcp://[fe80::1]:80?a");
         assert_eq!(line, "Failed to resolve hostname …: unknown, tcp://…?a");
+        assert_eq!(super::redact("does not match hostname nas.local"), "does not match hostname …");
+        let line = super::redact(r#"Offline("certificate not valid for name \"nas\"; only valid for DnsName(\"a.lan\")")"#);
+        assert_eq!(line, r#"Offline("certificate not valid for name \"…\"; only valid for DnsName(\"…\")")"#);
     }
 }

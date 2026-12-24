@@ -43,6 +43,7 @@ use fliks_core::keyboard::{Event, Keyboard};
 use fliks_core::models::{Kind, Library, Media};
 use fliks_core::music::queue::{Queue, Song};
 use fliks_core::remote::Asked;
+use fliks_screen::mpv::redact;
 use fliks_system::audio;
 use fliks_system::input;
 use fliks_system::remotes::{DeviceId, UserMaps};
@@ -467,7 +468,7 @@ impl Cx {
             Ok(data) => done(page, cx, data),
             Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
             Err(e) => {
-                eprintln!("page part not read: {e:?}");
+                eprintln!("page part not read: {}", redact(&format!("{e:?}")));
                 if e.passes() {
                     cx.cmds.push(Cmd::Partial);
                 }
@@ -573,7 +574,7 @@ impl App {
                     return self.cx.cmds.push(Cmd::SignIn);
                 }
                 if entry.failure == 0 {
-                    eprintln!("page load failed: {e:?}");
+                    eprintln!("page load failed: {}", redact(&format!("{e:?}")));
                 }
                 if !e.passes() {
                     entry.failure = 2;

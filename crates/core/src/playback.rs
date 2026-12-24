@@ -222,12 +222,19 @@ pub struct Source {
 }
 
 /// Another session holding one of the account's slots: `DELETE /api/stream/sessions/{sid}` frees it.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Busy {
     pub sid: String,
     pub device: String,
     pub title: Option<String>,
+}
+
+/// Its number, device and title stay out of the log.
+impl std::fmt::Debug for Busy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Busy")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -937,14 +944,18 @@ impl Machine {
     }
 
     /// The one asked for by hand, else the default for how the file is delivered.
-    fn choose_subtitle(&mut self, direct: bool) {
+    fn pick(&self, direct: bool) -> Option<usize> {
         let info = &self.info;
         let spoken = info.audio_index.and_then(|i| info.audio.get(i)?.language.as_deref());
         let saved = self.request.saved_subtitle.as_deref();
-        self.info.subtitle_index = match &self.request.subtitle {
+        match &self.request.subtitle {
             Some(asked) => asked.as_ref().and_then(|key| info.subtitles.iter().position(|s| s.key() == *key)),
             None => tracks::pick_subtitle(&info.subtitles, &self.request.prefs, spoken, saved, direct),
-        };
+        }
+    }
+
+    fn choose_subtitle(&mut self, direct: bool) {
+        self.info.subtitle_index = self.pick(direct);
     }
 
     /// Gives up the quality asked for; true when there was one.
@@ -1130,12 +1141,13 @@ impl Machine {
             Command::Seek(to) => self.target = Some(to),
             Command::Pause(paused) => self.wanted_paused = Some(paused),
             Command::Audio(index) => {
+                let old = self.pick(self.info.direct_play);
                 self.info.audio_index = Some(index);
                 self.due = true;
                 // The language habits follow the sound; a subtitle picked by hand stays.
-                let shown = self.info.subtitle_index;
-                self.choose_subtitle(self.info.direct_play);
-                if shown != self.info.subtitle_index && self.sid.is_some() {
+                let new = self.pick(self.info.direct_play);
+                if new != old && new != self.info.subtitle_index && self.sid.is_some() {
+                    self.info.subtitle_index = new;
                     self.show_subtitle(now);
                 }
             }

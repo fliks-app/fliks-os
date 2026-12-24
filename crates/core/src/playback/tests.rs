@@ -23,6 +23,8 @@ struct Server {
     /// No conversion to a chosen quality, as with every conversion slot taken.
     busy: AtomicBool,
     refuse: Mutex<Option<(u16, &'static str)>>,
+    /// The server cannot burn the subtitle in.
+    no_burn: AtomicBool,
     signed_out: AtomicBool,
     /// The state and token routes answer as a server that is away.
     away: AtomicBool,
@@ -87,10 +89,13 @@ fn server(name: &str) -> (Arc<Server>, Arc<Client>) {
                     true => ("Transcode", format!("/api/stream/{file}/master.m3u8?sid=s{n}&remux=1")),
                     false => ("DirectPlay", format!("/api/stream/{file}?sid=s{n}")),
                 };
-                let answer = json!({"sessionId": format!("s{n}"), "playMethod": method, "playUrl": url,
+                let mut answer = json!({"sessionId": format!("s{n}"), "playMethod": method, "playUrl": url,
                     "startAtSeconds": 125.4, "durationSeconds": 600.0, "quality": "original", "surprise": [], "mediaFileId": 9,
                     "markers": {"intro": {"startSeconds": 10, "endSeconds": 70}},
                     "chapters": [{"startSeconds": 0, "endSeconds": 70, "title": "One"}, {"startSeconds": 70, "endSeconds": 600}]});
+                if state.no_burn.load(Ordering::SeqCst) && target.contains("burnInSubtitleId") {
+                    answer["burnInDropped"] = 40.into();
+                }
                 (201, answer.to_string())
             }
             _ => (204, String::new()),
@@ -379,6 +384,21 @@ fn the_subtitles_follow_the_sound_unless_picked_by_hand() {
     assert_eq!(shown(&mut m, Command::Audio(1)), Some(None));
     assert_eq!(shown(&mut m, Command::Subtitle(None)), Some(None));
     assert_eq!(shown(&mut m, Command::Audio(0)), None, "off by hand stays off");
+    cleanup(&client);
+}
+
+#[test]
+fn a_change_of_sound_does_not_retry_a_burn_in_that_failed() {
+    let (server, client) = server("no-burn");
+    server.transcode.store(true, Ordering::SeqCst);
+    server.no_burn.store(true, Ordering::SeqCst);
+    let saved = Some("fr:embedded:image".to_string());
+    let (mut m, updates) = machine(&client, Request { saved_subtitle: saved, ..film() });
+    assert_eq!(opened(&updates).info.subtitle_index, None);
+    let asked = server.count("POST /api/stream/");
+    m.handle(Command::Audio(1), Instant::now());
+    assert!(updates.try_recv().is_err());
+    assert_eq!(server.count("POST /api/stream/"), asked);
     cleanup(&client);
 }
 

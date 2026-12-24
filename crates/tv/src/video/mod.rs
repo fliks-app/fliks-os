@@ -517,13 +517,18 @@ fn raw(format: Option<&str>) -> bool {
     format.is_some_and(|f| f.starts_with("spdif"))
 }
 
+/// A subtitle file made to look like a playlist opens nothing either.
+fn add_subtitle(mpv: &Mpv, url: &str) {
+    mpv.command(&["set", "access-references", "no"]);
+    mpv.command(&["sub-add", url, "select"]);
+}
+
 /// mpv's options for one file.
 fn options(load: &Load) -> String {
     let mut options = format!("sid=no,pause={}", if load.paused { "yes" } else { "no" });
     // A file made to look like a playlist opens nothing; the server's own playlists are followed.
-    if load.direct {
-        options += ",access-references=no";
-    }
+    // Always written: a subtitle of the file before turned it off.
+    options += if load.direct { ",access-references=no" } else { ",access-references=yes" };
     // Even to 0 it is a seek, which drops the end of the track a chained one follows.
     if load.start > 0.0 {
         // No demuxer offset: it asks for a segment before the transcode's start, where opening stalls.
@@ -614,7 +619,7 @@ impl Player for Video {
         }
         match source {
             None => self.mpv.command(&["set", "sid", "no"]),
-            Some(SubtitleSource::Url(url)) => self.mpv.command(&["sub-add", url, "select"]),
+            Some(SubtitleSource::Url(url)) => add_subtitle(&self.mpv, url),
             Some(SubtitleSource::Embedded(stream)) => match self.sub_track(*stream) {
                 Some(id) => self.mpv.command(&["set", "sid", &id.to_string()]),
                 None => eprintln!("no subtitle track for stream {stream}"),
@@ -755,38 +760,35 @@ mod tests {
         assert!(!raw(Some("s16")) && !raw(None));
     }
 
-    /// The paths mpv asked of a server while opening `file`, whose playlists name a segment and a UDP address.
-    fn asked(direct: bool, file: &'static str) -> Vec<String> {
+    /// A server that says `body` with `HOST` as itself at `/film` and `/sub.m3u8`, and notes what is asked.
+    fn server(body: &'static str) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
         use std::io::{BufRead, BufReader, Write};
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let at = server.local_addr().unwrap();
+        let at = server.local_addr().unwrap().to_string();
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let log = seen.clone();
+        let (log, host) = (seen.clone(), at.clone());
         std::thread::spawn(move || {
             for mut stream in server.incoming().flatten() {
                 let mut line = String::new();
                 let _ = BufReader::new(&stream).read_line(&mut line);
                 let path = line.split(' ').nth(1).unwrap_or_default().to_string();
                 let body = match path.as_str() {
-                    "/film" => file.replace("HOST", &at.to_string()),
+                    "/film" | "/sub.m3u8" => body.replace("HOST", &host),
                     _ => String::new(),
                 };
                 log.lock().unwrap().push(path);
                 let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
             }
         });
+        (at, seen)
+    }
+
+    /// Opens `url` as the app does.
+    fn open(url: String, direct: bool) -> Mpv {
         let net = net_options();
-        let mpv = Mpv::new(&[
-            ("config", "no"),
-            ("load-scripts", "no"),
-            ("ytdl", "no"),
-            ("vo", "null"),
-            ("ao", "null"),
-            ("demuxer-lavf-o", &net),
-            ("stream-lavf-o", &net),
-        ])
-        .unwrap();
-        let url = format!("http://{at}/film");
+        let options_of_mpv = [("config", "no"), ("load-scripts", "no"), ("ytdl", "no"), ("vo", "null"), ("ao", "null")];
+        let lavf = [("demuxer-lavf-o", net.as_str()), ("stream-lavf-o", net.as_str())];
+        let mpv = Mpv::new(&[options_of_mpv.as_slice(), &lavf].concat()).unwrap();
         let load = Load { url, start: 0.0, paused: false, audio_language: None, music: None, direct };
         // CI's libmpv predates the index argument of the box's.
         let old = mpv.ask("mpv-version").is_some_and(|v| v.split('.').nth(1).is_some_and(|minor| minor < "38"));
@@ -796,13 +798,47 @@ mod tests {
             command.remove(3);
         }
         mpv.command_now(&command);
-        // Drained as the app does: mpv holds each file open until then.
+        mpv
+    }
+
+    /// Drained as the app does: mpv holds each file open until then.
+    fn run(mpv: &Mpv) {
         for _ in 0..40 {
             mpv.drain();
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// The paths mpv asked of a server while opening `file`.
+    fn asked(direct: bool, file: &'static str) -> Vec<String> {
+        let (at, seen) = server(file);
+        let mpv = open(format!("http://{at}/film"), direct);
+        run(&mpv);
         drop(mpv);
         seen.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn a_subtitle_posing_as_a_playlist_opens_nothing_in_a_converted_film() {
+        let (at, seen) = server("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nhttp://HOST/named.vtt\n#EXT-X-ENDLIST\n");
+        // A film that plays: ten seconds of silence, as 8 kHz bytes.
+        let film = std::env::temp_dir().join(format!("fliks-silence-{}.wav", std::process::id()));
+        let mut wav = b"RIFF\xa4\x38\x01\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\x80\x38\x01\0".to_vec();
+        wav.resize(wav.len() + 80_000, 128);
+        std::fs::write(&film, wav).unwrap();
+        let mpv = open(film.to_string_lossy().into_owned(), false);
+        run(&mpv);
+        let named = || seen.lock().unwrap().iter().any(|p| p == "/named.vtt");
+        let url = format!("http://{at}/sub.m3u8");
+        add_subtitle(&mpv, &url);
+        run(&mpv);
+        assert!(!named(), "followed");
+        // The same file does name an address.
+        mpv.command(&["set", "access-references", "yes"]);
+        mpv.command(&["sub-add", &url, "select"]);
+        run(&mpv);
+        assert!(named(), "the test proves nothing");
+        std::fs::remove_file(film).unwrap();
     }
 
     #[test]

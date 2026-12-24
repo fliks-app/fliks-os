@@ -5,6 +5,7 @@ use std::time::Instant;
 use fliks_core::api::{Client, Error};
 use fliks_core::focus::{Focus, Key, Vertical};
 use fliks_core::models::{Likes, Media, Resume};
+use fliks_screen::mpv::redact;
 use slint::{ComponentHandle, VecModel};
 
 use super::cast::Cast;
@@ -215,7 +216,7 @@ impl SeriesPage {
         if matches!(error, Error::SignedOut) {
             return cx.cmds.push(Cmd::SignIn);
         }
-        eprintln!("{what} not read: {error:?}");
+        eprintln!("{what} not read: {}", redact(&format!("{error:?}")));
         self.failed = true;
         if self.asked.take().is_some() {
             cx.cmds.push(Cmd::ActionFailed);
