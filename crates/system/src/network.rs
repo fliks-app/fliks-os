@@ -218,11 +218,6 @@ impl Network {
         Ok(State { ethernet, wifi, active })
     }
 
-    pub fn enable_wifi(&self) -> Result<(), Error> {
-        let on = (NM, "WirelessEnabled", zbus::zvariant::Value::from(true));
-        self.call(NM_PATH, "org.freedesktop.DBus.Properties", "Set", &on)
-    }
-
     /// Asks for a fresh scan; the results show up in `nearby`.
     pub fn scan(&self) -> Result<(), Error> {
         let objects = self.objects()?;

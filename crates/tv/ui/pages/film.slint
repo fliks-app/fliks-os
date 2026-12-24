@@ -1,7 +1,7 @@
 import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
 import { Heading, Label } from "../components/basics.slint";
-import { Button, ButtonRow, PlayButton, LikeButton, RestartButton, CastButton } from "../components/button.slint";
+import { Button, ButtonRow, PlayButton, LikeButton, RestartButton, UnresumeButton, CastButton } from "../components/button.slint";
 import { Card } from "../components/tile.slint";
 import { Shelf, Caption } from "../components/shelf.slint";
 import { Meta } from "../components/meta.slint";
@@ -15,6 +15,7 @@ export global FilmData {
     in property <string> directors;
     // Where its button is, -1 when there is none.
     in property <int> cast-button: -1;
+    in property <int> unresume-button: -1;
     in property <bool> liked;
     in property <bool> watched;
     // OK once more marks it watched.
@@ -77,6 +78,7 @@ export component FilmPage inherits Rectangle {
                         icon-color: FilmData.watched ? Theme.ok : self.focused ? Theme.bg : Theme.tx;
                     }
                     if FilmData.resume-seconds > 0: RestartButton { focused: FilmData.button == 3; }
+                    if FilmData.unresume-button >= 0: UnresumeButton { focused: FilmData.button == FilmData.unresume-button; }
                     if FilmData.cast-button >= 0: CastButton { focused: FilmData.button == FilmData.cast-button; }
                 }
             }

@@ -28,6 +28,7 @@ mod series;
 mod settings;
 mod steps;
 mod text;
+mod title_buttons;
 mod welcome;
 mod who;
 
