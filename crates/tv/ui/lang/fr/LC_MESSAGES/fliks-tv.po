@@ -1693,3 +1693,9 @@ msgstr "Depuis votre téléphone ou votre ordinateur"
 
 msgid "Going to sleep · any button cancels"
 msgstr "Mise en veille · une touche annule"
+
+msgid "Not enough current: plug in the disk's power supply"
+msgstr "Pas assez de courant : branchez l’alimentation du disque"
+
+msgid "USB disks no longer answer"
+msgstr "Les disques USB ne répondent plus"

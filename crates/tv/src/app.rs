@@ -3,6 +3,7 @@
 
 mod bar;
 mod battery;
+mod current;
 mod first_run;
 pub mod music;
 mod recover;
@@ -192,6 +193,7 @@ pub fn start(
         booting: false,
         standby,
         battery: Default::default(),
+        current: Default::default(),
         zone: String::new(),
         no_network: false,
     };
@@ -374,6 +376,7 @@ pub struct App {
     booting: bool,
     standby: standby::Standby,
     battery: battery::Battery,
+    current: current::Watch,
     /// The time zone last applied.
     zone: String,
     /// As last looked, when a page could not be reached.

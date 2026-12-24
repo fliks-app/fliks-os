@@ -16,6 +16,7 @@ use fliks_system::audio;
 use fliks_system::bluetooth::{self as bt, Step};
 use fliks_system::cec;
 use fliks_system::device;
+use fliks_system::health::Current;
 use fliks_system::hosting::{Disk, NewShare, Own, Problem, Share};
 use fliks_system::input;
 use fliks_system::network::{self as net, Address, Link, Nearby, Security};
@@ -94,6 +95,10 @@ pub trait System: Send + Sync {
     }
     fn server_updates(&self) -> Updates {
         Updates::server()
+    }
+    /// The power supply and the USB disks, now.
+    fn current(&self) -> Current {
+        Current::default()
     }
     /// What that server can read. These wait on the bus, some on a disk or the network.
     fn disks(&self) -> Vec<Disk> {
