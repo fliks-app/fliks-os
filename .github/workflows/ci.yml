@@ -85,7 +85,7 @@ jobs:
           key: cross-${{ hashFiles('Cargo.lock', 'scripts/pi.Dockerfile') }}
           restore-keys: cross-
       - run: scripts/build-pi.sh
-      - run: scripts/check-release-app.sh "$HOME/.cache/fliks-os/cross/target/aarch64-unknown-linux-gnu/release/fliks-tv"
+      - run: scripts/check-release-app.sh "$(scripts/cross-cache.sh target)/aarch64-unknown-linux-gnu/release/fliks-tv"
 
   os:
     runs-on: ubuntu-24.04
