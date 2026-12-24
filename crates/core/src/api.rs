@@ -448,6 +448,8 @@ impl Client {
         }
         // Whatever took the server's place gets no refresh token, and cannot end the session.
         self.probe(&server).map_err(|e| if e.passes() { e } else { Error::Offline("not a Fliks server".into()) })?;
+        // The server gives the next token once: a card that cannot take it must not ask.
+        self.update(|_| ())?;
         let body = json!({"refreshToken": tokens.refresh_token});
         let answer = read::<Tokens>(&mut self.send("POST", &format!("{server}/api/auth/refresh"), &[], Some(&body))?);
         let next = match answer {
@@ -867,6 +869,30 @@ pub(crate) mod tests {
         client.use_server("http://other".into()).unwrap();
         assert_eq!(client.server().as_deref(), Some("http://other"));
         cleanup(&client);
+    }
+
+    #[test]
+    fn a_full_card_keeps_the_session_and_asks_for_no_new_token() {
+        let refreshes = Arc::new(AtomicUsize::new(0));
+        let count = refreshes.clone();
+        let base = serve(move |target, auth, _| match (target, auth) {
+            ("GET /api/auth/branding", _) => (200, BRANDING.into()),
+            ("POST /api/auth/refresh", _) => {
+                count.fetch_add(1, Ordering::SeqCst);
+                (200, r#"{"accessToken":"a2","refreshToken":"r2"}"#.into())
+            }
+            (_, "Bearer a2") => (200, "[]".into()),
+            _ => (401, "{}".into()),
+        });
+        let c = client("full", &base, Some(("a1", "r1")));
+        let before = fs::read(&c.file).unwrap();
+        // Every write to the file written aside fails, as on a full card.
+        std::os::unix::fs::symlink("/dev/full", c.file.with_extension("tmp")).unwrap();
+        assert!(matches!(c.get::<Vec<i32>>("/api/things"), Err(Error::Offline(_))));
+        assert_eq!((refreshes.load(Ordering::SeqCst), fs::read(&c.file).unwrap()), (0, before));
+        fs::remove_file(c.file.with_extension("tmp")).unwrap();
+        assert!(c.get::<Vec<i32>>("/api/things").unwrap().is_empty(), "room again, still signed in");
+        cleanup(&c);
     }
 
     #[test]
