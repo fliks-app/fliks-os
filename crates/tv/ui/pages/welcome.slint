@@ -88,7 +88,7 @@ export component WelcomePage inherits Rectangle {
         border-radius: Theme.radius-panel;
         background: Theme.s1;
         visible: WelcomeData.note != Note.none;
-        Label { x: 34px; y: 16px; height: 40px; font-weight: 600; text: WelcomeData.device; }
+        Label { x: 34px; y: 16px; width: parent.width - 68px; height: 40px; font-weight: 600; overflow: elide; text: WelcomeData.device; }
         StatusLine {
             x: 34px;
             y: WelcomeData.device == "" ? 38px : 60px;

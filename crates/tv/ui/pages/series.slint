@@ -13,7 +13,12 @@ export struct EpisodeRow { number: int, title: string, overview: string, image: 
 export global SeriesData {
     in property <Meta> meta;
     in property <bool> loaded;
+    in property <bool> playable: true;
+    // The season on screen, or the whole series, has no episode.
+    in property <bool> empty;
     // Where its button is, -1 when there is none.
+    in property <int> like-button: 1;
+    in property <int> restart-button: -1;
     in property <int> cast-button: -1;
     in property <int> unresume-button: -1;
     in property <bool> liked;
@@ -140,7 +145,7 @@ export component SeriesPage inherits Rectangle {
             x: Theme.page-margin;
             y: root.below + 62px;
             spacing: 14px;
-            Button {
+            if SeriesData.playable: Button {
                 has-icon: true;
                 icon: @image-url("../icons/play.svg");
                 // Beside "From the start" the season is left to the list, to end before the episodes.
@@ -150,8 +155,8 @@ export component SeriesPage inherits Rectangle {
                     : @tr("Play S{} E{}", SeriesData.resume-season, SeriesData.resume-episode);
                 focused: SeriesData.button == 0;
             }
-            LikeButton { liked: SeriesData.liked; focused: SeriesData.button == 1; }
-            if SeriesData.resume-seconds > 0: RestartButton { focused: SeriesData.button == 2; }
+            LikeButton { liked: SeriesData.liked; focused: SeriesData.button == SeriesData.like-button; }
+            if SeriesData.restart-button >= 0: RestartButton { focused: SeriesData.button == SeriesData.restart-button; }
             if SeriesData.unresume-button >= 0: UnresumeButton { hint-inward: true; focused: SeriesData.button == SeriesData.unresume-button; }
             if SeriesData.cast-button >= 0: CastButton { hint-inward: true; focused: SeriesData.button == SeriesData.cast-button; }
         }
@@ -199,6 +204,13 @@ export component SeriesPage inherits Rectangle {
                 };
             }
         }
+    }
+    if SeriesData.loaded && SeriesData.empty: Label {
+        x: 722px;
+        y: 96px;
+        height: 40px;
+        color: Theme.mu;
+        text: @tr("Nothing here yet");
     }
     if SeriesData.loaded: Reveal {
         index: 4;

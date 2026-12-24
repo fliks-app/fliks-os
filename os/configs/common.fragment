@@ -47,6 +47,9 @@ BR2_PACKAGE_DEJAVU=y
 # BR2_PACKAGE_DEJAVU_SERIF is not set
 # BR2_PACKAGE_DEJAVU_SERIF_CONDENSED is not set
 # BR2_PACKAGE_DEJAVU_SANS_CONDENSED is not set
+# What DejaVu lacks, for the UI and the subtitles alike (both ask fontconfig): CJK and Thai
+BR2_PACKAGE_WQY_ZENHEI=y
+BR2_PACKAGE_NOTO_THAI=y
 # Network, Bluetooth, CEC
 BR2_PACKAGE_NETWORK_MANAGER=y
 BR2_PACKAGE_WPA_SUPPLICANT=y

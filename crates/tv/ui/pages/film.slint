@@ -45,6 +45,11 @@ export component FilmPage inherits Rectangle {
             opacity: FilmData.raised > 0px ? Theme.dim : 1;
             animate opacity { duration: Motion.base; easing: Motion.enter; }
             Hero { x: 0; y: 0; lines: 3; meta: FilmData.meta; tags: FilmData.tags; }
+            // Measured apart: the line cannot size itself by what it leaves out.
+            starring-word := Label { visible: false; font-size: Theme.small; text: @tr("Starring"); }
+            by-word := Label { visible: false; font-size: Theme.small; text: @tr("Directed by"); }
+            cast-names := Label { visible: false; font-size: Theme.small; text: FilmData.cast; }
+            director-names := Label { visible: false; font-size: Theme.small; text: FilmData.directors; }
             if FilmData.cast + FilmData.directors != "": Reveal {
                 aside: Motion.aside;
                 index: 3;
@@ -55,11 +60,17 @@ export component FilmPage inherits Rectangle {
                     height: 36px;
                     alignment: start;
                     spacing: 10px;
-                    if FilmData.cast != "": Label { font-size: Theme.small; color: Theme.mu; text: @tr("Starring"); }
-                    if FilmData.cast != "": Label { font-size: Theme.small; text: FilmData.cast; overflow: elide; min-width: 0px; }
-                    if FilmData.cast != "" && FilmData.directors != "": Rectangle { width: 14px; }
+                    // Beside the directors, the cast needs room for a name or so: 14px gap, four spacings.
+                    property <length> room: self.width - starring-word.preferred-width - by-word.preferred-width
+                        - director-names.preferred-width - 14px - 4 * self.spacing;
+                    property <bool> starring: FilmData.cast != ""
+                        && (FilmData.directors == "" || self.room >= min(cast-names.preferred-width, 200px));
+                    if self.starring: Label { font-size: Theme.small; color: Theme.mu; text: @tr("Starring"); }
+                    // The cast gives way first; the directors are cut only once it has.
+                    if self.starring: Label { font-size: Theme.small; text: FilmData.cast; overflow: elide; min-width: 0px; horizontal-stretch: 1; }
+                    if self.starring && FilmData.directors != "": Rectangle { width: 14px; }
                     if FilmData.directors != "": Label { font-size: Theme.small; color: Theme.mu; text: @tr("Directed by"); }
-                    if FilmData.directors != "": Label { font-size: Theme.small; text: FilmData.directors; }
+                    if FilmData.directors != "": Label { font-size: Theme.small; text: FilmData.directors; overflow: elide; }
                 }
             }
             Reveal {
