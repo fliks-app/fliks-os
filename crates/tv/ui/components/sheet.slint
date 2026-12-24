@@ -18,7 +18,7 @@ export enum Title {
     // One block per settings section: add under its own comment.
     // picture
     // sound
-    tv-screen, speakers, sound-auto, stereo, surround, passthrough,
+    tv-screen, speakers, sound-auto, stereo, surround, passthrough, delay, night, voices, level,
     // playback
     audio-mode, audio-language, subtitle-mode, subtitle-language, hearing, sub-size, sub-color, sub-background, sub-height,
     language-code, any-language, audio-default, audio-original, audio-preferred, audio-first,
@@ -73,6 +73,10 @@ export global TitleText {
             : title == Title.stereo ? @tr("Stereo")
             : title == Title.surround ? "5.1"
             : title == Title.passthrough ? @tr("Dolby and DTS to the amplifier")
+            : title == Title.delay ? @tr("Sound delay")
+            : title == Title.night ? @tr("Night mode")
+            : title == Title.voices ? @tr("Clearer voices")
+            : title == Title.level ? @tr("Even volume")
             // playback
             : title == Title.audio-mode ? @tr("Audio track")
             : title == Title.audio-language || title == Title.subtitle-language ? @tr("Preferred language")

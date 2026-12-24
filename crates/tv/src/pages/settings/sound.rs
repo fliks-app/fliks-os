@@ -3,7 +3,7 @@ use fliks_system::audio::{Channels, Kind, Output};
 
 use super::Pane;
 use crate::cursor::Cursor;
-use crate::pages::{ChoicePage, Cmd, Cx, choice};
+use crate::pages::{ChoicePage, Cmd, Cx, choice as choice_row};
 use crate::sheet::{Sheet, row};
 use crate::{Head, Note, Row, RowIcon, Title};
 
@@ -12,12 +12,42 @@ enum Item {
     Output(String),
     Channels,
     Passthrough,
+    Delay,
+    Night,
+    Voices,
+    Level,
 }
 
 #[derive(Default)]
 pub struct Sound {
     cursor: Cursor<Item>,
     offset: f32,
+    settings_offset: f32,
+}
+
+/// The rows under the outputs. A compressed stream goes through as it is: only its delay can change.
+fn settings(cx: &Cx) -> Vec<Item> {
+    let passes = cx.sound.passes_through();
+    let decoded = !(cx.prefs.settings.sound.passthrough && passes);
+    let filters = [Item::Night, Item::Voices, Item::Level].into_iter().filter(move |_| decoded);
+    let speakers = [Some(Item::Channels), passes.then_some(Item::Passthrough), Some(Item::Delay)];
+    speakers.into_iter().flatten().chain(filters).collect()
+}
+
+fn setting_row(item: &Item, cx: &Cx) -> Row {
+    let choice = &cx.prefs.settings.sound;
+    let switch = |title, on| Row { title, switch: true, on, ..row() };
+    match item {
+        Item::Passthrough => switch(Title::Passthrough, choice.passthrough),
+        Item::Night => switch(Title::Night, choice.night),
+        Item::Voices => switch(Title::Voices, choice.voices),
+        Item::Level => switch(Title::Level, choice.level),
+        Item::Delay => {
+            let value = format!("{:+} ms", cx.sound.delay(choice));
+            Row { title: Title::Delay, stepper: true, value_text: value.into(), ..row() }
+        }
+        _ => choice_row(Title::Speakers, &options(cx)),
+    }
 }
 
 /// The speaker layouts to pick from, 5.1 only where the output takes it.
@@ -48,8 +78,7 @@ impl Sound {
     /// Outputs come and go, and so does what each one offers.
     fn follow(&mut self, cx: &Cx) {
         let outputs = cx.sound.outputs().iter().map(|o| Item::Output(o.id.clone()));
-        let passthrough = cx.sound.passes_through().then_some(Item::Passthrough);
-        self.cursor.set(outputs.chain([Item::Channels]).chain(passthrough).collect(), Vec::new());
+        self.cursor.set(outputs.chain(settings(cx)).collect(), Vec::new());
     }
 
     fn changed(cx: &mut Cx) {
@@ -65,20 +94,43 @@ impl Pane for Sound {
 
     fn key(&mut self, key: Key, cx: &mut Cx) -> bool {
         self.follow(cx);
+        let step = match key {
+            Key::Left => -1,
+            Key::Right => 1,
+            _ => 0,
+        };
+        if step != 0 && self.cursor.current() == Some(&Item::Delay) {
+            cx.sound.shift_delay(step, &mut cx.prefs.settings.sound);
+            Self::changed(cx);
+            return true;
+        }
         if key != Key::Ok {
             return self.cursor.press(key);
         }
+        let choice = &mut cx.prefs.settings.sound;
         match self.cursor.current().cloned() {
             Some(Item::Output(id)) => {
-                cx.sound.pick(&id, &mut cx.prefs.settings.sound);
+                cx.sound.pick(&id, choice);
                 Self::changed(cx);
             }
             Some(Item::Channels) => cx.cmds.push(Cmd::Open(Box::new(ChoicePage::new(Title::Speakers, options(cx))))),
             Some(Item::Passthrough) => {
-                cx.prefs.settings.sound.passthrough ^= true;
+                choice.passthrough ^= true;
                 Self::changed(cx);
             }
-            None => {}
+            Some(Item::Night) => {
+                choice.night ^= true;
+                Self::changed(cx);
+            }
+            Some(Item::Voices) => {
+                choice.voices ^= true;
+                Self::changed(cx);
+            }
+            Some(Item::Level) => {
+                choice.level ^= true;
+                Self::changed(cx);
+            }
+            Some(Item::Delay) | None => {}
         }
         true
     }
@@ -91,19 +143,12 @@ impl Pane for Sound {
         let outputs = cx.sound.outputs();
         let rows = outputs.iter().map(|o| output_row(o, used == Some(o.id.as_str()))).collect();
         let focus = outputs.iter().position(|o| current == Some(&Item::Output(o.id.clone())));
-        sheet.list(rows, focus, 3, &mut self.offset);
+        sheet.list(rows, focus, 2, &mut self.offset);
         sheet.gap();
-        let mut rows = vec![choice(Title::Speakers, &options(cx))];
-        if cx.sound.passes_through() {
-            let on = cx.prefs.settings.sound.passthrough;
-            rows.push(Row { title: Title::Passthrough, switch: true, on, ..row() });
-        }
-        let focus = match current {
-            Some(Item::Channels) => Some(0),
-            Some(Item::Passthrough) => Some(1),
-            _ => None,
-        };
-        sheet.list(rows, focus, 2, &mut 0.0);
+        let settings = settings(cx);
+        let rows = settings.iter().map(|item| setting_row(item, cx)).collect();
+        let focus = settings.iter().position(|item| current == Some(item));
+        sheet.list(rows, focus, 5, &mut self.settings_offset);
         Note::None
     }
 
