@@ -160,6 +160,22 @@ impl Egl {
         Ok(())
     }
 
+    /// Whether the HDR conversion can run here: it reads the picture it writes.
+    pub fn reads_in_place(&self) -> bool {
+        const EXTENSIONS: u32 = 0x1F03;
+        let get = self.proc_address(c"glGetString");
+        if get.is_null() {
+            return false;
+        }
+        // SAFETY: OpenGL ES 2's signature; it gives a C string that lives with the context, or null.
+        let list = unsafe {
+            let get = std::mem::transmute::<*const c_void, extern "system" fn(u32) -> *const std::ffi::c_char>(get);
+            let list = get(EXTENSIONS);
+            (!list.is_null()).then(|| CStr::from_ptr(list))
+        };
+        list.is_some_and(|l| l.to_string_lossy().split(' ').any(|e| e == "GL_EXT_shader_framebuffer_fetch"))
+    }
+
     pub fn proc_address(&self, name: &CStr) -> *const c_void {
         let name = name.to_str().unwrap_or_default();
         self.api.get_proc_address(name).map_or(std::ptr::null(), |f| f as *const c_void)

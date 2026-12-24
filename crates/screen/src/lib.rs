@@ -274,8 +274,9 @@ impl Screen {
         let signals = platform::block_signals()?;
         // Before the connectors are read, so that no plug goes unheard.
         let hotplug = hotplug::open()?;
-        let output = drm::Output::open(options.card.as_deref(), options.ui_lines.unwrap_or(1080))?;
+        let mut output = drm::Output::open(options.card.as_deref(), options.ui_lines.unwrap_or(1080))?;
         let egl = Rc::new(egl::Egl::new(&output)?);
+        output.sdr_only = !egl.reads_in_place();
         let shared = Rc::new(Shared {
             egl,
             ui_size: Cell::new(output.ui_size),

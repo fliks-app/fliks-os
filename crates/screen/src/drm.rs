@@ -464,6 +464,8 @@ pub struct Output {
     link: Link,
     /// The modes the display would not set on this screen.
     refused: Vec<drm::control::Mode>,
+    /// The graphics driver cannot convert the UI, so no HDR signal is sent.
+    pub(crate) sdr_only: bool,
     wanted: Wanted,
     mode_blob: u64,
     metadata_blob: u64,
@@ -534,6 +536,7 @@ impl Output {
             card,
             link,
             refused: Vec::new(),
+            sdr_only: false,
             wanted: Wanted::default(),
             mode_blob: 0,
             metadata_blob: 0,
@@ -610,12 +613,12 @@ impl Output {
 
     /// The screen takes HDR10, whether or not it was turned on for it.
     pub fn offers_hdr(&self) -> bool {
-        self.link.hdr
+        self.link.hdr && !self.sdr_only
     }
 
     /// The signal the display is set to.
     pub(crate) fn signal(&self) -> Option<Signal> {
-        carried(self.signal, self.wanted, self.link.tv, self.link.hdr)
+        carried(self.signal, self.wanted, self.link.tv, self.offers_hdr())
     }
 
     /// Back to SDR; true when that changes the signal.
