@@ -87,7 +87,17 @@ fn network(name: &str, signal: u8, security: Security, known: bool) -> Nearby {
 }
 
 fn device(address: &str, name: &str, kind: Kind, paired: bool) -> Device {
-    Device { address: address.into(), name: name.into(), kind, paired, connected: false, battery: None, ready: false, seen: false }
+    Device {
+        address: address.into(),
+        name: name.into(),
+        kind,
+        paired,
+        connected: false,
+        battery: None,
+        ready: false,
+        seen: false,
+        near: false,
+    }
 }
 
 impl Fake {

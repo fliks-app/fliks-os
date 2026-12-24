@@ -52,7 +52,7 @@ impl JoinPage {
             direct,
             joining: false,
             keyboard,
-            revealed: false,
+            revealed: true,
             on_reveal: false,
             note: Note::None,
             attempt: 0,

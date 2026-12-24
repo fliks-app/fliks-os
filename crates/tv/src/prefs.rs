@@ -21,6 +21,9 @@ pub struct Settings {
     /// Such as `Europe/Paris`; guessed from the language when never chosen.
     pub time_zone: Option<String>,
     pub sound: audio::Choice,
+    /// The TV's own remote has worked here.
+    #[serde(default)]
+    pub tv_remote: bool,
     /// What the web client keeps in the browser; the server stores none of it.
     #[serde(default)]
     pub playback: Playback,
@@ -138,7 +141,13 @@ impl Prefs {
     pub fn apply_language(&self) {
         crate::draw::TWELVE_HOURS.store(!self.french(), std::sync::atomic::Ordering::Relaxed);
         // Only fails for a language that is not bundled.
-        let _ = slint::select_bundled_translation(if self.french() { "fr" } else { "" });
+        let language = match self.french() {
+            true => "fr",
+            // `mul` says both, for the pages before the choice.
+            false if self.settings.language.is_none() => "mul",
+            false => "",
+        };
+        let _ = slint::select_bundled_translation(language);
     }
 
     pub fn save(&self) -> io::Result<()> {

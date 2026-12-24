@@ -77,6 +77,11 @@ impl NetworkStep {
         }
     }
 
+    /// Opened by the app for want of a network: it closes even if one came up meanwhile.
+    pub fn lost() -> Self {
+        Self { was_online: Some(false), ..Self::new(false) }
+    }
+
     fn buttons(&self) -> &'static [(Item, Btn)] {
         Self::buttons_for(self.pane.online())
     }

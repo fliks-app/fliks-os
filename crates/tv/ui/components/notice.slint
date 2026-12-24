@@ -12,13 +12,14 @@ export component Notice inherits Rectangle {
         horizontal-alignment: center;
         font-size: Theme.key;
         font-weight: 700;
-        text: Ui.failure == 1 ? @tr("Server unreachable") : @tr("Something went wrong");
+        text: Ui.no-network ? @tr("No Wi-Fi. Choose your network")
+            : Ui.failure == 1 ? @tr("Fliks is not answering") : @tr("Something went wrong");
     }
     ButtonRow {
         x: (parent.width - self.width) / 2;
         y: 540px;
         Button { text: @tr("Retry"); focused: Ui.failure-focus == 0 && Ui.tab-focus < 0 && Ui.tool-focus < 0; }
-        Button { text: @tr("Network"); focused: Ui.failure-focus == 1 && Ui.tab-focus < 0 && Ui.tool-focus < 0; }
+        Button { text: @tr("Choose Wi-Fi"); focused: Ui.failure-focus == 1 && Ui.tab-focus < 0 && Ui.tool-focus < 0; }
         Button { text: @tr("Change server"); focused: Ui.failure-focus == 2 && Ui.tab-focus < 0 && Ui.tool-focus < 0; }
     }
 }

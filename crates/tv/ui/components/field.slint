@@ -13,12 +13,18 @@ export component Field inherits Rectangle {
         padding-left: 30px;
         padding-right: 30px;
         spacing: 6px;
-        Label {
-            text: KeyboardData.text;
-            font-size: Theme.key;
-            font-weight: 600;
-            max-width: 800px;
-            overflow: elide;
+        // A long text loses its start, never what was typed last.
+        Rectangle {
+            width: min(typed.preferred-width, 800px);
+            clip: true;
+            typed := Label {
+                x: parent.width - self.width;
+                width: self.preferred-width;
+                height: parent.height;
+                text: KeyboardData.text;
+                font-size: Theme.key;
+                font-weight: 600;
+            }
         }
         VerticalLayout {
             alignment: center;

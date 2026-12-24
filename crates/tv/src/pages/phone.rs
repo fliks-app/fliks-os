@@ -19,7 +19,9 @@ use crate::{AppWindow, PhoneData, PhoneFault, PhoneLine, PhoneView, Screen};
 
 /// Set-ups asked of the worker, which owns the running one: true starts anew, false stops.
 type Orders = Sender<bool>;
-type Started = Result<Receiver<Status>, Fault>;
+/// The one thread that sets up, shared by the phone pages.
+pub type Worker = Rc<(Orders, Receiver<Started>)>;
+pub type Started = Result<Receiver<Status>, Fault>;
 
 /// Made-up statuses for the dev script.
 #[cfg(feature = "dev")]
@@ -110,16 +112,23 @@ pub struct PhonePage {
     /// When the last screen appeared.
     done: Option<Instant>,
     /// The real setup; none for the dev script.
-    worker: Option<(Orders, Receiver<Started>)>,
+    worker: Option<Worker>,
     statuses: Option<Receiver<Status>>,
     /// A remote is looked for while no phone is engaged: the box may have no other way out.
     remote: RemoteSearch,
     ticks: u32,
+    /// Opened from another page, which leaving goes back to.
+    again: bool,
 }
 
 impl PhonePage {
-    pub fn new(cx: &Cx) -> Self {
-        Self { worker: Some(worker(cx.sys.clone(), cx.client.clone())), ..Self::of(blank()) }
+    pub fn new(cx: &mut Cx) -> Self {
+        let shared = cx.phone.get_or_insert_with(|| Rc::new(worker(cx.sys.clone(), cx.client.clone())));
+        Self { worker: Some(shared.clone()), ..Self::of(blank()) }
+    }
+
+    pub fn again(self) -> Self {
+        Self { again: true, ..self }
     }
 
     #[cfg(feature = "dev")]
@@ -139,11 +148,12 @@ impl PhonePage {
             statuses: None,
             remote: RemoteSearch::default(),
             ticks: 0,
+            again: false,
         }
     }
 
     fn order(&mut self, start: bool) {
-        if let Some((orders, started)) = &self.worker {
+        if let Some((orders, started)) = self.worker.as_deref() {
             self.statuses = None;
             self.status = blank();
             // What an earlier start answered is of no use any more.
@@ -154,7 +164,7 @@ impl PhonePage {
 
     /// Takes in what the setup says.
     fn listen(&mut self, cx: &mut Cx) {
-        match self.worker.as_ref().and_then(|(_, started)| started.try_recv().ok()) {
+        match self.worker.as_ref().and_then(|w| w.1.try_recv().ok()) {
             Some(Ok(statuses)) => self.statuses = Some(statuses),
             Some(Err(fault)) => self.status = Status { step: Step::Stopped, error: Some(fault), ..blank() },
             None => {}
@@ -179,7 +189,8 @@ impl PhonePage {
             self.order(false);
         }
         self.remote.stop();
-        cx.cmds.push(Cmd::Next(FirstStep::Choose));
+        let back = self.again && self.status.step != Step::Done;
+        cx.cmds.push(if back { Cmd::Back } else { Cmd::Next(FirstStep::Choose) });
     }
 
     fn view(&self) -> PhoneView {
@@ -230,11 +241,8 @@ impl Searches for PhonePage {
         &mut self.remote
     }
 
-    fn paired(&mut self, cx: &mut Cx) {
-        if matches!(self.view(), PhoneView::Waiting | PhoneView::Stopped) {
-            self.leave(cx);
-        }
-    }
+    /// The page stays: its button now answers to that remote.
+    fn paired(&mut self, _cx: &mut Cx) {}
 }
 
 impl Page for PhonePage {
@@ -254,7 +262,13 @@ impl Page for PhonePage {
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
         match key {
-            Key::Back => cx.cmds.push(Cmd::Back),
+            Key::Back => {
+                // The worker outlives the page: the setup is stopped by hand.
+                if self.again {
+                    self.order(false);
+                }
+                cx.cmds.push(Cmd::Back);
+            }
             Key::Left => self.at = 0,
             Key::Right if self.can_restart() => self.at = 1,
             Key::Ok if self.can_restart() && self.at == 0 => self.order(true),
