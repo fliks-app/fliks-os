@@ -142,7 +142,7 @@ count_try() {
 }
 
 install_bundle() {
-	# The other slot is the way back: the bundle waits in its folder, where nothing starts it again.
+	# The other slot is the way back: wait, fliks-update.path starts this again after a restart.
 	until_confirmed
 	take "$1"
 
