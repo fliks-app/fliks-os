@@ -215,7 +215,8 @@ fn the_other_apps_hear_of_the_volume_and_of_a_next_track() {
 fn the_music_never_goes_on_as_another_account() {
     let mut s = Stage::new("turn", 0);
     s.deck.seek(105.0);
-    s.until(|s| s.deck.chained.is_some());
+    // The seek's beat is sent by another thread: it has to arrive before the count.
+    s.until(|s| s.deck.chained.is_some() && s.server.beats().iter().any(|b| b["positionSeconds"] == 105.0));
     let before = s.server.all().len();
     change_account(&s.client);
     s.deck.end();

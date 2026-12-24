@@ -112,7 +112,8 @@ impl App {
                     // The film releases its session first.
                     a.close_player_then(move |a| {
                         if a.cx.sought.end(number) {
-                            (a.bar, a.confirm) = (None, None);
+                            a.bar = None;
+                            a.dismiss();
                             a.answer = Some(Answer { id: id.clone(), refused: None });
                             a.start_music(queue, Start { at, paused: listen.paused }, Some(id));
                         }

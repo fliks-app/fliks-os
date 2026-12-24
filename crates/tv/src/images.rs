@@ -150,6 +150,7 @@ pub struct Images {
     /// Asked for and not there yet, numbered in the order asked.
     pending: HashMap<Spec, u64>,
     failed: Failures,
+    files: Files,
     queue: Queue,
     inbox: Inbox,
     budget: usize,
@@ -201,6 +202,7 @@ impl Images {
             cache: Cache::new(able.picture_bytes),
             pending: HashMap::new(),
             failed: Failures::default(),
+            files,
             queue,
             inbox,
             budget: able.picture_bytes,
@@ -250,6 +252,12 @@ impl Images {
     pub fn clear(&mut self) {
         self.cache = Cache::new(self.budget);
         self.failed = Failures::default();
+    }
+
+    /// Another server's files can have the same addresses.
+    pub fn forget_files(&mut self) {
+        let mut files = lock(&self.files);
+        *files = Cache::new(files.budget);
     }
 
     pub fn retry_failed(&mut self) {

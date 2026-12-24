@@ -176,14 +176,7 @@ impl PhonePage {
         }
         // After the statuses: the approval is sent before `Done` is said.
         if let Some(approval) = self.approvals.as_ref().and_then(|a| a.try_recv().ok()) {
-            cx.spawn(
-                move |c| c.sign_in(approval),
-                |_: &mut Self, cx, signed| {
-                    if signed.is_err() {
-                        cx.cmds.push(Cmd::ActionFailed);
-                    }
-                },
-            );
+            cx.cmds.push(Cmd::PhoneApproved(approval));
         }
         if self.status.step == Step::Done && self.done.is_none() {
             self.done = Some(Instant::now());
