@@ -295,8 +295,8 @@ fn matching_subtitle(saved: &str, subs: &[Subtitle]) -> Option<usize> {
 }
 
 /// The subtitle to show at start; `None` shows none, never another language.
-/// `audio` is the language of the chosen audio track.
-pub fn pick_subtitle(subs: &[Subtitle], prefs: &Prefs, audio: Option<&str>, saved: Option<&str>) -> Option<usize> {
+/// `audio` is the language of the chosen audio track, `direct` whether the player gets the file itself.
+pub fn pick_subtitle(subs: &[Subtitle], prefs: &Prefs, audio: Option<&str>, saved: Option<&str>, direct: bool) -> Option<usize> {
     if let Some(saved) = saved {
         if saved == "off" {
             return None;
@@ -317,8 +317,8 @@ pub fn pick_subtitle(subs: &[Subtitle], prefs: &Prefs, audio: Option<&str>, save
             (wanted, understood, understood)
         }
     };
-    // A picture the player cannot draw even in direct play is only ever a remembered pick.
-    let drawn = |s: &Subtitle| !(s.image && s.needs_burn_in(true));
+    // A picture that needs a burn-in is only ever a remembered pick.
+    let drawn = |s: &Subtitle| !(s.image && s.needs_burn_in(direct));
     (0..subs.len()).filter(|&i| subs[i].language.as_ref() == Some(&wanted) && (!only || subs[i].forced) && drawn(&subs[i])).min_by_key(
         |&i| {
             let s = &subs[i];
@@ -355,11 +355,11 @@ mod tests {
         let subs = [Subtitle { language: Some("fr".into()), ..Default::default() }];
         let both = [audio("eng"), audio("fre")];
         assert_eq!(pick_audio(&both, &prefs.audio, Some("en"), None), Some(1));
-        assert_eq!(pick_subtitle(&subs, &prefs, Some("fre"), None), None);
+        assert_eq!(pick_subtitle(&subs, &prefs, Some("fre"), None, true), None);
         // No French sound: the original, with French subtitles.
         let dubbed = [audio("ger"), audio("jpn")];
         assert_eq!(pick_audio(&dubbed, &prefs.audio, Some("ja"), None), Some(1));
-        assert_eq!(pick_subtitle(&subs, &prefs, Some("jpn"), None), Some(0));
+        assert_eq!(pick_subtitle(&subs, &prefs, Some("jpn"), None, true), Some(0));
     }
 
     #[test]
@@ -393,7 +393,7 @@ mod tests {
         let mut subs = vec![sub("fr"), sub("fr"), sub("fr"), sub("en")];
         subs[0].hearing_impaired = true;
         subs[2].forced = true;
-        let pick = |mode, audio, saved| pick_subtitle(&subs, &prefs(mode, "fre"), audio, saved);
+        let pick = |mode, audio, saved| pick_subtitle(&subs, &prefs(mode, "fre"), audio, saved, true);
         assert_eq!(pick(SubtitleMode::Intelligent, Some("eng"), None), Some(1));
         assert_eq!(pick(SubtitleMode::Intelligent, Some("fra"), None), Some(2));
         assert_eq!(pick(SubtitleMode::Always, Some("fra"), None), Some(1));
@@ -410,10 +410,16 @@ mod tests {
         let image = |codec: &str, stream| Subtitle { image: true, codec: codec.into(), stream_index: stream, ..sub("fr") };
         let mut subs = vec![image("hdmv_pgs_subtitle", Some(2)), sub("fr"), image("hdmv_pgs_subtitle", Some(3))];
         subs[2].forced = true;
-        let pick = |subs: &[Subtitle], audio| pick_subtitle(subs, &prefs(SubtitleMode::Intelligent, "fr"), Some(audio), None);
+        let pick = |subs: &[Subtitle], audio| pick_subtitle(subs, &prefs(SubtitleMode::Intelligent, "fr"), Some(audio), None, true);
         assert_eq!(pick(&subs, "eng"), Some(1), "text first");
         assert_eq!(pick(&subs, "fre"), Some(2), "a forced picture");
         assert_eq!(pick(&subs[..1], "eng"), Some(0));
+        let converted = |subs: &[Subtitle], saved| pick_subtitle(subs, &prefs(SubtitleMode::Intelligent, "fr"), Some("eng"), saved, false);
+        assert_eq!((converted(&subs[..1], None), converted(&subs[..1], Some("de:embedded:image"))), (None, None));
+        // A forced text track stands where the full picture cannot.
+        let forced_text = [subs[0].clone(), Subtitle { forced: true, ..sub("fr") }];
+        assert_eq!((pick(&forced_text, "eng"), converted(&forced_text, None)), (Some(0), Some(1)));
+        assert_eq!(converted(&subs[..1], Some("fr:embedded:image")), Some(0), "a remembered one is burned in");
         // A VobSub beside the file needs a conversion even in direct play.
         assert_eq!(pick(&[image("dvd_subtitle", None)], "eng"), None);
     }
@@ -429,8 +435,8 @@ mod tests {
         .unwrap();
         let subs = subtitles(&rows, 7, &[]);
         assert_eq!(subs.iter().map(|s| s.id).collect::<Vec<_>>(), [1, 2, 3]);
-        assert_eq!(pick_subtitle(&subs, &prefs(SubtitleMode::Always, "fr"), None, None), Some(0));
-        assert_eq!(pick_subtitle(&subs, &Prefs::default(), None, Some(&remembered_subtitle(Some(&subs[0])))), Some(0));
+        assert_eq!(pick_subtitle(&subs, &prefs(SubtitleMode::Always, "fr"), None, None, true), Some(0));
+        assert_eq!(pick_subtitle(&subs, &Prefs::default(), None, Some(&remembered_subtitle(Some(&subs[0]))), true), Some(0));
         assert_eq!(subs.iter().map(|s| s.needs_burn_in(true)).collect::<Vec<_>>(), [false, false, false]);
         assert_eq!(subs.iter().map(|s| s.needs_burn_in(false)).collect::<Vec<_>>(), [true, true, false]);
     }

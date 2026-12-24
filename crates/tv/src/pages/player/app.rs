@@ -325,24 +325,37 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use fliks_core::api::Client;
     use fliks_core::memory::Memory;
-    use fliks_core::playback::Status;
+    use fliks_core::playback::{Quality, Status};
 
     use super::*;
 
     #[test]
-    fn the_next_session_starts_at_the_kept_quality() {
+    fn a_session_starts_at_the_kept_quality() {
         let dir = std::env::temp_dir().join(format!("fliks-tv-quality-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let client = std::sync::Arc::new(Client::open(dir.join("session.json")).unwrap());
+        let client = Arc::new(Client::open(dir.join("session.json")).unwrap());
         let memory = Memory::open(dir.join("choices.json"));
-        let caps = DeviceCaps { name: "Box".into(), hdr10: false, h264_4k: false, hevc: true, max_bitrate: 0 };
         let kept = prefs::Playback { quality: Some("720p".into()), ..Default::default() };
+        let caps = DeviceCaps { name: "Box".into(), hdr10: false, h264_4k: false, hevc: true, max_bitrate: 0 };
         let mut session = Session::new(1, Target { media: 5, episode: None });
         session.start(client, caps, Prefs::default(), &kept, &memory, Status::default(), Load::default());
         assert_eq!(session.quality.as_deref(), Some("720p"));
         session.take().unwrap().shutdown();
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_best_quality_of_the_list_is_kept_as_none() {
+        let rungs = ["original", "720p"].map(|id| Quality { id: id.into(), ..Default::default() });
+        let mut session = Session::new(1, Target { media: 5, episode: None });
+        let mut keeps = |row| match session.pick_quality(row, &rungs) {
+            Leave::Quality(kept) => kept,
+            _ => panic!("no quality"),
+        };
+        assert_eq!([keeps(0), keeps(1), keeps(2)], [None, None, Some("720p".into())]);
     }
 }

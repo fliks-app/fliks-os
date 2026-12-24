@@ -15,7 +15,7 @@ use fliks_core::api::Client;
 use fliks_core::focus::Key;
 use fliks_core::memory::{self, Memory, Picks};
 use fliks_core::models::Media;
-use fliks_core::playback::{Marker, Notice, Playback, PlaybackError, Player, Position, Request, Status};
+use fliks_core::playback::{Marker, Notice, Playback, PlaybackError, Player, Position, Quality, Request, Status};
 use fliks_core::profile::DeviceCaps;
 use fliks_core::remote::{self, Asked, Load};
 use fliks_core::tracks::{remembered_audio, remembered_subtitle};
@@ -287,12 +287,15 @@ impl Session {
         let playback = self.playback.as_mut()?;
         let mut ended = false;
         let notices = playback.sync(video);
-        let file = playback.info().file_id;
+        let (file, refused) = (playback.info().file_id, playback.info().quality_refused);
         for notice in notices {
             match notice {
                 Notice::Loading => {
                     eprintln!("player: loadfile {} ms", self.since.elapsed().as_millis());
                     (self.reopening, self.reconnecting) = (false, false);
+                    if refused {
+                        self.quality = None;
+                    }
                     if file != self.sheet_file {
                         (self.sheet, self.sheet_file) = (None, file);
                         *sheet_wanted = Some(file);
@@ -577,13 +580,8 @@ impl Session {
                 memory.change(&title, |p| p.subtitle = Some(value))
             }
             Menu::Quality => {
-                let rung = row.checked_sub(1).and_then(|i| playback.info().qualities.get(i));
-                let quality = rung.map(|q| q.id.clone());
-                self.reopening = quality != self.quality;
-                self.quality = quality;
-                playback.select_quality(self.quality.clone());
-                // Row 1 is the best quality: kept as none, so every title gets its own best.
-                return Some(Leave::Quality(self.quality.clone().filter(|_| row > 1)));
+                let rungs = playback.info().qualities.clone();
+                return Some(self.pick_quality(row, &rungs));
             }
             // Handled where the key is.
             Menu::More | Menu::Speed | Menu::Chapters | Menu::Versions => return None,
@@ -592,6 +590,18 @@ impl Session {
             eprintln!("cannot remember the choice: {e}");
         }
         None
+    }
+
+    /// Row 0 is automatic, then the rungs as listed.
+    fn pick_quality(&mut self, row: usize, rungs: &[Quality]) -> Leave {
+        let quality = row.checked_sub(1).and_then(|i| rungs.get(i)).map(|q| q.id.clone());
+        self.reopening = quality != self.quality;
+        self.quality = quality;
+        if let Some(playback) = &mut self.playback {
+            playback.select_quality(self.quality.clone());
+        }
+        // Row 1 is the best quality: kept as none, so every title gets its own best.
+        Leave::Quality(self.quality.clone().filter(|_| row > 1))
     }
 }
 
