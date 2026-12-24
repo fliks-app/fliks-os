@@ -31,18 +31,12 @@ struct Trial {
     keep: bool,
 }
 
+#[derive(Default)]
 pub struct Picture {
     cursor: Cursor<Item>,
     /// The modes of the open `ChoicePage`, after "Automatic".
     offered: Vec<Key3>,
     trial: Option<Trial>,
-}
-
-impl Default for Picture {
-    fn default() -> Self {
-        // The rows are set when drawn: they depend on the screen and the board.
-        Self { cursor: Cursor::default(), offered: Vec::new(), trial: None }
-    }
 }
 
 /// The stored mode, when it was chosen on the screen `tv`.
