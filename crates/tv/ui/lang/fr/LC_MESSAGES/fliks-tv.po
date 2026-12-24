@@ -140,6 +140,18 @@ msgstr "Annuler"
 msgid "Sign out"
 msgstr "Se déconnecter"
 
+msgid "Remove"
+msgstr "Retirer"
+
+msgid "Remove {}?"
+msgstr "Retirer {} ?"
+
+msgid "Remove this account?"
+msgstr "Retirer ce compte ?"
+
+msgid "Who is watching?"
+msgstr "Qui regarde ?"
+
 msgid "Remote connected"
 msgstr "Télécommande connectée"
 

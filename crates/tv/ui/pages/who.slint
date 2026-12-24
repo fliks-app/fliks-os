@@ -1,0 +1,129 @@
+// The accounts signed in on this device, side by side, then "Add".
+import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
+import { Heading, Icon, Label } from "../components/basics.slint";
+import { Button } from "../components/button.slint";
+import { Reveal } from "../components/reveal.slint";
+
+// `color` is a place in `Theme.faces`.
+export struct Face { name: string, initial: string, color: int, picture: image, loaded: bool }
+
+export global WhoData {
+    in property <[Face]> faces;
+    // The one with focus; "Add" is after the last.
+    in property <int> at;
+    // Focus is on "Remove".
+    in property <bool> below;
+    in property <bool> focused;
+}
+
+component Person inherits Rectangle {
+    in property <string> name;
+    in property <bool> here;
+    in property <color> face;
+    out property <length> round: 172px;
+    width: 270px;
+    height: 310px;
+    Rectangle {
+        y: 35px;
+        width: root.round;
+        height: root.round;
+        border-radius: self.width / 2;
+        background: root.face;
+        @children
+    }
+    Label {
+        x: Theme.gap-s;
+        y: 233px;
+        width: parent.width - 2 * Theme.gap-s;
+        height: 42px;
+        horizontal-alignment: center;
+        overflow: elide;
+        font-size: Theme.lead;
+        font-weight: 600;
+        color: root.here ? Theme.bg : Theme.tx;
+        animate color { duration: Motion.quick; easing: Motion.enter; }
+        text: root.name;
+    }
+}
+
+export component WhoPage inherits Rectangle {
+    private property <int> count: WhoData.faces.length;
+    private property <bool> above: WhoData.focused && !WhoData.below;
+    private property <length> pitch: 298px;
+    private property <length> total: (count + 1) * pitch - 28px;
+    // Too many for the screen: the one with focus stays in the middle.
+    private property <length> from: total <= self.width - 2 * Theme.page-margin ? (self.width - total) / 2
+        : clamp((self.width - 270px) / 2 - WhoData.at * pitch, self.width - Theme.page-margin - total, Theme.page-margin);
+    animate from { duration: Motion.base; easing: Motion.enter; }
+
+    Heading {
+        y: 250px;
+        width: parent.width;
+        height: 78px;
+        horizontal-alignment: center;
+        font-size: Theme.title;
+        text: @tr("Who is watching?");
+    }
+    Rectangle {
+        x: root.from;
+        y: 420px;
+        width: root.total;
+        height: 310px;
+        Rectangle {
+            x: WhoData.at * root.pitch;
+            width: 270px;
+            border-radius: 34px;
+            background: root.above ? Theme.tx : WhoData.below ? Theme.s1 : transparent;
+            animate x, background { duration: Motion.quick; easing: Motion.enter; }
+        }
+        for face[i] in WhoData.faces: Reveal {
+            x: i * root.pitch;
+            width: 270px;
+            height: 310px;
+            index: i;
+            person := Person {
+                name: face.name != "" ? face.name : @tr("Account");
+                here: root.above && WhoData.at == i;
+                face: face.loaded ? transparent : Theme.faces[face.color];
+                if !face.loaded && face.initial != "": Label {
+                    width: person.round;
+                    height: person.round;
+                    horizontal-alignment: center;
+                    font-size: Theme.initial;
+                    font-weight: 700;
+                    text: face.initial;
+                }
+                if !face.loaded && face.initial == "": Icon { size: 76px; source: @image-url("../icons/user.svg"); }
+                if face.loaded: Image { width: person.round; height: person.round; source: face.picture; }
+            }
+        }
+        Reveal {
+            x: root.count * root.pitch;
+            width: 270px;
+            height: 310px;
+            index: root.count;
+            Person {
+                name: @tr("Add");
+                here: root.above && WhoData.at == root.count;
+                face: Theme.s2;
+                Icon { size: 76px; source: @image-url("../icons/plus.svg"); }
+            }
+        }
+        Rectangle {
+            private property <bool> shown: WhoData.at < root.count;
+            x: min(WhoData.at, root.count - 1) * root.pitch;
+            y: 334px;
+            width: 270px;
+            height: 76px;
+            opacity: shown ? 1 : 0;
+            visible: self.opacity > 0;
+            animate x, opacity { duration: Motion.quick; easing: Motion.enter; }
+            Button {
+                x: (parent.width - self.width) / 2;
+                text: @tr("Remove");
+                focused: WhoData.focused && WhoData.below;
+            }
+        }
+    }
+}

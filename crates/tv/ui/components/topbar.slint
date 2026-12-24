@@ -92,7 +92,7 @@ export component TopBar inherits Rectangle {
         for tool[i] in [
             { icon: @image-url("../icons/search.svg"), name: @tr("Search") },
             { icon: @image-url("../icons/settings.svg"), name: @tr("Settings") },
-            { icon: @image-url("../icons/user.svg"), name: @tr("Account") },
+            { icon: @image-url("../icons/user.svg"), name: Ui.account != "" ? Ui.account : @tr("Account") },
         ]: Rectangle {
             x: i * 76px;
             width: self.height;

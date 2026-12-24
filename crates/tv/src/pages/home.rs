@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use fliks_core::api::{Client, Result};
+use fliks_core::api::{Client, Error, Result};
 use fliks_core::focus::{Focus, Key, Vertical};
 use fliks_core::models::{ContinueItem, Kind, Library, List, Media};
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -270,6 +270,12 @@ fn around((row, col): (usize, usize)) -> impl Iterator<Item = (usize, usize)> {
 
 fn load(c: &Client) -> Result<Loaded> {
     const RECENT: &str = "/api/media/recently-added?mode=file&limit=20&excludeWatched=true";
+    // Once per sign-in: the top bar shows the name.
+    if c.user().is_none()
+        && let Err(e @ Error::SignedOut) = c.identify()
+    {
+        return Err(e);
+    }
     let row = |kind, name: &str, items| Row { kind, name: name.into(), items };
     let plain =
         |list: Vec<Media>| list.into_iter().filter(|m| m.kind.supported()).map(|media| Item { media, resume: None }).collect::<Vec<_>>();

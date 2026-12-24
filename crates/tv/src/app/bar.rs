@@ -60,7 +60,6 @@ impl App {
                 self.tab_timer.stop();
                 self.section(sections[at]);
             }
-            Key::Ok if sections[at] == Section::Account => self.confirm = Some(false),
             Key::Ok => {
                 self.bar = None;
                 self.section(sections[at]);
@@ -85,6 +84,7 @@ impl App {
         let place = self.place();
         let top = self.nav.top().filter(|e| place.is_some() && e.page.section().is_some());
         ui.set_bar_shown(top.is_some_and(|e| self.bar.is_some() || e.failure != 0 || e.page.at_top()));
+        ui.set_account(self.cx.client.user().map(|u| u.name).unwrap_or_default().into());
         let names = std::iter::once("").chain(self.cx.libraries.iter().map(|l| l.name.as_str()));
         let tabs: Vec<SharedString> = names.map(SharedString::from).collect();
         let count = tabs.len();

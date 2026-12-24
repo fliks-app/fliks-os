@@ -132,7 +132,7 @@ impl App {
             Some(Leave::Next(target)) => self.replace(target, None, Load::default()),
             Some(Leave::SignIn) => {
                 self.close_player();
-                self.go_code();
+                self.go_sign_in();
             }
             None => {}
         }
