@@ -521,19 +521,16 @@ impl Session {
     fn shift_subtitles(&mut self, client: &Client, memory: &mut Memory, video: &Video, by: i32) {
         let Some(track) = self.playback.as_ref().and_then(|p| track(p.info())) else { return };
         let delay = (self.delay + by).clamp(-600, 600);
-        if let Err(e) = memory.change(&key(client, self.target.media), |p| p.set_delay(track, delay)) {
-            eprintln!("cannot remember the delay: {e}");
-        }
+        memory.change_later(&key(client, self.target.media), |p| p.set_delay(track, delay));
         self.follow_delay(client, memory, video);
     }
 
     /// Gives the player the delay kept for the track on screen.
     pub fn follow_delay(&mut self, client: &Client, memory: &Memory, video: &Video) {
         let Some(info) = self.playback.as_ref().map(Playback::info) else { return };
-        let delay = kept_delay(info, &memory.get(&key(client, self.target.media)));
-        if delay != self.delay {
-            self.delay = delay;
-            video.set_subtitle_delay(f64::from(delay) / 10.0);
+        let picks = memory.get(&key(client, self.target.media));
+        if let Some(seconds) = newly_kept(&mut self.delay, info, &picks) {
+            video.set_subtitle_delay(seconds);
         }
     }
 
@@ -604,7 +601,7 @@ impl Session {
                 memory.change(&title, |p| p.audio = Some(value))
             }
             Menu::Subtitles => {
-                let index = row.checked_sub(1);
+                let index = picked(playback.info(), row)?;
                 let value = remembered_subtitle(index.and_then(|i| playback.info().subtitles.get(i)));
                 playback.select_subtitle(index);
                 memory.change(&title, |p| p.subtitle = Some(value))
@@ -640,14 +637,22 @@ fn within(marker: Option<Marker>, at: Option<f64>) -> Option<Marker> {
     marker.filter(|m| at.is_some_and(|at| at >= m.start_seconds && at < m.end_seconds))
 }
 
-/// What a delay is kept under: the kind of track and which one, as sidecar files differ by episode.
+/// What a delay is kept under: it belongs to one file.
 fn track(info: &Info) -> Option<String> {
     let sub = info.subtitles.get(info.subtitle_index?)?;
-    Some(format!("{}/{}", remembered_subtitle(Some(sub)), sub.key()))
+    Some(format!("{}/{}", info.file_id, sub.key()))
 }
 
-fn kept_delay(info: &Info, picks: &Picks) -> i32 {
-    track(info).and_then(|t| picks.delays.get(&t).copied()).unwrap_or(0)
+/// The seconds to tell the player when the track on screen wants another delay than `told`.
+fn newly_kept(told: &mut i32, info: &Info, picks: &Picks) -> Option<f64> {
+    let delay = track(info).map_or(0, |t| picks.delay(&t));
+    (delay != std::mem::replace(told, delay)).then(|| f64::from(delay) / 10.0)
+}
+
+/// The track a row of the subtitle list picks; `None` for a setting's row, gone since.
+fn picked(info: &Info, row: usize) -> Option<Option<usize>> {
+    let index = row.checked_sub(1);
+    index.is_none_or(|i| i < info.subtitles.len()).then_some(index)
 }
 
 /// The night mode row, under the sound delay.
@@ -713,12 +718,26 @@ mod tests {
     }
 
     #[test]
-    fn a_delay_belongs_to_its_track() {
-        let sidecar = |id| with(Subtitle { id, language: Some("fre".into()), ..Subtitle::default() });
-        let mut picks = Picks::default();
-        picks.set_delay(track(&sidecar(4)).unwrap(), 7);
-        assert_eq!((kept_delay(&sidecar(4), &picks), kept_delay(&sidecar(5), &picks)), (7, 0));
-        assert_eq!(kept_delay(&Info::default(), &picks), 0, "subtitles off");
+    fn a_kept_delay_comes_back_on_resume_for_its_file_only() {
+        let file = std::env::temp_dir().join(format!("fliks-tv-delay-{}.json", std::process::id()));
+        // Two episodes, the same stream number in each.
+        let episode = |file_id| Info { file_id, ..with(Subtitle { stream_index: Some(3), ..Subtitle::default() }) };
+        let mut memory = Memory::open(file.clone());
+        memory.change("s#1", |p| p.set_delay(track(&episode(9)).unwrap(), 7)).unwrap();
+        let picks = Memory::open(file.clone()).get("s#1");
+        let mut told = Session::new(1, Target { media: 1, episode: None }).delay;
+        assert_eq!(newly_kept(&mut told, &episode(9), &picks), Some(0.7));
+        assert_eq!(newly_kept(&mut told, &episode(9), &picks), None, "told once");
+        assert_eq!(newly_kept(&mut told, &episode(11), &picks), Some(0.0));
+        assert_eq!(newly_kept(&mut told, &Info::default(), &picks), None, "subtitles off");
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn a_row_that_is_gone_picks_nothing() {
+        let info = with(Subtitle::default());
+        assert_eq!((picked(&info, 0), picked(&info, 1)), (Some(None), Some(Some(0))));
+        assert_eq!((picked(&info, 2), picked(&info, 3)), (None, None), "delay and size, not Off");
     }
 
     #[test]

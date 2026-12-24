@@ -20,6 +20,8 @@ use crate::prefs;
 use crate::{PlayerData, Screen, StageState, Transition, Ui};
 
 const TICK: Duration = Duration::from_millis(250);
+/// Presses further apart than this are over: what they moved is written.
+const QUIET: Duration = Duration::from_secs(1);
 /// The backdrop has faded into the picture by then.
 const RELEASE: Duration = Duration::from_millis(500);
 
@@ -120,6 +122,7 @@ impl App {
     /// `then` runs once the server has released the session, at once without one.
     pub fn close_player_then(&mut self, then: impl FnOnce(&mut App) + Send + 'static) {
         let Some(mut session) = self.playing.take() else { return then(self) };
+        self.write_choices(Duration::ZERO);
         self.cx.sought.give_up(session.asked.take());
         self.video.stop();
         // The music that may follow plays at its own pace.
@@ -271,7 +274,14 @@ impl App {
         if let Some(id) = failed {
             self.settle(id, Some("load_failed"));
         }
+        self.write_choices(QUIET);
         self.leave(leave);
+    }
+
+    fn write_choices(&mut self, quiet: Duration) {
+        if let Err(e) = self.memory.settle(quiet) {
+            eprintln!("cannot keep the choices: {e}");
+        }
     }
 
     pub fn player_key(&mut self, key: Key) {
@@ -326,6 +336,7 @@ impl App {
             playback.shutdown();
         }
         self.end_music();
+        self.write_choices(Duration::ZERO);
         for release in self.closing.drain(..) {
             let _ = release.join();
         }

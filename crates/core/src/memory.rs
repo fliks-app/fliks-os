@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -11,18 +12,26 @@ use serde::{Deserialize, Serialize};
 pub struct Picks {
     pub audio: Option<String>,
     pub subtitle: Option<String>,
-    /// Tenths of a second the subtitles are moved by, by track.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub delays: BTreeMap<String, i32>,
+    /// Tenths of a second the subtitles are moved by, by file and track; the last set is last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delays: Vec<(String, i32)>,
 }
 
+/// The delays one title keeps.
+const DELAYS: usize = 200;
+
 impl Picks {
+    pub fn delay(&self, track: &str) -> i32 {
+        self.delays.iter().find(|d| d.0 == track).map_or(0, |d| d.1)
+    }
+
+    /// Zero forgets it; past [`DELAYS`], the oldest go.
     pub fn set_delay(&mut self, track: String, tenths: i32) {
-        if tenths == 0 {
-            self.delays.remove(&track);
-        } else {
-            self.delays.insert(track, tenths);
+        self.delays.retain(|d| d.0 != track);
+        if tenths != 0 {
+            self.delays.push((track, tenths));
         }
+        self.delays.drain(..self.delays.len().saturating_sub(DELAYS));
     }
 }
 
@@ -54,13 +63,15 @@ pub fn rekey<T>(kept: &mut BTreeMap<String, T>, old: &str, new: &str) -> bool {
 pub struct Memory {
     file: PathBuf,
     titles: BTreeMap<String, Picks>,
+    /// When a change not yet written was made.
+    unsaved: Option<Instant>,
 }
 
 impl Memory {
     /// An unreadable file only loses what it remembered.
     pub fn open(file: PathBuf) -> Self {
         let titles = fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Self { file, titles }
+        Self { file, titles, unsaved: None }
     }
 
     pub fn get(&self, key: &str) -> Picks {
@@ -70,6 +81,17 @@ impl Memory {
     pub fn change(&mut self, key: &str, change: impl FnOnce(&mut Picks)) -> io::Result<()> {
         change(self.titles.entry(key.into()).or_default());
         self.save()
+    }
+
+    /// Without writing, for a value moved press after press: [`Memory::settle`] writes it.
+    pub fn change_later(&mut self, key: &str, change: impl FnOnce(&mut Picks)) {
+        change(self.titles.entry(key.into()).or_default());
+        self.unsaved = Some(Instant::now());
+    }
+
+    /// Writes what waits, once nothing changed for `quiet`.
+    pub fn settle(&mut self, quiet: Duration) -> io::Result<()> {
+        if self.unsaved.is_some_and(|at| at.elapsed() >= quiet) { self.save() } else { Ok(()) }
     }
 
     /// Keeps the picks of a server whose address changed.
@@ -92,7 +114,9 @@ impl Memory {
         self.save()
     }
 
-    fn save(&self) -> io::Result<()> {
+    fn save(&mut self) -> io::Result<()> {
+        // Forgotten even if the write fails: it is not tried again at every tick.
+        self.unsaved = None;
         let tmp = self.file.with_extension("tmp");
         fs::write(&tmp, serde_json::to_vec(&self.titles)?)?;
         fs::rename(tmp, &self.file)
@@ -117,15 +141,27 @@ mod tests {
     }
 
     #[test]
-    fn a_delay_is_found_again_and_zero_forgets_it() {
+    fn a_delay_is_written_once_the_presses_stop() {
         let file = std::env::temp_dir().join(format!("fliks-memory-delay-{}.json", std::process::id()));
         fs::write(&file, r#"{"s#1":{"audio":"fr","subtitle":null}}"#).unwrap();
-        Memory::open(file.clone()).change("s#1", |p| p.set_delay("fr/ext-4".into(), -5)).unwrap();
         let mut memory = Memory::open(file.clone());
-        assert_eq!((memory.get("s#1").delays.get("fr/ext-4"), memory.get("s#1").audio.as_deref()), (Some(&-5), Some("fr")));
-        memory.change("s#1", |p| p.set_delay("fr/ext-4".into(), 0)).unwrap();
-        assert!(Memory::open(file.clone()).get("s#1").delays.is_empty());
+        memory.change_later("s#1", |p| p.set_delay("9/ext-4".into(), -5));
+        memory.settle(Duration::from_secs(60)).unwrap();
+        assert_eq!(Memory::open(file.clone()).get("s#1").delay("9/ext-4"), 0, "still pressing");
+        memory.settle(Duration::ZERO).unwrap();
+        let kept = Memory::open(file.clone()).get("s#1");
+        assert_eq!((kept.delay("9/ext-4"), kept.audio.as_deref()), (-5, Some("fr")));
         fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn zero_forgets_a_delay_and_the_oldest_go() {
+        let mut picks = Picks::default();
+        picks.set_delay("a".into(), 3);
+        picks.set_delay("a".into(), 0);
+        assert!(picks.delays.is_empty());
+        (0..=DELAYS).for_each(|i| picks.set_delay(i.to_string(), 1));
+        assert_eq!((picks.delays.len(), picks.delay("0"), picks.delay("1")), (DELAYS, 0, 1));
     }
 
     #[test]
