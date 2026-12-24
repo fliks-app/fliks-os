@@ -225,6 +225,9 @@ impl Session {
     /// Takes over what the previous session of the same sitting had.
     pub fn continues(&mut self, old: &Session) {
         (self.speed, self.zoom, self.watching, self.stats) = (old.speed, old.zoom, old.watching, old.stats);
+        if old.target.media == self.target.media {
+            self.controls = Controls::following();
+        }
         if old.target == self.target {
             (self.offered, self.lowered) = (old.offered, old.lowered.clone());
         }

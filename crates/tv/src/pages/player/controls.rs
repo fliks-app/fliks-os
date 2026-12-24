@@ -157,9 +157,16 @@ pub struct Controls {
     used: Option<Instant>,
     pressed: Option<(Instant, f64)>,
     run: u32,
+    /// A file that followed another: the first OK only brings the bar up.
+    fresh: bool,
 }
 
 impl Controls {
+    /// What the next file starts with: no bar, lest a second OK skip or pause it.
+    pub fn following() -> Self {
+        Self { fresh: true, ..Self::default() }
+    }
+
     pub fn skip_dismissed(&self) -> bool {
         self.skip_dismissed
     }
@@ -232,6 +239,9 @@ impl Controls {
             }
         }
         let was_shown = std::mem::replace(&mut self.shown, true);
+        if std::mem::take(&mut self.fresh) && !was_shown && key == Key::Ok {
+            return None;
+        }
         match key {
             Key::Ok => match self.button {
                 Some(1) => return self.open(Menu::Audio),
@@ -427,6 +437,18 @@ mod tests {
         assert_eq!(c.key(Key::Back, start, CX, 4), Some(Action::Open(Menu::More)));
         assert_eq!(c.key(Key::Back, start, CX, 4), None);
         assert!(c.menu.is_none());
+    }
+
+    #[test]
+    fn a_double_press_on_next_episode_goes_one_forward_and_does_not_pause() {
+        let (start, next) = (Instant::now(), Context { next: true, ..CX });
+        let mut c = Controls { shown: true, button: Some(FIXED), ..Controls::default() };
+        assert_eq!(c.key(Key::Ok, start, next, 0), Some(Action::Next));
+        let mut c = Controls::following();
+        assert!(!c.shown);
+        assert_eq!(c.key(Key::Ok, start, next, 0), None);
+        assert!(c.shown && c.button.is_none());
+        assert_eq!(c.key(Key::Ok, start, next, 0), Some(Action::Toggle));
     }
 
     #[test]
