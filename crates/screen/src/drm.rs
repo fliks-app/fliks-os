@@ -601,23 +601,36 @@ impl Output {
         !self.plugged() || self.link.modes.iter().any(preferred)
     }
 
-    /// The HDR signals the screen takes.
-    pub fn hdr(&self) -> Hdr {
-        self.link.hdr
+    /// The screen takes HDR10, whether or not it was turned on for it.
+    pub fn offers_hdr(&self) -> bool {
+        self.link.hdr.pq
+    }
+
+    /// The HDR signals to use: none unless turned on for this screen.
+    fn hdr(&self) -> Hdr {
+        if self.wanted.hdr_on(self.link.tv) { self.link.hdr } else { Hdr::default() }
     }
 
     /// The signal the display is set to.
-    pub fn signal(&self) -> Option<Transfer> {
-        self.signal.filter(|&t| takes(self.link.hdr, t))
+    fn signal(&self) -> Option<Transfer> {
+        self.signal.filter(|&t| takes(self.hdr(), t))
     }
 
-    /// Switches to a film's signal, SDR when the screen does not take it; true when that changes it.
-    pub fn set_signal(&mut self, signal: Option<Transfer>) -> bool {
-        let before = self.signal();
-        self.signal = signal;
-        let changes = self.signal() != before;
-        self.modeset |= changes;
-        changes
+    /// How bright SDR white is sent: under 1 in an HDR signal, where it would dazzle.
+    pub fn white(&self) -> f64 {
+        match self.signal() {
+            Some(Transfer::Pq) => 0.58,
+            Some(Transfer::Hlg) => 0.75,
+            None => 1.0,
+        }
+    }
+
+    /// Back to SDR; true when that changes the signal.
+    pub fn drop_signal(&mut self) -> bool {
+        let dropped = self.signal().is_some();
+        self.signal = None;
+        self.modeset |= dropped;
+        dropped
     }
 
     /// A picture of the UI is on screen, or on its way.
@@ -636,16 +649,19 @@ impl Output {
     }
 
     /// Follows what is asked; true when that is another mode than the one set.
-    pub fn ask(&mut self, wanted: Wanted) -> bool {
-        self.wanted = wanted;
+    pub fn ask(&mut self, wanted: Wanted, signal: Option<Transfer>) -> bool {
+        let before = self.signal();
+        (self.wanted, self.signal) = (wanted, signal);
         let chosen = modes::choose(&offered(&self.link.modes), self.link.tv, wanted).map(|i| self.link.modes[i]);
-        if chosen.is_none() || chosen == self.link.raw_mode {
-            return false;
+        let moves = chosen.is_some() && chosen != self.link.raw_mode;
+        if moves {
+            self.link.raw_mode = chosen;
+            self.link.mode = chosen.as_ref().map_or(self.link.mode, mode_of);
         }
-        self.link.raw_mode = chosen;
-        self.link.mode = chosen.as_ref().map_or(self.link.mode, mode_of);
-        self.modeset = true;
-        true
+        // Both, so that one change of the display carries them.
+        let changes = moves || self.signal() != before;
+        self.modeset |= changes;
+        changes
     }
 
     /// Gives up a mode the display refused to set; false when there is no other.
@@ -661,7 +677,7 @@ impl Output {
         }
         self.link.modes = left(&self.link.modes, &self.refused);
         self.link.raw_mode = None;
-        self.ask(self.wanted)
+        self.ask(self.wanted, self.signal)
     }
 
     /// Sets the mode again with the next commit, after [`Output::blank`].
@@ -765,7 +781,7 @@ impl Output {
             request.set(plane.handle, &plane.properties, "FB_ID", 0)?;
             return request.set(plane.handle, &plane.properties, "CRTC_ID", 0);
         };
-        request.set(plane.handle, &plane.properties, "alpha", (alpha * 65535.0) as u64)?;
+        request.set(plane.handle, &plane.properties, "alpha", (alpha * self.white() * 65535.0) as u64)?;
         self.fill(request, overlay, picture.framebuffer, picture.buffer.size(), zoom)
     }
 
@@ -795,9 +811,10 @@ impl Output {
             let _ = self.card.destroy_property_blob(self.mode_blob);
         }
         self.mode_blob = blob.into();
+        let hdr = self.hdr();
         let link = &self.link;
         if let Some(colour) = link.colour {
-            let signal = self.signal.filter(|&t| takes(link.hdr, t));
+            let signal = self.signal.filter(|&t| takes(hdr, t));
             if self.metadata_blob != 0 {
                 let _ = self.card.destroy_property_blob(std::mem::take(&mut self.metadata_blob));
             }

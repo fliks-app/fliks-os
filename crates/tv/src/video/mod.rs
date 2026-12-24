@@ -247,7 +247,7 @@ impl Video {
             Some("hlg") => Some(Transfer::Hlg),
             _ => None,
         };
-        if !screen.film(rate, signal) || self.position().paused {
+        if !screen.film(Some((rate, signal))) || self.position().paused {
             return;
         }
         self.set_paused(true);
@@ -544,7 +544,7 @@ impl Player for Video {
         self.mpv.command(&["stop"]);
         self.settle.stop();
         if let Some(screen) = &self.screen {
-            screen.film(None, None);
+            screen.film(None);
         }
     }
 

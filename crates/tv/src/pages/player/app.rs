@@ -85,6 +85,14 @@ impl App {
         }
     }
 
+    /// A film the server prepared for another kind of TV is asked for again.
+    pub fn follow_hdr(&mut self) {
+        let hdr10 = self.caps().hdr10;
+        let Some(p) = self.playing.as_ref().filter(|p| p.hdr10.is_some_and(|told| told != hdr10)) else { return };
+        let (target, paused) = (p.target, self.video.position().paused);
+        self.replace(target, None, Load { paused, ..Load::default() });
+    }
+
     pub fn caps(&self) -> DeviceCaps {
         let able = self.cx.sys.abilities();
         DeviceCaps {

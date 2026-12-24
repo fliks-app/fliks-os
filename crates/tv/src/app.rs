@@ -197,7 +197,7 @@ pub fn start(
     app.video.set_volume(app.volume.level());
     let sound = app.watch_sound();
     if let Some(screen) = &app.cx.screen {
-        screen.prefer(app.cx.prefs.settings.resolution, app.cx.prefs.match_rate());
+        screen.prefer(app.cx.prefs.settings.resolution, app.cx.prefs.match_rate(), app.cx.prefs.settings.hdr);
         screen.on_display(move |display| {
             with(|a| a.tv_changed(display));
             // It may be on the other port now.
