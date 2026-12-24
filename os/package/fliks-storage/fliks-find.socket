@@ -1,0 +1,12 @@
+[Unit]
+Description=Find network disks
+
+[Socket]
+ListenStream=/run/fliks-find.sock
+SocketUser=fliks
+SocketMode=0600
+Accept=yes
+MaxConnections=2
+
+[Install]
+WantedBy=sockets.target

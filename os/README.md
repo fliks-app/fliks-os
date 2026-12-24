@@ -17,6 +17,7 @@ os/scripts/keygen.sh /media/usb/spare      # spare key, kept offline
 FLIKS_APP_BINARY=path/to/fliks-tv \
 FLIKS_FETCH_BINARY=path/to/fliks-fetch \
 FLIKS_STORAGE_BINARY=path/to/fliks-storage \
+FLIKS_FIND_BINARY=path/to/fliks-find \
 FLIKS_UPDATE_PUBKEY=~/.config/fliks-os/update.pub \
 FLIKS_UPDATE_SPARE_PUBKEY=/media/usb/spare/update.pub \
 FLIKS_VERSION=0.1.0 \
@@ -128,7 +129,11 @@ A USB controller the kernel gives up, often after a drop of the voltage, is star
 three times in an hour at most. `/run/fliks-usb.state` says so to the app: `result=ok|dead`, `power=1` when the voltage
 had dropped in the minute before, `count`, and `at`, the uptime.
 
-Only root and `fliks` may call it, on the system bus: `media.fliks.Storage`, object
+`fliks-find` (`crates/find`) finds the machines that share folders, by mDNS and WS-Discovery, and lists those folders. One question on
+`/run/fliks-find.sock`, open to `fliks` alone, one answer, then it ends. It reads what any machine sends, so it runs as nobody, with
+nothing but the network. `smb2` is pinned: its source is read again before each new version.
+
+Only root and `fliks` may call `fliks-storage`, on the system bus: `media.fliks.Storage`, object
 `/media/fliks/Storage`.
 
 | Method | |

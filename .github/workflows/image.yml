@@ -60,6 +60,7 @@ jobs:
             echo "FLIKS_APP_BINARY=$(scripts/cross-cache.sh target)/aarch64-unknown-linux-gnu/release/fliks-tv"
             echo "FLIKS_FETCH_BINARY=$(scripts/cross-cache.sh target)/aarch64-unknown-linux-gnu/release/fliks-fetch"
             echo "FLIKS_STORAGE_BINARY=$(scripts/cross-cache.sh target)/aarch64-unknown-linux-gnu/release/fliks-storage"
+            echo "FLIKS_FIND_BINARY=$(scripts/cross-cache.sh target)/aarch64-unknown-linux-gnu/release/fliks-find"
             echo "BR=$HOME/.cache/fliks-os/buildroot"
           } >> "$GITHUB_ENV"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
