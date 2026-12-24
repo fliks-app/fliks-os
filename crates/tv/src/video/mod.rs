@@ -99,7 +99,7 @@ const PLAYBACK: u64 = 1;
 const HEALTH: u64 = 2;
 const FOLLOWED: [&str; 5] = ["time-pos", "duration", "pause", "seeking", "paused-for-cache"];
 /// What the UI's picture is drawn around: the subtitles, then the video's shape.
-const AROUND: [&str; 12] = [
+const AROUND: [&str; 13] = [
     "sid",
     "current-tracks/sub/codec",
     "sub-start",
@@ -112,6 +112,7 @@ const AROUND: [&str; 12] = [
     "video-params/dw",
     "video-params/dh",
     "panscan",
+    "track-list/count",
 ];
 const SHOWN: [&str; 8] = [
     "video-params/w",
@@ -131,6 +132,8 @@ const RESYNC: Duration = Duration::from_secs(2);
 pub struct Video {
     mpv: Rc<Mpv>,
     surface: Rc<Surface>,
+    /// The subtitle file to show once mpv has it.
+    wanted: RefCell<Option<String>>,
     /// The last values of [`AROUND`].
     around: RefCell<[Option<String>; AROUND.len()]>,
     /// The box's display; `None` in a window.
@@ -244,6 +247,7 @@ impl Video {
             margin,
             plain,
             spdif,
+            wanted: RefCell::default(),
             around: RefCell::default(),
             resampled,
             filters: RefCell::default(),
@@ -388,12 +392,6 @@ impl Video {
         self.mpv.command(&["set", "panscan", if fill { "1" } else { "0" }]);
     }
 
-    /// A marker or a chapter: never short of it.
-    pub fn seek_exact(&mut self, seconds: f64) {
-        self.jumps.cancel();
-        self.go(seconds, "absolute+exact");
-    }
-
     fn go(&mut self, seconds: f64, how: &str) {
         (self.last.seconds, self.sought) = (seconds, true);
         self.mpv.expect("time-pos", seconds.to_string());
@@ -422,6 +420,9 @@ impl Video {
             }
             self.surface.changed();
             *self.around.borrow_mut() = around;
+            // A file asked for may have come.
+            let wanted = self.wanted.take();
+            *self.wanted.borrow_mut() = wanted.filter(|name| !show_file(&self.mpv, name));
         }
         happened
     }
@@ -517,10 +518,26 @@ fn raw(format: Option<&str>) -> bool {
     format.is_some_and(|f| f.starts_with("spdif"))
 }
 
-/// A subtitle file made to look like a playlist opens nothing either.
-fn add_subtitle(mpv: &Mpv, url: &str) {
+/// A subtitle file made to look like a playlist opens nothing either. It is not selected: `sub-add`
+/// runs beside the other commands, and would take over an order given after it.
+fn add_subtitle(mpv: &Mpv, url: &str, name: &str) {
     mpv.command(&["set", "access-references", "no"]);
-    mpv.command(&["sub-add", url, "select"]);
+    mpv.command(&["sub-add", url, "auto", name]);
+}
+
+/// The name a subtitle file is added under: its address without the token.
+fn file_name(url: &str) -> &str {
+    url.split('?').next().unwrap_or(url)
+}
+
+/// Shows the file added under `name`; false while it is not there.
+fn show_file(mpv: &Mpv, name: &str) -> bool {
+    let count: usize = mpv.ask("track-list/count").and_then(|c| c.parse().ok()).unwrap_or(0);
+    let id = (0..count).find_map(|i| {
+        let get = |key: &str| mpv.ask(&format!("track-list/{i}/{key}"));
+        (get("type")? == "sub" && get("title")? == name).then(|| get("id"))?
+    });
+    id.inspect(|id| mpv.command(&["set", "sid", id])).is_some()
 }
 
 /// mpv's options for one file.
@@ -593,6 +610,11 @@ impl Player for Video {
         }
     }
 
+    fn seek_exact(&mut self, seconds: f64) {
+        self.jumps.cancel();
+        self.go(seconds, "absolute+exact");
+    }
+
     fn stop(&mut self) {
         (self.entry, self.chained, self.current, self.ready, self.broke) = (-1, None, false, false, None);
         self.loaded = None;
@@ -617,9 +639,17 @@ impl Player for Video {
         if source.is_some() {
             self.surface.captions.set(true);
         }
+        // The last order wins over a file still on its way.
+        self.wanted.replace(None);
         match source {
             None => self.mpv.command(&["set", "sid", "no"]),
-            Some(SubtitleSource::Url(url)) => add_subtitle(&self.mpv, url),
+            Some(SubtitleSource::Url(url)) => {
+                let name = file_name(url);
+                if !show_file(&self.mpv, name) {
+                    add_subtitle(&self.mpv, url, name);
+                    self.wanted.replace(Some(name.into()));
+                }
+            }
             Some(SubtitleSource::Embedded(stream)) => match self.sub_track(*stream) {
                 Some(id) => self.mpv.command(&["set", "sid", &id.to_string()]),
                 None => eprintln!("no subtitle track for stream {stream}"),
@@ -801,6 +831,13 @@ mod tests {
         mpv
     }
 
+    /// Ten seconds of silence, as 8 kHz bytes.
+    fn silence() -> Vec<u8> {
+        let mut wav = b"RIFF\xa4\x38\x01\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\x80\x38\x01\0".to_vec();
+        wav.resize(wav.len() + 80_000, 128);
+        wav
+    }
+
     /// Drained as the app does: mpv holds each file open until then.
     fn run(mpv: &Mpv) {
         for _ in 0..40 {
@@ -823,14 +860,12 @@ mod tests {
         let (at, seen) = server("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nhttp://HOST/named.vtt\n#EXT-X-ENDLIST\n");
         // A film that plays: ten seconds of silence, as 8 kHz bytes.
         let film = std::env::temp_dir().join(format!("fliks-silence-{}.wav", std::process::id()));
-        let mut wav = b"RIFF\xa4\x38\x01\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\x80\x38\x01\0".to_vec();
-        wav.resize(wav.len() + 80_000, 128);
-        std::fs::write(&film, wav).unwrap();
+        std::fs::write(&film, silence()).unwrap();
         let mpv = open(film.to_string_lossy().into_owned(), false);
         run(&mpv);
         let named = || seen.lock().unwrap().iter().any(|p| p == "/named.vtt");
         let url = format!("http://{at}/sub.m3u8");
-        add_subtitle(&mpv, &url);
+        add_subtitle(&mpv, &url, "sub");
         run(&mpv);
         assert!(!named(), "followed");
         // The same file does name an address.
@@ -849,6 +884,25 @@ mod tests {
             assert!(!asked(true, file).iter().any(|p| p == named), "{named} followed");
             assert!(asked(false, file).iter().any(|p| p == named), "{named} not followed");
         }
+    }
+
+    #[test]
+    fn a_subtitle_file_is_shown_only_when_asked_and_added_once() {
+        let dir = std::env::temp_dir().join(format!("fliks-sub-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (film, sub) = (dir.join("film.wav"), dir.join("full.srt"));
+        std::fs::write(&film, silence()).unwrap();
+        std::fs::write(&sub, "1\n00:00:00,000 --> 00:00:09,000\nLine\n").unwrap();
+        let mpv = open(film.to_string_lossy().into_owned(), false);
+        run(&mpv);
+        assert!(!show_file(&mpv, "full"), "not there");
+        add_subtitle(&mpv, &sub.to_string_lossy(), "full");
+        run(&mpv);
+        assert_eq!(mpv.ask("sid").as_deref(), Some("no"), "its arrival selects nothing");
+        assert!(show_file(&mpv, "full"));
+        run(&mpv);
+        assert_eq!(mpv.ask("sid").as_deref(), Some("1"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

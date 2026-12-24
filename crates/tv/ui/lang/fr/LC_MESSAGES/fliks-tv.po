@@ -1405,3 +1405,9 @@ msgstr "Mise en veille · une touche annule"
 msgctxt "timer"
 msgid "Off"
 msgstr "Désactivée"
+
+msgid "Subtitles when going back"
+msgstr "Sous-titres en revenant en arrière"
+
+msgid "Even when off, shown after going back up to 30 s"
+msgstr "Même désactivés, ils s’affichent après un retour de 30 s au plus"

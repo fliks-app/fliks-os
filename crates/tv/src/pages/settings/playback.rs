@@ -6,7 +6,7 @@ use crate::cursor::Cursor;
 use crate::pages::{ChoicePage, Cmd, Cx, choice};
 use crate::prefs::{self, Playback as Settings, SubtitleStyle};
 use crate::sheet::{Sheet, row};
-use crate::{Head, Note, Row, Title};
+use crate::{Head, Note, Row, Sub, Title};
 
 /// The web client's list.
 const LANGUAGES: [&str; 37] = [
@@ -40,6 +40,7 @@ enum Item {
     AudioLanguage,
     Mode,
     Language,
+    Replay,
     Hearing,
     Size,
     Color,
@@ -51,12 +52,13 @@ enum Item {
     StillWatching,
 }
 
-const ITEMS: [Item; 14] = [
+const ITEMS: [Item; 15] = [
     Item::Quality,
     Item::AudioMode,
     Item::AudioLanguage,
     Item::Mode,
     Item::Language,
+    Item::Replay,
     Item::Hearing,
     Item::Size,
     Item::Color,
@@ -85,6 +87,7 @@ impl Default for Playback {
 
 fn switched(item: Item, settings: &mut Settings) -> Option<(Title, &mut bool)> {
     match item {
+        Item::Replay => Some((Title::ReplaySubtitles, &mut settings.replay_subtitles)),
         Item::NextEpisode => Some((Title::NextEpisode, &mut settings.next_episode)),
         Item::SkipIntro => Some((Title::SkipIntro, &mut settings.skip_intro)),
         Item::SkipCredits => Some((Title::SkipCredits, &mut settings.skip_credits)),
@@ -245,7 +248,8 @@ impl Pane for Playback {
                 focus = Some(rows.len());
             }
             if let Some((title, &mut on)) = switched(item, &mut settings) {
-                rows.push(Row { title, switch: true, on, ..row() });
+                let sub = if item == Item::Replay { Sub::Replay } else { Sub::None };
+                rows.push(Row { title, switch: true, on, sub, ..row() });
                 continue;
             }
             let (title, choices) = options(item, &tracks, &style, settings.quality.as_deref());

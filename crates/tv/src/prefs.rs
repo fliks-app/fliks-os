@@ -62,6 +62,8 @@ pub struct Playback {
     pub next_episode: bool,
     /// Asks after episodes that chained with no key pressed.
     pub still_watching: bool,
+    /// Subtitles off, a short jump back shows them for the passage.
+    pub replay_subtitles: bool,
 }
 
 impl Default for Playback {
@@ -75,6 +77,7 @@ impl Default for Playback {
             skip_credits: false,
             next_episode: true,
             still_watching: true,
+            replay_subtitles: true,
         }
     }
 }
