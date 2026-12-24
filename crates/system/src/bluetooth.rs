@@ -50,6 +50,8 @@ pub struct Device {
     pub ready: bool,
     /// Heard by the running search: it is on the air.
     pub seen: bool,
+    /// Heard strongly enough to be in this room, close to the box.
+    pub near: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -182,6 +184,7 @@ impl Bluetooth {
             battery: objects.get(path, BATTERY).and_then(|b| prop(b, "Percentage")),
             ready: connected && (!kind.is_control() || input::has_address(&self.sys, &address)),
             seen: props.contains_key("RSSI"),
+            near: prop::<i16>(props, "RSSI").is_some_and(|dbm| dbm >= -65),
             address,
         }
     }

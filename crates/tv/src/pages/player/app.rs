@@ -16,7 +16,7 @@ use super::preview::Sheet;
 use super::view;
 use super::{Leave, Session, Target};
 use crate::app::{self, App};
-use crate::{PlayerData, StageState, Ui};
+use crate::{PlayerData, Screen, StageState, Transition, Ui};
 
 const TICK: Duration = Duration::from_millis(250);
 /// The backdrop has faded into the picture by then.
@@ -37,6 +37,10 @@ impl App {
 
     /// `asked` is the command of another app, which may come over a playback.
     pub fn launch(&mut self, target: Target, asked: Option<String>, load: Load) {
+        // The remote search would go on under the film, sharing its radio.
+        if self.nav.top().is_some_and(|e| e.page.screen() == Screen::Welcome) {
+            self.nav.back(Transition::Back);
+        }
         if self.playing.is_some() {
             return self.replace(target, asked, load);
         }

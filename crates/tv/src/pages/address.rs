@@ -14,11 +14,15 @@ pub struct AddressPage {
     state: i32,
     attempt: u32,
     chars: Rc<VecModel<SharedString>>,
+    /// Focus is on "Set up with a phone", under the keyboard.
+    on_phone: bool,
+    /// Offered only while signed out: the setup signs in by itself.
+    phone: bool,
 }
 
 impl AddressPage {
     pub fn new(typed: &str) -> Self {
-        Self { keyboard: Keyboard::new(typed, 2, true), state: 0, attempt: 0, chars: Rc::default() }
+        Self { keyboard: Keyboard::new(typed, 2, true), state: 0, attempt: 0, chars: Rc::default(), on_phone: false, phone: false }
     }
 
     fn connect(&mut self, cx: &mut Cx) {
@@ -60,6 +64,11 @@ impl Page for AddressPage {
         Screen::Address
     }
 
+    fn load(&mut self, cx: &mut Cx) {
+        let sys = cx.sys.clone();
+        cx.run(move || sys.phone_offered(), |page: &mut Self, cx, offered| page.phone = offered && !cx.client.signed_in());
+    }
+
     fn key(&mut self, key: Key, cx: &mut Cx) {
         match key {
             // Back while searching gives the keyboard back.
@@ -69,6 +78,9 @@ impl Page for AddressPage {
             }
             Key::Back => cx.cmds.push(Cmd::Back),
             _ if self.state == 2 => {}
+            Key::Up if self.on_phone => self.on_phone = false,
+            Key::Ok if self.on_phone => cx.cmds.push(Cmd::PhoneSetup),
+            _ if self.on_phone => {}
             _ => {
                 let event = self.keyboard.press(key);
                 self.text_event(event, cx);
@@ -77,18 +89,22 @@ impl Page for AddressPage {
     }
 
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
-        draw::keyboard(window, &self.chars, &self.keyboard, cx.focused);
-        window.global::<AddressData>().set_state(self.state);
+        draw::keyboard(window, &self.chars, &self.keyboard, cx.focused && !self.on_phone);
+        let data = window.global::<AddressData>();
+        data.set_state(self.state);
+        data.set_phone(self.phone);
+        data.set_on_phone(self.on_phone);
     }
 
     fn keyboard(&mut self) -> Option<&mut Keyboard> {
-        Some(&mut self.keyboard)
+        (!self.on_phone).then_some(&mut self.keyboard)
     }
 
     fn text_event(&mut self, event: Event, cx: &mut Cx) {
         match event {
             Event::Changed if self.state == 1 => self.state = 0,
             Event::Submit => self.connect(cx),
+            Event::Leave => self.on_phone = self.phone,
             _ => {}
         }
     }

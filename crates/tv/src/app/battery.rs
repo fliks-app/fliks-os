@@ -58,6 +58,7 @@ mod tests {
             battery,
             ready: connected,
             seen: false,
+            near: false,
         };
         assert!(low(&[device(bt::Kind::Remote, true, Some(8))]));
         assert!(!low(&[device(bt::Kind::Remote, false, Some(8))]));
