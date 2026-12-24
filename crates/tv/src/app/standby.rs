@@ -203,7 +203,11 @@ impl App {
         self.standby.cec.set_asleep(true);
         self.switch_output(false);
         self.dismiss();
-        // Held even while it loads.
+        self.hold_film();
+    }
+
+    /// Held even while it loads, and no next episode by itself.
+    pub(super) fn hold_film(&mut self) {
         if let Some(session) = self.playing.as_mut() {
             session.hold(&mut self.video);
             self.player_tick();
@@ -307,6 +311,12 @@ impl App {
                 self.standby.by_tv = self.standby.asleep;
             }
             Event::Selected => drop(self.wake()),
+            Event::Left => {
+                if self.cx.prefs.settings.power.pause_with_tv && !self.standby.asleep {
+                    self.pause_tv_music();
+                    self.hold_film();
+                }
+            }
             // Ends the standby the TV began, and leaves the input alone.
             Event::Asked if self.standby.asleep && self.standby.by_tv => {
                 self.leave_standby();
