@@ -301,7 +301,7 @@ impl Loop {
         if std::mem::replace(&mut self.filming, filming) && !filming {
             if self.overlaid {
                 self.hold(Some((Instant::now(), 0)));
-            } else {
+            } else if self.held.is_none() {
                 // Nothing to hold for a film the GPU drew: fading in from nothing would be a black step.
                 self.backdrop.cover_now();
             }

@@ -205,10 +205,6 @@ pub fn start(
         });
     }
     window.global::<Ui>().set_backdrop_below(app.cx.screen.is_some());
-    // A film always has a backdrop to leave behind it.
-    if let Some(screen) = &app.cx.screen {
-        screen.set_backdrop(crate::images::plain());
-    }
     app.behind(None);
     window.global::<Ui>().set_visit(app.visit.clone().into());
     app.start_clock();
