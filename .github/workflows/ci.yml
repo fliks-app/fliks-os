@@ -94,12 +94,14 @@ jobs:
       - run: docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
       - name: shellcheck
         run: |
-          files=$(git ls-files ':!vendor' | while read -r f; do
+          files=$(git ls-files ':!vendor' ':!os/tests' | while read -r f; do
             if head -n 1 "$f" | grep -qE '^#!.*\b(sh|bash)\b'; then echo "$f"; fi
           done)
           # shellcheck disable=SC2086
           shellcheck -S warning $files
-          shellcheck -S warning -s sh scripts/mpv-source.sh
+          # Variables read through eval (tests) or by the caller (a sourced file) look unused.
+          shellcheck -S warning -e SC2034 os/tests/*.sh
+          shellcheck -S warning -e SC2034 -s sh scripts/mpv-source.sh
       - run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends squashfs-tools mtools dosfstools

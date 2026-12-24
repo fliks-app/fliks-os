@@ -9,7 +9,7 @@ echo key > "$t/key.pub"
 echo spare > "$t/spare.pub"
 
 reset() {
-	rm -rf "$t/root" "$t/boot"
+	rm -rf "${t:?}/root" "${t:?}/boot"
 	r=$t/root
 	mkdir -p "$r/etc/fliks" "$r/etc/systemd/system" "$r/usr/bin" "$r/usr/lib/systemd/system" "$t/boot"
 	printf '\177ELF app' > "$r/usr/bin/fliks-tv"
