@@ -83,11 +83,20 @@ jobs:
             buildroot-
       - name: App
         run: scripts/build-pi.sh
-      - name: Image and licence list
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-about@0.9.3
+      - name: Licence list
         run: |
           mkdir -p "$BR/ccache"
           echo 'max_size = 2G' > "$BR/ccache/ccache.conf"
-          os/build.sh pi4 release all legal-info
+          os/build.sh pi4 release legal-info
+      - name: The licence file of the box
+        run: |
+          .github/scripts/licenses.py "$FLIKS_VERSION" "$BR/output-pi4-release/legal-info" > "$RUNNER_TEMP/licenses.txt"
+          echo "FLIKS_LICENSES=$RUNNER_TEMP/licenses.txt" >> "$GITHUB_ENV"
+      - name: Image
+        run: os/build.sh pi4 release all
       # A failed build keeps what it downloaded and compiled.
       - if: always() && steps.br.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -102,6 +111,7 @@ jobs:
           mkdir out
           tar -C "$legal" --exclude=./sources --exclude=./host-sources -czf out/fliks-os-pi4-licenses.tar.gz .
           tar -C "$legal" -cf out/fliks-os-pi4-sources.tar sources
+          cp "$FLIKS_LICENSES" out/fliks-os-pi4-licenses.txt
           ls -l out
       - name: A bundle can be made from the image
         if: env.TAG == ''
