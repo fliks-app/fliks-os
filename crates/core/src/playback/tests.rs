@@ -23,6 +23,8 @@ struct Server {
     /// No conversion to a chosen quality, as with every conversion slot taken.
     busy: AtomicBool,
     refuse: Mutex<Option<(u16, &'static str)>>,
+    /// The server cannot burn the subtitle in.
+    no_burn: AtomicBool,
     signed_out: AtomicBool,
     /// The state and token routes answer as a server that is away.
     away: AtomicBool,
@@ -87,10 +89,13 @@ fn server(name: &str) -> (Arc<Server>, Arc<Client>) {
                     true => ("Transcode", format!("/api/stream/{file}/master.m3u8?sid=s{n}&remux=1")),
                     false => ("DirectPlay", format!("/api/stream/{file}?sid=s{n}")),
                 };
-                let answer = json!({"sessionId": format!("s{n}"), "playMethod": method, "playUrl": url,
+                let mut answer = json!({"sessionId": format!("s{n}"), "playMethod": method, "playUrl": url,
                     "startAtSeconds": 125.4, "durationSeconds": 600.0, "quality": "original", "surprise": [], "mediaFileId": 9,
                     "markers": {"intro": {"startSeconds": 10, "endSeconds": 70}},
                     "chapters": [{"startSeconds": 0, "endSeconds": 70, "title": "One"}, {"startSeconds": 70, "endSeconds": 600}]});
+                if state.no_burn.load(Ordering::SeqCst) && target.contains("burnInSubtitleId") {
+                    answer["burnInDropped"] = 40.into();
+                }
                 (201, answer.to_string())
             }
             _ => (204, String::new()),
@@ -363,6 +368,41 @@ fn a_picture_picked_by_hand_is_burned_into_a_converted_film() {
 }
 
 #[test]
+fn the_subtitles_follow_the_sound_unless_picked_by_hand() {
+    let (_server, client) = server("sound-habits");
+    let prefs = Prefs { subtitle_language: Some("fr".into()), ..Default::default() };
+    let (mut m, updates) = machine(&client, Request { prefs, audio: Some(1), ..film() });
+    assert_eq!(opened(&updates).info.subtitle_index, None, "French sound needs none");
+    let shown = |m: &mut Machine, command| {
+        m.handle(command, Instant::now());
+        std::iter::from_fn(|| updates.try_recv().ok()).find_map(|u| match u {
+            Update::Subtitle(_, index) => Some(index),
+            _ => None,
+        })
+    };
+    assert_eq!(shown(&mut m, Command::Audio(0)), Some(Some(1)), "the original sound");
+    assert_eq!(shown(&mut m, Command::Audio(1)), Some(None));
+    assert_eq!(shown(&mut m, Command::Subtitle(None)), Some(None));
+    assert_eq!(shown(&mut m, Command::Audio(0)), None, "off by hand stays off");
+    cleanup(&client);
+}
+
+#[test]
+fn a_change_of_sound_does_not_retry_a_burn_in_that_failed() {
+    let (server, client) = server("no-burn");
+    server.transcode.store(true, Ordering::SeqCst);
+    server.no_burn.store(true, Ordering::SeqCst);
+    let saved = Some("fr:embedded:image".to_string());
+    let (mut m, updates) = machine(&client, Request { saved_subtitle: saved, ..film() });
+    assert_eq!(opened(&updates).info.subtitle_index, None);
+    let asked = server.count("POST /api/stream/");
+    m.handle(Command::Audio(1), Instant::now());
+    assert!(updates.try_recv().is_err());
+    assert_eq!(server.count("POST /api/stream/"), asked);
+    cleanup(&client);
+}
+
+#[test]
 fn a_quality_the_server_cannot_convert_to_gives_way_to_the_file() {
     let (server, client) = server("busy");
     server.busy.store(true, Ordering::SeqCst);
@@ -612,7 +652,7 @@ fn a_track_picked_while_the_session_reopens_is_kept() {
     let mut player = FakePlayer::default();
     let open = |number| {
         let info = Info { audio: vec![AudioTrack::default(); 2], audio_index: Some(0), ..Default::default() };
-        let load = Load { url: String::new(), start: 0.0, paused: false, audio_language: None, music: None };
+        let load = Load { url: String::new(), start: 0.0, paused: false, audio_language: None, music: None, direct: false };
         out.send(Update::Open(Box::new(Opened { number, info, load, subtitle: None }))).unwrap();
     };
     open(1);
@@ -739,7 +779,7 @@ fn an_end_far_from_the_server_duration_is_a_broken_stream() {
     let (mut playback, inbox, out) = detached();
     let mut player = FakePlayer::default();
     let info = Info { duration: 600.0, ..Default::default() };
-    let load = Load { url: String::new(), start: 100.0, paused: false, audio_language: None, music: None };
+    let load = Load { url: String::new(), start: 100.0, paused: false, audio_language: None, music: None, direct: false };
     out.send(Update::Open(Box::new(Opened { number: 1, info, load, subtitle: None }))).unwrap();
     playback.sync(&mut player);
     player.position.duration = 0.0;
@@ -754,7 +794,7 @@ fn a_seek_made_while_the_session_reopens_is_kept() {
     let (mut playback, _inbox, out) = detached();
     let mut player = FakePlayer::default();
     let open = |number| {
-        let load = Load { url: String::new(), start: 100.0, paused: false, audio_language: None, music: None };
+        let load = Load { url: String::new(), start: 100.0, paused: false, audio_language: None, music: None, direct: false };
         out.send(Update::Open(Box::new(Opened { number, info: Info::default(), load, subtitle: None }))).unwrap();
     };
     open(1);
@@ -773,7 +813,7 @@ fn a_pause_asked_while_the_session_reopens_holds_for_the_next_file() {
     let (mut playback, _inbox, out) = detached();
     let mut player = FakePlayer::default();
     let open = |number| {
-        let load = Load { url: String::new(), start: 0.0, paused: false, audio_language: None, music: None };
+        let load = Load { url: String::new(), start: 0.0, paused: false, audio_language: None, music: None, direct: false };
         out.send(Update::Open(Box::new(Opened { number, info: Info::default(), load, subtitle: None }))).unwrap();
     };
     open(1);

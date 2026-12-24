@@ -17,6 +17,7 @@ enum Item {
     Resolution,
     Rate,
     Hdr,
+    Motion,
 }
 
 enum Tried {
@@ -30,20 +31,12 @@ struct Trial {
     keep: bool,
 }
 
+#[derive(Default)]
 pub struct Picture {
     cursor: Cursor<Item>,
     /// The modes of the open `ChoicePage`, after "Automatic".
     offered: Vec<Key3>,
     trial: Option<Trial>,
-}
-
-impl Default for Picture {
-    fn default() -> Self {
-        let mut cursor = Cursor::default();
-        cursor.set(vec![Item::Resolution, Item::Rate], Vec::new());
-        // HDR joins them on a screen that takes it.
-        Self { cursor, offered: Vec::new(), trial: None }
-    }
 }
 
 /// The stored mode, when it was chosen on the screen `tv`.
@@ -89,8 +82,9 @@ fn options(offered: &[Key3], chosen: Option<Key3>) -> Vec<Row> {
 
 impl Pane for Picture {
     fn key(&mut self, key: Key, cx: &mut Cx) -> bool {
-        let Some(screen) = cx.screen.clone() else { return false };
-        if let Some(trial) = self.trial.as_mut().filter(|_| screen.trial_left().is_some()) {
+        if let Some(screen) = cx.screen.clone()
+            && let Some(trial) = self.trial.as_mut().filter(|_| screen.trial_left().is_some())
+        {
             match key {
                 Key::Left => trial.keep = false,
                 Key::Right => trial.keep = true,
@@ -115,6 +109,13 @@ impl Pane for Picture {
         if key != Key::Ok {
             return self.cursor.press(key);
         }
+        if self.cursor.current() == Some(&Item::Motion) {
+            cx.prefs.settings.reduce_motion ^= true;
+            cx.apply_motion();
+            cx.save_prefs();
+            return true;
+        }
+        let Some(screen) = cx.screen.clone() else { return true };
         match self.cursor.current() {
             Some(Item::Resolution) => {
                 self.offered = offered(&screen.modes().0);
@@ -139,7 +140,7 @@ impl Pane for Picture {
                     self.trial = Some(Trial { tried: Tried::Hdr(tv), keep: false });
                 }
             }
-            None => {}
+            Some(Item::Motion) | None => {}
         }
         true
     }
@@ -153,35 +154,44 @@ impl Pane for Picture {
     }
 
     fn draw(&mut self, sheet: &mut Sheet, focused: bool, cx: &mut Cx) -> Note {
-        let Some(screen) = cx.screen.clone() else { return Note::None };
-        let (modes, current) = screen.modes();
-        let left = screen.trial_left();
+        let screen = cx.screen.clone();
+        let left = screen.as_ref().and_then(|s| s.trial_left());
         // Ran out, or the screen refused it.
         if left.is_none() {
             self.trial = None;
         }
-        let chosen = match &self.trial {
-            Some(Trial { tried: Tried::Mode(chosen), .. }) => *chosen,
-            _ => cx.prefs.settings.resolution,
-        };
-        let chosen = here(chosen, screen.tv());
-        let mut resolution = choice(Title::Resolution, &options(&offered(&modes), chosen));
-        if resolution.value == Title::Automatic {
-            resolution.detail = format!("{} · {} Hz", size(current.key()), hertz(current.key())).into();
+        let (mut items, mut rows) = (Vec::new(), Vec::new());
+        let mut shown = None;
+        if let Some(screen) = &screen {
+            let (modes, current) = screen.modes();
+            let chosen = match &self.trial {
+                Some(Trial { tried: Tried::Mode(chosen), .. }) => *chosen,
+                _ => cx.prefs.settings.resolution,
+            };
+            let chosen = here(chosen, screen.tv());
+            let mut resolution = choice(Title::Resolution, &options(&offered(&modes), chosen));
+            if resolution.value == Title::Automatic {
+                resolution.detail = format!("{} · {} Hz", size(current.key()), hertz(current.key())).into();
+            }
+            items.extend([Item::Resolution, Item::Rate]);
+            rows.extend([resolution, Row { title: Title::MatchRate, switch: true, on: cx.prefs.match_rate(), ..row() }]);
+            if screen.takes_hdr10() {
+                items.push(Item::Hdr);
+                rows.push(Row { title: Title::Hdr, switch: true, on: screen.hdr10(), ..row() });
+            }
+            shown = Some((modes, current.key()));
         }
-        let rate = Row { title: Title::MatchRate, switch: true, on: cx.prefs.match_rate(), ..row() };
-        let current = current.key();
+        // A weak board has no movements to turn off.
+        if !cx.sys.abilities().calm {
+            items.push(Item::Motion);
+            rows.push(Row { title: Title::ReduceMotion, switch: true, on: cx.prefs.settings.reduce_motion, ..row() });
+        }
         let focus = self.cursor.current().filter(|_| focused && self.trial.is_none()).cloned();
-        let mut items = vec![Item::Resolution, Item::Rate];
-        let mut rows = vec![resolution, rate];
-        if screen.takes_hdr10() {
-            items.push(Item::Hdr);
-            rows.push(Row { title: Title::Hdr, switch: true, on: screen.hdr10(), ..row() });
-        }
         let focus = focus.and_then(|i| items.iter().position(|item| *item == i));
         let count = items.len();
         self.cursor.set(items, Vec::new());
         sheet.list(rows, focus, count, &mut 0.0);
+        let Some((modes, current)) = shown else { return Note::None };
         if let (Some(trial), Some(left)) = (&self.trial, left) {
             sheet.gap();
             sheet.card(Row { title: Title::KeepPicture, sub: Sub::GoingBack, text: left.to_string().into(), ..row() }, None);
@@ -194,8 +204,9 @@ impl Pane for Picture {
         sheet.card(Row { title: Title::BlackScreen, ..row() }, None);
         sheet.gap();
         sheet.header(Head::Accepts);
-        // The four largest fit on the pane; the choice above lists them all.
-        for (i, (text, rates)) in accepts(&modes).into_iter().take(4).enumerate() {
+        // What fits under the rows above; the choice lists them all.
+        let fits = if count > 3 { 2 } else { 4 };
+        for (i, (text, rates)) in accepts(&modes).into_iter().take(fits).enumerate() {
             sheet.card(Row { text: text.into(), detail: rates.into(), ..row() }, Some(i % 2));
         }
         Note::None

@@ -4,6 +4,7 @@ use std::rc::Rc;
 use fliks_core::api::{Client, Error, MUSIC, Result, VIDEOS};
 use fliks_core::focus::{Focus, Key, Vertical};
 use fliks_core::models::{ContinueItem, Kind, Library, List, Media};
+use fliks_screen::mpv::redact;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::player::Target;
@@ -165,7 +166,7 @@ impl HomePage {
             }
             Err(Error::SignedOut) => return cx.cmds.push(Cmd::SignIn),
             Err(e) => {
-                eprintln!("home row not read: {e:?}");
+                eprintln!("home row not read: {}", redact(&format!("{e:?}")));
                 for &key in keys {
                     if let Some(at) = self.keys.iter().position(|&k| k == key) {
                         self.parts[at].get_or_insert_with(|| empty(key));

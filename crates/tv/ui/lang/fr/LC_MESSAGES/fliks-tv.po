@@ -1135,6 +1135,12 @@ msgstr "Effacer"
 msgid "Remote battery low"
 msgstr "Pile de la télécommande faible"
 
+msgid "The amplifier sets the volume"
+msgstr "Le volume se règle sur l'ampli"
+
+msgid "Reduce motion"
+msgstr "Réduire les animations"
+
 msgid "Nothing to show"
 msgstr "Rien à afficher"
 
