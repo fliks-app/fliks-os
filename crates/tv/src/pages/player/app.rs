@@ -230,6 +230,12 @@ impl App {
                 self.cx.prefs.settings.playback.quality = quality;
                 self.cx.save_prefs();
             }
+            Some(Leave::SubtitleSize(size)) => {
+                let style = &mut self.cx.prefs.settings.playback.subtitles;
+                style.size = size;
+                self.video.set_subtitle_style(style);
+                self.cx.save_prefs();
+            }
             Some(Leave::SignIn) => self.expired(),
             None => {}
         }
@@ -239,6 +245,7 @@ impl App {
         let Some(session) = self.playing.as_mut() else { return };
         let mut sheet = None;
         session.sound_delay = self.cx.sound.delay(&self.cx.prefs.settings.sound);
+        session.size = self.cx.prefs.settings.playback.subtitles.size;
         let leave = session.tick(&mut self.video, &mut sheet);
         let failed = session.unanswered();
         let (id, due) = (session.id, !session.released && session.picture_since.is_some_and(|at| at.elapsed() >= RELEASE));

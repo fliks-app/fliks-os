@@ -9,6 +9,8 @@ mod server;
 mod sound;
 mod system;
 
+pub(super) use playback::SIZES;
+
 use std::any::Any;
 use std::rc::Rc;
 use std::time::Duration;

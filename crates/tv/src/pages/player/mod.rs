@@ -15,7 +15,7 @@ use fliks_core::api::Client;
 use fliks_core::focus::Key;
 use fliks_core::memory::{self, Memory, Picks};
 use fliks_core::models::Media;
-use fliks_core::playback::{Marker, Notice, Playback, PlaybackError, Player, Position, Quality, Request, Status};
+use fliks_core::playback::{Info, Marker, Notice, Playback, PlaybackError, Player, Position, Quality, Request, Status};
 use fliks_core::profile::DeviceCaps;
 use fliks_core::remote::{self, Asked, Load};
 use fliks_core::tracks::{remembered_audio, remembered_subtitle};
@@ -46,6 +46,8 @@ pub enum Leave {
     SoundDelay(i32),
     /// The quality to keep for what plays after.
     Quality(Option<String>),
+    /// A place in [`prefs::SIZES`], the Playback setting.
+    SubtitleSize(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -122,6 +124,8 @@ pub struct Session {
     delay: i32,
     /// Milliseconds the output in use holds the sound back.
     pub sound_delay: i32,
+    /// The subtitle size setting.
+    pub size: usize,
     /// A place in [`SPEEDS`]; this and `zoom` carry over to the next episode, like the player's own state.
     speed: usize,
     zoom: bool,
@@ -164,6 +168,7 @@ impl Session {
             marks: Rc::default(),
             delay: 0,
             sound_delay: 0,
+            size: 0,
             speed: NORMAL,
             zoom: false,
             habits: Habits::default(),
@@ -477,10 +482,16 @@ impl Session {
                 self.controls.menu = Some((menu, row));
                 return Some(Leave::SoundDelay(-self.sound_delay / DELAY_STEP));
             }
-            Action::Choose(menu, row) => return self.choose(menu, row, client, memory, video),
+            Action::Choose(menu, row) => {
+                if let Some(leave) = comfort(self.playback.as_ref()?.info(), self.size, menu, row, None) {
+                    self.controls.menu = Some((menu, row));
+                    return Some(leave);
+                }
+                return self.choose(menu, row, client, memory, video);
+            }
             Action::Adjust(menu, row, way) if self.is_delay(menu, row) => self.shift_subtitles(video, way),
             Action::Adjust(menu, row, way) if self.is_sound_delay(menu, row) => return Some(Leave::SoundDelay(way)),
-            Action::Adjust(..) => {}
+            Action::Adjust(menu, row, way) => return comfort(self.playback.as_ref()?.info(), self.size, menu, row, Some(way)),
         }
         None
     }
@@ -610,13 +621,44 @@ fn within(marker: Option<Marker>, at: Option<f64>) -> Option<Marker> {
     marker.filter(|m| at.is_some_and(|at| at >= m.start_seconds && at < m.end_seconds))
 }
 
+/// The size row under the delay, for a track the size applies to.
+fn size_row(info: &Info) -> Option<usize> {
+    info.plain_subtitle().then(|| info.subtitles.len() + 2)
+}
+
+/// What a key on a row of a setting asks of the app; `way` is Left or Right, `None` is OK.
+fn comfort(info: &Info, size: usize, menu: Menu, row: usize, way: Option<i32>) -> Option<Leave> {
+    match menu {
+        Menu::Subtitles if size_row(info) == Some(row) => {
+            let last = prefs::SIZES.len() - 1;
+            // OK has one way only, so it goes round.
+            let next = way.map_or_else(|| (size + 1) % (last + 1), |way| size.saturating_add_signed(way as isize).min(last));
+            (next != size).then_some(Leave::SubtitleSize(next))
+        }
+        _ => None,
+    }
+}
+
 fn key(client: &Client, media: i64) -> String {
     memory::key(&client.server().unwrap_or_default(), client.user().map(|u| u.id), media)
 }
 
 #[cfg(test)]
 mod tests {
+    use fliks_core::tracks::Subtitle;
+
     use super::*;
+
+    fn with(subtitle: Subtitle) -> Info {
+        Info { direct_play: true, subtitles: vec![subtitle], subtitle_index: Some(0), ..Info::default() }
+    }
+
+    fn resized(info: &Info, size: usize, way: Option<i32>) -> Option<usize> {
+        match comfort(info, size, Menu::Subtitles, 3, way)? {
+            Leave::SubtitleSize(size) => Some(size),
+            _ => None,
+        }
+    }
 
     #[test]
     fn a_marker_acts_only_where_the_film_is() {
@@ -624,5 +666,14 @@ mod tests {
         assert_eq!(within(outro, Some(290.0)), outro);
         assert_eq!(within(outro, None), None, "only asked for");
         assert_eq!(within(outro, Some(200.0)), None);
+    }
+
+    #[test]
+    fn a_text_subtitle_is_resized_from_its_list() {
+        let text = with(Subtitle { codec: "subrip".into(), ..Subtitle::default() });
+        assert_eq!(size_row(&text), Some(3), "after Off, the track and the delay");
+        assert_eq!((resized(&text, 4, Some(1)), resized(&text, 4, Some(-1))), (Some(5), Some(3)));
+        assert_eq!((resized(&text, 6, Some(1)), resized(&text, 6, None)), (None, Some(0)), "arrows stop, OK goes round");
+        assert_eq!(size_row(&with(Subtitle { image: true, ..Subtitle::default() })), None, "a picture has its own size");
     }
 }
