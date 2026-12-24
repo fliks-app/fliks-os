@@ -161,6 +161,8 @@ pub struct Credit {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Person {
+    #[serde(default)]
+    pub id: i64,
     pub name: String,
 }
 
@@ -193,6 +195,48 @@ pub struct Resume {
     pub position_seconds: f64,
     #[serde(default)]
     pub duration_seconds: f64,
+}
+
+/// A title as the likes and the history list it, or one of their episodes or seasons.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Listed {
+    pub media_id: i64,
+    #[serde(alias = "mediaTitle")]
+    pub title: String,
+    #[serde(default)]
+    pub media_type: Kind,
+    pub poster_url: Option<String>,
+    pub fanart_url: Option<String>,
+    pub season_id: Option<i64>,
+    pub episode_id: Option<i64>,
+}
+
+impl From<Listed> for Media {
+    fn from(l: Listed) -> Self {
+        Self { id: l.media_id, title: l.title, kind: l.media_type, poster_url: l.poster_url, fanart_url: l.fanart_url, ..Self::default() }
+    }
+}
+
+/// A row that carries its title: a collection's entry, a person's credit, a playlist's item.
+#[derive(Debug, Deserialize)]
+pub struct Entry {
+    pub media: Media,
+    pub job: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Collection {
+    #[serde(default, deserialize_with = "lossy")]
+    pub entries: Vec<Entry>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Filmography {
+    #[serde(default, deserialize_with = "lossy")]
+    pub cast: Vec<Entry>,
+    #[serde(default, deserialize_with = "lossy")]
+    pub crew: Vec<Entry>,
 }
 
 #[derive(Debug, Default, Deserialize)]

@@ -13,15 +13,16 @@ export component Dialog inherits Rectangle {
     Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        width: 800px;
-        height: Ui.ask == 0 || Ui.ask == 5 ? 300px : 360px;
+        // 6 and 7: a title leaves "Continue watching", a film or a whole series.
+        width: Ui.ask >= 6 ? 920px : 800px;
+        height: Ui.ask == 0 || Ui.ask == 5 || Ui.ask == 6 ? 300px : 360px;
         border-radius: Theme.radius-field;
         background: Theme.s1;
         transform-scale: root.open ? 1 : 1 - Motion.depth;
         animate transform-scale { duration: Motion.base; easing: Motion.enter; }
         Label {
             x: 40px;
-            y: Ui.confirm-remove ? 44px : 60px;
+            y: Ui.confirm-remove || Ui.ask >= 6 ? 44px : 60px;
             width: parent.width - 80px;
             height: 50px;
             horizontal-alignment: center;
@@ -29,10 +30,10 @@ export component Dialog inherits Rectangle {
             font-weight: 700;
             overflow: elide;
             text: Ui.ask == 1 ? @tr("Reset the box?") : Ui.ask == 2 ? @tr("Storage damaged") : Ui.ask == 3 ? @tr("Replace the card")
-                : Ui.ask == 4 ? @tr("Reset not finished") : Ui.ask == 5 ? @tr("Restart the box?")
+                : Ui.ask == 4 ? @tr("Reset not finished") : Ui.ask == 5 ? @tr("Restart the box?") : Ui.ask >= 6 ? @tr("Remove from Continue watching?")
                 : !Ui.confirm-remove ? @tr("Sign out?") : Ui.confirm-name != "" ? @tr("Remove {}?", Ui.confirm-name) : @tr("Remove this account?");
         }
-        if Ui.confirm-remove || (Ui.ask != 0 && Ui.ask != 5): Label {
+        if Ui.confirm-remove || (Ui.ask != 0 && Ui.ask < 5): Label {
             x: 40px;
             y: Ui.ask == 0 ? 100px : 130px;
             width: parent.width - 80px;
@@ -42,13 +43,32 @@ export component Dialog inherits Rectangle {
             text: Ui.ask == 0 ? @tr("You will need to sign in again to come back.") : Ui.ask == 3 ? @tr("The memory card is damaged")
                 : Ui.ask == 4 ? @tr("Some data could not be erased") : @tr("Erases the account, Wi-Fi and remote");
         }
+        if Ui.ask >= 6: Label {
+            x: 40px;
+            y: 100px;
+            width: parent.width - 80px;
+            height: 40px;
+            horizontal-alignment: center;
+            color: Theme.mu;
+            overflow: elide;
+            text: Ui.confirm-name;
+        }
+        if Ui.ask == 7: Label {
+            x: 40px;
+            y: 148px;
+            width: parent.width - 80px;
+            height: 40px;
+            horizontal-alignment: center;
+            color: Theme.mu;
+            text: @tr("The whole series, until you play it again");
+        }
         ButtonRow {
             x: (parent.width - self.width) / 2;
-            y: parent.height - (Ui.confirm-remove ? 122px : 130px);
+            y: parent.height - (Ui.confirm-remove || Ui.ask >= 6 ? 122px : 130px);
             Button { text: @tr("Cancel"); focused: Ui.confirm == 0; }
             Button {
                 text: Ui.confirm-remove ? @tr("Remove") : Ui.ask == 0 ? @tr("Sign out") : Ui.ask == 1 ? @tr("Reset") : Ui.ask == 2 ? @tr("Erase")
-                    : Ui.ask == 3 ? @tr("OK") : Ui.ask == 4 ? @tr("Try again") : @tr("Restart");
+                    : Ui.ask == 3 ? @tr("OK") : Ui.ask == 4 ? @tr("Try again") : Ui.ask >= 6 ? @tr("Remove") : @tr("Restart");
                 focused: Ui.confirm == 1;
             }
         }

@@ -195,7 +195,8 @@ pub struct Playlist {
     pub id: i64,
     pub name: String,
     pub cover_image_url: Option<String>,
-    #[serde(default)]
+    /// `count` for a collection.
+    #[serde(default, alias = "count")]
     pub item_count: usize,
     #[serde(default, deserialize_with = "lossy")]
     pub posters: Vec<String>,

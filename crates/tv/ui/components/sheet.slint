@@ -5,7 +5,7 @@ import { Icon, Label, Languages } from "basics.slint";
 import { Button } from "button.slint";
 
 export enum RowKind { card, item, header }
-export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, language, name, address, gateway, dns, mode, version, film, show, disc, song, playlist, screen, speaker }
+export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, language, name, address, gateway, dns, mode, version, film, show, disc, song, playlist, screen, speaker, collection, heart, history }
 export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output, audio-track, subtitles, tv, time, updates, help, episodes }
 export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
@@ -16,6 +16,7 @@ export enum Title {
     addressing, choose-language, add-device, rename, network-name, password-of, forget,
     every-genre, by-added, by-title, by-year, by-artist, by-album, by-plays, by-played,
     movies, shows, albums, artists, songs, playlists,
+    all-titles, collections, video-playlists, favourites, history, cast,
     // One block per settings section: add under its own comment.
     // picture
     // sound
@@ -49,7 +50,13 @@ export struct SheetButton { label: Btn, focused: bool }
 // Static titles of rows and pages; `text` wins when it holds a name.
 export global TitleText {
     public pure function of(title: Title, text: string) -> string {
-        return title == Title.server ? @tr("Fliks server")
+        return title == Title.all-titles ? @tr("All titles")
+            : title == Title.collections ? @tr("Collections")
+            : title == Title.video-playlists ? @tr("Video playlists")
+            : title == Title.favourites ? @tr("Favorites")
+            : title == Title.history ? @tr("History")
+            : title == Title.cast ? @tr("Cast and crew")
+            : title == Title.server ? @tr("Fliks server")
             : title == Title.account ? @tr("Account")
             : title == Title.network ? @tr("Network")
             : title == Title.device-name ? @tr("Box name")
@@ -242,6 +249,9 @@ export component RowView inherits Rectangle {
                 : data.icon == RowIcon.headphones ? @image-url("../icons/headphones.svg")
                 : data.icon == RowIcon.speaker ? @image-url("../icons/volume-2.svg")
                 : data.icon == RowIcon.gamepad || data.icon == RowIcon.bluetooth ? @image-url("../icons/bluetooth.svg")
+                : data.icon == RowIcon.collection ? @image-url("../icons/clapperboard.svg")
+                : data.icon == RowIcon.heart ? @image-url("../icons/heart.svg")
+                : data.icon == RowIcon.history ? @image-url("../icons/activity.svg")
                 : data.icon == RowIcon.language ? @image-url("../icons/languages.svg")
                 : data.icon == RowIcon.name ? @image-url("../icons/pencil.svg")
                 : data.icon == RowIcon.gateway ? @image-url("../icons/network.svg")

@@ -636,7 +636,11 @@ fn check(res: &Response<ureq::Body>) -> Result<()> {
 
 fn read<T: DeserializeOwned>(res: &mut Response<ureq::Body>) -> Result<T> {
     check(res)?;
-    let bytes = res.body_mut().read_to_vec().map_err(|e| Error::Offline(e.to_string()))?;
+    let bytes = res.body_mut().read_to_vec().map_err(|e| match e {
+        // Asking again would bring the same.
+        ureq::Error::BodyExceedsLimit(_) => Error::Decode(e.to_string()),
+        e => Error::Offline(e.to_string()),
+    })?;
     // Nest sends no body at all for `null`.
     let bytes = if bytes.is_empty() { &b"null"[..] } else { &bytes };
     serde_json::from_slice(bytes).map_err(|e| match bytes.trim_ascii_start().first() {
