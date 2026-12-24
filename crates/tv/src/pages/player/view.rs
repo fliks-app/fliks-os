@@ -7,10 +7,10 @@ use fliks_core::tracks::{Subtitle, language};
 use slint::{ComponentHandle, ModelRc};
 
 use super::controls::Menu;
-use super::{More, SPEEDS, STATS, Session, TIMERS, Trouble, size_row, stats};
+use super::{More, SPEEDS, STATS, Session, Trouble, look_row, stats};
 use crate::draw::{clock, scroll, sync};
 use crate::pages::Sleep;
-use crate::pages::settings::{SIZES, SLEEP};
+use crate::pages::settings::{BACKGROUNDS, COLORS, SIZES, SLEEP};
 use crate::video::Video;
 use crate::{AppWindow, PlayerChoice, PlayerData, Title};
 
@@ -18,14 +18,15 @@ const MENU_ROWS: usize = 9;
 
 /// How many setting rows end a list of tracks.
 pub(super) fn settings(rows: &[PlayerChoice]) -> usize {
-    rows.iter().rev().take_while(|c| matches!(c.kind, 1 | 7 | 8 | 9)).count()
+    rows.iter().rev().take_while(|c| matches!(c.kind, 1 | 7 | 8 | 9 | 12..=15)).count()
 }
 
-/// How many rows show at once; fewer tracks fit above more settings.
+/// How many rows show at once; fewer tracks fit above more settings, on a panel taller for subtitles.
 fn visible(menu: Menu, settings: usize) -> usize {
     match (menu, settings) {
         (Menu::Audio | Menu::Subtitles, 0) => 8,
-        (Menu::Audio | Menu::Subtitles, n) => 7 - n,
+        (Menu::Audio, n) => 7 - n,
+        (Menu::Subtitles, n) => 8 - n,
         _ => MENU_ROWS,
     }
 }
@@ -84,7 +85,8 @@ impl Session {
                 });
                 let delay = PlayerChoice { kind: 7, label: format!("{:+} ms", self.sound_delay).into(), ..PlayerChoice::default() };
                 let night = PlayerChoice { kind: 9, flags: i32::from(self.night), ..PlayerChoice::default() };
-                tracks.chain([delay, night]).collect()
+                let voices = PlayerChoice { kind: 15, flags: i32::from(self.voices), ..PlayerChoice::default() };
+                tracks.chain([delay, night, voices]).collect()
             }
             Menu::Subtitles => {
                 let off = PlayerChoice { off: true, current: info.subtitle_index.is_none(), ..PlayerChoice::default() };
@@ -96,12 +98,18 @@ impl Session {
                     ..PlayerChoice::default()
                 });
                 let delay = self.delay_row().map(|_| PlayerChoice { kind: 1, channels: self.delay, ..PlayerChoice::default() });
-                let size = size_row(info).map(|_| PlayerChoice {
-                    kind: 8,
-                    value: SIZES.get(self.size).copied().unwrap_or(Title::Medium),
+                let style = self.style;
+                let named = |kind, titles: &[Title], at: usize| PlayerChoice {
+                    kind,
+                    value: titles.get(at).copied().unwrap_or(Title::None),
                     ..PlayerChoice::default()
+                };
+                let look = look_row(info).map(|_| {
+                    let height = PlayerChoice { kind: 14, label: format!("{} %", style.margin).into(), ..PlayerChoice::default() };
+                    let color = named(12, &COLORS, style.color);
+                    [named(8, &SIZES, style.size), color, named(13, &BACKGROUNDS, style.background), height]
                 });
-                std::iter::once(off).chain(subs).chain(delay).chain(size).collect()
+                std::iter::once(off).chain(subs).chain(delay).chain(look.into_iter().flatten()).collect()
             }
             Menu::Quality => {
                 let automatic = PlayerChoice { automatic: true, current: self.quality.is_none(), ..PlayerChoice::default() };
@@ -156,7 +164,7 @@ impl Session {
             Menu::Timer => {
                 let chosen = |m| matches!(self.sleep, Some(Sleep::At(at, _)) if at == m);
                 let off = PlayerChoice { kind: 11, flags: 2, current: self.sleep.is_none(), ..PlayerChoice::default() };
-                let minutes = SLEEP[1..TIMERS].iter().map(|&m| PlayerChoice {
+                let minutes = SLEEP[1..].iter().map(|&m| PlayerChoice {
                     label: format!("{m} min").into(),
                     current: chosen(m),
                     ..PlayerChoice::default()
@@ -285,6 +293,9 @@ impl Session {
         data.set_menu(self.controls.menu.map_or(0, |(m, _)| m as i32 + 1));
         if let Some((menu, row)) = self.controls.menu {
             let mut rows = self.choices();
+            // A phone's pick may have shortened the list under the focus.
+            let row = row.min(rows.len().saturating_sub(1));
+            self.controls.menu = Some((menu, row));
             let kept = rows.split_off(rows.len() - settings(&rows));
             let visible = visible(menu, kept.len());
             // The focus on a setting leaves the tracks on their last ones.

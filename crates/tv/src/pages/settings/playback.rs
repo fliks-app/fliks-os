@@ -24,9 +24,14 @@ const HEARING: [(HearingImpaired, Title); 3] =
     [(HearingImpaired::Avoid, Title::Avoid), (HearingImpaired::Any, Title::Either), (HearingImpaired::Prefer, Title::Prefer)];
 pub(crate) const SIZES: [Title; 7] =
     [Title::VerySmall, Title::Small, Title::Medium, Title::Large, Title::VeryLarge, Title::Huge, Title::Largest];
-const COLORS: [Title; 4] = [Title::White, Title::Yellow, Title::Green, Title::Cyan];
-const BACKGROUNDS: [Title; 3] = [Title::NoBackground, Title::Translucent, Title::Black];
+pub(crate) const COLORS: [Title; 4] = [Title::White, Title::Yellow, Title::Green, Title::Cyan];
+pub(crate) const BACKGROUNDS: [Title; 3] = [Title::NoBackground, Title::Translucent, Title::Black];
 const VISIBLE: usize = 7;
+
+/// The subtitles' height one press further, `way` being -1 or 1.
+pub(crate) fn raised(margin: u32, way: i32) -> u32 {
+    margin.saturating_add_signed(5 * way).min(prefs::MARGIN_MAX)
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Item {
@@ -195,10 +200,7 @@ impl Pane for Playback {
         match key {
             Key::Left | Key::Right if item == Item::Height => {
                 let margin = &mut cx.prefs.settings.playback.subtitles.margin;
-                let next = match key {
-                    Key::Left => margin.saturating_sub(5),
-                    _ => (*margin + 5).min(prefs::MARGIN_MAX),
-                };
+                let next = raised(*margin, if key == Key::Left { -1 } else { 1 });
                 // Nothing to write at either end.
                 if std::mem::replace(margin, next) != next {
                     cx.save_prefs();

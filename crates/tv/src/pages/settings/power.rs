@@ -58,7 +58,7 @@ fn options(item: Item, cx: &Cx) -> Vec<Row> {
                 Some(Sleep::At(m, _)) => m,
                 _ => 0,
             };
-            minutes(&SLEEP, chosen, Title::Off)
+            minutes(&SLEEP, chosen, Title::TimerOff)
         }
         Item::Idle => minutes(&IDLE, cx.prefs.settings.power.sleep_idle, Title::Never),
         _ => minutes(&SAVER, cx.prefs.settings.power.saver, Title::Off),

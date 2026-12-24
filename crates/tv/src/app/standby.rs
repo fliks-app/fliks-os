@@ -139,8 +139,21 @@ fn sleep_due(minutes: u32, plays: bool, idle: Duration) -> bool {
     minutes > 0 && !plays && idle >= Duration::from_secs(u64::from(minutes) * 60)
 }
 
+/// What the timer has left; the end of a film only nears while it plays.
+fn left_of(sleep: Option<Sleep>, now: Instant, plays: bool, film: Option<Duration>) -> Option<Duration> {
+    match sleep? {
+        Sleep::At(_, end) => Some(end.saturating_duration_since(now)),
+        Sleep::End => film.filter(|_| plays),
+    }
+}
+
 fn warns(left: Option<Duration>) -> bool {
     left.is_some_and(|left| left <= WARN)
+}
+
+/// An asleep box sends no order: the TV may show something else by now.
+fn turns_tv_off(was_asleep: bool, wake_tv: bool) -> bool {
+    wake_tv && !was_asleep
 }
 
 /// What a button does to a timer that warns: nothing, or calls it off and says if that is all it does.
@@ -183,9 +196,7 @@ impl App {
                 self.sleep_by_choice();
                 return true;
             }
-            Some(Sleep::At(_, end)) => Some(end - now),
-            Some(Sleep::End) => self.playing.as_ref().and_then(|s| s.left()),
-            None => None,
+            sleep => left_of(sleep, now, film, self.playing.as_ref().and_then(|s| s.left())),
         };
         if warns(left) != self.standby.warned && !self.standby.asleep {
             self.standby.warned = !self.standby.warned;
@@ -255,7 +266,10 @@ impl App {
     }
 
     fn screen_off(&mut self) {
-        self.drop_timer();
+        // Music left on another output still has its timer to stop it.
+        if !heard(self.cx.music.as_ref().map(|m| m.music.position())) {
+            self.drop_timer();
+        }
         // A Play still waiting would start in the dark, also with music left on another output.
         self.cx.sought.forget();
         if self.standby.asleep {
@@ -278,8 +292,9 @@ impl App {
 
     /// Someone asked for it: a TV that shows the box goes off with it.
     pub(crate) fn sleep_by_choice(&mut self) {
+        let was_asleep = self.standby.asleep;
         self.sleep();
-        if self.standby.asleep && self.cx.prefs.settings.power.wake_tv {
+        if turns_tv_off(was_asleep, self.cx.prefs.settings.power.wake_tv) {
             self.standby.cec.off();
         }
     }
@@ -292,6 +307,9 @@ impl App {
     pub(super) fn keep_up(&mut self, key: Option<Key>) -> bool {
         let Some(all) = calls_off(self.standby.warned, key) else { return false };
         self.drop_timer();
+        if let Some(session) = &mut self.playing {
+            session.watched();
+        }
         all
     }
 
@@ -510,6 +528,21 @@ mod tests {
         assert_eq!(kept_after_leaving(minutes), minutes);
         assert_eq!(kept_after_leaving(Some(Sleep::End)), None);
         assert_eq!(kept_after_leaving(None), None);
+    }
+
+    #[test]
+    fn a_box_already_asleep_leaves_the_tv_alone() {
+        assert!(turns_tv_off(false, true));
+        assert!(!turns_tv_off(true, true) && !turns_tv_off(false, false));
+    }
+
+    #[test]
+    fn a_paused_film_does_not_near_its_end() {
+        let (now, film) = (Instant::now(), Some(Duration::from_secs(20)));
+        assert_eq!(left_of(Some(Sleep::End), now, true, film), film);
+        assert_eq!(left_of(Some(Sleep::End), now, false, film), None);
+        assert!(left_of(Some(Sleep::after(15)), now, false, film).is_some(), "minutes run on");
+        assert_eq!(left_of(None, now, true, film), None);
     }
 
     #[test]
