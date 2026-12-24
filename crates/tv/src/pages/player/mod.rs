@@ -123,6 +123,8 @@ pub struct Session {
     reconnecting: bool,
     position: Position,
     ticked: Instant,
+    /// When the viewer paused, until they move or play.
+    paused_at: Option<Instant>,
     pub timer: Timer,
     pub picture_since: Option<Instant>,
     /// The pages' pictures are dropped.
@@ -185,6 +187,7 @@ impl Session {
             reconnecting: false,
             position: Position::default(),
             ticked: Instant::now(),
+            paused_at: None,
             timer: Timer::default(),
             picture_since: None,
             released: false,
@@ -454,7 +457,7 @@ impl Session {
         None
     }
 
-    fn seek(&mut self, video: &mut Video, to: f64) {
+    fn seek(&mut self, video: &mut dyn Player, to: f64) {
         video.seek(to);
         self.sought(to);
     }
@@ -469,6 +472,7 @@ impl Session {
             playback.seeked(to);
         }
         self.position.seconds = to;
+        self.paused_at = None;
         if self.playback.as_ref().and_then(|p| p.info().markers.intro).is_some_and(|m| to < m.start_seconds) {
             self.controls.rearm_skip();
         }

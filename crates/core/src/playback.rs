@@ -30,6 +30,8 @@ const LATE_TRIES: u32 = 120;
 const CUT_SHORT: f64 = 30.0;
 /// Seconds played past a load's start that earn fresh recovery attempts.
 const HEALTHY: f64 = 5.0;
+/// A resumed film starts this far before the kept place.
+const RECAP: f64 = 10.0;
 /// A position this far from where playing would have led is a seek.
 const SEEK: f64 = 3.0;
 /// How often a steady position is handed to the worker.
@@ -123,6 +125,12 @@ pub struct Markers {
     pub intro: Option<Marker>,
     /// The credits.
     pub outro: Option<Marker>,
+}
+
+/// `by` seconds before `at`, but never back into an intro or credits already over.
+pub fn stepped_back(at: f64, by: f64, markers: Markers) -> f64 {
+    let over = [markers.intro, markers.outro].into_iter().flatten().map(|m| m.end_seconds).filter(|&end| end <= at);
+    over.fold((at - by).max(0.0), f64::max)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -840,6 +848,8 @@ struct Machine {
     wanted_paused: Option<bool>,
     /// This film already closed short with its size known and not read to.
     ran_out: bool,
+    /// Reported instead of a lower place: leaving at once must not move the kept one back.
+    kept: Option<f64>,
     /// The last position report of the live load; none until the player is ready.
     seen: Option<Instant>,
     beaten: Option<Instant>,
@@ -879,6 +889,7 @@ impl Machine {
             target: None,
             wanted_paused: None,
             ran_out: false,
+            kept: None,
             seen: None,
             beaten: None,
             due: false,
@@ -1045,10 +1056,17 @@ impl Machine {
         };
         self.queue_told = self.queue.is_null();
 
-        let start = start_at.or(answer.start_at_seconds).unwrap_or(0.0);
+        self.info.markers = answer.markers.unwrap_or_default();
+        let start = start_at.unwrap_or_else(|| {
+            let at = answer.start_at_seconds.unwrap_or(0.0);
+            if self.request.track.is_some() {
+                return at;
+            }
+            self.kept = Some(at);
+            stepped_back(at, RECAP, self.info.markers)
+        });
         self.info.direct_play = answer.play_method == "DirectPlay";
         self.info.duration = answer.duration_seconds.unwrap_or(0.0);
-        self.info.markers = answer.markers.unwrap_or_default();
         self.info.chapters = answer.chapters.map(|c| c.0).unwrap_or_default();
         self.info.quality = answer.quality;
         // Only for display: a field this app does not understand must not stop the film.
@@ -1138,7 +1156,7 @@ impl Machine {
             | Command::PlayerFailed { .. }
             | Command::Unplayable { .. }
             | Command::Unreached { .. } => {}
-            Command::Seek(to) => self.target = Some(to),
+            Command::Seek(to) => (self.target, self.kept) = (Some(to), None),
             Command::Pause(paused) => self.wanted_paused = Some(paused),
             Command::Audio(index) => {
                 let old = self.pick(self.info.direct_play);
@@ -1213,6 +1231,7 @@ impl Machine {
             Some(last) => next.paused != self.position.paused || jumped(self.position, next, at - last),
         };
         self.shown = true;
+        self.kept = self.kept.filter(|&kept| next.seconds < kept);
         if next.seconds - self.loaded_at >= HEALTHY {
             (self.attempts, self.ran_out) = (0, false);
         }
@@ -1271,7 +1290,7 @@ impl Machine {
         let after = self.queue["itemIds"].as_array().map_or(0, Vec::len) as u64;
         let queued = self.queue["repeat"] == "all" || self.queue["index"].as_u64().is_some_and(|i| i + 1 < after);
         let mut body = json!({
-            "positionSeconds": self.position.seconds,
+            "positionSeconds": self.kept.map_or(self.position.seconds, |k| k.max(self.position.seconds)),
             "durationSeconds": self.position.duration,
             "mediaFileId": self.file_id,
             "episodeId": self.request.episode_id,

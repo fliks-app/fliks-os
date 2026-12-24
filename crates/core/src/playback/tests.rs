@@ -153,7 +153,7 @@ fn it_opens_where_the_server_says_and_beats_on_time_and_on_changes() {
     let (server, client) = server("beats");
     let (mut m, updates) = machine(&client, film());
     let load = opened(&updates).load;
-    assert_eq!(load.start, 125.4);
+    assert_eq!(load.start, 115.4, "10 s before the kept place");
     assert!(load.url.ends_with("/api/stream/9?token=st&sid=s1"), "direct url");
     let info = server.last("POST /api/stream/9/playback-info").0;
     assert!(!info.contains("startAt") && info.contains("audioStreamIndex=0"));
@@ -262,7 +262,7 @@ fn a_passing_failure_waits_before_the_next_try() {
     assert_eq!(m.deadline(), Some(t + BACKOFF + BACKOFF * 2));
     *server.refuse.lock().unwrap() = None;
     m.tick(t + Duration::from_secs(20));
-    assert_eq!(opened(&updates).load.start, 125.4);
+    assert_eq!(opened(&updates).load.start, 115.4);
     cleanup(&client);
 }
 
@@ -323,7 +323,7 @@ fn a_subtitle_the_player_cannot_get_is_burned_in() {
     let first = opened(&updates);
     assert!(server.last("POST /api/stream/9/playback-info").0.contains("burnInSubtitleId=40"));
     assert!(first.subtitle.is_none(), "it is in the picture");
-    assert!(first.load.url.contains("/master.m3u8?token=st&sid=s2&remux=1&startAt=125&device=desktop"));
+    assert!(first.load.url.contains("/master.m3u8?token=st&sid=s2&remux=1&startAt=115&device=desktop"));
     assert_eq!(server.count("DELETE /api/stream/sessions/s1"), 1);
 
     server.transcode.store(false, Ordering::SeqCst);
@@ -1024,4 +1024,46 @@ fn a_position_not_yet_shown_is_not_told() {
     drop(playback.leave().join());
     assert_eq!(server.beat()["positionSeconds"], 125.4);
     cleanup(&client);
+}
+
+#[test]
+fn leaving_a_resumed_film_at_once_keeps_its_place() {
+    let (server, client) = server("kept");
+    let t = Instant::now();
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    report(&mut m, 115.4, false, t);
+    assert_eq!(server.beat()["positionSeconds"], 125.4);
+    report(&mut m, 126.0, false, t + Duration::from_secs(11));
+    report(&mut m, 20.0, false, t + Duration::from_secs(12));
+    assert_eq!(server.beat()["positionSeconds"], 20.0, "once passed, what shows");
+
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    report(&mut m, 115.4, false, t);
+    m.handle(Command::Seek(20.0), t);
+    report(&mut m, 20.0, false, t);
+    assert_eq!(server.beat()["positionSeconds"], 20.0, "the viewer went back");
+
+    let (mut m, updates) = machine(&client, Request { start_at: Some(300.0), ..film() });
+    assert_eq!(opened(&updates).load.start, 300.0, "a place given is that place");
+    report(&mut m, 290.0, false, t);
+    assert_eq!(server.beat()["positionSeconds"], 290.0);
+
+    let track = Some(Track { item_id: 77, level: 0.0 });
+    let (_m, updates) = machine(&client, Request { track, ..film() });
+    assert_eq!(opened(&updates).load.start, 125.4, "music resumes where it was");
+    cleanup(&client);
+}
+
+#[test]
+fn a_step_back_stops_at_what_was_skipped() {
+    let marker = |start_seconds, end_seconds| Some(Marker { start_seconds, end_seconds });
+    let markers = Markers { intro: marker(10.0, 70.0), outro: marker(500.0, 560.0) };
+    assert_eq!(stepped_back(75.0, 10.0, markers), 70.0);
+    assert_eq!(stepped_back(565.0, 5.0, markers), 560.0);
+    assert_eq!(stepped_back(30.0, 10.0, markers), 20.0, "inside it");
+    assert_eq!(stepped_back(125.0, 10.0, markers), 115.0);
+    assert_eq!(stepped_back(4.0, 10.0, markers), 0.0);
+    assert_eq!(stepped_back(0.0, 10.0, Markers::default()), 0.0);
 }
