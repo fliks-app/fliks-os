@@ -75,6 +75,7 @@ echo me >"$tmp/run"
 [ -e "$tmp/run" ] || fail "take removes the taker's own run"
 "$box" release | grep -q '^back to ' || fail "release does not restore"
 [ ! -e "$tmp/run" ] || fail "the run survives its release"
+"$box" frames 1 "$tmp/shot.png" 2>/dev/null | grep -q 'not a --release build' || fail "no word on a fast build"
 "$box" take short 1 >/dev/null
 "$box" drops 2>&1 | grep -q 'your reservation ends at' || fail "no warning near the end"
 echo ok

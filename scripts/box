@@ -193,6 +193,7 @@ run() {
     # What `restore` must bring back: the app running before the first run.
     r "mkdir -p $dir; now=\$($running); [ \"\$now\" = $dir/fliks-tv ] || [ -e $dir/before ] || echo \"\${now% (deleted)}\" > $dir/before"
     printf '%s\n' "$owner" | r "cat > $dir/owner"
+    echo "$profile" | r "cat > $dir/profile"
     r "mkdir -p $dir ${dropin%/*} && cat > $dir/next && chmod 755 $dir/next && mv $dir/next $dir/fliks-tv" <"$bin"
     # From here on the box is changed: any way out but success puts the app back.
     changed=1
@@ -312,6 +313,8 @@ shot) hold; free; shot "$@" ;;
 frames)
     hold; free
     [ $# -ge 2 ] && [[ $1 =~ ^[0-9]+$ ]] || die "frames <seconds> <capture.png> [keys]"
+    [ "$(r "cat $dir/profile 2>/dev/null || true")" = measure ] ||
+        echo "box: not a --release build, do not compare these figures"
     # Nothing is drawn on a still screen: the keys make it move.
     ask "frames start;${3:+$3;}wait $(($1 * 1000));frames ui" "frames ui" $(($1 * 2 + 20))
     shot "$2"
