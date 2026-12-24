@@ -121,6 +121,9 @@ jobs:
           ls -l "$RUNNER_TEMP/update.tar"
       - name: No development access in the image
         run: os/tests/release.sh "$BR/output-pi4-release/images" "$FLIKS_UPDATE_PUBKEY" "$FLIKS_UPDATE_SPARE_PUBKEY"
+      # A generic kernel and emulation: the user space only, not the board.
+      - name: It boots in a virtual machine
+        run: os/tests/qemu.sh
       - name: Compress the card image
         run: xz -T0 -c "$BR/output-pi4-release/images/sdcard.img" > out/fliks-os-pi4-sdcard.img.xz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
