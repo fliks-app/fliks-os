@@ -16,4 +16,4 @@ BR2_PACKAGE_BRCMFMAC_SDIO_FIRMWARE_RPI=y
 BR2_PACKAGE_BRCMFMAC_SDIO_FIRMWARE_RPI_WIFI=y
 BR2_PACKAGE_BRCMFMAC_SDIO_FIRMWARE_RPI_BT=y
 BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_VC4=y
-BR2_PACKAGE_FFMPEG_EXTRACONF="--enable-v4l2-request --enable-libudev --enable-sand --enable-vout-drm"
+BR2_PACKAGE_FFMPEG_EXTRACONF="--enable-v4l2-request --enable-libudev --enable-sand --enable-vout-drm --disable-demuxer=rtp,rtsp,sap,sdp"
