@@ -155,7 +155,6 @@ pub fn start(
         last: RemoteKey::None,
         heard: Vec::new(),
         sound: Default::default(),
-        sleep: None,
         phone: None,
     };
     cx.apply_motion();
@@ -884,10 +883,6 @@ impl App {
         // A keyboard's Backspace deletes while typing.
         let back = key == Some(Key::Back) && !(code == 14 && self.typing());
         self.hold_back((device, code), back, action);
-        // Before `stirs`, which takes the press under the screen saver.
-        if action == Action::Press && self.called_off(device, code, key) {
-            return;
-        }
         if self.stirs(device, code, action) {
             return;
         }
@@ -940,18 +935,17 @@ impl App {
     pub fn key(&mut self, key: Key) {
         self.cx.running = self.pressed.elapsed() < HELD;
         self.pressed = Instant::now();
-        let called_off = self.keep_up(Some(key));
         if self.wake() {
             return;
         }
         if key == Key::Power {
             return self.sleep_by_choice();
         }
-        if self.volume_key(key) || called_off || self.separate_key(key) {
+        if self.volume_key(key) || self.separate_key(key) {
             return;
         }
         // Play and Pause are one button to the pages; a player is only told what changes it.
-        let paused = self.playing.is_some().then(|| self.video.position().paused);
+        let paused = self.playing.as_ref().map(|s| s.ended() || self.video.position().paused);
         let Some(key) = transport(key, paused) else { return };
         if self.playing.is_some() {
             if key == Key::Stop {

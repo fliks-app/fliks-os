@@ -10,8 +10,7 @@ use slint::{ComponentHandle, ModelRc};
 use super::controls::Menu;
 use super::{More, SPEEDS, STATS, Session, Trouble, look_row, stats};
 use crate::draw::{clock, scroll, sync};
-use crate::pages::Sleep;
-use crate::pages::settings::{BACKGROUNDS, COLORS, SIZES, SLEEP};
+use crate::pages::settings::{BACKGROUNDS, COLORS, SIZES};
 use crate::video::Video;
 use crate::{AppWindow, PlayerChoice, PlayerData, Title};
 
@@ -131,14 +130,6 @@ impl Session {
                     More::Zoom => PlayerChoice { kind: 3, current: self.zoom, ..PlayerChoice::default() },
                     More::Chapters => PlayerChoice { kind: 4, ..PlayerChoice::default() },
                     More::Versions => PlayerChoice { kind: 5, ..PlayerChoice::default() },
-                    More::Timer => {
-                        let (flags, label) = match self.sleep {
-                            None => (0, String::new()),
-                            Some(Sleep::At(m, _)) => (1, format!("{m} min")),
-                            Some(Sleep::End) => (2 + i32::from(self.target.episode.is_some()), String::new()),
-                        };
-                        PlayerChoice { kind: 10, flags, label: label.into(), ..PlayerChoice::default() }
-                    }
                 })
                 .collect(),
             Menu::Speed => SPEEDS
@@ -161,22 +152,6 @@ impl Session {
                         ..PlayerChoice::default()
                     })
                     .collect()
-            }
-            Menu::Timer => {
-                let chosen = |m| matches!(self.sleep, Some(Sleep::At(at, _)) if at == m);
-                let off = PlayerChoice { kind: 11, flags: 2, current: self.sleep.is_none(), ..PlayerChoice::default() };
-                let minutes = SLEEP[1..].iter().map(|&m| PlayerChoice {
-                    label: format!("{m} min").into(),
-                    current: chosen(m),
-                    ..PlayerChoice::default()
-                });
-                let end = PlayerChoice {
-                    kind: 11,
-                    flags: i32::from(self.target.episode.is_some()),
-                    current: self.sleep == Some(Sleep::End),
-                    ..PlayerChoice::default()
-                };
-                std::iter::once(off).chain(minutes).chain([end]).collect()
             }
             Menu::Versions => info
                 .versions
@@ -225,6 +200,7 @@ impl Session {
         let offered = self.ended || self.controls.countdown.offered();
         data.set_next_in(next.map_or(-1, |s| s as i32));
         data.set_next_waits(if offered { self.waits().unwrap_or(1) } else { 0 });
+        data.set_stop_focused(self.stop_focused);
         let card = next.is_some() || offered;
         let lower = self.lower().filter(|_| self.offer.is_some() && !card && picture);
         data.set_lower_same_name(lower.as_ref().is_some_and(|l| l.same_name));

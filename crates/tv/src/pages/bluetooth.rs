@@ -6,7 +6,7 @@ use fliks_system::input;
 
 use super::actions::{ActionsPage, Target};
 use super::add::AddPage;
-use super::learn::LearnPage;
+use super::buttons::ButtonsPage;
 use super::{Cmd, Cx};
 use crate::cursor::Cursor;
 use crate::sheet::{Sheet, row};
@@ -17,7 +17,6 @@ enum Item {
     Device(String),
     Add,
     Learn,
-    Reset,
 }
 
 #[derive(Default)]
@@ -25,8 +24,6 @@ pub struct BluetoothPane {
     state: Option<Result<bt::State, bt::Error>>,
     /// Whether some control has an input device to learn.
     learnable: bool,
-    /// The controls whose buttons can be reset.
-    inputs: Vec<input::Device>,
     note: Note,
     cursor: Cursor<Item>,
     offset: f32,
@@ -54,9 +51,8 @@ impl BluetoothPane {
     pub fn update(&mut self, state: Result<bt::State, bt::Error>, inputs: Vec<input::Device>) {
         self.state = Some(state);
         self.learnable = !inputs.is_empty();
-        self.inputs = inputs;
         let devices = self.paired().iter().map(|d| Item::Device(d.address.clone())).collect();
-        let buttons = if self.learnable { vec![Item::Add, Item::Learn, Item::Reset] } else { vec![Item::Add] };
+        let buttons = if self.learnable { vec![Item::Add, Item::Learn] } else { vec![Item::Add] };
         self.cursor.set(devices, buttons);
     }
 
@@ -78,17 +74,7 @@ impl BluetoothPane {
                 }
             }
             Some(Item::Add) => cx.cmds.push(Cmd::Open(Box::new(AddPage::new()))),
-            Some(Item::Learn) => cx.cmds.push(Cmd::Open(Box::new(LearnPage::default()))),
-            // Asked first: it can take away the only OK or Back.
-            Some(Item::Reset) if self.note != Note::ResetAgain => self.note = Note::ResetAgain,
-            Some(Item::Reset) => {
-                let mut maps = cx.maps.write().unwrap_or_else(|e| e.into_inner());
-                self.inputs.iter().for_each(|i| maps.reset(i.id));
-                self.note = Note::Saved;
-                if cx.prefs.save_maps(&maps).is_err() {
-                    cx.cmds.push(Cmd::ActionFailed);
-                }
-            }
+            Some(Item::Learn) => cx.cmds.push(Cmd::Open(Box::new(ButtonsPage::default()))),
             None => {}
         }
         true
@@ -120,13 +106,12 @@ impl BluetoothPane {
         let empty = rows.is_empty();
         sheet.list(rows, focus, 6, &mut self.offset);
         sheet.gap();
-        let labels: &[Btn] = if self.learnable { &[Btn::AddDevice, Btn::Learn, Btn::ResetButtons] } else { &[Btn::AddDevice] };
+        let labels: &[Btn] = if self.learnable { &[Btn::AddDevice, Btn::Learn] } else { &[Btn::AddDevice] };
         sheet.buttons(
             labels,
             match current {
                 Some(Item::Add) => Some(Btn::AddDevice),
                 Some(Item::Learn) => Some(Btn::Learn),
-                Some(Item::Reset) => Some(Btn::ResetButtons),
                 _ => None,
             },
         );

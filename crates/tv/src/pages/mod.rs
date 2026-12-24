@@ -7,6 +7,7 @@ mod address;
 mod addressing;
 mod artist;
 mod bluetooth;
+mod buttons;
 mod cast;
 mod choice;
 mod code;
@@ -275,8 +276,6 @@ pub struct Cx {
     pub heard: Vec<DeviceId>,
     /// Where the sound goes, for films, music and the volume alike.
     pub sound: audio::Sound,
-    /// The sleep timer.
-    pub sleep: Option<Sleep>,
     /// Started by the first phone page.
     pub phone: Option<phone::Worker>,
 }
@@ -308,20 +307,6 @@ impl Cx {
             let size = w.window().size().to_logical(w.window().scale_factor());
             (size.width.max(1920.0), size.height.max(1080.0))
         })
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Sleep {
-    /// The minutes chosen and when they end.
-    At(u32, std::time::Instant),
-    /// When the film or the episode that plays ends.
-    End,
-}
-
-impl Sleep {
-    pub fn after(minutes: u32) -> Self {
-        Self::At(minutes, std::time::Instant::now() + std::time::Duration::from_secs(u64::from(minutes) * 60))
     }
 }
 
@@ -679,7 +664,6 @@ impl Cx {
             last: RemoteKey::None,
             heard: Vec::new(),
             sound: Default::default(),
-            sleep: None,
             phone: None,
         }
     }

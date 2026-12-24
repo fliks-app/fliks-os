@@ -1,8 +1,11 @@
 // A title, a few lines and the remote: pairing the first one, and setting up buttons.
 import { Theme } from "../theme.slint";
 import { Label } from "../components/basics.slint";
+import { Button, ButtonRow } from "../components/button.slint";
 import { StatusLine, Note } from "../components/status.slint";
 import { Remote, RemoteKey, KeyName } from "../components/remote.slint";
+
+export enum LearnPhase { waiting, recorded, already, ready, lost }
 
 export global WelcomeData {
     // Setting up buttons instead of pairing.
@@ -13,10 +16,18 @@ export global WelcomeData {
     in property <string> device;
     in property <int> step;
     in property <int> steps;
-    in property <bool> optional;
+    in property <LearnPhase> phase;
+    // The six buttons of a new remote, in turn.
+    in property <bool> round;
+    // What the button did, or is already for; `none` hides the line.
+    in property <RemoteKey> before;
+    in property <RemoteKey> refused;
+    in property <RemoteKey> last;
+    in property <bool> undo-focused;
+    out property <string> tv-remote: @tr("TV remote");
     // A remote is paired already and may only be asleep.
     in property <bool> paired;
-    // Left of a search that was asked for; 0 hides it.
+    // Left of a search that was asked for, or before giving up on a press; 0 hides it.
     in property <int> seconds;
 }
 
@@ -37,6 +48,13 @@ component Numbered inherits HorizontalLayout {
     Label { text: root.text; font-size: Theme.code-text; wrap: word-wrap; horizontal-stretch: 1; }
 }
 
+component Line inherits Label {
+    x: Theme.page-margin;
+    width: 1300px;
+    height: 48px;
+    color: Theme.mu;
+}
+
 export component WelcomePage inherits Rectangle {
     Image { x: Theme.page-margin; y: 84px; width: 74px; height: 81px; source: @image-url("../fliks.png"); }
     Label {
@@ -48,8 +66,13 @@ export component WelcomePage inherits Rectangle {
         font-size: Theme.title;
         font-weight: 700;
         wrap: word-wrap;
-        text: WelcomeData.learning ? @tr("Press the “{}” button", KeyName.of(WelcomeData.key))
-            : WelcomeData.paired ? @tr("Press a button on your remote") : @tr("Connect your remote");
+        text: !WelcomeData.learning ? (WelcomeData.paired ? @tr("Press a button on your remote") : @tr("Connect your remote"))
+            : WelcomeData.phase == LearnPhase.ready ? @tr("Your remote is ready")
+            : WelcomeData.phase == LearnPhase.lost ? @tr("Nothing was saved")
+            : WelcomeData.phase == LearnPhase.already ? @tr("This button already does “{}”", KeyName.of(WelcomeData.key))
+            : WelcomeData.phase == LearnPhase.recorded ? @tr("“{}” is set", KeyName.of(WelcomeData.key))
+            : WelcomeData.round ? @tr("Press the “{}” button", KeyName.of(WelcomeData.key))
+            : @tr("Press the button to use for “{}”", KeyName.of(WelcomeData.key));
     }
     if !WelcomeData.learning && !WelcomeData.paired: Numbered {
         x: Theme.page-margin; y: 452px; width: 1040px; height: 88px; number: 1;
@@ -59,26 +82,49 @@ export component WelcomePage inherits Rectangle {
         x: Theme.page-margin; y: 556px; width: 1040px; height: 88px; number: 2;
         text: @tr("Hold its pairing button (often Home, 10 s).");
     }
-    if WelcomeData.learning: Label {
-        x: Theme.page-margin;
+    if WelcomeData.learning && WelcomeData.phase == LearnPhase.waiting && WelcomeData.round: Line {
         y: 468px;
-        height: 48px;
         font-size: Theme.code-text;
+        color: Theme.tx;
         text: @tr("{} of {}", WelcomeData.step, WelcomeData.steps);
     }
-    if WelcomeData.learning: Label {
-        x: Theme.page-margin;
-        y: 552px;
-        height: 40px;
-        color: Theme.mu;
-        text: WelcomeData.optional ? @tr("No such button? Press OK") : @tr("No such button? Wait");
+    if WelcomeData.learning && WelcomeData.phase == LearnPhase.waiting && !WelcomeData.round && WelcomeData.refused != RemoteKey.none: Line {
+        y: 468px;
+        color: Theme.error;
+        text: @tr("Set another button to “{}” first", KeyName.of(WelcomeData.refused));
     }
-    if WelcomeData.learning: Label {
-        x: Theme.page-margin;
+    if WelcomeData.learning && WelcomeData.phase == LearnPhase.waiting: Line {
+        y: 532px;
+        color: WelcomeData.round && WelcomeData.refused != RemoteKey.none ? Theme.error : Theme.mu;
+        text: !WelcomeData.round ? @tr("On the remote you want to set up")
+            : WelcomeData.refused != RemoteKey.none ? @tr("This button is already “{}”. Press another one", KeyName.of(WelcomeData.refused))
+            : WelcomeData.last != RemoteKey.none ? @tr("round" => "“{}” is set", KeyName.of(WelcomeData.last)) : "";
+    }
+    if WelcomeData.learning && WelcomeData.phase == LearnPhase.waiting: Line {
         y: 596px;
-        height: 40px;
-        color: Theme.mu;
-        text: @tr("Hold a button to leave");
+        text: WelcomeData.round && WelcomeData.key == RemoteKey.back ? @tr("No Back button? Wait {} s", WelcomeData.seconds)
+            : @tr("To cancel, wait {} s", WelcomeData.seconds);
+    }
+    if WelcomeData.learning && WelcomeData.phase == LearnPhase.lost: Line {
+        y: 468px;
+        color: Theme.error;
+        text: @tr("“{}” would have no button left", KeyName.of(WelcomeData.refused));
+    }
+    if WelcomeData.learning && WelcomeData.phase == LearnPhase.recorded: Line {
+        y: 468px;
+        overflow: elide;
+        color: Theme.tx;
+        text: WelcomeData.device;
+    }
+    if WelcomeData.learning && WelcomeData.phase == LearnPhase.recorded && WelcomeData.before != RemoteKey.none: Line {
+        y: 532px;
+        text: @tr("Before, this button did “{}”", KeyName.of(WelcomeData.before));
+    }
+    if WelcomeData.learning && (WelcomeData.phase == LearnPhase.recorded || WelcomeData.phase == LearnPhase.already): ButtonRow {
+        x: Theme.page-margin;
+        y: 668px;
+        Button { text: @tr("Done"); focused: !WelcomeData.undo-focused; }
+        if WelcomeData.phase == LearnPhase.recorded: Button { text: @tr("Undo"); focused: WelcomeData.undo-focused; }
     }
     Rectangle {
         x: Theme.page-margin;
@@ -87,7 +133,7 @@ export component WelcomePage inherits Rectangle {
         height: 116px;
         border-radius: Theme.radius-panel;
         background: Theme.s1;
-        visible: WelcomeData.note != Note.none;
+        visible: !WelcomeData.learning && WelcomeData.note != Note.none;
         Label { x: 34px; y: 16px; width: parent.width - 68px; height: 40px; font-weight: 600; overflow: elide; text: WelcomeData.device; }
         StatusLine {
             x: 34px;

@@ -24,8 +24,7 @@ use fliks_core::tracks::{remembered_audio, remembered_subtitle};
 use fliks_system::audio::DELAY_STEP;
 use slint::{Timer, VecModel};
 
-use crate::pages::Sleep;
-use crate::pages::settings::{SLEEP, raised};
+use crate::pages::settings::raised;
 use crate::prefs::{self, SubtitleStyle};
 use crate::video::Video;
 use crate::{PlayerChoice, StatLine};
@@ -58,9 +57,6 @@ pub enum Leave {
     Night,
     /// Clearer voices, likewise.
     Voices,
-    Timer(Option<Sleep>),
-    /// The title ended under the sleep timer; true when nothing is left to show.
-    SleepNow(bool),
 }
 
 #[derive(Clone, Copy)]
@@ -69,7 +65,6 @@ enum More {
     Zoom,
     Chapters,
     Versions,
-    Timer,
 }
 
 /// A lower quality offered and left alone goes after this.
@@ -162,10 +157,10 @@ pub struct Session {
     watching: Watching,
     /// The episode ended and the next one waits for a key.
     ended: bool,
+    /// "Are you still watching?": Stop has the focus rather than Continue.
+    stop_focused: bool,
     skipped_intro: bool,
     skipped_credits: bool,
-    /// The sleep timer, as the app keeps it.
-    pub sleep: Option<Sleep>,
     stalls: Stalls,
     /// Since when a lower quality is offered.
     offer: Option<Instant>,
@@ -217,9 +212,9 @@ impl Session {
             since: Instant::now(),
             watching: Watching::new(Instant::now()),
             ended: false,
+            stop_focused: false,
             skipped_intro: false,
             skipped_credits: false,
-            sleep: None,
             stalls: Stalls::default(),
             offer: None,
             offered: false,
@@ -309,7 +304,7 @@ impl Session {
 
     /// Whether the next episode may start by itself.
     fn chains(&self) -> bool {
-        self.sleep != Some(Sleep::End) && self.habits.next_episode && !(self.habits.still_watching && self.watching.asks(Instant::now()))
+        self.habits.next_episode && !(self.habits.still_watching && self.watching.asks(Instant::now()))
     }
 
     /// Why the next episode waits: 1 the setting, 2 nobody may be watching.
@@ -337,13 +332,6 @@ impl Session {
             lower: self.offer.is_some(),
             settings: false,
         }
-    }
-
-    /// Real time until the title ends, at the speed it plays.
-    pub fn left(&self) -> Option<Duration> {
-        let cx = self.context();
-        let known = self.picture_since.is_some() && self.trouble.is_none() && cx.duration > 0.0;
-        known.then(|| Duration::from_secs_f64((cx.duration - cx.position).max(0.0) / SPEEDS[self.speed]))
     }
 
     fn lower(&self) -> Option<Lighter> {
@@ -393,7 +381,6 @@ impl Session {
         }
         if ended {
             let next = self.next().filter(|_| !self.controls.countdown.cancelled() && self.habits.next_episode);
-            let sleeps = self.sleep == Some(Sleep::End);
             return match next {
                 Some(next) if self.chains() && self.controls.menu.is_none() => Some(self.chain(next)),
                 Some(_) => {
@@ -401,9 +388,8 @@ impl Session {
                     self.ended = true;
                     // Off the screen now: the backdrop takes its place, not mpv's black.
                     video.halt();
-                    sleeps.then_some(Leave::SleepNow(false))
+                    None
                 }
-                None if sleeps => Some(Leave::SleepNow(true)),
                 None => Some(Leave::Close),
             };
         }
@@ -457,8 +443,7 @@ impl Session {
             }
         }
         let credits = credits_start(outro, cx.duration);
-        let stops_here = self.sleep == Some(Sleep::End);
-        let near_end = !stops_here && self.next().is_some() && cx.duration > 0.0 && cx.position >= credits;
+        let near_end = self.next().is_some() && cx.duration > 0.0 && cx.position >= credits;
         let auto = self.chains();
         // The count waits while a list is open or a button has the focus.
         let held = self.position.paused || self.controls.menu.is_some() || self.controls.button.is_some();
@@ -543,8 +528,52 @@ impl Session {
         }
     }
 
+    /// The card asks whether anyone still watches.
+    fn asks(&self) -> bool {
+        let card = self.ended || self.controls.countdown.offered();
+        let covered = self.controls.menu.is_some() || self.controls.cursor.is_some() || self.trouble.is_some();
+        card && !covered && self.waits() == Some(2)
+    }
+
+    /// While the credits still play, Play and Pause stay what they are.
+    fn answers(&self, key: Key) -> bool {
+        self.asks() && (self.ended || key != Key::PlayPause)
+    }
+
+    /// Every other button is the question's: none may count as watching before it is answered.
+    fn answer(&mut self, key: Key, next: Option<Target>) -> Option<Leave> {
+        match key {
+            Key::Left => self.stop_focused = false,
+            Key::Right => self.stop_focused = true,
+            Key::Back => return Some(Leave::Close),
+            Key::Ok if self.stop_focused => return Some(Leave::Close),
+            Key::Ok | Key::PlayPause => {
+                self.watched();
+                return next.map(Leave::Next);
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// A phone answers the question only by starting something or seeking.
+    fn heard(&mut self, action: &remote::Action) {
+        if matches!(action, remote::Action::Next | remote::Action::Seek(_)) || !self.asks() {
+            self.watched();
+        }
+    }
+
+    pub fn ended(&self) -> bool {
+        self.ended
+    }
+
     pub fn key(&mut self, key: Key, client: &Client, memory: &mut Memory, video: &mut Video) -> Option<Leave> {
-        self.watching = Watching::new(Instant::now());
+        if self.answers(key) {
+            return self.answer(key, self.next());
+        }
+        if !self.asks() {
+            self.watched();
+        }
         if self.ended {
             return match key {
                 Key::Ok | Key::PlayPause => self.next().map(Leave::Next),
@@ -613,7 +642,6 @@ impl Session {
                     let menu = match item {
                         More::Chapters => Menu::Chapters,
                         More::Versions => Menu::Versions,
-                        More::Timer => Menu::Timer,
                         _ => Menu::Speed,
                     };
                     self.controls.open(menu);
@@ -630,9 +658,6 @@ impl Session {
             Action::Choose(Menu::Chapters, row) => {
                 let at = self.playback.as_ref()?.info().chapters.get(row)?.start_seconds;
                 self.seek_chapter(video, at);
-            }
-            Action::Choose(Menu::Timer, row) => {
-                return Some(Leave::Timer(timer_row(row)));
             }
             Action::Choose(Menu::Versions, row) => {
                 let info = self.playback.as_ref()?.info();
@@ -701,7 +726,6 @@ impl Session {
         let mut rows = vec![More::Speed, More::Zoom];
         rows.extend((info.chapters.len() > 1).then_some(More::Chapters));
         rows.extend((info.versions.len() > 1).then_some(More::Versions));
-        rows.push(More::Timer);
         rows
     }
 
@@ -713,7 +737,7 @@ impl Session {
         memory: &mut Memory,
         video: &mut Video,
     ) -> Result<Option<Leave>, &'static str> {
-        self.watching = Watching::new(Instant::now());
+        self.heard(&action);
         if self.ended && action == remote::Action::Next {
             return self.next().map(|n| Some(Leave::Next(n))).ok_or("no_next");
         }
@@ -783,7 +807,7 @@ impl Session {
                 return Some(self.pick_quality(row, &rungs));
             }
             // Handled where the key is.
-            Menu::More | Menu::Speed | Menu::Chapters | Menu::Versions | Menu::Timer => return None,
+            Menu::More | Menu::Speed | Menu::Chapters | Menu::Versions => return None,
         };
         if let Err(e) = stored {
             eprintln!("cannot remember the choice: {e}");
@@ -809,14 +833,6 @@ impl Session {
 struct Lighter {
     row: usize,
     same_name: bool,
-}
-
-/// The timer's list: off, the Power setting's minutes, then the end of the title.
-fn timer_row(row: usize) -> Option<Sleep> {
-    match row {
-        0 => None,
-        row => Some(SLEEP.get(row).copied().map_or(Sleep::End, Sleep::after)),
-    }
 }
 
 /// The first rung under the one playing that is truly lighter; `picked` is none on automatic.
@@ -971,17 +987,6 @@ mod tests {
         std::fs::remove_file(file).unwrap();
     }
 
-    #[test]
-    fn the_timer_keeps_to_the_end_of_the_episode_it_plays() {
-        let mut session = Session::new(1, Target { media: 1, episode: Some(2) });
-        session.habits.next_episode = true;
-        assert!(session.chains());
-        session.sleep = Some(Sleep::End);
-        assert!(!session.chains(), "no next episode by itself");
-        session.sleep = Some(Sleep::after(15));
-        assert!(session.chains(), "minutes run over episodes");
-    }
-
     /// The engine's answer for a 4K HDR film.
     fn film_4k(playing: &str) -> Info {
         let rungs = [
@@ -1042,19 +1047,71 @@ mod tests {
     }
 
     #[test]
-    fn every_minute_of_the_settings_timer_is_in_the_list() {
-        assert_eq!(timer_row(0), None);
-        assert!(matches!(timer_row(SLEEP.len() - 1), Some(Sleep::At(120, _))));
-        assert_eq!(timer_row(SLEEP.len()), Some(Sleep::End));
-    }
-
-    #[test]
     fn a_button_starts_the_count_of_still_watching_again() {
         let mut session = Session::new(1, Target { media: 1, episode: None });
         (0..3).for_each(|_| session.watching.chained());
         assert!(session.watching.asks(Instant::now()));
         session.watched();
         assert!(!session.watching.asks(Instant::now()));
+    }
+
+    #[test]
+    fn an_unanswered_question_lets_the_box_turn_off() {
+        use crate::app::standby::{running, sleep_due};
+
+        let mut session = Session::new(1, Target { media: 1, episode: Some(2) });
+        (session.habits.next_episode, session.habits.still_watching) = (true, true);
+        (0..3).for_each(|_| session.watching.chained());
+        session.ended = true;
+        assert!(session.asks());
+        assert!(session.answer(Key::Right, None).is_none() && session.asks(), "the question stays");
+        assert!(session.answer(Key::Up, None).is_none() && session.asks());
+        // What the idle rule reads: nothing plays, so its delay runs out.
+        let plays = running(session.runs(), false).0;
+        let idle = |minutes: u64| Duration::from_secs(minutes * 60);
+        assert!(!sleep_due(120, plays, idle(119)) && sleep_due(120, plays, idle(120)));
+        assert!(!sleep_due(0, plays, idle(600)), "set to never, the box stays on");
+    }
+
+    /// A session whose card asks during the credits.
+    fn asking() -> Session {
+        let mut session = Session::new(1, Target { media: 1, episode: Some(2) });
+        (session.habits.next_episode, session.habits.still_watching) = (true, true);
+        (0..3).for_each(|_| session.watching.chained());
+        session.controls.countdown.tick(true, false, false, Duration::from_secs(1));
+        assert!(session.asks());
+        session
+    }
+
+    #[test]
+    fn continue_starts_the_next_episode_and_stop_or_back_close() {
+        let next = Some(Target { media: 1, episode: Some(3) });
+        for key in [Key::Ok, Key::PlayPause] {
+            assert!(matches!(asking().answer(key, next), Some(Leave::Next(t)) if t.episode == Some(3)));
+        }
+        assert!(matches!(asking().answer(Key::Back, next), Some(Leave::Close)));
+        let mut session = asking();
+        session.answer(Key::Right, next);
+        assert!(matches!(session.answer(Key::Ok, next), Some(Leave::Close)));
+    }
+
+    #[test]
+    fn play_and_pause_stay_themselves_during_the_credits() {
+        let mut session = asking();
+        assert!(!session.answers(Key::PlayPause) && session.answers(Key::Ok));
+        session.ended = true;
+        assert!(session.answers(Key::PlayPause));
+    }
+
+    #[test]
+    fn a_phone_answers_only_by_starting_or_seeking() {
+        use remote::Action;
+
+        let mut session = asking();
+        [Action::Pause, Action::Play, Action::Toggle, Action::Audio(0)].iter().for_each(|a| session.heard(a));
+        assert!(session.asks(), "the question holds");
+        session.heard(&Action::Seek(1.0));
+        assert!(!session.asks());
     }
 
     #[test]

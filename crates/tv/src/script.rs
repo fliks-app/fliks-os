@@ -144,7 +144,7 @@ fn step(window: Weak<AppWindow>, mut steps: VecDeque<String>, after: Duration, s
             }
             ("wait", _) => wait = Duration::from_millis(arg.parse().unwrap_or(500)),
             ("tvoff", _) => app::with(|a| a.tv(fliks_system::cec::Event::Standby)),
-            // The delays of the screen saver and of the sleep timer, at once.
+            // The delay of the screen saver, at once.
             ("idle", _) => app::with(App::pretend_idle),
             ("size", _) => {
                 if let (Some(window), Some((w, h))) = (window.upgrade(), arg.split_once('x')) {

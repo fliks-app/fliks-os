@@ -9,26 +9,6 @@ export global StandbyData {
     in property <bool> saver;
     in property <int> place;
     in property <image> art;
-    // The sleep timer is about to act.
-    in property <bool> warning;
-}
-
-export component SleepNotice inherits Rectangle {
-    if StandbyData.warning: Rectangle {
-        x: (parent.width - self.width) / 2;
-        y: 80px;
-        width: message.preferred-width + 80px;
-        height: 72px;
-        border-radius: self.height / 2;
-        background: Theme.tx;
-        message := Label {
-            x: 40px;
-            height: parent.height;
-            color: Theme.bg;
-            font-weight: 600;
-            text: @tr("Going to sleep · any button cancels");
-        }
-    }
 }
 
 export component StandbyCover inherits Rectangle {

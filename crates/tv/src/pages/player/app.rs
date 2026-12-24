@@ -15,7 +15,6 @@ use super::controls::Watching;
 use super::preview::Sheet;
 use super::view;
 use super::{Leave, Session, Target};
-use crate::app::standby::kept_after_leaving;
 use crate::app::{self, App};
 use crate::prefs;
 use crate::{PlayerData, Screen, StageState, Transition, Ui};
@@ -147,7 +146,6 @@ impl App {
     /// `then` runs once the server has released the session, at once without one.
     pub fn close_player_then(&mut self, then: impl FnOnce(&mut App) + Send + 'static) {
         let Some(mut session) = self.playing.take() else { return then(self) };
-        self.cx.sleep = kept_after_leaving(self.cx.sleep);
         self.write_choices(Duration::ZERO);
         self.cx.sought.give_up(session.asked.take());
         self.video.close();
@@ -222,9 +220,6 @@ impl App {
         (session.asked, session.kept) = (asked, kept);
         session.released = old.released;
         let known = old.target.media == target.media;
-        if !known {
-            self.cx.sleep = kept_after_leaving(self.cx.sleep);
-        }
         self.video.set_subtitle_delay(0.0);
         session.title = old.title.take().filter(|_| known);
         session.continues(old);
@@ -285,13 +280,6 @@ impl App {
                 self.cx.save_prefs();
                 self.apply_sound();
             }
-            Some(Leave::Timer(sleep)) => self.cx.sleep = sleep,
-            Some(Leave::SleepNow(over)) => {
-                if over {
-                    self.close_player();
-                }
-                self.sleep_by_choice();
-            }
             Some(Leave::SignIn) => self.expired(),
             None => {}
         }
@@ -303,7 +291,6 @@ impl App {
         session.sound_delay = self.cx.sound.delay(&self.cx.prefs.settings.sound);
         session.style = self.cx.prefs.settings.playback.subtitles;
         (session.night, session.voices) = (self.cx.prefs.settings.sound.night, self.cx.prefs.settings.sound.voices);
-        session.sleep = self.cx.sleep;
         let leave = session.tick(&mut self.video, &mut sheet);
         session.follow_delay(&self.cx.client, &self.memory, &self.video);
         let failed = session.unanswered();
@@ -377,7 +364,6 @@ impl App {
             || data.get_next_in() >= 0
             || data.get_next_waits() > 0
             || !data.get_lower().is_empty()
-            || self.warned()
             || data.get_trouble() != 0
             || self.toast.1
             || self.volume.shown;
