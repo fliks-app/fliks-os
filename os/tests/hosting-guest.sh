@@ -72,7 +72,10 @@ tamper 'mv .setup-code kept && ln -s /data/secret .setup-code'; want "not throug
 tamper 'rm .setup-code && mkfifo .setup-code'; want "nor a pipe" "" "$(shown)"
 tamper 'rm .setup-code && ln -s /dev/zero .setup-code'; want "nor a device" "" "$(shown)"
 tamper 'rm .setup-code && mv kept .setup-code'; want "its code again" "$code" "$(shown)"
-/usr/libexec/fliks-fetch ask ready && ! /usr/libexec/fliks-fetch ask watched && echo "ok   it answers the updater" || fail "it does not answer the updater"
+# 0 someone watches, 1 nobody, 2 no answer.
+watched() { /usr/libexec/fliks-fetch ask watched; echo $?; }
+/usr/libexec/fliks-fetch ask ready && echo "ok   it answers the updater" || fail "it does not answer the updater"
+want "nobody watches" 1 "$(watched)"
 su -s /bin/sh fliks-db -c 'rm -f /data/server/db-password' 2>/dev/null; [ -s /data/server/db-password ] || fail "the database can delete its password file"
 inside=/proc/$d/root/data/.db-password
 want "the database reads its password" "$(cat /data/server/db-password)" "$(su -s /bin/sh fliks-db -c "cat $inside")"
@@ -97,9 +100,9 @@ echo 1 > "$port/authorized"; until_ok 20 "[ -e '$stick/Films' ]"
 case $(browse "$stick") in *Films*) echo "ok   plugged in again, server not restarted" ;; *) fail "the stick did not come back" ;; esac
 
 echo "=== a film played as it is"
-# The server's own ffmpeg: the box has no encoder.
-chroot /run/hosting /usr/lib/jellyfin-ffmpeg/ffmpeg -v error -f lavfi -i testsrc2=size=320x180:rate=10:duration=20 \
-	-c:v libx264 -preset ultrafast -pix_fmt yuv420p -f matroska - > "$stick/Films/Test Clip (2020).mkv" || fail "no film made"
+# The server's own ffmpeg, run as the server is: the box has no encoder, and without a /dev this one crashes.
+systemd-run --pipe --wait --quiet -p RootDirectory=/run/hosting -p PrivateDevices=yes -p User=fliks-server /usr/lib/jellyfin-ffmpeg/ffmpeg -nostdin -v error -f lavfi -i testsrc2=size=320x180:rate=10:duration=20 \
+	-c:v libx264 -preset ultrafast -pix_fmt yuv420p -f matroska - > "$stick/Films/Test Clip (2020).mkv" && [ -s "$stick/Films/Test Clip (2020).mkv" ] || fail "no film made"
 send() { wget -q -O - $json --header="Authorization: Bearer $token" --post-data "$2" "$server/$1"; }
 send libraries "{\"name\":\"Films\",\"mediaTypes\":[\"movie\"],\"path\":\"$stick/Films\"}" >/dev/null || fail "no library"
 film=$(send imports/library/orphans/relink "{\"libraryId\":1,\"type\":\"movie\",\"title\":\"Test Clip\",\"folderName\":\"\",\"scanRoot\":\"$stick/Films\",\"files\":[{\"filePath\":\"$stick/Films/Test Clip (2020).mkv\"}]}")
@@ -109,9 +112,9 @@ until_ok 60 "send stream/1/playback-info '$play' > /run/play" || fail "the film 
 want "not converted" DirectPlay "$(sed -n 's/.*"playMethod":"\([^"]*\)".*/\1/p' /run/play)"
 sid=$(sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p' /run/play)
 wget -q -O /dev/null --header="Authorization: Bearer $token" "$server/stream/1?sid=$sid" || fail "the film cannot be read"
-/usr/libexec/fliks-fetch ask watched && echo "ok   it is watched" || fail "nobody watches a film played as it is"
-wget -q -O /dev/null $json --header="Authorization: Bearer $(cat /data/server/app/conf/.engine-token)" --post-data '{"action":"stop"}' "http://127.0.0.1:4850/v1/sessions/$sid/command"
-! /usr/libexec/fliks-fetch ask watched && echo "ok   and no more once closed" || fail "still watched once closed"
+want "it is watched" 0 "$(watched)"
+wget -q -O /dev/null $json --header="Authorization: Bearer $(cat /data/server/app/conf/.engine-token)" --post-data '{"action":"stop"}' "http://127.0.0.1:4850/v1/sessions/$sid/command" || fail "it does not close"
+want "and no more once closed" 1 "$(watched)"
 
 echo "=== limits"
 want "slice" "20 hosting.slice hosting.slice" "$(systemctl show -P CPUWeight hosting.slice) $(systemctl show -P Slice fliks-server) $(systemctl show -P Slice fliks-db)"
