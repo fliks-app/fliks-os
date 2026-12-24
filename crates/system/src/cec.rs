@@ -64,6 +64,7 @@ enum Command {
     Wake,
     /// Says the box is what plays, without turning the TV on; `false` only if the TV showed it last.
     Claim(bool),
+    Off,
     Volume(Key),
 }
 
@@ -96,6 +97,11 @@ impl Cec {
         let _ = self.0.send(Command::Claim(false));
     }
 
+    /// Turns the TV off, only if it shows the box.
+    pub fn off(&self) {
+        let _ = self.0.send(Command::Off);
+    }
+
     /// Dropped while the previous one is still being sent.
     pub fn volume(&self, key: Key) {
         if !self.1.volume.swap(true, Ordering::SeqCst) {
@@ -125,6 +131,11 @@ pub fn start(adapter: Arc<dyn Adapter>) -> (Cec, Receiver<Event>) {
                     if anyway || shared.active.load(Ordering::SeqCst) {
                         claim(bus.as_ref());
                         shared.active.store(true, Ordering::SeqCst);
+                    }
+                }
+                Command::Off => {
+                    if shared.active.load(Ordering::SeqCst) {
+                        off(bus.as_ref());
                     }
                 }
                 Command::Wake => {
@@ -179,6 +190,11 @@ fn wake(bus: &dyn Adapter) {
     let Some((own, _)) = bus.address() else { return };
     bus.transmit(&[own << 4 | TV, IMAGE_VIEW_ON]);
     claim(bus);
+}
+
+fn off(bus: &dyn Adapter) {
+    let Some((own, _)) = bus.address() else { return };
+    bus.transmit(&[own << 4 | TV, STANDBY]);
 }
 
 fn claim(bus: &dyn Adapter) {
@@ -401,6 +417,9 @@ mod tests {
         let bus = Bus::default();
         wake(&bus);
         assert_eq!(*bus.sent.lock().unwrap(), [vec![0x40, 0x04], vec![0x4f, 0x82, 0x20, 0x00]]);
+        bus.sent.lock().unwrap().clear();
+        off(&bus);
+        assert_eq!(*bus.sent.lock().unwrap(), [vec![0x40, 0x36]]);
     }
 
     #[test]

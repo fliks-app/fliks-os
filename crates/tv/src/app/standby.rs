@@ -138,7 +138,7 @@ impl App {
             say_idle(&standby.idle_file, plays);
         }
         if self.cx.sleep.is_some_and(|(_, end)| now >= end) {
-            self.sleep();
+            self.sleep_by_choice();
             return true;
         }
         let standby = &mut self.standby;
@@ -204,6 +204,14 @@ impl App {
         if let Some(session) = self.playing.as_mut() {
             session.hold(&mut self.video);
             self.player_tick();
+        }
+    }
+
+    /// Someone asked for it: a TV that shows the box goes off with it.
+    pub(super) fn sleep_by_choice(&mut self) {
+        self.sleep();
+        if self.standby.asleep && self.cx.prefs.settings.power.wake_tv {
+            self.standby.cec.off();
         }
     }
 
