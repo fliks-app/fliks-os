@@ -163,7 +163,6 @@ pub fn start(
         freshener: Timer::default(),
         pressed: Instant::now(),
         confirm: None,
-        asked_title: String::new(),
         toast: (0, false),
         toast_timer: Timer::default(),
         volume,
@@ -233,11 +232,11 @@ pub fn start(
         app.advance(None);
     }
     if app.cx.sys.storage().damaged() {
-        app.confirm = Some(Question { ask: Ask::Erase, account: None, yes: false });
+        app.confirm = Some(Question::new(Ask::Erase));
     } else if app.cx.sys.storage().dead() {
-        app.confirm = Some(Question { ask: Ask::Replace, account: None, yes: false });
+        app.confirm = Some(Question::new(Ask::Replace));
     } else if app.cx.sys.storage().take_reset_failure() {
-        app.confirm = Some(Question { ask: Ask::ResetAgain, account: None, yes: false });
+        app.confirm = Some(Question::new(Ask::ResetAgain));
     }
     app.take_input();
     if app.cx.client.server().is_some() && !app.cx.prefs.settings.tv_remote {
@@ -282,8 +281,21 @@ struct Question {
     ask: Ask,
     /// `None`: the one in use, from the settings.
     account: Option<Account>,
+    /// The title asked about, empty when none is.
+    title: String,
     /// Whether the answer that has focus is yes.
     yes: bool,
+}
+
+impl Question {
+    fn new(ask: Ask) -> Self {
+        Self { ask, account: None, title: String::new(), yes: false }
+    }
+
+    /// What the dialog names: the account's user, else the title.
+    fn name(&self) -> &str {
+        self.account.as_ref().and_then(|a| a.user.as_ref()).map_or(&self.title, |u| &u.name)
+    }
 }
 
 pub struct App {
@@ -297,8 +309,6 @@ pub struct App {
     /// When the last key came.
     pressed: Instant,
     confirm: Option<Question>,
-    /// The title the dialog asks about.
-    asked_title: String,
     /// Which message, and whether it is up.
     pub toast: (i32, bool),
     toast_timer: Timer,
@@ -421,6 +431,14 @@ impl App {
                 entry.read = Some(Instant::now());
             }
             entry.page.returned(old, &mut self.cx);
+        }
+    }
+
+    /// The server took a change asked by page `by`, which may be closed by now.
+    pub fn changed(&mut self, by: u64) {
+        self.nav.due_again(by);
+        if self.playing.is_none() && self.nav.top().is_some_and(|e| e.id != by) {
+            self.returned();
         }
     }
 
@@ -711,7 +729,6 @@ impl App {
                     Cmd::PhoneApproved(approval) => self.phone_approved(approval),
                     Cmd::Home => self.go_home(),
                     Cmd::ChangeServer => self.change_server(),
-                    Cmd::Changed => self.nav.due_again(self.cx.id),
                     Cmd::Play(target) => self.play(target),
                     Cmd::Listen(queue) => self.listen(queue),
                     Cmd::Music(act) => self.act(act),
@@ -747,19 +764,18 @@ impl App {
                             entry.page.entered(text, &mut self.cx);
                         }
                     }
-                    Cmd::AskSignOut(account) => self.confirm = Some(Question { ask: Ask::SignOut, account, yes: false }),
+                    Cmd::AskSignOut(account) => self.confirm = Some(Question { account, ..Question::new(Ask::SignOut) }),
                     Cmd::Chosen(index) => {
                         self.back();
                         self.chosen(index);
                     }
-                    Cmd::AskReset => self.confirm = Some(Question { ask: Ask::Reset, account: None, yes: false }),
+                    Cmd::AskReset => self.confirm = Some(Question::new(Ask::Reset)),
                     Cmd::Sound => self.apply_sound(),
                     Cmd::Standby => self.sleep_by_choice(),
-                    Cmd::AskRestart => self.confirm = Some(Question { ask: Ask::Restart, account: None, yes: false }),
+                    Cmd::AskRestart => self.confirm = Some(Question::new(Ask::Restart)),
                     Cmd::AskUnresume { name, series } => {
-                        self.asked_title = name;
                         let ask = if series { Ask::UnresumeShow } else { Ask::Unresume };
-                        self.confirm = Some(Question { ask, account: None, yes: false });
+                        self.confirm = Some(Question { title: name, ..Question::new(ask) });
                     }
                 }
             }
@@ -971,9 +987,7 @@ impl App {
         if let Some(question) = &self.confirm {
             ui.set_ask(question.ask as i32);
             ui.set_confirm_remove(question.account.is_some());
-            let user = question.account.as_ref().and_then(|a| a.user.as_ref());
-            let name = user.map_or(self.asked_title.as_str(), |u| u.name.as_str());
-            ui.set_confirm_name(name.into());
+            ui.set_confirm_name(question.name().into());
         }
         ui.set_toast(self.toast.0);
         ui.set_toast_shown(self.toast.1);
@@ -1131,6 +1145,14 @@ mod tests {
         assert_eq!(pages::notice(blames_wifi(true, || false)), 1);
         assert_eq!(pages::notice(blames_wifi(true, || true)), 3);
         assert_eq!(pages::notice(blames_wifi(false, || unreachable!("not asked"))), 1);
+    }
+
+    #[test]
+    fn a_question_names_nothing_left_from_another() {
+        let film = Question { title: "Sintel".into(), ..Question::new(Ask::Unresume) };
+        assert_eq!(film.name(), "Sintel");
+        let account = fliks_core::api::Account { server: "s".into(), user: None, current: false };
+        assert_eq!(Question { account: Some(account), ..Question::new(Ask::SignOut) }.name(), "");
     }
 
     #[test]

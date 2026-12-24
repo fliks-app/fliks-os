@@ -1248,9 +1248,6 @@ msgstr "OK pour confirmer"
 msgid "Mark as unwatched"
 msgstr "Marquer comme non vu"
 
-msgid "Resume S{} E{}"
-msgstr "Reprendre S{} É{}"
-
 msgid "Play S{} E{}"
 msgstr "Regarder S{} É{}"
 

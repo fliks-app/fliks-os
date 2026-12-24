@@ -347,19 +347,15 @@ impl SeriesPage {
     }
 
     fn toggle(&self, path: String, body: serde_json::Value, cx: &mut Cx, done: impl FnOnce(&mut Self) + Send + 'static) {
-        cx.spawn(
-            move |c| c.call("POST", &path, &body),
-            move |page: &mut Self, cx, answer| match answer {
-                Ok(()) => {
-                    page.held = true;
-                    page.apply(done);
-                    cx.cmds.push(Cmd::Changed);
-                    page.load(cx);
-                }
-                Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
-                Err(_) => cx.cmds.push(Cmd::ActionFailed),
-            },
-        );
+        cx.change("POST", path, body, move |page: &mut Self, cx, answer| match answer {
+            Ok(()) => {
+                page.held = true;
+                page.apply(done);
+                page.load(cx);
+            }
+            Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
+            Err(_) => cx.cmds.push(Cmd::ActionFailed),
+        });
     }
 
     fn play(&self, (season, episode): (usize, usize), cx: &mut Cx) {
@@ -389,10 +385,7 @@ impl SeriesPage {
         } else if self.loaded {
             let method = if self.liked { "DELETE" } else { "POST" };
             let body = serde_json::json!({"mediaId": self.media.id});
-            cx.act(method, "/api/likes".into(), body, |page: &mut Self, cx| {
-                page.liked = !page.liked;
-                cx.cmds.push(Cmd::Changed);
-            });
+            cx.act(method, "/api/likes".into(), body, |page: &mut Self, _| page.liked = !page.liked);
         }
     }
 }

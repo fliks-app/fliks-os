@@ -138,13 +138,13 @@ export component SeriesPage inherits Rectangle {
         ButtonRow {
             x: Theme.page-margin;
             y: root.below + 62px;
-            // Four buttons must end before the episodes.
-            spacing: SeriesData.cast-button == 3 ? 8px : 14px;
+            spacing: 14px;
             Button {
                 has-icon: true;
                 icon: @image-url("../icons/play.svg");
-                text: SeriesData.resume-season == 0 ? (SeriesData.resume-seconds > 0 ? @tr("Resume E{}", SeriesData.resume-episode) : @tr("Play E{}", SeriesData.resume-episode))
-                    : SeriesData.resume-seconds > 0 ? @tr("Resume S{} E{}", SeriesData.resume-season, SeriesData.resume-episode)
+                // Beside "From the start" the season is left to the list, to end before the episodes.
+                text: SeriesData.resume-seconds > 0 ? @tr("Resume E{}", SeriesData.resume-episode)
+                    : SeriesData.resume-season == 0 ? @tr("Play E{}", SeriesData.resume-episode)
                     : @tr("Play S{} E{}", SeriesData.resume-season, SeriesData.resume-episode);
                 focused: SeriesData.button == 0;
             }

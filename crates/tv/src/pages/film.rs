@@ -107,10 +107,7 @@ impl FilmPage {
                 };
                 let method = if liked { "DELETE" } else { "POST" };
                 let body = serde_json::json!({"mediaId": id});
-                cx.act(method, "/api/likes".into(), body, |page: &mut Self, cx| {
-                    page.liked = page.liked.map(|l| !l);
-                    cx.cmds.push(Cmd::Changed);
-                });
+                cx.act(method, "/api/likes".into(), body, |page: &mut Self, _| page.liked = page.liked.map(|l| !l));
             }
             _ if self.watched.is_none() => {
                 cx.cmds.push(Cmd::ActionFailed);
@@ -122,7 +119,6 @@ impl FilmPage {
                 let path = format!("/api/playback/media/{id}/toggle-watched");
                 cx.act("POST", path, serde_json::json!({"episodeId": null}), |page: &mut Self, cx| {
                     page.watched = page.watched.map(|w| !w);
-                    cx.cmds.push(Cmd::Changed);
                     // The server resets the position.
                     page.load(cx);
                 });
