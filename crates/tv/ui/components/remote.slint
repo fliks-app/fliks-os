@@ -45,6 +45,7 @@ export component Remote inherits Rectangle {
             horizontal-alignment: center;
             text: root.hot == RemoteKey.volume-up ? "+" : "−";
             color: Theme.bg;
+            font-size: parent.width * 0.8;
             font-weight: 800;
         }
         if root.hot != RemoteKey.ok && !root.volume: Icon {

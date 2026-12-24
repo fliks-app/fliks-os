@@ -47,6 +47,16 @@ pub struct LearnPage {
     note: Note,
 }
 
+/// What a button asks of the page.
+#[derive(Debug, PartialEq, Eq)]
+enum Ask {
+    Nothing,
+    Wait,
+    Advance,
+    Finish,
+    Leave,
+}
+
 /// "Power on", which a TV may send by itself.
 const POWER_ON: u16 = 143;
 
@@ -67,6 +77,52 @@ impl LearnPage {
     fn skips(&self, maps: &UserMaps, device: DeviceId, code: u16) -> bool {
         let learnt = self.learnt.iter().find(|l| l.0 == code).map(|l| l.1);
         self.at >= OPTIONAL && learnt.or_else(|| maps.key(device, code)) == Some(Key::Ok)
+    }
+
+    fn button(&mut self, maps: &UserMaps, device: DeviceId, code: u16, action: Action) -> Ask {
+        if self.over || self.device.is_some_and(|d| d != device) {
+            return Ask::Nothing;
+        }
+        match action {
+            Action::Press => {
+                self.pressed = Some((code, Instant::now()));
+                Ask::Wait
+            }
+            Action::Repeat if self.pressed.is_some_and(|(_, since)| since.elapsed() >= HELD) => self.left(),
+            Action::Repeat => Ask::Nothing,
+            Action::Release => {
+                // A release without its press is the button that opened this page.
+                if self.pressed.take().is_none_or(|(down, _)| down != code) {
+                    Ask::Nothing
+                } else if self.skips(maps, device, code) {
+                    Ask::Advance
+                } else if self.learnt.iter().any(|l| l.0 == code) {
+                    Ask::Nothing
+                } else {
+                    self.device = Some(device);
+                    self.learnt.push((code, KEYS[self.at]));
+                    Ask::Advance
+                }
+            }
+        }
+    }
+
+    /// Leaving at the optional steps keeps what was taught before them.
+    fn left(&self) -> Ask {
+        if self.at >= OPTIONAL { Ask::Finish } else { Ask::Leave }
+    }
+
+    fn act(&mut self, ask: Ask, cx: &mut Cx) {
+        match ask {
+            Ask::Nothing => {}
+            Ask::Wait => self.wait(cx),
+            Ask::Advance => self.advance(cx),
+            Ask::Finish => self.finish(cx),
+            Ask::Leave => {
+                self.over = true;
+                cx.cmds.push(Cmd::Back);
+            }
+        }
     }
 
     fn wait(&mut self, cx: &mut Cx) {
@@ -134,42 +190,15 @@ impl Page for LearnPage {
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
-        if key == Key::Back {
-            cx.cmds.push(Cmd::Back);
+        if key == Key::Back && !self.over {
+            self.act(self.left(), cx);
         }
     }
 
     fn input(&mut self, event: &Event, cx: &mut Cx) -> bool {
         let &Event::Button { device, code, action, .. } = event else { return false };
-        if self.over || self.device.is_some_and(|d| d != device) {
-            return true;
-        }
-        match action {
-            Action::Press => {
-                self.pressed = Some((code, Instant::now()));
-                self.wait(cx);
-            }
-            Action::Repeat => {
-                if self.pressed.is_some_and(|(_, since)| since.elapsed() >= HELD) {
-                    self.over = true;
-                    cx.cmds.push(Cmd::Back);
-                }
-            }
-            Action::Release => {
-                // A release without its press is the button that opened this page.
-                if self.pressed.take().is_none_or(|(down, _)| down != code) {
-                    return true;
-                }
-                let skips = self.skips(&cx.maps.read().unwrap_or_else(|e| e.into_inner()), device, code);
-                if skips {
-                    self.advance(cx);
-                } else if !self.learnt.iter().any(|l| l.0 == code) {
-                    self.device = Some(device);
-                    self.learnt.push((code, KEYS[self.at]));
-                    self.advance(cx);
-                }
-            }
-        }
+        let ask = self.button(&cx.maps.read().unwrap_or_else(|e| e.into_inner()), device, code, action);
+        self.act(ask, cx);
         true
     }
 
@@ -181,7 +210,8 @@ impl Page for LearnPage {
         data.set_note(self.note);
         data.set_step(at as i32 + 1);
         data.set_steps(KEYS.len() as i32);
-        data.set_optional(at >= OPTIONAL);
+        // "Press OK" only once OK was taught: an unknown button would become a volume one.
+        data.set_optional(at >= OPTIONAL && self.learnt.iter().any(|l| l.1 == Key::Ok));
     }
 }
 
@@ -197,20 +227,49 @@ mod tests {
         assert!(!unknown(&press(103, Some(Key::Up), Action::Press)) && !unknown(&press(400, None, Action::Release)));
     }
 
+    const REMOTE: DeviceId = DeviceId { vendor: 1, product: 2 };
+
+    fn tap(page: &mut LearnPage, code: u16) -> Ask {
+        let maps = UserMaps::default();
+        assert_eq!(page.button(&maps, REMOTE, code, Action::Press), Ask::Wait);
+        let ask = page.button(&maps, REMOTE, code, Action::Release);
+        page.at += usize::from(ask == Ask::Advance);
+        ask
+    }
+
+    /// Arrows and OK taught as 400 to 404, the other steps before `at` skipped.
+    fn taught(at: usize) -> LearnPage {
+        let mut page = LearnPage::default();
+        (400..405).for_each(|code| assert_eq!(tap(&mut page, code), Ask::Advance));
+        page.at = at;
+        page
+    }
+
     #[test]
     fn ok_skips_only_the_buttons_a_remote_may_lack() {
-        let id = DeviceId { vendor: 1, product: 2 };
-        let maps = UserMaps::default();
-        let mut page = LearnPage { at: OPTIONAL - 1, learnt: vec![(400, Key::Ok)], ..LearnPage::default() };
-        assert!(!page.skips(&maps, id, 400));
-        for at in OPTIONAL..KEYS.len() {
-            page.at = at;
-            assert!(page.skips(&maps, id, 400), "the OK just taught");
-            assert!(page.skips(&maps, id, 96), "an OK already known");
-            assert!(!page.skips(&maps, id, 115));
+        let mut page = taught(OPTIONAL - 1);
+        assert_eq!(tap(&mut page, 404), Ask::Nothing, "OK teaches nothing more and skips nothing");
+        assert_eq!(tap(&mut page, 405), Ask::Advance);
+        for ok in [404, 96, 404] {
+            assert_eq!(tap(&mut page, ok), Ask::Advance, "the OK just taught, or one already known");
         }
-        let learnt = learnt_maps(&maps, id, &[(401, Key::VolumeUp), (402, Key::Power)]).unwrap();
-        assert_eq!([learnt.key(id, 401), learnt.key(id, 402)], [Some(Key::VolumeUp), Some(Key::Power)]);
+        assert_eq!(tap(&mut page, 116), Ask::Advance);
+        assert_eq!(page.learnt.len(), 7, "the skipped ones are not learnt");
+        assert_eq!(page.learnt.last(), Some(&(116, Key::Power)));
+    }
+
+    #[test]
+    fn leaving_at_the_optional_steps_keeps_what_was_taught() {
+        let maps = UserMaps::default();
+        let hold = |page: &mut LearnPage| {
+            page.pressed = Instant::now().checked_sub(HELD).map(|at| (404, at));
+            page.button(&maps, REMOTE, 404, Action::Repeat)
+        };
+        assert_eq!(hold(&mut taught(OPTIONAL - 1)), Ask::Leave);
+        let mut page = taught(OPTIONAL);
+        assert_eq!(hold(&mut page), Ask::Finish);
+        let saved = learnt_maps(&maps, REMOTE, &page.learnt).unwrap();
+        assert_eq!([saved.key(REMOTE, 400), saved.key(REMOTE, 404)], [Some(Key::Up), Some(Key::Ok)]);
     }
 
     #[test]

@@ -432,16 +432,16 @@ msgid "Fast forward"
 msgstr "Avance rapide"
 
 msgid "Volume up"
-msgstr "Volume +"
+msgstr "Volume plus"
 
 msgid "Volume down"
-msgstr "Volume -"
+msgstr "Volume moins"
 
 msgid "Mute"
 msgstr "Muet"
 
 msgid "Power"
-msgstr "Marche/Arrêt"
+msgstr "Veille"
 
 msgid "Press the “{}” button"
 msgstr "Appuyez sur la touche « {} »"
