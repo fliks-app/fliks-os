@@ -25,6 +25,9 @@ pub struct Settings {
     /// The TV's own remote has worked here.
     #[serde(default)]
     pub tv_remote: bool,
+    /// The level of before `sound.volumes`, until the TV output takes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volume: Option<u8>,
     /// What the web client keeps in the browser; the server stores none of it.
     #[serde(default)]
     pub playback: Playback,

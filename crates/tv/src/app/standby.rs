@@ -282,6 +282,10 @@ impl App {
                 self.used();
             }
             Event::Asked => {}
+            Event::Taken => {
+                self.volume.taken = true;
+                self.load_volume();
+            }
             Event::Refused(key) => {
                 self.standby.refused = true;
                 self.box_volume_key(key);
@@ -289,7 +293,7 @@ impl App {
         }
     }
 
-    fn heard_on_tv(&self) -> bool {
+    pub(super) fn heard_on_tv(&self) -> bool {
         is_tv(self.cx.sound.current().map(|o| o.kind))
     }
 

@@ -30,15 +30,22 @@ impl Level {
     }
 }
 
+/// What the box plays at: a level of its own under the TV's would be out of reach.
+fn played(level: Level, tv_has_it: bool) -> Level {
+    if tv_has_it { Level { value: 100, muted: false } } else { level }
+}
+
 pub struct Volume {
     level: Level,
     pub shown: bool,
+    /// The TV has the level: the box plays in full.
+    pub taken: bool,
     timer: Timer,
 }
 
 impl Volume {
     pub fn new() -> Self {
-        Self { level: Level { value: 50, muted: false }, shown: false, timer: Timer::default() }
+        Self { level: Level { value: 50, muted: false }, shown: false, taken: false, timer: Timer::default() }
     }
 
     pub fn level(&self) -> Level {
@@ -74,7 +81,7 @@ impl App {
     }
 
     pub fn set_level(&mut self, level: Level) {
-        (self.volume.level, self.volume.shown) = (level, true);
+        (self.volume.level, self.volume.shown, self.volume.taken) = (level, true, false);
         self.cx.sound.set_volume(level.value, &mut self.cx.prefs.settings.sound);
         self.video.set_volume(level);
         self.volume.timer.start(TimerMode::SingleShot, SHOWN, || with(App::hide_volume));
@@ -82,8 +89,13 @@ impl App {
 
     /// Takes the level kept for the output in use.
     pub fn load_volume(&mut self) {
-        self.volume.level.value = self.cx.sound.volume(&self.cx.prefs.settings.sound);
-        self.video.set_volume(self.volume.level);
+        let settings = &mut self.cx.prefs.settings;
+        self.cx.sound.adopt_volume(&mut settings.volume, &mut settings.sound);
+        self.volume.level.value = self.cx.sound.volume(&settings.sound);
+        // A headset or a USB card has its own level.
+        let tv = self.volume.taken && settings.power.tv_volume;
+        let tv = tv && self.heard_on_tv();
+        self.video.set_volume(played(self.volume.level, tv));
     }
 
     /// Saved here rather than at each press, to spare the card.
@@ -98,6 +110,13 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_box_plays_in_full_when_the_tv_has_the_level() {
+        let kept = Level { value: 30, muted: true };
+        assert_eq!(played(kept, true), Level { value: 100, muted: false });
+        assert_eq!(played(kept, false), kept);
+    }
 
     #[test]
     fn the_level_stays_in_range_and_a_change_ends_the_mute() {

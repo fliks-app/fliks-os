@@ -44,6 +44,8 @@ pub enum Event {
     Asked,
     /// Nobody took this volume button.
     Refused(Key),
+    /// The TV or its amplifier takes the volume.
+    Taken,
 }
 
 /// The bus, so that a PC and the tests can stand in for the device.
@@ -134,7 +136,8 @@ pub fn start(adapter: Arc<dyn Adapter>) -> (Cec, Receiver<Event>) {
                 Command::Volume(key) => {
                     let taken = volume(bus.as_ref(), &mut takes, key);
                     shared.volume.store(false, Ordering::SeqCst);
-                    if !taken && refused.send(Event::Refused(key)).is_err() {
+                    let said = if taken { Event::Taken } else { Event::Refused(key) };
+                    if refused.send(said).is_err() {
                         return;
                     }
                 }

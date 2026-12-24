@@ -166,6 +166,21 @@ impl App {
         Ok(())
     }
 
+    /// Play, Pause and Stop keys say what they want, on any page; false for any other.
+    pub fn separate_key(&mut self, key: Key) -> bool {
+        if self.playing.is_some() || self.cx.music.is_none() {
+            return false;
+        }
+        match key {
+            Key::Play => drop(self.music_command(Action::Play)),
+            Key::Pause => drop(self.music_command(Action::Pause)),
+            Key::Stop => self.end_music(),
+            _ => return false,
+        }
+        self.music_tick();
+        true
+    }
+
     /// Acts on a playback button while music is there; false for any other, and on the page of the music.
     pub fn music_key(&mut self, key: Key) -> bool {
         let Some(paused) = self.cx.music.as_ref().map(|m| m.music.position().paused) else { return false };

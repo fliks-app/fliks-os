@@ -121,6 +121,8 @@ impl App {
         let Some(mut session) = self.playing.take() else { return then(self) };
         self.cx.sought.give_up(session.asked.take());
         self.video.stop();
+        // The music that may follow plays at its own pace.
+        self.video.set_speed(1.0);
         self.changed = true;
         if session.released {
             self.restore();
