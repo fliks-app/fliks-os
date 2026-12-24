@@ -7,6 +7,7 @@ work=${FLIKS_WORK:-/data/update}
 boot=${FLIKS_BOOT:-/usr/libexec/fliks-boot}
 probe=${FLIKS_PROBE:-/usr/libexec/fliks-probe}
 damaged=${FLIKS_RUN:-/run}/fliks-data.state
+idle=${FLIKS_RUN:-/run}/fliks/idle
 reboot=${FLIKS_REBOOT:-systemctl reboot}
 
 die() { echo "fliks-update: $*" >&2; exit 1; }
@@ -36,9 +37,15 @@ app_pid() { systemctl show -P MainPID fliks-app; }
 
 # The app stays up a minute, and what worked before the update works again. The trial timer bounds it.
 wait_working() {
+	said_idle=
 	while :; do
 		pid=$(app_pid)
+		# Absent while something plays: seen once is enough.
+		[ ! -e "$idle" ] || said_idle=1
 		sleep 60
+		[ ! -e "$idle" ] || said_idle=1
+		# An app that never writes it would never be updated again: the fetcher waits for it.
+		[ -n "$said_idle" ] || continue
 		[ "$pid" != 0 ] && [ "$(app_pid)" = "$pid" ] || continue
 		# Without /data nothing shows what worked before: the trial timer takes the old system back.
 		[ ! -e "$damaged" ] || continue

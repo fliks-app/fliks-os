@@ -1,7 +1,7 @@
 # shellcheck shell=sh
 # systemd.run= replaces the default target: start the real one.
 # The real app needs a GPU: a stand-in keeps the service, its sandbox and its watchdog under test.
-printf '#!/bin/sh\ntouch /run/fliks/healthy\nwhile :; do systemd-notify WATCHDOG=1; sleep 20; done\n' > /run/stand-in
+printf '#!/bin/sh\ntouch /run/fliks/healthy /run/fliks/idle\nwhile :; do systemd-notify WATCHDOG=1; sleep 20; done\n' > /run/stand-in
 chmod 755 /run/stand-in
 mount --bind /run/stand-in /usr/bin/fliks-tv
 failures=0
