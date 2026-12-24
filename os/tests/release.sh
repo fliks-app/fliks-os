@@ -34,6 +34,9 @@ done
 media=$(awk -F: '$1 == "fliks-media" { print $3 }' "$root/etc/group")
 [ "$media" = 972 ] || fail "the group of the disks is $media, their files belong to 972"
 
+owner=$(awk -F: '$1 == "fliks" { print $3 ":" $4 }' "$root/etc/passwd")
+[ "$owner" = 103:111 ] || fail "the app's user is $owner, /data/fliks belongs to 103:111"
+
 open=$(awk -F: '$2 !~ /^[*!]/ { print $1 }' "$root/etc/shadow" | tr '\n' ' ')
 [ -z "$open" ] || fail "accounts with a password or none: $open"
 for u in getty@ serial-getty@ autovt@; do
