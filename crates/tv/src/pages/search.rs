@@ -114,6 +114,15 @@ impl SearchPage {
         );
     }
 
+    /// Back to the letters, from where Down enters the first row; `false` when already there.
+    fn leave_results(&mut self) -> bool {
+        let left = std::mem::take(&mut self.in_results);
+        if left {
+            self.focus.set(0, self.focus.col_of(0));
+        }
+        left
+    }
+
     fn open(&self, cx: &mut Cx) {
         let (rows, col, found) = (self.results.rows(), self.focus.col(), &self.results);
         let Some(&(row, _)) = rows.get(self.focus.row()) else { return };
@@ -141,6 +150,7 @@ impl Page for SearchPage {
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
         match key {
+            Key::Back if self.leave_results() => {}
             Key::Back => cx.cmds.push(Cmd::Back),
             Key::Up if !self.in_results && self.keyboard.row() == 0 => cx.cmds.push(Cmd::OpenBar),
             _ if !self.in_results => {
@@ -232,5 +242,21 @@ impl Page for SearchPage {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn back_goes_to_the_letters_then_leaves() {
+        let mut page = SearchPage::new();
+        page.focus = Focus::new(&[3, 3, 3], Vertical::Remember);
+        page.focus.set(2, 1);
+        page.in_results = true;
+        assert!(page.leave_results());
+        assert_eq!((page.in_results, page.focus.row()), (false, 0), "Down enters the first row");
+        assert!(!page.leave_results(), "the next Back is the page's");
     }
 }

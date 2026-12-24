@@ -140,6 +140,7 @@ pub fn keyboard(window: &AppWindow, chars: &std::rc::Rc<VecModel<SharedString>>,
     data.set_chars(chars.clone().into());
     data.set_text(keyboard.text.as_str().into());
     data.set_layer(keyboard.layer() as i32);
+    data.set_accents(keyboard.layers() == LAYERS.len());
     data.set_row(if focused { keyboard.row() as i32 } else { -1 });
     data.set_col(keyboard.col() as i32);
 }
