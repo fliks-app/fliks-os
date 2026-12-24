@@ -141,19 +141,23 @@ Both take a board, `pi4` by default.
 - `os/tests/update.sh`: updater rules, with files standing in for partitions.
 - `os/tests/qemu.sh`: after a release build. `pi3` boots its own kernel on QEMU's `raspi3b`; `pi4`
   its user space with a generic kernel.
-
+- `os/tests/hybrid.sh`: growing `/data` keeps a Pi 3 image's MBR entry (after a release build).
 - `os/tests/media/make-clips.sh`: short clips in many formats (ffmpeg), in `~/.cache/fliks-os/media/bench`.
 - `os/tests/media/bench-server.sh up [name=folder ...]` then `down`: a throwaway Fliks with those clips
   and other folders, read only. User `bench`, password in `admin-password` beside the clips.
 - `os/tests/media/play-all.sh`: plays each title on the dev box (`scripts/box`, SSH tunnel), with its own
   sign-in in RAM, and writes `results.tsv`. A title above 70 % of the measured link is marked `network`.
 
-## Unknown on a Pi 3
+## Not proven on a real Pi 3
 
-- Whether it boots from a GPT card at all. Raspberry Pi documents GPT for USB drives only, and
-  users report that a Pi 3 needs a hybrid MBR entry for the first partition.
-- Whether `autoboot.txt` and `tryboot` then bring the previous system back. The firmware has both.
-- Ethernet, sound, video decoding, display, Wi-Fi, Bluetooth, CEC.
+The whole start chain. Raspberry Pi documents GPT for USB drives only, and users report that a
+Pi 3 needs an MBR entry for the first partition: the `pi3` image has one (a hybrid table), which
+growing `/data` keeps (`os/tests/hybrid.sh`). Try first:
+
+1. Does it start?
+2. After an update whose app never starts, does it come back to the old system?
+
+Then Ethernet, sound, video decoding, display, Wi-Fi, Bluetooth and CEC.
 
 ## To check on the real board
 
