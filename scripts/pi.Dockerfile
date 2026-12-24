@@ -1,5 +1,5 @@
 # Cross build for the Pi (arm64, Debian trixie, the base of Raspberry Pi OS).
-FROM rust:1.100-trixie
+FROM rust:1.100-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f
 RUN dpkg --add-architecture arm64 \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
