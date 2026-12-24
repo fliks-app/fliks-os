@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
+use std::io::Cursor;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -46,9 +47,17 @@ impl Spec {
         Self { url: url.into(), width, height, fit }
     }
 
-    fn size(&self) -> &'static str {
+    fn size(&self, small: bool) -> &'static str {
         let thumb = if self.height > self.width { 185 } else { 304 };
-        match self.width {
+        // A small board enlarges a little rather than decode seven times the pixels.
+        let thumb = if small { thumb * 5 / 4 } else { thumb };
+        // The picture of a backdrop covers part of it, and a faint one is hardly seen.
+        let width = match self.fit {
+            Fit::Backdrop => self.width * 2 / 3,
+            Fit::Faint => self.width * 3 / 4,
+            _ => self.width,
+        };
+        match width {
             w if w <= thumb => "thumb",
             w if w <= 780 => "medium",
             _ => "full",
@@ -95,6 +104,9 @@ impl<K: Eq + Hash + Clone, V: Clone> Cache<K, V> {
 }
 
 type Queue = Arc<(Mutex<VecDeque<Spec>>, Condvar)>;
+
+/// Downloaded files by address and size.
+type Files = Arc<Mutex<Cache<(String, &'static str), Arc<Vec<u8>>>>>;
 
 /// What the workers made, and whether a hand-over to the UI thread is already on its way.
 type Inbox = Arc<Mutex<(Vec<(Spec, Option<Pixels>)>, bool)>>;
@@ -157,8 +169,10 @@ impl Images {
     /// `deliver` runs on the UI thread and calls `Images::deliver`.
     pub fn new(client: Arc<Client>, able: &Abilities, deliver: fn()) -> Self {
         let (queue, inbox) = (Queue::default(), Inbox::default());
+        let files = Files::new(Mutex::new(Cache::new(able.file_bytes)));
+        let (small, most) = (able.small_pictures, able.decoded_bytes);
         for _ in 0..able.picture_workers {
-            let (queue, inbox, client) = (queue.clone(), inbox.clone(), client.clone());
+            let (queue, inbox, client, files) = (queue.clone(), inbox.clone(), client.clone(), files.clone());
             std::thread::spawn(move || {
                 loop {
                     let spec = {
@@ -171,7 +185,7 @@ impl Images {
                             }
                         }
                     };
-                    let pixels = load(&client, &spec);
+                    let pixels = load(&client, &files, &spec, small, most);
                     let wake = {
                         let mut inbox = lock(&inbox);
                         inbox.0.push((spec, pixels));
@@ -279,13 +293,42 @@ impl Images {
     }
 }
 
-fn load(client: &Client, spec: &Spec) -> Option<Pixels> {
-    let one = |url| image::load_from_memory(&client.image(url, spec.size()).ok()?).ok();
+fn load(client: &Client, files: &Files, spec: &Spec, small: bool, most: u64) -> Option<Pixels> {
+    let mut spec = spec.clone();
+    // The display or the GPU stretches it back.
+    if small && matches!(spec.fit, Fit::Backdrop | Fit::Faint) {
+        (spec.width, spec.height) = (spec.width / 2, spec.height / 2);
+    }
+    let one = |url: &str| {
+        let key = (url.to_string(), spec.size(small));
+        let kept = lock(files).get(&key);
+        let bytes = match kept {
+            Some(bytes) => bytes,
+            None => {
+                let bytes = Arc::new(client.image(&key.0, key.1).ok()?);
+                lock(files).put(key, bytes.clone(), bytes.len());
+                bytes
+            }
+        };
+        decode(&bytes, most)
+    };
     let source = match spec.url.split('\n').collect::<Vec<_>>()[..] {
         [a, b, c, d] => four([one(a)?, one(b)?, one(c)?, one(d)?]),
         _ => one(&spec.url)?,
     };
-    Some(process(source, spec))
+    Some(process(source, &spec))
+}
+
+/// The longest side a picture may have.
+const SIDE: u32 = 8192;
+
+/// A picture too big for the board reads as none, rather than have the app killed.
+fn decode(bytes: &[u8], most: u64) -> Option<DynamicImage> {
+    let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    (limits.max_image_width, limits.max_image_height, limits.max_alloc) = (Some(SIDE), Some(SIDE), Some(most));
+    reader.limits(limits);
+    reader.decode().ok()
 }
 
 /// Four covers in a square, for a playlist: their addresses are the lines of the `url`.
@@ -434,5 +477,26 @@ mod tests {
         }
         assert_eq!(failed.add(spec, now), RETRY_MAX);
         assert_eq!(failed.next(now), Some(RETRY_MAX + SLACK));
+    }
+
+    #[test]
+    fn a_small_board_never_asks_for_the_original() {
+        let size = |width, height, fit, small| Spec::new("/a", width, height, fit).size(small);
+        assert_eq!(size(1920, 1080, Fit::Backdrop, false), "full");
+        assert_eq!(size(960, 540, Fit::Backdrop, true), "medium");
+        assert_eq!(size(960, 540, Fit::Faint, true), "medium");
+        assert_eq!((size(200, 300, Fit::Cover(14), false), size(200, 300, Fit::Cover(14), true)), ("medium", "thumb"));
+    }
+
+    #[test]
+    fn a_picture_too_big_to_decode_is_left_out() {
+        let png = |w, h| {
+            let mut out = Cursor::new(Vec::new());
+            RgbaImage::new(w, h).write_to(&mut out, image::ImageFormat::Png).unwrap();
+            out.into_inner()
+        };
+        assert!(decode(&png(100, 100), 1 << 20).is_some());
+        assert!(decode(&png(100, 100), 39_999).is_none());
+        assert!(decode(&png(SIDE + 1, 1), u64::MAX).is_none());
     }
 }
