@@ -24,6 +24,10 @@ reset() {
 	ln -s ../fliks-fetch.path "$r/etc/systemd/system/multi-user.target.wants/fliks-fetch.path"
 	echo 'root:*:::::::' > "$r/etc/shadow"
 	printf '%s:x:%s::/:/bin/false\n' fliks 103:111 systemd-timesync 102:105 fliks-db 970:970 fliks-server 971:971 > "$r/etc/passwd"
+	touch "$r/usr/lib/libseccomp.so.2"
+	for u in etc/systemd/system/fliks-app usr/lib/systemd/system/fliks-fetch; do
+		printf 'SystemCallFilter=@system-service\nSystemCallErrorNumber=EPERM\n' > "$r/$u.service"
+	done
 	printf 'VERSION=1.0.0\nVARIANT=release\n' > "$r/etc/fliks/release"
 	cp "$t/key.pub" "$r/etc/fliks/update.pub"
 	cp "$t/spare.pub" "$r/etc/fliks/update-spare.pub"
@@ -99,6 +103,9 @@ refused "debug shell unit" "console enabled" 'mkdir root/etc/systemd/system/x.wa
 refused "unknown unit" "units not in the list" 'mkdir root/etc/systemd/system/x.wants && touch root/etc/systemd/system/x.wants/smbd.service'
 refused "root by name" "does not start rootA" 'echo root=PARTLABEL=rootA > boot/cmdline.txt'
 refused "root on the other slot" "does not start rootA" 'echo root=/dev/mmcblk0p5 > boot/cmdline.txt'
+refused "no libseccomp" "no system call filtering" 'rm root/usr/lib/libseccomp.so.2'
+refused "app not filtered" "fliks-app.service lacks" 'rm root/etc/systemd/system/fliks-app.service'
+refused "fetcher kills" "fliks-fetch.service lacks SystemCallErrorNumber" 'echo SystemCallFilter=@system-service > root/usr/lib/systemd/system/fliks-fetch.service'
 refused "dev variant" "VARIANT" 'echo VARIANT=dev > root/etc/fliks/release'
 refused "dev update key" "update key" 'echo dev > root/etc/fliks/update.pub'
 refused "no spare key" "spare key" 'rm root/etc/fliks/update-spare.pub'

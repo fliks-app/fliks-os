@@ -69,12 +69,20 @@ guest_disk() {
 	} > "$q/guest.sh"
 	truncate -s 1M "$q/guest.sh"
 }
-guest_disk
 docker build -q -t fliks-os-qemu:trixie - >/dev/null <<'DOCKER'
 FROM debian:trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends qemu-system-arm \
+RUN apt-get update && apt-get install -y --no-install-recommends qemu-system-arm ffmpeg \
 	samba dosfstools exfatprogs ntfs-3g e2fsprogs fdisk netbase rpcbind nfs-ganesha nfs-ganesha-mem && rm -rf /var/lib/apt/lists/*
 DOCKER
+set --
+if [ "$suite" = guest ]; then
+	# A short film and a tune for the guest to play.
+	docker run --rm --user "$(id -u):$(id -g)" -v "$q:/q" fliks-os-qemu:trixie sh -ec '
+		ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=160x120:rate=25 -f lavfi -i sine -t 2 -c:v libx264 -pix_fmt yuv420p -c:a aac /q/film.mkv
+		ffmpeg -loglevel error -y -f lavfi -i sine -t 2 /q/music.flac'
+	set -- "FILM=$(base64 -w0 < "$q/film.mkv")" "MUSIC=$(base64 -w0 < "$q/music.flac")"
+fi
+guest_disk "$@"
 run_cmd() { # guest-side command finding and running the script, then the kernel command line
 	printf "root=PARTLABEL=rootA rootfstype=squashfs ro rootwait console=$1,115200 loglevel=4 panic=5 ${3:-} systemd.run=\"/bin/sh -c 'sleep 5; %s'\" systemd.run_success_action=poweroff systemd.run_failure_action=poweroff" \
 		"$(printf %s "$2" | base64 -w0 | sed 's/.*/echo & | base64 -d | sh/')"
