@@ -633,6 +633,25 @@ fn a_seek_made_while_the_session_reopens_is_kept() {
 }
 
 #[test]
+fn a_pause_asked_while_the_session_reopens_holds_for_the_next_file() {
+    let (mut playback, _inbox, out) = detached();
+    let mut player = FakePlayer::default();
+    let open = |number| {
+        let load = Load { url: String::new(), start: 0.0, paused: false, audio_language: None, music: None };
+        out.send(Update::Open(Box::new(Opened { number, info: Info::default(), load, subtitle: None }))).unwrap();
+    };
+    open(1);
+    playback.sync(&mut player);
+    playback.sync(&mut player);
+    out.send(Update::Reopening).unwrap();
+    playback.sync(&mut player);
+    playback.set_paused(&mut player, true);
+    open(2);
+    playback.sync(&mut player);
+    assert!(player.position.paused, "the new load arrives paused");
+}
+
+#[test]
 fn it_hands_over_the_chapters_and_the_versions() {
     let (_, client) = server("chapters");
     let (_machine, updates) = machine(&client, film());

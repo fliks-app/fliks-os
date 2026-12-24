@@ -500,6 +500,10 @@ mod tests {
         assert!(!sought.awaits(first) && sought.any());
         assert_eq!((sought.void(), sought.void()), (vec![asked("c1")], vec![]));
         assert!(sought.end(second) && !sought.any() && sought.void().is_empty());
+        let dropped = sought.begin_for(asked("c0"));
+        sought.forget();
+        assert!(!sought.end(dropped), "forgotten at standby, its answer is thrown away");
+        assert_eq!(sought.void(), [asked("c0")]);
         sought.begin_for(asked("c3"));
         sought.begin(4);
         assert_eq!(sought.void(), [asked("c3")], "a page asked for something else");

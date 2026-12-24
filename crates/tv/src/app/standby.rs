@@ -205,6 +205,8 @@ impl App {
     }
 
     pub(super) fn pause_music(&mut self) {
+        // Songs still being looked up would start in the dark, or on the TV's speakers.
+        self.cx.sought.forget();
         let Some(playing) = &mut self.cx.music else { return };
         playing.music.set_paused(&mut self.video, true);
         self.music_tick();
@@ -282,14 +284,16 @@ impl App {
                 self.used();
             }
             Event::Asked => {}
+            Event::Taken => self.keep_tv_takes_volume(true),
             Event::Refused(key) => {
+                self.keep_tv_takes_volume(false);
                 self.standby.refused = true;
                 self.box_volume_key(key);
             }
         }
     }
 
-    fn heard_on_tv(&self) -> bool {
+    pub(super) fn heard_on_tv(&self) -> bool {
         is_tv(self.cx.sound.current().map(|o| o.kind))
     }
 

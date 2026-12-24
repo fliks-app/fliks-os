@@ -769,7 +769,7 @@ impl App {
         if key == Key::Power {
             return self.sleep();
         }
-        if self.volume_key(key) {
+        if self.volume_key(key) || self.separate_key(key) {
             return;
         }
         // Play and Pause are one button to the pages; a player is only told what changes it.

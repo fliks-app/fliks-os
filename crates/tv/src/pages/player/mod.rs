@@ -192,7 +192,7 @@ impl Session {
             episode_id: self.target.episode,
             start_at: load.at,
             file_id: load.file,
-            paused: load.paused,
+            paused: load.paused || self.held,
             audio: load.audio,
             subtitle: load.subtitle,
             status,
@@ -313,10 +313,6 @@ impl Session {
         if !video.has_picture() || self.trouble.is_some() {
             return None;
         }
-        // The load that was under way at standby starts paused.
-        if std::mem::take(&mut self.held) {
-            video.set_paused(true);
-        }
         if self.picture_since.is_none() {
             eprintln!("player: picture {} ms", self.since.elapsed().as_millis());
             self.picture_since = Some(now);
@@ -402,8 +398,7 @@ impl Session {
         match self.controls.key(key, Instant::now(), cx, rows)? {
             Action::Close => return Some(Leave::Close),
             Action::Toggle => {
-                video.set_paused(!self.position.paused);
-                self.position.paused = !self.position.paused;
+                self.set_paused(video, !self.position.paused);
             }
             Action::Seek(to) => self.seek(video, to),
             Action::SkipIntro => {
@@ -524,8 +519,7 @@ impl Session {
                     remote::Action::Toggle => !video.position().paused,
                     action => action == remote::Action::Pause,
                 };
-                video.set_paused(paused);
-                self.position.paused = paused;
+                self.set_paused(video, paused);
                 return Ok(None);
             }
             remote::Action::Audio(index) => (Menu::Audio, Some(index).filter(|&i| i < info.audio.len()).ok_or("no_track")?),
