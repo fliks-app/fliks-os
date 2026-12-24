@@ -213,6 +213,12 @@ again() { systemctl stop run-hosting.mount; systemctl reset-failed; systemctl st
 drop fliks-db.service 'ExecStartPre=/bin/sleep 600\nTimeoutStartSec=infinity'; again
 judged && echo "ok   a database long to recover keeps the system" || fail "a slow database sends the system back: $(status)"
 undrop fliks-db.service
+# The server's own program fails each time it is run.
+drop fliks-server.service 'ExecStart=\nExecStart=/usr/bin/sh -c "exit 1"'; again
+until_ok 120 '[ "$(systemctl show -P NRestarts fliks-server)" -ge 3 ]' || fail "no crash loop: $(status)"
+judged && echo "ok   a server that crashes in a loop keeps the system" || fail "a crashing server sends the system back: $(status)"
+echo "restarted $(systemctl show -P NRestarts fliks-server) times"
+undrop fliks-server.service
 drop fliks-server.service 'User=no-such-user'; again
 ! judged && echo "ok   a server systemd cannot run: not confirmed" || fail "confirmed with $(status)"
 undrop fliks-server.service
