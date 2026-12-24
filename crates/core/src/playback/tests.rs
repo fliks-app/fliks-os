@@ -306,7 +306,9 @@ fn every_refusal_has_its_error() {
     let (_, updates) = machine(&client, film());
     assert_eq!(failure(&updates), PlaybackError::SignedOut);
     // Nobody joins the thread asking the resume place, and on a 401 it locks a file beside the session.
+    let until = Instant::now() + Duration::from_secs(30);
     while Arc::strong_count(&client) > 1 {
+        assert!(Instant::now() < until, "a thread keeps the client");
         std::thread::sleep(Duration::from_millis(1));
     }
     cleanup(&client);
