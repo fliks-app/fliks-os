@@ -5,6 +5,8 @@ os=$(cd "$(dirname "$0")/.." && pwd)
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 export FLIKS_KEY_PASS='' FLIKS_ETC="$t/box/etc" FLIKS_RUN="$t/box/run" FLIKS_SERVER="$t/box/server" FLIKS_WORK="$t/box/work"
+# The system on trial while the file is there.
+export FLIKS_BOOT="$t/bin/boot"
 for k in main spare other; do "$os/scripts/keygen.sh" "$t/$k" >/dev/null 2>&1; done
 mkdir -p "$t/bin" "$t/images"
 model=server-$(uname -m | sed s/aarch64/arm64/)
@@ -44,6 +46,7 @@ echo x >> "$t/box/looks"; "$t/bin/pass" 5
 EOF
 # The real one waits for every disk of the machine.
 printf '#!/bin/sh\n' > "$t/bin/sync"
+printf '#!/bin/sh\n[ -e "%s/box/trial-system" ]\n' "$t" > "$t/bin/boot"
 chmod +x "$t/bin/"*
 up() { PATH="$t/bin:$PATH" FLIKS_ASK="$t/bin/ask" FLIKS_UPTIME="$t/box/uptime" "$os/board/common/rootfs/usr/bin/fliks-update" "$@" 2>&1; }
 give() { cp "$t/b.tar" "$t/drop.tar"; : > "$t/box/looks"; up server "$t/drop.tar"; }
@@ -85,6 +88,7 @@ make 7.1.0 main ok; forge 's/^kind=server/kind=os/'; refused "a system" "not a s
 made_for=server-riscv; make 7.1.0 main ok; made_for=''; refused "another processor" "made for model"
 make 7.0.0 main ok; refused "same version" "not newer"
 make 7.1.0 main ok 1.0.1; refused "system too old" "needs the system 1.0.1"
+make 7.1.0 main ok; touch "$t/box/trial-system"; refused "system on trial" "not confirmed"; rm "$t/box/trial-system"
 make 7.1.0 main ok; forge 's/^\([0-9a-f]\)[0-9a-f]\(.*server.squashfs\)$/\1x\2/'; refused "no sum" "corrupted"
 make 7.1.0 main ok; truncate -s 100000 "$t/b.tar"; refused "truncated" "truncated"
 make 7.1.0 main ok; mv "$t/images/server.squashfs" "$t/aside"; ln -s "$t/aside" "$t/x/link"

@@ -59,6 +59,8 @@ wait_working() {
 		new=$(mktemp "$work/writable.XXXXXX" 2>/dev/null) && rm -f "$new" || continue
 		[ "$(val "$work/state" net)" != 1 ] || network || continue
 		[ "$(val "$work/state" source)" != 1 ] || "$probe" || continue
+		# Turned off since, the box's server is not asked for.
+		[ "$(val "$work/state" server)" != 1 ] || [ ! -e "$home/on" ] || $ask ready || continue
 		return 0
 	done
 }
@@ -170,10 +172,11 @@ install_bundle() {
 	# Until then the state says failed, so a power cut here stays safe.
 	wait_quiet
 
-	net=0 source=0
+	net=0 source=0 server=0
 	! network || net=1
 	! "$probe" || source=1
-	state "version=$version" "tries=$tries" "net=$net" "source=$source"
+	! $ask ready || server=1
+	state "version=$version" "tries=$tries" "net=$net" "source=$source" "server=$server"
 	echo "fliks-update: $version written to slot $letter, trying it"
 	# One boot of the other slot; any reset before "confirm" comes back here.
 	"$boot" try-once "$slot"
@@ -201,6 +204,7 @@ hold_dump() {
 
 install_server() {
 	take "$1"
+	"$boot" on-trial && die "the running system is not confirmed yet"
 	accept server "server-$(uname -m | sed s/aarch64/arm64/)" server
 	current=$(current_server)
 	[ -z "$current" ] || newer "$version" "$current" || die "version $version is not newer than $current"

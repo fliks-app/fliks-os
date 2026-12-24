@@ -28,12 +28,14 @@ echo x >> "$t/minutes"
 [ "\$(wc -l < "$t/minutes")" -lt 5 ] || kill \$PPID
 EOF2
 printf '#!/bin/sh\n[ -f "%s/source" ]\n' "$t" > "$t/probe"
-chmod +x "$t/bin/"* "$t/probe"
+# The box's own server: ready while the file is there.
+printf '#!/bin/sh\n[ "$1" = ready ] && [ -f "%s/ready" ]\n' "$t" > "$t/ask"
+chmod +x "$t/bin/"* "$t/probe" "$t/ask"
 
 # The partitions of the disk, as fliks-part names them.
 printf '#!/bin/sh\n[ -e "%s/parts/$1" ] && echo "%s/parts/$1"\n' "$t" "$t" > "$t/bin/part"
 chmod +x "$t/bin/part"
-export FLIKS_ETC="$t/etc" FLIKS_PART="$t/bin/part" FLIKS_DT="$t/dt" FLIKS_WORK="$t/work"
+export FLIKS_ASK="$t/ask" FLIKS_SERVER="$t/server" FLIKS_ETC="$t/etc" FLIKS_PART="$t/bin/part" FLIKS_DT="$t/dt" FLIKS_WORK="$t/work"
 export FLIKS_RUN="$t" FLIKS_BOOT="$os/board/rpi/rootfs/usr/libexec/fliks-boot" FLIKS_PROBE="$t/probe" FLIKS_REBOOT="echo REBOOT"
 up() { PATH="$t/bin:$PATH" "$os/board/common/rootfs/usr/bin/fliks-update" "$@" 2>&1; }
 install() { cp "$t/b.tar" "$t/drop.tar"; up install "$t/drop.tar"; } # the updater consumes what it is given
@@ -46,7 +48,7 @@ reset() { # a box freshly written with 1.0.0, running slot A
 	  printf '[all]\ntryboot_a_b=1\nboot_partition=2\n[tryboot]\nboot_partition=3\n'
 	  head -c 4096 /dev/zero; } > "$t/parts/select"
 	dt partition 2; dt tryboot 0; dt boot-mode 1
-	rm -rf "$t/work" "$t/then" "$t/minutes" "$t/source" "$t/fliks-data.state" "$t/fliks-update.installing"
+	rm -rf "$t/work" "$t/then" "$t/minutes" "$t/source" "$t/ready" "$t/server" "$t/fliks-data.state" "$t/fliks-update.installing"
 	echo 100 > "$t/pid"; echo default > "$t/route"
 	mkdir -p "$t/fliks"; : > "$t/fliks/idle"
 	image 1.0.0; keys
@@ -154,7 +156,7 @@ trial() { # install 1.1.0 from A and boot it
 	dt partition 3; dt tryboot 1; image 1.1.0; rm -f "$t/minutes"
 }
 reset; echo x > "$t/source"; trial
-ok "on trial: what worked before is noted" '[ "$(state)" = "version=1.1.0 tries=1 net=1 source=1 " ]'
+ok "on trial: what worked before is noted" '[ "$(state)" = "version=1.1.0 tries=1 net=1 source=1 server=0 " ]'
 ok "trial not confirmed in time: goes back" '[ "$(up check-trial)" = REBOOT ]'
 out=$(install) || true
 ok "trial: no install over the fallback" 'echo "$out" | grep -q "not confirmed"'
@@ -184,6 +186,14 @@ up confirm >/dev/null
 ok "network back late: confirmed" '[ "$(default)" = 3 ]'
 reset; rm "$t/route"; trial; up confirm >/dev/null
 ok "no network before the update: not asked after" '[ "$(default)" = 3 ]'
+
+hosting() { mkdir -p "$t/server"; : > "$t/server/on"; : > "$t/ready"; }
+reset; hosting; trial; rm "$t/ready"
+ok "own server answered before, not after: not confirmed" 'not_confirmed'
+reset; hosting; trial; up confirm >/dev/null
+ok "own server answers again: confirmed" '[ "$(default)" = 3 ]'
+reset; hosting; trial; rm "$t/ready" "$t/server/on"; up confirm >/dev/null
+ok "own server turned off on trial: not asked after" '[ "$(default)" = 3 ]'
 
 reset; trial; rm "$t/fliks/idle"
 ok "app never says it is idle: not confirmed" 'not_confirmed'
@@ -233,6 +243,12 @@ ok "cut while writing: counted, not started again" '[ "$(state)" = "result=faile
 reset; trial; echo state=damaged > "$t/fliks-data.state"
 ok "data lost on trial: not confirmed" 'not_confirmed'
 
+reset; trial; mv "$t/parts/select" "$t/select.gone"
+ok "select unreadable on a tryboot start: goes back" '[ "$(up check-trial | tail -n 1)" = REBOOT ]'
+dt tryboot 0
+ok "select unreadable on a normal start: no restart" '! up check-trial | grep -q REBOOT'
+mv "$t/select.gone" "$t/parts/select"
+
 echo "--- crash loop after confirmation"
 reset; echo 0 > "$t/pid"; bundle 1.1.0 main; out=$(install) || true
 ok "app stopped: the fix still installs" 'echo "$out" | grep -q REBOOT'
@@ -279,7 +295,7 @@ for c in e2fsck mke2fs resize2fs mount umount install chmod mkdir rm touch; do
 done
 mkdir "$t/databin"; for c in "$t"/data-*; do mv "$c" "$t/databin/${c##*data-}"; done
 cp "$t/bin/systemctl" "$t/databin/"; chmod +x "$t/databin/"*
-printf '#!/bin/sh\n[ ! -f "%s/unknown" ] && echo /dev/card-data\n' "$t" > "$t/databin/part"; chmod +x "$t/databin/part"
+printf '#!/bin/sh\n[ "$1" != select ] || exec echo "%s/parts/select"\n[ ! -f "%s/unknown" ] && echo /dev/card-data\n' "$t" "$t" > "$t/databin/part"; chmod +x "$t/databin/part"
 data() { : > "$t/calls"; PATH="$t/databin:$PATH" FLIKS_RUN="$t" FLIKS_PART="$t/databin/part" sh "$os/board/common/rootfs/usr/libexec/fliks-data" "$@"; }
 called() { grep -q "^$1" "$t/calls"; }
 data
@@ -298,6 +314,20 @@ rm "$t/broken" "$t/fliks-data.state"
 printf '#!/bin/sh\necho "install $*" >> "%s/calls"\ngrep -q "^mount -t tmpfs" "%s/calls"\n' "$t" "$t" > "$t/databin/install"
 data
 ok "mounts but does not work: runs from memory" 'called "umount -l /data" && called "mount -t tmpfs" && grep -qx state=damaged "$t/fliks-data.state" && called "mount --bind /data/timesync"'
+
+# A release that cannot read a sound card must not judge it.
+went_back() { [ $code != 0 ] && called "systemctl reboot" && ! called mke2fs && ! called "mount -t tmpfs" && [ ! -e "$t/fliks-data.state" ]; }
+reset; dt partition 3; dt tryboot 1; rm "$t/databin/mke2fs" "$t/databin/install"
+printf '#!/bin/sh\necho "mke2fs $*" >> "%s/calls"\n' "$t" > "$t/databin/mke2fs"
+printf '#!/bin/sh\nexit 0\n' > "$t/databin/install"; chmod +x "$t/databin/mke2fs" "$t/databin/install"
+touch "$t/broken"; data && code=0 || code=$?
+ok "on trial and /data does not mount: goes back, no question" 'went_back'
+rm "$t/broken"; printf '#!/bin/sh\nexit 1\n' > "$t/databin/install"; data && code=0 || code=$?
+ok "on trial and /data setup fails: goes back, no question" 'went_back'
+echo state=damaged > "$t/fliks-data.state"; data erase && code=0 || code=$?
+ok "on trial: erase refused" 'called "systemctl reboot" && ! called mke2fs'
+dt partition 2; dt tryboot 0; touch "$t/broken"; printf '#!/bin/sh\nexit 0\n' > "$t/databin/install"; data
+ok "back on the confirmed system, a damaged card is asked about" 'grep -qx state=damaged "$t/fliks-data.state" && ! called mke2fs'
 
 rm "$t/fliks-data.state"; touch "$t/unknown"; data
 ok "data cannot be told: left alone, runs from memory" '! grep -qE "^(e2fsck|mke2fs|resize2fs|mount -t ext4)" "$t/calls" && called "mount -t tmpfs" && grep -qx state=replace "$t/fliks-data.state"'
