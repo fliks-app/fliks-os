@@ -90,7 +90,8 @@ and downloaded updates. It is repaired at boot. If it cannot be, it is left as i
 from memory, `/run/fliks-data.state` says `state=damaged`, no update is installed or confirmed,
 and it is formatted only when `/data/fliks/erase` is created. A partition that mounts but cannot be
 written counts as damaged; `state=replace` means formatting failed too, or the partition could not be
-found. A file system error turns `/data` read-only until the next start repairs it.
+found. A file system error turns `/data` read-only until the next start repairs it. A system on trial
+never judges the card: it restarts on the old one, which asks if the card really is damaged.
 
 ## What the app gets
 
@@ -214,15 +215,41 @@ lines are ignored.
 
 The box checks signature, format, kind, model, variant, version (`x.y.z`, newer), checksums and
 sizes, writes the other slot and reboots it once (`tryboot`). It becomes the default when the app
-has been up for a minute and, if they worked before the update, the network and the update source
-(`/usr/libexec/fliks-probe`) work again. Otherwise, after a crash, a hang or 5 minutes, the previous
-system comes back.
+has been up for a minute and, if they worked before the update, the network, the update source
+(`/usr/libexec/fliks-probe`) and the box's own server work again. Otherwise, after a crash, a hang or
+5 minutes, the previous system comes back.
 
 A board's boot chain is one script, `/usr/libexec/fliks-boot`: `booted`, `default`, `on-trial`,
 `set-default`, `try-once`. `on-trial` exits 2 when it cannot tell: the trial is then not confirmed.
 
 A release goes to the `beta` channel, and the `Stable` workflow moves `stable` to it. A box never
-installs an older version: a bad release is fixed by a newer one.
+installs an older version: a bad release is fixed by a newer one. The box asks the internet and its
+server, and takes the newest signed release of the two.
+
+Two choices leave a risk:
+
+- A box that could not reach the update source when the new system was written keeps it without that
+  proof. A release that breaks the network or the fetcher stays on those boxes, which then never get
+  the fix: write their card again.
+- An update waits for two idle hours of a running box. A box switched off with the TV never gets
+  there: it updates only with "Update now".
+
+## Changing a key
+
+A box accepts what the keys of its own image accept, so a new key reaches the boxes before it signs.
+`pointer.sh` refuses to move a channel to a release the one now on it would not accept.
+
+- Planned: release A keeps `update.pub` and puts the new key in `update-spare.pub`, signed as usual.
+  Once `stable` has been on A for a few months, release B moves the new key to `update.pub`, adds a
+  new spare, and the secrets change with it. A box that skipped A cannot update: write its card again.
+- Main key lost or stolen: move the spare to `update.pub`, add a new spare, and give GitHub the spare
+  private key. The boxes accept it already.
+
+Once, before the first release, prove the spare key where it is kept. It must print `Verified OK`:
+
+```sh
+echo test > t && openssl dgst -sha256 -sign /media/usb/spare/update.key -out t.sig t && openssl dgst -sha256 -verify os/keys/update-spare.pub -signature t.sig t
+```
 
 ## Before the first release
 

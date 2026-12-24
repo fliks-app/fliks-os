@@ -527,6 +527,19 @@ fn falls_back_to_the_server_without_internet() {
 }
 
 #[test]
+fn an_old_answer_from_the_internet_does_not_hide_a_newer_release() {
+    let mut b = Bench::new("held");
+    let url = b.cfg.url.clone();
+    let (_, server) = signed_in(&mut b);
+    b.cfg.url = url;
+    let bundle = relay(&b, &server);
+    server.lock().unwrap().routes.insert("/api/box/update/pi4/stable/bundle?version=1.1.0".into(), Answer::Body(bundle));
+    b.publish(&Release { version: "1.0.0", ..GOOD });
+    b.step();
+    assert_eq!(b.status(), "state=ready\nversion=1.1.0\n");
+}
+
+#[test]
 fn waits_for_an_old_server_but_not_for_one_that_is_off() {
     let mut b = Bench::new("min-server");
     b.publish(&Release { extra: "min_server=9.0.0\\n", ..GOOD });

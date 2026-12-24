@@ -251,17 +251,19 @@ impl<'a> Device<'a> {
         (!sums.is_empty()).then(|| Manifest { version, min_server, min_os, url, size, sums, text: manifest.to_vec() })
     }
 
-    /// Internet first, then the server. A source whose manifest does not verify does not count.
+    /// The newest signed of the internet's and the server's: an old answer from one hides nothing.
     fn latest(&self) -> Result<(Manifest, Vec<u8>), Reason> {
         let mut reason = "no_source";
+        let mut newest: Option<(Manifest, Vec<u8>)> = None;
         for server in [false, true] {
             let Some((manifest, sig)) = self.published(server) else { continue };
             match self.verified(&manifest, &sig) {
-                Some(m) => return Ok((m, sig)),
+                Some(m) if newest.as_ref().is_none_or(|(n, _)| number(&m.version) > number(&n.version)) => newest = Some((m, sig)),
+                Some(_) => {}
                 None => reason = "refused",
             }
         }
-        Err(reason)
+        newest.ok_or(reason)
     }
 
     /// Why this version is not for the box now.
