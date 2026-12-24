@@ -171,9 +171,6 @@ pub struct Person {
     pub id: i64,
     pub name: String,
     pub avatar_url: Option<String>,
-    /// Every trade they are credited for on this server; none for a musician or an author.
-    #[serde(default, deserialize_with = "lossy")]
-    pub departments: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

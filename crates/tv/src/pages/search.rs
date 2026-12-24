@@ -47,24 +47,30 @@ impl Results {
     }
 }
 
-/// Those whose page has something: it lists what they play in and what they directed.
-fn on_screen(mut people: Vec<Person>) -> Vec<Person> {
-    people.retain(|p| p.departments.iter().any(|d| d == "Acting" || d == "Directing"));
-    people
+/// Those whose page has something: asked by trade, so that other namesakes take no place.
+fn people(c: &Client, text: &str) -> Result<Vec<Person>> {
+    let q = encode(text);
+    let ask = |department: &str| c.get::<List<Person>>(&format!("/api/persons/search?q={q}&department={department}&limit=50"));
+    let (acting, directing) = std::thread::scope(|s| {
+        let directing = s.spawn(|| ask("Directing"));
+        (ask("Acting"), directing.join().expect("people"))
+    });
+    Ok(once(acting?.0, directing?.0))
+}
+
+/// Those who play, then those who only direct.
+fn once(mut acting: Vec<Person>, directing: Vec<Person>) -> Vec<Person> {
+    let new: Vec<Person> = directing.into_iter().filter(|d| !acting.iter().any(|a| a.id == d.id)).collect();
+    acting.extend(new);
+    acting
 }
 
 fn find(c: &Client, text: &str, with_music: bool) -> Result<Results> {
-    let q = encode(text);
-    let (videos, people) = std::thread::scope(|s| {
-        let people = s.spawn(|| c.get::<List<Person>>(&format!("/api/persons/search?q={q}&limit=20")));
-        let videos = c.get_of::<Paged<Media>>(VIDEOS, &format!("/api/media?q={q}&page=1&limit=20"));
-        (videos, people.join().expect("people"))
-    });
-    let videos = videos?.data;
+    let videos = c.get_of::<Paged<Media>>(VIDEOS, &format!("/api/media?q={}&page=1&limit=20", encode(text)))?.data;
     let found = if with_music { music::search(c, text)? } else { music::Found::default() };
     Ok(Results {
         titles: videos,
-        people: people.map(|l| on_screen(l.0)).unwrap_or_default(),
+        people: Vec::new(),
         artists: found.artists,
         albums: found.albums,
         songs: found.tracks.iter().filter_map(Track::song).collect(),
@@ -77,6 +83,10 @@ pub struct SearchPage {
     focus: Focus,
     in_results: bool,
     follow: Follow,
+    /// The people of a query, until they can take their place.
+    late: Option<(String, Vec<Person>)>,
+    /// The query whose people are in the results.
+    peopled: String,
     shelf: Shelf,
     /// For the people, the artists, the albums and the songs.
     covers: [CoverShelf; 4],
@@ -95,6 +105,8 @@ impl SearchPage {
             focus: Focus::new(&[0], Vertical::Remember),
             in_results: false,
             follow: Follow::default(),
+            late: None,
+            peopled: String::new(),
             shelf: Shelf::default(),
             covers: Default::default(),
             rows: Rc::default(),
@@ -107,9 +119,29 @@ impl SearchPage {
     fn set(&mut self, results: Results, answered: String) {
         self.results = results;
         self.answered = answered;
+        self.count_rows();
+        self.place_people();
+    }
+
+    fn count_rows(&mut self) {
         let counts: Vec<usize> = self.results.rows().iter().map(|r| r.1).collect();
         self.in_results &= !counts.is_empty();
         self.focus = Focus::new(if counts.is_empty() { &[0] } else { &counts }, Vertical::Remember);
+    }
+
+    /// Puts the people in once their films are there, and never above the focused row.
+    fn place_people(&mut self) {
+        let here = self.in_results.then(|| self.results.rows().get(self.focus.row()).map(|r| r.0)).flatten();
+        if !matches!(here, None | Some(Found::Titles)) {
+            return;
+        }
+        let Some((query, people)) = self.late.take_if(|late| late.0 == self.answered) else { return };
+        let col = self.focus.col();
+        (self.results.people, self.peopled) = (people, query);
+        self.count_rows();
+        if here.is_some() {
+            self.focus.set(0, col);
+        }
     }
 
     fn search(&mut self, cx: &mut Cx) {
@@ -119,6 +151,17 @@ impl SearchPage {
         }
         let text = query.trim().to_owned();
         let with_music = cx.libraries.iter().any(|l| l.media_types.contains(&Kind::Album));
+        let (name, asked) = (text.clone(), query.clone());
+        cx.spawn(
+            move |c| people(c, &name),
+            move |page: &mut Self, _, found| {
+                if page.keyboard.text == asked {
+                    // A failure leaves the other rows alone.
+                    page.late = Some((asked, found.unwrap_or_default()));
+                    page.place_people();
+                }
+            },
+        );
         cx.fetch(
             move |c| find(c, &text, with_music),
             move |page: &mut Self, _, found| {
@@ -135,6 +178,7 @@ impl SearchPage {
         let left = std::mem::take(&mut self.in_results);
         if left {
             self.focus.set(0, self.focus.col_of(0));
+            self.place_people();
         }
         left
     }
@@ -178,9 +222,13 @@ impl Page for SearchPage {
                 self.text_event(event, cx);
             }
             Key::Ok => self.open(cx),
-            Key::Up if self.focus.row() == 0 => self.in_results = false,
+            Key::Up if self.focus.row() == 0 => {
+                self.in_results = false;
+                self.place_people();
+            }
             _ => {
                 if self.focus.press(key) {
+                    self.place_people();
                     self.follow.moved(cx, |page: &mut Self, _| page.follow.settle());
                 }
             }
@@ -247,7 +295,8 @@ impl Page for SearchPage {
             rows.push(row);
             y += HEAD + height + SPACE;
         }
-        data.set_none(rows.is_empty() && !self.answered.is_empty() && self.answered == self.keyboard.text);
+        let heard = self.answered == self.keyboard.text && self.peopled == self.answered;
+        data.set_none(rows.is_empty() && !self.answered.is_empty() && heard);
         sync(&self.rows, rows);
         data.set_rows(self.rows.clone().into());
         data.set_raised(raised);
@@ -284,28 +333,48 @@ mod tests {
         assert!(!page.leave_results(), "the next Back is the page's");
     }
 
-    fn person(name: &str, departments: &[&str]) -> Person {
-        serde_json::from_value(serde_json::json!({"id": 1, "name": name, "departments": departments})).unwrap()
+    fn person(name: &str) -> Person {
+        serde_json::from_value(serde_json::json!({"id": 1, "name": name})).unwrap()
     }
 
     #[test]
-    fn people_who_play_or_direct_only() {
-        let kept = on_screen(vec![
-            person("actor", &["Acting"]),
-            person("writer", &["Writing"]),
-            person("singer", &[]),
-            person("director", &["Directing", "Writing"]),
-            person("singer who acts", &["Acting"]),
-        ]);
-        let names: Vec<&str> = kept.iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(names, ["actor", "director", "singer who acts"]);
+    fn a_director_who_plays_is_there_once_among_the_actors() {
+        let named = |id| Person { id, ..person("p") };
+        let all = once(vec![named(1), named(2)], vec![named(2), named(3)]);
+        assert_eq!(all.iter().map(|p| p.id).collect::<Vec<_>>(), [1, 2, 3]);
+    }
+
+    #[test]
+    fn late_people_never_move_the_focused_row() {
+        let artist = serde_json::from_value(serde_json::json!({"id": 2, "name": "b", "avatarUrl": null})).unwrap();
+        let mut page = SearchPage::new();
+        let results = Results { titles: vec![Media::default(); 3], artists: vec![artist], ..Results::default() };
+        page.set(results, "a".into());
+        page.in_results = true;
+        page.focus.set(1, 0);
+        page.late = Some(("a".into(), vec![person("p")]));
+        page.place_people();
+        assert!(page.results.people.is_empty(), "they would push the artists down");
+        page.focus.set(0, 2);
+        page.place_people();
+        assert_eq!((page.results.people.len(), page.focus.row(), page.focus.col()), (1, 0, 2));
+    }
+
+    #[test]
+    fn people_wait_for_the_films_of_their_query() {
+        let mut page = SearchPage::new();
+        page.late = Some(("ab".into(), vec![person("p")]));
+        page.set(Results::default(), "a".into());
+        assert!(page.results.people.is_empty());
+        page.set(Results::default(), "ab".into());
+        assert_eq!(page.results.people.len(), 1);
     }
 
     #[test]
     fn people_come_after_the_films_and_before_the_music() {
         let results = Results {
             titles: vec![Media::default()],
-            people: vec![person("a", &["Acting"])],
+            people: vec![person("a")],
             artists: vec![serde_json::from_value(serde_json::json!({"id": 2, "name": "b", "avatarUrl": null})).unwrap()],
             ..Results::default()
         };
