@@ -934,13 +934,14 @@ impl App {
     pub fn key(&mut self, key: Key) {
         self.cx.running = self.pressed.elapsed() < HELD;
         self.pressed = Instant::now();
+        let called_off = self.keep_up();
         if self.wake() {
             return;
         }
         if key == Key::Power {
             return self.sleep_by_choice();
         }
-        if self.volume_key(key) || self.separate_key(key) {
+        if self.volume_key(key) || called_off || self.separate_key(key) {
             return;
         }
         // Play and Pause are one button to the pages; a player is only told what changes it.

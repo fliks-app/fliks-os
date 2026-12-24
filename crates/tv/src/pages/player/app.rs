@@ -122,6 +122,8 @@ impl App {
     /// `then` runs once the server has released the session, at once without one.
     pub fn close_player_then(&mut self, then: impl FnOnce(&mut App) + Send + 'static) {
         let Some(mut session) = self.playing.take() else { return then(self) };
+        // Left for good: an episode change goes through `replace`.
+        self.drop_timer();
         self.write_choices(Duration::ZERO);
         self.cx.sought.give_up(session.asked.take());
         self.video.stop();
@@ -239,6 +241,13 @@ impl App {
                 self.cx.save_prefs();
                 self.apply_sound();
             }
+            Some(Leave::Timer(sleep)) => self.cx.sleep = sleep,
+            Some(Leave::SleepNow(over)) => {
+                if over {
+                    self.close_player();
+                }
+                self.sleep_by_choice();
+            }
             Some(Leave::SignIn) => self.expired(),
             None => {}
         }
@@ -250,6 +259,7 @@ impl App {
         session.sound_delay = self.cx.sound.delay(&self.cx.prefs.settings.sound);
         session.size = self.cx.prefs.settings.playback.subtitles.size;
         session.night = self.cx.prefs.settings.sound.night;
+        session.sleep = self.cx.sleep;
         let leave = session.tick(&mut self.video, &mut sheet);
         session.follow_delay(&self.cx.client, &self.memory, &self.video);
         let failed = session.unanswered();
@@ -322,6 +332,8 @@ impl App {
             || data.get_menu() != 0
             || data.get_next_in() >= 0
             || data.get_next_waits() > 0
+            || !data.get_lower().is_empty()
+            || self.warned()
             || data.get_trouble() != 0
             || self.toast.1
             || self.volume.shown;

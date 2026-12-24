@@ -4,6 +4,7 @@ mod app;
 mod controls;
 mod hold;
 mod preview;
+mod stalls;
 mod stats;
 mod view;
 
@@ -22,11 +23,14 @@ use fliks_core::tracks::{remembered_audio, remembered_subtitle};
 use fliks_system::audio::DELAY_STEP;
 use slint::{Timer, VecModel};
 
+use crate::pages::Sleep;
+use crate::pages::settings::SLEEP;
 use crate::prefs;
 use crate::video::Video;
 use crate::{PlayerChoice, StatLine};
-use controls::{Action, Context, Controls, Menu, Watching};
+use controls::{Action, Context, Controls, Menu, Watching, seek_step};
 use preview::Sheet;
+use stalls::Stalls;
 
 /// What to play: a film, or an episode of a series.
 #[derive(Clone, Copy, PartialEq)]
@@ -50,6 +54,9 @@ pub enum Leave {
     SubtitleSize(usize),
     /// Night mode, the Sound setting, to the other side.
     Night,
+    Timer(Option<Sleep>),
+    /// The title ended under the sleep timer; true when nothing is left to show.
+    SleepNow(bool),
 }
 
 #[derive(Clone, Copy)]
@@ -58,7 +65,14 @@ enum More {
     Zoom,
     Chapters,
     Versions,
+    Timer,
 }
+
+/// The minutes the player's timer offers: the Power setting's, up to an hour and a half.
+const TIMERS: usize = 6;
+
+/// A lower quality offered and left alone goes after this.
+const OFFERED: Duration = Duration::from_secs(20);
 
 /// Why nothing plays.
 pub enum Trouble {
@@ -142,6 +156,13 @@ pub struct Session {
     ended: bool,
     skipped_intro: bool,
     skipped_credits: bool,
+    /// The sleep timer, as the app keeps it.
+    pub sleep: Option<Sleep>,
+    stalls: Stalls,
+    /// Since when a lower quality is offered.
+    offer: Option<Instant>,
+    /// It was offered for this title: not again.
+    offered: bool,
 }
 
 impl Session {
@@ -184,12 +205,17 @@ impl Session {
             ended: false,
             skipped_intro: false,
             skipped_credits: false,
+            sleep: None,
+            stalls: Stalls::default(),
+            offer: None,
+            offered: false,
         }
     }
 
     /// Takes over what the previous session of the same sitting had.
     pub fn continues(&mut self, old: &Session) {
         (self.speed, self.zoom, self.watching, self.stats) = (old.speed, old.zoom, old.watching, old.stats);
+        self.offered = old.offered && old.target == self.target;
     }
     #[allow(clippy::too_many_arguments)]
     pub fn start(
@@ -264,7 +290,7 @@ impl Session {
 
     /// Whether the next episode may start by itself.
     fn chains(&self) -> bool {
-        self.habits.next_episode && !(self.habits.still_watching && self.watching.asks(Instant::now()))
+        self.sleep != Some(Sleep::End) && self.habits.next_episode && !(self.habits.still_watching && self.watching.asks(Instant::now()))
     }
 
     /// Why the next episode waits: 1 the setting, 2 nobody may be watching.
@@ -289,8 +315,21 @@ impl Session {
             skip: self.picture_since.is_some()
                 && info.and_then(|i| i.markers.intro).is_some_and(|m| at >= m.start_seconds && at < m.end_seconds),
             next: self.next().is_some(),
+            lower: self.offer.is_some(),
             settings: false,
         }
+    }
+
+    /// Real time until the title ends, at the speed it plays.
+    pub fn left(&self) -> Option<Duration> {
+        let cx = self.context();
+        let known = self.picture_since.is_some() && self.trouble.is_none() && cx.duration > 0.0;
+        known.then(|| Duration::from_secs_f64((cx.duration - cx.position).max(0.0) / SPEEDS[self.speed]))
+    }
+
+    /// The row of the quality list just under the one playing.
+    fn lower(&self) -> Option<usize> {
+        lower(self.playback.as_ref()?.info(), self.quality.as_deref())
     }
 
     /// Moves events between the player and the session, and lets time pass.
@@ -304,6 +343,8 @@ impl Session {
         for notice in notices {
             match notice {
                 Notice::Loading => {
+                    // Where a jump asked before the picture starts from.
+                    self.position.seconds = video.position().seconds;
                     eprintln!("player: loadfile {} ms", self.since.elapsed().as_millis());
                     (self.reopening, self.reconnecting) = (false, false);
                     if refused {
@@ -323,17 +364,20 @@ impl Session {
         }
         if ended {
             let next = self.next().filter(|_| !self.controls.countdown.cancelled() && self.habits.next_episode);
+            let sleeps = self.sleep == Some(Sleep::End);
             return match next {
                 Some(next) if self.chains() && self.controls.menu.is_none() => Some(self.chain(next)),
                 Some(_) => {
                     self.controls.hide();
                     self.ended = true;
-                    None
+                    sleeps.then_some(Leave::SleepNow(false))
                 }
+                None if sleeps => Some(Leave::SleepNow(true)),
                 None => Some(Leave::Close),
             };
         }
         if !video.has_picture() || self.trouble.is_some() {
+            self.stalls.disturbed(now);
             return None;
         }
         if self.picture_since.is_none() {
@@ -342,6 +386,15 @@ impl Session {
         }
         self.asked = None;
         self.position = video.position();
+        let away = self.reconnecting || self.reopening || self.playback.as_ref().is_some_and(Playback::unanswered);
+        if away || video.seeking() || self.position.paused {
+            self.stalls.disturbed(now);
+        } else if self.stalls.tick(now, video.stalled()) && !self.offered && self.lower().is_some() {
+            (self.offer, self.offered) = (Some(now), true);
+        }
+        if self.offer.is_some_and(|at| now - at >= OFFERED) {
+            self.offer = None;
+        }
         let cx = self.context();
         let markers = self.playback.as_ref().map(|p| p.info().markers).unwrap_or_default();
         // A place only asked for is not reached: no marker acts on it.
@@ -365,7 +418,8 @@ impl Session {
             }
         }
         let credits = outro.map_or(cx.duration - CREDITS, |m| m.start_seconds);
-        let near_end = self.next().is_some() && cx.duration > 0.0 && cx.position >= credits;
+        let stops_here = self.sleep == Some(Sleep::End);
+        let near_end = !stops_here && self.next().is_some() && cx.duration > 0.0 && cx.position >= credits;
         let auto = self.chains();
         // The count waits while a list is open or a button has the focus.
         let held = self.position.paused || self.controls.menu.is_some() || self.controls.button.is_some();
@@ -426,6 +480,10 @@ impl Session {
             return None;
         }
         if !video.has_picture() {
+            let loaded = self.playback.as_ref().is_some_and(|p| p.info().file_id > 0);
+            if loaded && let Some(to) = unseen_jump(key, self.position.seconds, self.context().duration) {
+                self.sought(to);
+            }
             return (key == Key::Back).then_some(Leave::Close);
         }
         self.position = video.position();
@@ -446,6 +504,12 @@ impl Session {
                 self.stats = if self.stats.is_some() { None } else { Some(Instant::now() - STATS) };
             }
             Action::Next => return self.next().map(Leave::Next),
+            Action::Keep => self.offer = None,
+            Action::Lower => {
+                let row = self.lower();
+                self.offer = None;
+                return self.choose(Menu::Quality, row?, client, memory, video);
+            }
             Action::Open(menu) => {
                 let current = self.choices().iter().position(|c| c.current).unwrap_or(0);
                 self.controls.menu = Some((menu, current));
@@ -460,6 +524,7 @@ impl Session {
                     let menu = match item {
                         More::Chapters => Menu::Chapters,
                         More::Versions => Menu::Versions,
+                        More::Timer => Menu::Timer,
                         _ => Menu::Speed,
                     };
                     self.controls.open(menu);
@@ -476,6 +541,14 @@ impl Session {
             Action::Choose(Menu::Chapters, row) => {
                 let at = self.playback.as_ref()?.info().chapters.get(row)?.start_seconds;
                 self.seek_exact(video, at);
+            }
+            Action::Choose(Menu::Timer, row) => {
+                let chosen = match row {
+                    0 => None,
+                    row if row < TIMERS => SLEEP.get(row).copied().map(Sleep::after),
+                    _ => Some(Sleep::End),
+                };
+                return Some(Leave::Timer(chosen));
             }
             Action::Choose(Menu::Versions, row) => {
                 let info = self.playback.as_ref()?.info();
@@ -543,6 +616,7 @@ impl Session {
         let mut rows = vec![More::Speed, More::Zoom];
         rows.extend((info.chapters.len() > 1).then_some(More::Chapters));
         rows.extend((info.versions.len() > 1).then_some(More::Versions));
+        rows.push(More::Timer);
         rows
     }
 
@@ -558,13 +632,20 @@ impl Session {
         if self.ended && action == remote::Action::Next {
             return self.next().map(|n| Some(Leave::Next(n))).ok_or("no_next");
         }
+        if let remote::Action::Seek(to) = action
+            && !video.has_picture()
+            && self.playback.is_some()
+            && self.trouble.is_none()
+        {
+            self.sought(within_title(to, self.context().duration));
+            return Ok(None);
+        }
         let playback = self.playback.as_ref().filter(|_| video.has_picture() && self.trouble.is_none()).ok_or("no_player")?;
         let info = playback.info();
         let (menu, row) = match action {
             remote::Action::Next => return self.next().map(|n| Some(Leave::Next(n))).ok_or("no_next"),
             remote::Action::Seek(to) => {
-                let end = self.context().duration;
-                self.seek(video, if end > 0.0 { to.clamp(0.0, end) } else { to.max(0.0) });
+                self.seek(video, within_title(to, self.context().duration));
                 return Ok(None);
             }
             remote::Action::Play | remote::Action::Pause | remote::Action::Toggle => {
@@ -610,11 +691,12 @@ impl Session {
                 memory.change(&title, |p| p.subtitle = Some(value))
             }
             Menu::Quality => {
+                self.offer = None;
                 let rungs = playback.info().qualities.clone();
                 return Some(self.pick_quality(row, &rungs));
             }
             // Handled where the key is.
-            Menu::More | Menu::Speed | Menu::Chapters | Menu::Versions => return None,
+            Menu::More | Menu::Speed | Menu::Chapters | Menu::Versions | Menu::Timer => return None,
         };
         if let Err(e) = stored {
             eprintln!("cannot remember the choice: {e}");
@@ -633,6 +715,31 @@ impl Session {
         // Row 1 is the best quality: kept as none, so every title gets its own best.
         Leave::Quality(self.quality.clone().filter(|_| row > 1))
     }
+}
+
+/// The list goes from the best quality down; `picked` is none on automatic.
+fn lower(info: &Info, picked: Option<&str>) -> Option<usize> {
+    let rungs = &info.qualities;
+    let place = |id: &str| rungs.iter().position(|q| q.id == id);
+    let playing = picked.and_then(place).or_else(|| info.quality.as_deref().and_then(place));
+    let at = playing.or(info.direct_play.then_some(0))?;
+    // Row 0 is automatic.
+    (at + 1 < rungs.len()).then_some(at + 2)
+}
+
+/// `duration` is 0 while unknown.
+fn within_title(to: f64, duration: f64) -> f64 {
+    if duration > 0.0 { to.clamp(0.0, duration) } else { to.max(0.0) }
+}
+
+/// Where a jump button leads before there is a picture: the last one asked wins.
+fn unseen_jump(key: Key, from: f64, duration: f64) -> Option<f64> {
+    let way = match key {
+        Key::Left | Key::Rewind => -1.0,
+        Key::Right | Key::Forward => 1.0,
+        _ => return None,
+    };
+    Some(within_title(from + way * seek_step(0), duration - 1.0))
 }
 
 /// The marker the film is in; `at` is none while the place is only asked for.
@@ -734,6 +841,51 @@ mod tests {
         assert_eq!(newly_kept(&mut told, &episode(11), &picks), Some(0.0));
         assert_eq!(newly_kept(&mut told, &Info::default(), &picks), None, "subtitles off");
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn the_timer_keeps_to_the_end_of_the_episode_it_plays() {
+        let mut session = Session::new(1, Target { media: 1, episode: Some(2) });
+        session.habits.next_episode = true;
+        assert!(session.chains());
+        session.sleep = Some(Sleep::End);
+        assert!(!session.chains(), "no next episode by itself");
+        session.sleep = Some(Sleep::after(15));
+        assert!(session.chains(), "minutes run over episodes");
+    }
+
+    #[test]
+    fn the_lower_quality_is_the_next_of_the_list() {
+        let rungs = ["original", "1080p", "720p"].map(|id| Quality { id: id.into(), ..Default::default() });
+        let info = Info { qualities: rungs.to_vec(), quality: Some("1080p".into()), ..Info::default() };
+        assert_eq!(lower(&info, None), Some(3), "under the one served, after Automatic");
+        assert_eq!(lower(&info, Some("original")), Some(2));
+        assert_eq!(lower(&info, Some("720p")), None, "nothing lower");
+        assert_eq!(lower(&Info::default(), None), None, "no list");
+        let as_it_is = Info { quality: None, direct_play: true, ..info };
+        assert_eq!(lower(&as_it_is, None), Some(2));
+    }
+
+    #[test]
+    fn a_title_is_offered_a_lower_quality_once() {
+        let target = Target { media: 1, episode: Some(2) };
+        let mut old = Session::new(1, target);
+        old.offered = true;
+        let mut again = Session::new(2, target);
+        again.continues(&old);
+        assert!(again.offered, "a retry of the same one");
+        let mut next = Session::new(3, Target { media: 1, episode: Some(3) });
+        next.continues(&old);
+        assert!(!next.offered);
+    }
+
+    #[test]
+    fn jumps_before_the_picture_add_up_and_stay_inside_the_title() {
+        let first = unseen_jump(Key::Forward, 100.0, 3000.0).unwrap();
+        assert_eq!(unseen_jump(Key::Right, first, 3000.0), Some(120.0));
+        assert_eq!(unseen_jump(Key::Left, 5.0, 3000.0), Some(0.0));
+        assert_eq!(unseen_jump(Key::Forward, 2995.0, 3000.0), Some(2999.0));
+        assert_eq!(unseen_jump(Key::Ok, 100.0, 3000.0), None);
     }
 
     #[test]

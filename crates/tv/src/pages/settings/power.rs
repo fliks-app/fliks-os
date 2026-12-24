@@ -1,16 +1,14 @@
-use std::time::{Duration, Instant};
-
 use fliks_core::focus::Key;
 
 use super::Pane;
 use crate::cursor::Cursor;
-use crate::pages::{ChoicePage, Cmd, Cx, choice};
+use crate::pages::{ChoicePage, Cmd, Cx, Sleep, choice};
 use crate::sheet::{Sheet, row};
 use crate::{Btn, Head, Note, Row, RowKind, Title};
 
 /// Minutes; 0 is never.
 const SAVER: [u32; 5] = [0, 2, 5, 10, 30];
-const SLEEP: [u32; 7] = [0, 15, 30, 45, 60, 90, 120];
+pub const SLEEP: [u32; 7] = [0, 15, 30, 45, 60, 90, 120];
 const IDLE: [u32; 4] = [0, 60, 120, 240];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -55,7 +53,13 @@ fn minutes(all: &[u32], current: u32, none: Title) -> Vec<Row> {
 
 fn options(item: Item, cx: &Cx) -> Vec<Row> {
     match item {
-        Item::Sleep => minutes(&SLEEP, cx.sleep.map_or(0, |s| s.0), Title::Off),
+        Item::Sleep => {
+            let chosen = match cx.sleep {
+                Some(Sleep::At(m, _)) => m,
+                _ => 0,
+            };
+            minutes(&SLEEP, chosen, Title::Off)
+        }
         Item::Idle => minutes(&IDLE, cx.prefs.settings.power.sleep_idle, Title::Never),
         _ => minutes(&SAVER, cx.prefs.settings.power.saver, Title::Off),
     }
@@ -96,8 +100,7 @@ impl Pane for Power {
 
     fn chosen(&mut self, index: usize, cx: &mut Cx) {
         if self.choosing == Item::Sleep {
-            let after = |m: u32| (m, Instant::now() + Duration::from_secs(u64::from(m) * 60));
-            cx.sleep = SLEEP.get(index).copied().filter(|&m| m > 0).map(after);
+            cx.sleep = SLEEP.get(index).copied().filter(|&m| m > 0).map(Sleep::after);
             return;
         }
         let power = &mut cx.prefs.settings.power;

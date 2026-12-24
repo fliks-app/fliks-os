@@ -10,6 +10,7 @@ mod sound;
 mod system;
 
 pub(super) use playback::SIZES;
+pub(super) use power::SLEEP;
 
 use std::any::Any;
 use std::rc::Rc;

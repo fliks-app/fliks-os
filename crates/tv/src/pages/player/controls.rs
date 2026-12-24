@@ -35,6 +35,7 @@ pub enum Menu {
     Speed,
     Chapters,
     Versions,
+    Timer,
 }
 
 #[derive(Debug, PartialEq)]
@@ -48,6 +49,9 @@ pub enum Action {
     /// Left or Right on a row of a menu: -1 or 1.
     Adjust(Menu, usize, i32),
     Stats,
+    /// The lower quality offered after stalls, taken or not.
+    Lower,
+    Keep,
     Close,
 }
 
@@ -59,6 +63,8 @@ pub struct Context {
     pub skip: bool,
     /// Another episode follows: the button for it is there.
     pub next: bool,
+    /// A lower quality is offered.
+    pub lower: bool,
     /// The open list ends with settings, which Up from its first row goes round to.
     pub settings: bool,
 }
@@ -180,7 +186,7 @@ impl Controls {
                 }
                 Key::Down => self.menu = Some((menu, (row + 1).min(rows.saturating_sub(1)))),
                 Key::Back => {
-                    let nested = matches!(menu, Menu::Speed | Menu::Chapters | Menu::Versions);
+                    let nested = matches!(menu, Menu::Speed | Menu::Chapters | Menu::Versions | Menu::Timer);
                     self.menu = nested.then_some((Menu::More, 0));
                     return nested.then_some(Action::Open(Menu::More));
                 }
@@ -199,6 +205,8 @@ impl Controls {
         if key == Key::Back {
             if counting {
                 self.countdown.cancel();
+            } else if cx.lower {
+                return Some(Action::Keep);
             } else if self.shown {
                 self.hide();
             } else {
@@ -215,6 +223,9 @@ impl Controls {
             if counting && self.button.is_none() {
                 self.countdown.cancel();
                 return Some(Action::Next);
+            }
+            if self.button.is_none() && cx.lower {
+                return Some(Action::Lower);
             }
             if self.button.is_none() && skip {
                 self.skip_dismissed = true;
@@ -292,7 +303,7 @@ impl Controls {
 mod tests {
     use super::*;
 
-    const CX: Context = Context { position: 100.0, duration: 4000.0, skip: false, next: false, settings: false };
+    const CX: Context = Context { position: 100.0, duration: 4000.0, skip: false, next: false, lower: false, settings: false };
 
     fn ms(start: Instant, ms: u64) -> Instant {
         start + Duration::from_millis(ms)
@@ -398,6 +409,16 @@ mod tests {
             c.key(Key::Right, start, CX, 0);
         });
         assert_eq!(c.button, Some(5), "no episode, no button");
+    }
+
+    #[test]
+    fn ok_takes_the_lower_quality_and_back_keeps_this_one() {
+        let (mut c, start) = (Controls::default(), Instant::now());
+        let cx = Context { lower: true, skip: true, ..CX };
+        assert_eq!(c.key(Key::Ok, start, cx, 0), Some(Action::Lower));
+        assert_eq!(c.key(Key::Back, start, cx, 0), Some(Action::Keep));
+        c.key(Key::Down, start, cx, 0);
+        assert_eq!(c.key(Key::Ok, start, cx, 0), Some(Action::Toggle), "a focused button comes first");
     }
 
     #[test]

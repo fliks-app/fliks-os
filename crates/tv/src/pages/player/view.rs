@@ -7,9 +7,10 @@ use fliks_core::tracks::{Subtitle, language};
 use slint::{ComponentHandle, ModelRc};
 
 use super::controls::Menu;
-use super::{More, SPEEDS, STATS, Session, Trouble, size_row, stats};
+use super::{More, SPEEDS, STATS, Session, TIMERS, Trouble, size_row, stats};
 use crate::draw::{clock, scroll, sync};
-use crate::pages::settings::SIZES;
+use crate::pages::Sleep;
+use crate::pages::settings::{SIZES, SLEEP};
 use crate::video::Video;
 use crate::{AppWindow, PlayerChoice, PlayerData, Title};
 
@@ -58,6 +59,7 @@ pub fn hidden(window: &AppWindow) {
     data.set_skip(false);
     data.set_next_in(-1);
     data.set_next_waits(0);
+    data.set_lower("".into());
     data.set_loading(false);
     data.set_reconnecting(false);
 }
@@ -120,6 +122,14 @@ impl Session {
                     More::Zoom => PlayerChoice { kind: 3, current: self.zoom, ..PlayerChoice::default() },
                     More::Chapters => PlayerChoice { kind: 4, ..PlayerChoice::default() },
                     More::Versions => PlayerChoice { kind: 5, ..PlayerChoice::default() },
+                    More::Timer => {
+                        let (flags, label) = match self.sleep {
+                            None => (0, String::new()),
+                            Some(Sleep::At(m, _)) => (1, format!("{m} min")),
+                            Some(Sleep::End) => (2 + i32::from(self.target.episode.is_some()), String::new()),
+                        };
+                        PlayerChoice { kind: 10, flags, label: label.into(), ..PlayerChoice::default() }
+                    }
                 })
                 .collect(),
             Menu::Speed => SPEEDS
@@ -142,6 +152,22 @@ impl Session {
                         ..PlayerChoice::default()
                     })
                     .collect()
+            }
+            Menu::Timer => {
+                let chosen = |m| matches!(self.sleep, Some(Sleep::At(at, _)) if at == m);
+                let off = PlayerChoice { off: true, current: self.sleep.is_none(), ..PlayerChoice::default() };
+                let minutes = SLEEP[1..TIMERS].iter().map(|&m| PlayerChoice {
+                    label: format!("{m} min").into(),
+                    current: chosen(m),
+                    ..PlayerChoice::default()
+                });
+                let end = PlayerChoice {
+                    kind: 11,
+                    flags: i32::from(self.target.episode.is_some()),
+                    current: self.sleep == Some(Sleep::End),
+                    ..PlayerChoice::default()
+                };
+                std::iter::once(off).chain(minutes).chain([end]).collect()
             }
             Menu::Versions => info
                 .versions
@@ -190,7 +216,11 @@ impl Session {
         let offered = self.ended || self.controls.countdown.offered();
         data.set_next_in(next.map_or(-1, |s| s as i32));
         data.set_next_waits(if offered { self.waits().unwrap_or(1) } else { 0 });
-        data.set_skip(cx.skip && !self.controls.skip_dismissed() && next.is_none() && !offered && self.controls.menu.is_none());
+        let card = next.is_some() || offered;
+        let lower = self.lower().filter(|_| self.offer.is_some() && !card && picture);
+        let label = lower.and_then(|row| Some(self.playback.as_ref()?.info().qualities.get(row - 1)?.label.clone()));
+        data.set_lower(label.unwrap_or_default().into());
+        data.set_skip(cx.skip && !self.controls.skip_dismissed() && !card && lower.is_none() && self.controls.menu.is_none());
         data.set_shown(self.controls.shown && picture);
         let title = self.title.as_ref();
         data.set_title(title.map_or("", |t| t.title.as_str()).into());
