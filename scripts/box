@@ -104,7 +104,7 @@ restore() {
 }
 
 # The box's own target directory, profile box.
-built() { echo "${CROSS_CACHE:-$HOME/.cache/fliks-os/cross}/target/aarch64-unknown-linux-gnu/$1"; }
+built() { echo "$("$repo/scripts/cross-cache.sh" target)/aarch64-unknown-linux-gnu/$1"; }
 
 build() {
     local profile=$1 flags=$2
