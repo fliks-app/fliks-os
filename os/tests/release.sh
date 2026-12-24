@@ -19,9 +19,8 @@ found=$(cd "$root" && find . \( -name dropbear -o -name dropbearmulti -o -name s
 app=$root/usr/bin/fliks-tv
 # A script or a missing app would pass the string checks below.
 [ "$(head -c 4 "$app" | tail -c 3)" = ELF ] || fail "no app"
-for s in FLIKS_TV_SCRIPT SLINT_MCP_PORT; do
-	! grep -aqF "$s" "$app" || fail "$s in the app"
-done
+# The list of dev doors is that script's.
+found=$("$(dirname "$0")/../../scripts/check-release-app.sh" "$app" 2>/dev/null) || fail "dev access in the app: $(echo "$found" | tr '\n' ' ')"
 
 # A box without it never updates again.
 [ "$(head -c 4 "$root/usr/libexec/fliks-fetch" 2>/dev/null | tail -c 3)" = ELF ] || fail "no fetcher"

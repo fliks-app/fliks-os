@@ -5,6 +5,7 @@ FLIKS_APP_LICENSE = AGPL-3.0-only
 
 define FLIKS_APP_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(if $(FLIKS_APP_BINARY),$(FLIKS_APP_BINARY),$(@D)/placeholder.sh) $(TARGET_DIR)/usr/bin/fliks-tv
+	$(if $(FLIKS_LICENSES),$(INSTALL) -D -m 0644 $(FLIKS_LICENSES) $(TARGET_DIR)/usr/share/fliks/licenses.txt)
 endef
 
 define FLIKS_APP_USERS
