@@ -7,6 +7,7 @@ export enum Note {
     wifi-off, invalid-address,
     searching, pairing, passkey, trusting, linking, waiting-input, ready, no-input, connect-failed, pairing-refused,
     busy, last-control, no-device, bluetooth-missing, saved, reset-again, cable, sign-in-page, black-screen, no-press,
+    please-wait, share-denied, share-not-found, share-unreachable, share-unsupported, share-taken, disk-busy, disk-ejected,
 }
 
 export component StatusLine inherits Label {
@@ -15,7 +16,8 @@ export component StatusLine inherits Label {
     private property <bool> bad: note != Note.none && note != Note.connecting && note != Note.searching && note != Note.pairing
         && note != Note.passkey && note != Note.trusting && note != Note.linking && note != Note.waiting-input
         && note != Note.ready && note != Note.saved && note != Note.cancelled && note != Note.no-device && note != Note.reset-again && note != Note.cable
-        && note != Note.black-screen && note != Note.no-press;
+        && note != Note.black-screen && note != Note.no-press
+        && note != Note.please-wait && note != Note.disk-ejected;
     height: 40px;
     color: bad ? Theme.error : Theme.mu;
     overflow: elide;
@@ -50,6 +52,14 @@ export component StatusLine inherits Label {
         : note == Note.cable ? @tr("Or plug a network cable into the box")
         : note == Note.black-screen ? @tr("Black screen? Hold the Back button for 10 s")
         : note == Note.no-press ? @tr("No button received. Some buttons send nothing to the box")
+        : note == Note.please-wait ? @tr("Please wait…")
+        : note == Note.share-denied ? @tr("Wrong user or password")
+        : note == Note.share-not-found ? @tr("Folder not found")
+        : note == Note.share-unreachable ? @tr("Nothing answers at this address")
+        : note == Note.share-unsupported ? @tr("This device is too old")
+        : note == Note.share-taken ? @tr("This folder is already there")
+        : note == Note.disk-busy ? @tr("Disk in use. Try again later")
+        : note == Note.disk-ejected ? @tr("You can unplug the disk")
         : note == Note.sign-in-page ? @tr("This Wi-Fi won't work here. Choose another")
         : "";
 }

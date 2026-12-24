@@ -7,6 +7,8 @@ pub enum Step {
     Remote,
     Language,
     Network,
+    /// A server that exists, or this box.
+    Place,
     Server,
     SignIn,
 }
@@ -19,6 +21,8 @@ pub struct Facts {
     pub control: bool,
     pub language: bool,
     pub online: bool,
+    /// This box can run a server.
+    pub host: bool,
     pub server: bool,
     pub signed_in: bool,
 }
@@ -26,11 +30,12 @@ pub struct Facts {
 /// The step after `after`; `None` when everything is done.
 pub fn next(after: Option<Step>, facts: Facts) -> Option<Step> {
     use Step::*;
-    [Choose, Remote, Language, Network, Server, SignIn].into_iter().filter(|&s| after.is_none_or(|a| s > a)).find(|s| match s {
+    [Choose, Remote, Language, Network, Place, Server, SignIn].into_iter().filter(|&s| after.is_none_or(|a| s > a)).find(|s| match s {
         Choose => facts.phone && !facts.signed_in,
         Remote => !facts.control,
         Language => !facts.language,
         Network => !facts.online,
+        Place => facts.host && !facts.server,
         Server => !facts.server,
         SignIn => !facts.signed_in,
     })
@@ -51,7 +56,10 @@ mod tests {
         // A cable and a working remote: straight to the language.
         let wired = Facts { control: true, online: true, ..Facts::default() };
         assert_eq!(order(wired), [Language, Server, SignIn]);
-        let done = Facts { phone: true, control: true, language: true, online: true, server: true, signed_in: true };
+        let host = Facts { host: true, ..wired };
+        assert_eq!(order(host), [Language, Place, Server, SignIn]);
+        assert_eq!(order(Facts { server: true, ..host }), [Language, SignIn]);
+        let done = Facts { phone: true, control: true, language: true, online: true, host: true, server: true, signed_in: true };
         assert_eq!(order(done), []);
     }
 }

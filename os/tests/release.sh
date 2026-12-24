@@ -34,8 +34,19 @@ done
 media=$(awk -F: '$1 == "fliks-media" { print $3 }' "$root/etc/group")
 [ "$media" = 972 ] || fail "the group of the disks is $media, their files belong to 972"
 
-owner=$(awk -F: '$1 == "fliks" { print $3 ":" $4 }' "$root/etc/passwd")
-[ "$owner" = 103:111 ] || fail "the app's user is $owner, /data/fliks belongs to 103:111"
+# Their files are on /data, whatever image comes next.
+while read -r name owner; do
+	found=$(awk -F: -v n="$name" '$1 == n { print $3 ":" $4 }' "$root/etc/passwd")
+	[ "$found" = "$owner" ] || fail "$name is $found, its files on /data belong to $owner"
+done <<END
+fliks 103:111
+systemd-timesync 102:105
+fliks-db 970:970
+fliks-server 971:971
+END
+
+found=$(find "$root/etc/avahi/services" -type f ! -name fliks.service 2>/dev/null | sed 's|.*/||' | tr '\n' ' ')
+[ -z "$found" ] || fail "announced on the network: $found"
 
 open=$(awk -F: '$2 !~ /^[*!]/ { print $1 }' "$root/etc/shadow" | tr '\n' ' ')
 [ -z "$open" ] || fail "accounts with a password or none: $open"
@@ -48,7 +59,7 @@ found=$(find "$root/etc/systemd" "$root/usr/lib/systemd" -path '*.wants/*' \( -n
 # What a release starts by itself: a new unit is added here on purpose.
 known='NetworkManager.service bluealsa.service bluetooth.service clonesetup.target dbus.service dbus.socket
 dev-hugepages.mount dev-mqueue.mount fliks-app.service fliks-confirm.path fliks-data.service fliks-erase.path
-fliks-fetch.path fliks-fetch.timer fliks-reset.service fliks-splash.service fliks-storage.path fliks-trial.timer fliks-update.path
+fliks-fetch.path fliks-fetch.timer fliks-reset.service fliks-server-update.path fliks-server.service fliks-splash.service fliks-storage.path fliks-trial.timer fliks-update.path
 getty.target kmod-static-nodes.service media.mount polkit.service remote-fs.target sys-fs-fuse-connections.mount
 sys-kernel-config.mount sys-kernel-debug.mount sys-kernel-tracing.mount systemd-ask-password-console.path
 systemd-ask-password-wall.path systemd-ask-password.socket systemd-creds.socket

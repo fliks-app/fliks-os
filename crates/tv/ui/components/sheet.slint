@@ -7,10 +7,11 @@ import { KeyName, RemoteKey } from "remote.slint";
 
 export enum RowKind { card, item, header }
 export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, language, name, address, gateway, dns, mode, version, film, show, disc, song, playlist, screen, speaker, collection, heart, history }
-export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output, audio-track, subtitles, tv, time, updates, help, episodes, actions, adjustments }
+export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output, audio-track, subtitles, tv, time, updates, help, episodes, actions, adjustments, own-server, disks, folders }
 export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
     reachable, unreachable, auto, fixed, going-back, replay, hides-spoilers, set-on, asks-then-sleeps, asks-then-stops,
+    ready, starting, updating, free, unreadable, denied,
 }
 export enum Title {
     none, server, account, network, device-name, language, version, wired, wifi, address, gateway, dns, mode,
@@ -18,6 +19,9 @@ export enum Title {
     buttons, every-genre, unwatched, by-added, by-title, by-year, by-artist, by-album, by-plays, by-played,
     movies, shows, albums, artists, songs, playlists,
     all-titles, collections, video-playlists, favourites, history, cast,
+    // the box's own server
+    place, place-existing, place-here, host-unavailable, host-box-old, host-no-internet, host-not-starting,
+    web-page, disk, disk-writable, disk-eject, network-folder, share-add, share-remove, share-host, share-path, share-user, share-password, server-delete,
     // One block per settings section: add under its own comment.
     // picture
     resolution, automatic, match-rate, hdr, reduce-motion, keep-picture, manual,
@@ -56,6 +60,7 @@ export struct SheetButton { label: Btn, focused: bool }
 export global TitleText {
     public pure function of(title: Title, text: string) -> string {
         return title == Title.all-titles ? @tr("All titles")
+            : title == Title.server-delete ? @tr("Delete the server and its library")
             : title == Title.collections ? @tr("Collections")
             : title == Title.video-playlists ? @tr("Video playlists")
             : title == Title.favourites ? @tr("Favorites")
@@ -75,6 +80,24 @@ export global TitleText {
             : title == Title.mode ? @tr("Addressing")
             : title == Title.addressing ? @tr("Advanced")
             : title == Title.choose-language ? "Langue · Language"
+            : title == Title.place ? @tr("Your Fliks server")
+            : title == Title.place-existing ? @tr("I already have one")
+            : title == Title.place-here ? @tr("Install it on this box")
+            : title == Title.web-page ? @tr("Open on the web")
+            : title == Title.disk ? @tr("Disk")
+            : title == Title.disk-writable ? @tr("Allow changes")
+            : title == Title.disk-eject ? @tr("Eject")
+            : title == Title.network-folder ? @tr("Network folder")
+            : title == Title.share-add ? @tr("Add a network folder")
+            : title == Title.share-remove ? @tr("Remove")
+            : title == Title.share-host ? @tr("Name or address of the NAS")
+            : title == Title.share-path ? @tr("Name of the shared folder")
+            : title == Title.share-user ? @tr("User (empty if none)")
+            : title == Title.share-password ? @tr("Password")
+            : title == Title.host-unavailable ? @tr("Not possible on this box")
+            : title == Title.host-box-old ? @tr("Update the box first")
+            : title == Title.host-no-internet ? @tr("No Internet, or no server for this box")
+            : title == Title.host-not-starting ? @tr("It does not start")
             : title == Title.add-device ? @tr("Add a device")
             : title == Title.buttons ? @tr("Set up buttons")
             : title == Title.rename ? @tr("Rename")
@@ -252,6 +275,12 @@ export component RowView inherits Rectangle {
         : data.sub == Sub.unreachable ? @tr("Not answering")
         : data.sub == Sub.auto ? @tr("Automatic")
         : data.sub == Sub.fixed ? @tr("Fixed address")
+        : data.sub == Sub.ready ? @tr("Ready")
+        : data.sub == Sub.starting ? @tr("Starting…")
+        : data.sub == Sub.updating ? @tr("Updating…")
+        : data.sub == Sub.free ? @tr("{} GB free", data.detail)
+        : data.sub == Sub.unreadable ? @tr("This disk can't be read")
+        : data.sub == Sub.denied ? @tr("Wrong user or password")
         : data.sub == Sub.going-back ? @tr("Going back in {} s", data.text)
         : data.sub == Sub.replay ? @tr("Even when off, shown after going back up to 30 s")
         : data.sub == Sub.hides-spoilers ? @tr("For films and episodes not watched yet, on all your devices")
@@ -259,7 +288,7 @@ export component RowView inherits Rectangle {
         : data.sub == Sub.asks-then-sleeps ? @tr("After 3 episodes or 4 h without a button. With no answer, the box turns off later")
         : data.sub == Sub.asks-then-stops ? @tr("After 3 episodes or 4 h without a button. With no answer, playback stops")
         : "";
-    private property <string> said: sub-text == "" ? data.detail : data.detail == "" ? sub-text : sub-text + " · " + data.detail;
+    private property <string> said: sub-text == "" ? data.detail : data.detail == "" || data.sub == Sub.free ? sub-text : sub-text + " · " + data.detail;
     private property <string> second: said == "" ? RowHint.of(data.title) : said;
     // What cannot be pressed has no card.
     private property <bool> plain: data.kind == RowKind.card;
@@ -280,6 +309,9 @@ export component RowView inherits Rectangle {
             : data.head == Head.adjustments ? @tr("player" => "Settings")
             : data.head == Head.server ? @tr("Server in use")
             : data.head == Head.actions ? @tr("What should the button do?")
+            : data.head == Head.own-server ? @tr("Server on this box")
+            : data.head == Head.disks ? @tr("Disks")
+            : data.head == Head.folders ? @tr("Network folders")
             : data.head == Head.device ? @tr("This box")
             : data.head == Head.genre ? @tr("Genre")
             : data.head == Head.sort ? @tr("Sort by")

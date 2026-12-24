@@ -7,6 +7,7 @@ pub mod cec;
 pub mod clock;
 pub mod device;
 pub mod health;
+pub mod hosting;
 pub mod input;
 pub mod network;
 pub mod power;

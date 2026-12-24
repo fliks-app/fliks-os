@@ -7,6 +7,7 @@ import { Spinner } from "../components/spinner.slint";
 export enum PhoneView { waiting, code, connected, progress, done, stopped }
 export enum PhoneFault {
     none, wrong-password, network-not-found, no-address, join-failed, server-unreachable, code-expired, version,
+    no-space, download-failed, start-failed,
     phone-lost, too-many-codes, timed-out, unavailable,
 }
 export struct PhoneLine { running: bool, done: bool, fault: PhoneFault }
@@ -36,6 +37,9 @@ export global PhoneData {
             : fault == PhoneFault.server-unreachable ? @tr("Fliks is not answering")
             : fault == PhoneFault.code-expired ? @tr("Account not linked")
             : fault == PhoneFault.version ? @tr("Update the app")
+            : fault == PhoneFault.no-space ? @tr("Not enough space")
+            : fault == PhoneFault.download-failed ? @tr("Download failed")
+            : fault == PhoneFault.start-failed ? @tr("It does not start")
             : fault == PhoneFault.phone-lost ? @tr("Bring your phone closer")
             : fault == PhoneFault.too-many-codes ? @tr("Too many tries")
             : fault == PhoneFault.timed-out ? @tr("Time is up")

@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fliks_core::api::{Approval, Client};
+use fliks_system::hosting::Host;
 use fliks_system::network::{Network, Security};
 
 use crate::gatt::{OnAir, Shared, lock};
@@ -38,6 +39,7 @@ struct Passkey {
 pub struct Flow {
     network: Network,
     client: Arc<Client>,
+    host: Arc<dyn Host>,
     timing: Timing,
     on_air: OnAir,
     shared: Arc<Mutex<Shared>>,
@@ -61,10 +63,12 @@ impl Flow {
     pub fn new(config: Config, events: Sender<Event>, statuses: Sender<Status>, approved: Sender<Approval>) -> Result<Self, Fault> {
         let shared = Arc::<Mutex<Shared>>::default();
         let state = State { v: protocol::VERSION, check: check_number().ok_or(Fault::Unavailable)?, ..State::default() };
+        let state = State { host: config.host.own().is_some(), ..state };
         let on_air = OnAir::start(config.bus, &config.product, shared.clone(), events.clone()).map_err(|_| Fault::Unavailable)?;
         let mut flow = Self {
             network: config.network,
             client: config.client,
+            host: config.host,
             timing: config.timing,
             on_air,
             shared,
@@ -144,7 +148,7 @@ impl Flow {
             (Stage::Ready, None) if present => Step::Connected,
             (Stage::Ready, None) => Step::Waiting,
             (Stage::Joining, None) => Step::Joining,
-            (Stage::Checking, None) => Step::Checking,
+            (Stage::Downloading | Stage::Starting | Stage::Checking, None) => Step::Checking,
             (Stage::Approve, None) => Step::Approval(Code(self.state.code.clone().unwrap_or_default())),
         };
         let read = lock(&self.shared).read_at.is_some();
@@ -211,10 +215,15 @@ impl Flow {
         self.job.1.store(true, Ordering::SeqCst);
     }
 
+    /// What only the running attempt had to say.
+    fn forget(&mut self) {
+        (self.state.code, self.state.pct, self.state.url, self.state.setup) = (None, None, None, None);
+    }
+
     fn fail(&mut self, fault: Fault) {
         self.cancel();
         self.started = Instant::now();
-        self.state.code = None;
+        self.forget();
         self.state.error = Some(fault);
         self.state.step = Stage::Ready;
         // The phone reads the outcome with the network as it now is.
@@ -224,7 +233,7 @@ impl Flow {
     fn command(&mut self, value: &[u8]) {
         let Some(request) = protocol::parse(value) else { return };
         // Sent again because its answer was lost, or while the last one is still being tried.
-        let trying = matches!(self.state.step, Stage::Joining | Stage::Checking);
+        let trying = matches!(self.state.step, Stage::Joining | Stage::Downloading | Stage::Starting | Stage::Checking);
         if request.id == self.state.id || trying || self.done.is_some() {
             return;
         }
@@ -236,10 +245,10 @@ impl Flow {
                 let _ = self.network.scan();
                 self.look();
             }
-            Some(Command::Setup { server, lang, name, wifi }) => {
+            Some(Command::Setup { server, host, lang, name, wifi }) => {
                 self.cancel();
                 self.job = (self.job.0 + 1, Arc::default());
-                self.state.code = None;
+                self.forget();
                 self.chosen = Some(Chosen { lang, name: name.clone() });
                 self.stage(if wifi.is_some() { Stage::Joining } else { Stage::Checking });
                 let job = Job {
@@ -247,12 +256,14 @@ impl Flow {
                     client: self.client.clone(),
                     events: self.events.clone(),
                     approved: self.approved.clone(),
+                    host: self.host.clone(),
                     server_retry: self.timing.server_retry,
+                    host_start: self.timing.host_start,
                     code_poll: self.timing.code_poll,
                     number: self.job.0,
                     cancelled: self.job.1.clone(),
                 };
-                job.start(server, name, wifi);
+                job.start((!host).then_some(server), name, wifi);
             }
         }
     }
@@ -263,13 +274,22 @@ impl Flow {
                 self.look();
                 self.stage(Stage::Checking);
             }
+            job::Progress::Downloading(percent) => {
+                self.state.pct = Some(percent);
+                self.stage(Stage::Downloading);
+            }
+            job::Progress::Starting => {
+                self.state.pct = None;
+                self.stage(Stage::Starting);
+            }
+            job::Progress::Hosting(url, setup) => (self.state.url, self.state.setup) = (Some(url), setup),
             job::Progress::Code(code) => {
                 self.state.code = Some(code);
                 self.look();
                 self.stage(Stage::Approve);
             }
             job::Progress::Over(Ok(())) => {
-                self.state.code = None;
+                self.forget();
                 self.done = Some(Instant::now());
                 self.passkey = None;
                 self.look();
@@ -285,13 +305,15 @@ fn progress(stage: Stage, error: Option<Fault>) -> [Progress; 3] {
     use Progress::{Done, Failed, Running, Waiting};
     match (stage, error) {
         (Stage::Joining, _) => [Running, Waiting, Waiting],
-        (Stage::Checking, _) => [Done, Running, Waiting],
+        (Stage::Downloading | Stage::Starting | Stage::Checking, _) => [Done, Running, Waiting],
         (Stage::Approve, _) => [Done, Done, Running],
         (Stage::Done, _) => [Done, Done, Done],
         (Stage::Ready, Some(f @ (Fault::WrongPassword | Fault::NetworkNotFound | Fault::NoAddress | Fault::JoinFailed))) => {
             [Failed(f), Waiting, Waiting]
         }
-        (Stage::Ready, Some(f @ Fault::ServerUnreachable)) => [Done, Failed(f), Waiting],
+        (Stage::Ready, Some(f @ (Fault::ServerUnreachable | Fault::NoSpace | Fault::DownloadFailed | Fault::StartFailed))) => {
+            [Done, Failed(f), Waiting]
+        }
         (Stage::Ready, Some(f @ Fault::CodeExpired)) => [Done, Done, Failed(f)],
         (Stage::Ready, _) => [Waiting, Waiting, Waiting],
     }

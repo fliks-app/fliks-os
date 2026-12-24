@@ -12,7 +12,7 @@ use fliks_system::power;
 use fliks_system::remotes::UserMaps;
 use fliks_system::storage::Storage;
 use fliks_system::updates::Updates;
-use fliks_system::{cec, clock, device, health};
+use fliks_system::{cec, clock, device, health, hosting};
 
 use super::{Abilities, System};
 
@@ -142,6 +142,42 @@ impl System for Real {
 
     fn updates(&self) -> Updates {
         Updates::default()
+    }
+
+    fn own_server(&self) -> Option<hosting::Own> {
+        hosting::state().inspect_err(|e| eprintln!("own server: {}", fliks_system::bus::error_name(e))).ok()
+    }
+
+    fn host(&self, on: bool) -> bool {
+        hosting::turn(on).inspect_err(|e| eprintln!("own server not set: {}", fliks_system::bus::error_name(e))).is_ok()
+    }
+
+    fn delete_server(&self) -> bool {
+        hosting::delete().inspect_err(|e| eprintln!("own server not deleted: {}", fliks_system::bus::error_name(e))).is_ok()
+    }
+
+    fn disks(&self) -> Vec<hosting::Disk> {
+        hosting::disks()
+    }
+
+    fn shares(&self) -> Vec<hosting::Share> {
+        hosting::shares()
+    }
+
+    fn eject(&self, disk: &str) -> Result<(), hosting::Problem> {
+        hosting::eject(disk)
+    }
+
+    fn set_writable(&self, disk: &str, on: bool) -> Result<(), hosting::Problem> {
+        hosting::set_writable(disk, on)
+    }
+
+    fn add_share(&self, share: &hosting::NewShare) -> Result<(), hosting::Problem> {
+        hosting::add_share(share)
+    }
+
+    fn remove_share(&self, name: &str) -> Result<(), hosting::Problem> {
+        hosting::remove_share(name)
     }
 
     fn set_time_zone(&self, zone: &str) {

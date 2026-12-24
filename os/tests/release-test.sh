@@ -21,7 +21,7 @@ reset() {
 	ln -s ../fliks-fetch.timer "$r/etc/systemd/system/timers.target.wants/fliks-fetch.timer"
 	ln -s ../fliks-fetch.path "$r/etc/systemd/system/multi-user.target.wants/fliks-fetch.path"
 	echo 'root:*:::::::' > "$r/etc/shadow"
-	echo 'fliks:x:103:111:Fliks:/data/fliks:/bin/false' > "$r/etc/passwd"
+	printf '%s:x:%s::/:/bin/false\n' fliks 103:111 systemd-timesync 102:105 fliks-db 970:970 fliks-server 971:971 > "$r/etc/passwd"
 	printf 'VERSION=1.0.0\nVARIANT=release\n' > "$r/etc/fliks/release"
 	cp "$t/key.pub" "$r/etc/fliks/update.pub"
 	cp "$t/spare.pub" "$r/etc/fliks/update-spare.pub"
@@ -57,6 +57,7 @@ ok "a release image passes" '[ $code = 0 ]' || true
 [ $code = 0 ] || echo "$out"
 refused "SSH server" "development files" 'touch root/usr/bin/dropbear'
 refused "authorized keys" "development files" 'mkdir -p root/root/.ssh && touch root/root/.ssh/authorized_keys'
+refused "SSH announced" "announced on the network: ssh.service" 'mkdir -p root/etc/avahi/services && touch root/etc/avahi/services/ssh.service root/etc/avahi/services/fliks.service'
 refused "gdb" "development files" 'touch root/usr/bin/gdb'
 refused "ctl" "development files" 'touch root/usr/bin/ctl'
 refused "script in the app" "FLIKS_TV_SCRIPT" 'echo FLIKS_TV_SCRIPT >> root/usr/bin/fliks-tv'
@@ -75,7 +76,9 @@ refused "serial port" "serial port" 'echo enable_uart=1 >> boot/config.txt'
 refused "USB gadget" "USB gadget" 'echo modules-load=dwc2,g_serial > boot/cmdline.txt'
 refused "root password" "accounts with a password" 'echo "root:\$6\$abc:::::::" > root/etc/shadow'
 refused "empty password" "accounts with a password" 'echo root:::::::: > root/etc/shadow'
-refused "the app's user moved" "belongs to 103:111" 'sed -i s/103/104/ root/etc/passwd'
+refused "the app's user moved" "belong to 103:111" 'sed -i s/103/104/ root/etc/passwd'
+refused "the clock's user moved" "belong to 102:105" 'sed -i s/102:105/104:106/ root/etc/passwd'
+refused "no database user" "belong to 970:970" 'sed -i /fliks-db/d root/etc/passwd'
 refused "getty" "not masked" 'rm root/etc/systemd/system/getty@.service'
 refused "debug shell unit" "console enabled" 'mkdir root/etc/systemd/system/x.wants && touch root/etc/systemd/system/x.wants/debug-shell.service'
 refused "unknown unit" "units not in the list" 'mkdir root/etc/systemd/system/x.wants && touch root/etc/systemd/system/x.wants/smbd.service'

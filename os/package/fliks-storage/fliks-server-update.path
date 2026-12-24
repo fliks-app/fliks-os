@@ -1,0 +1,10 @@
+[Unit]
+Description=Update of the box's own server, or its trial after a power cut
+After=fliks-data.service
+
+[Path]
+PathExists=/data/fliks/server/bundle.tar
+PathExists=/data/server/update/trial
+
+[Install]
+WantedBy=multi-user.target

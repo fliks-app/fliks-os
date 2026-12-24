@@ -16,6 +16,7 @@ use fliks_system::audio;
 use fliks_system::bluetooth::{self as bt, Step};
 use fliks_system::cec;
 use fliks_system::device;
+use fliks_system::hosting::{Disk, NewShare, Own, Problem, Share};
 use fliks_system::input;
 use fliks_system::network::{self as net, Address, Link, Nearby, Security};
 use fliks_system::remotes::{DeviceId, UserMaps};
@@ -79,6 +80,40 @@ pub trait System: Send + Sync {
     }
     fn storage(&self) -> Storage;
     fn updates(&self) -> Updates;
+    /// The box's own server; `None` where there can be none. Waits on the bus.
+    fn own_server(&self) -> Option<Own> {
+        None
+    }
+    /// Turns it on or off; false when that failed.
+    fn host(&self, _on: bool) -> bool {
+        false
+    }
+    /// With its library. Waits until it has stopped; false when that failed.
+    fn delete_server(&self) -> bool {
+        false
+    }
+    fn server_updates(&self) -> Updates {
+        Updates::server()
+    }
+    /// What that server can read. These wait on the bus, some on a disk or the network.
+    fn disks(&self) -> Vec<Disk> {
+        Vec::new()
+    }
+    fn shares(&self) -> Vec<Share> {
+        Vec::new()
+    }
+    fn eject(&self, _disk: &str) -> Result<(), Problem> {
+        Err(Problem::Failed)
+    }
+    fn set_writable(&self, _disk: &str, _on: bool) -> Result<(), Problem> {
+        Err(Problem::Failed)
+    }
+    fn add_share(&self, _share: &NewShare) -> Result<(), Problem> {
+        Err(Problem::Failed)
+    }
+    fn remove_share(&self, _name: &str) -> Result<(), Problem> {
+        Err(Problem::Failed)
+    }
     fn set_time_zone(&self, zone: &str);
     /// The log lines a problem report shows.
     fn log(&self) -> Vec<String>;

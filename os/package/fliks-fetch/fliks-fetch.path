@@ -6,6 +6,9 @@ After=fliks-data.service
 PathExists=/data/fliks/update/check
 PathExists=/data/fliks/update/now
 PathExists=/data/fliks/update/retry
+PathExists=/data/fliks/server/check
+PathExists=/data/fliks/server/now
+PathExists=/data/fliks/server/retry
 
 [Install]
 WantedBy=multi-user.target

@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 blocking = "1"
+fliks-files = { path = "../files" }
 rustix = { version = "1", features = ["event", "fs", "mount"] }
 serde = "1"
 zbus = "5"

@@ -1,6 +1,6 @@
 import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
-import { Heading } from "../components/basics.slint";
+import { Heading, Label } from "../components/basics.slint";
 import { Button, ButtonRow, PlayButton } from "../components/button.slint";
 import { Spinner } from "../components/spinner.slint";
 import { Card } from "../components/tile.slint";
@@ -16,6 +16,10 @@ export struct HomeRow { kind: int, name: string, cards: [Card], covers: [Cover],
 export global HomeData {
     in property <bool> loaded;
     in property <[HomeRow]> rows;
+    // The server has nothing to show; `hosted`: it is on this box.
+    in property <bool> empty;
+    in property <bool> hosted;
+    in property <bool> focused;
     // The title on top, in its picture, and its button with focus.
     in property <Meta> meta;
     in property <bool> playable;
@@ -26,6 +30,27 @@ export global HomeData {
 
 export component HomePage inherits Rectangle {
     if !HomeData.loaded: Spinner { }
+    if HomeData.empty: Rectangle {
+        Heading {
+            x: 0;
+            y: 400px;
+            width: 1920px;
+            height: 78px;
+            horizontal-alignment: center;
+            font-size: Theme.title;
+            text: HomeData.hosted ? @tr("Add your films") : @tr("Nothing here yet");
+        }
+        if HomeData.hosted: Label {
+            x: 0;
+            y: 494px;
+            width: 1920px;
+            height: 48px;
+            horizontal-alignment: center;
+            color: Theme.mu;
+            text: @tr("From your phone or your computer");
+        }
+        if HomeData.hosted: Button { x: (parent.width - self.width) / 2; y: 600px; text: @tr("Open on the web"); focused: HomeData.focused; }
+    }
     if HomeData.loaded: Rectangle {
         y: HomeData.on-top ? 0px : -260px;
         width: root.width;

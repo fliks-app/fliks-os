@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use fliks_system::audio;
 use fliks_system::bluetooth::{self as bt, Device, Kind, Step};
 use fliks_system::cec;
+use fliks_system::hosting::{Disk, NewShare, Own, Problem, Share};
 use fliks_system::input;
 use fliks_system::network::{self as net, Address, Connected, Ethernet, Ip, Link, Nearby, Security, Wifi};
 use fliks_system::remotes::{DeviceId, UserMaps};
@@ -34,6 +35,9 @@ struct World {
     devices: Vec<Device>,
     search: Option<Instant>,
     input: Option<(Sender<input::Event>, Arc<RwLock<UserMaps>>)>,
+    own: Own,
+    disks: Vec<Disk>,
+    shares: Vec<Share>,
 }
 
 pub struct Fake {
@@ -125,6 +129,19 @@ impl Fake {
             devices,
             search: None,
             input: None,
+            own: Own { code: "305871".into(), ..Own::default() },
+            disks: vec![
+                Disk {
+                    name: "Films-6E1F".into(),
+                    label: "Films".into(),
+                    size: 4_000_000_000_000,
+                    free: 812_000_000_000,
+                    mounted: true,
+                    writable: false,
+                },
+                Disk { name: "Mac-03AA".into(), label: "Mac".into(), ..Disk::default() },
+            ],
+            shares: Vec::new(),
         };
         Self {
             world: Mutex::new(world),
@@ -378,6 +395,60 @@ impl System for Fake {
         Updates { flags, status, result, release, installing: at("installing") }
     }
 
+    fn own_server(&self) -> Option<Own> {
+        Some(self.lock().own.clone())
+    }
+
+    fn host(&self, on: bool) -> bool {
+        self.lock().own.on = on;
+        true
+    }
+
+    fn delete_server(&self) -> bool {
+        self.busy();
+        self.lock().own = Own::default();
+        true
+    }
+
+    fn server_updates(&self) -> Updates {
+        let at = |name| self.folder.join("server").join(name);
+        Updates { flags: at("flags"), status: at("status"), result: at("result"), installing: at("installing"), ..Updates::server() }
+    }
+
+    fn disks(&self) -> Vec<Disk> {
+        self.lock().disks.clone()
+    }
+
+    fn shares(&self) -> Vec<Share> {
+        self.lock().shares.clone()
+    }
+
+    fn eject(&self, disk: &str) -> Result<(), Problem> {
+        self.busy();
+        self.lock().disks.retain(|d| d.name != disk);
+        Ok(())
+    }
+
+    fn set_writable(&self, disk: &str, on: bool) -> Result<(), Problem> {
+        self.lock().disks.iter_mut().filter(|d| d.name == disk).for_each(|d| d.writable = on);
+        Ok(())
+    }
+
+    fn add_share(&self, share: &NewShare) -> Result<(), Problem> {
+        self.busy();
+        if !share.user.is_empty() && share.password != PASSWORD {
+            return Err(Problem::Denied);
+        }
+        let added = Share { name: share.name().into(), host: share.host.clone(), mounted: true, problem: String::new() };
+        self.lock().shares.push(added);
+        Ok(())
+    }
+
+    fn remove_share(&self, name: &str) -> Result<(), Problem> {
+        self.lock().shares.retain(|s| s.name != name);
+        Ok(())
+    }
+
     fn set_time_zone(&self, zone: &str) {
         eprintln!("fake: time zone {zone}");
     }
@@ -433,6 +504,16 @@ impl System for Fake {
                 world.networks.retain(|n| n.ssid != b"Bureau");
                 if !world.networks.iter().any(|n| n.ssid == b"Voisin") {
                     world.networks.push(network("Voisin", 95, Security::Wpa2, false));
+                }
+            }
+            // What the fetcher says of the server, as in its file, or "installed".
+            "server" if arg == "installed" => self.lock().own.installed = true,
+            "server" => {
+                let _ = fs::create_dir_all(self.folder.join("server"));
+                let _ = fs::write(self.folder.join("server/status"), arg.replace(',', "\n"));
+                // Heard, as the one that brings the updates does.
+                for flag in ["check", "now", "retry"] {
+                    let _ = fs::remove_file(self.folder.join("server/flags").join(flag));
                 }
             }
             "press" => self.press(arg.parse().unwrap_or(0), 0),
