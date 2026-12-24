@@ -270,7 +270,9 @@ touch /data/fliks/server/manifest
 give broken.tar
 until_ok 300 '[ -e /data/server/update/trial ] && [ "$(at)" = 1.2.0 ]' || fail "no trial"
 want "off during a trial" "" "$(call SetServer b false)"
-until_ok 60 '[ "$(systemctl is-active run-hosting.mount)" = inactive ]' || fail "still on"
+# Stopped as it starts, the mount says "failed": nothing is held all the same.
+until_ok 60 'case $(systemctl is-active run-hosting.mount) in inactive | failed) ! grep -q " /run/hosting " /proc/self/mountinfo ;; *) false ;; esac' || fail "still on"
+systemctl reset-failed run-hosting.mount 2>/dev/null
 want "the trial waits" activating "$(systemctl is-active fliks-server-update)"
 # What a broken server could leave: a folder only its owner can empty, and more levels than files can be open.
 chain=/data/server/app/chain$(i=0; while [ $i -lt 1500 ]; do printf /d; i=$((i + 1)); done)
