@@ -751,7 +751,7 @@ impl App {
                     }
                     Cmd::AskReset => self.confirm = Some(Question { ask: Ask::Reset, account: None, yes: false }),
                     Cmd::Sound => self.apply_sound(),
-                    Cmd::Standby => self.sleep(),
+                    Cmd::Standby => self.sleep_by_choice(),
                     Cmd::AskRestart => self.confirm = Some(Question { ask: Ask::Restart, account: None, yes: false }),
                 }
             }
@@ -869,7 +869,7 @@ impl App {
             return;
         }
         if key == Key::Power {
-            return self.sleep();
+            return self.sleep_by_choice();
         }
         if self.volume_key(key) || self.separate_key(key) {
             return;
