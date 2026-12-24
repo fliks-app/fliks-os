@@ -1,12 +1,15 @@
 #!/bin/sh
-# Boots the release image's user space in QEMU with a generic kernel and runs tests/guest.sh in it.
-# Not a test of the Pi: no firmware, vc4, Wi-Fi or Bluetooth here. Needs a finished release build.
+# Boots a release image in QEMU and runs tests/guest.sh in it: qemu.sh [BOARD]. Needs a finished release build.
+# pi3 boots its own kernel on QEMU's raspi3b, the others a generic one. Not a test of the hardware:
+# no firmware, display, Wi-Fi or Bluetooth here.
 set -eu
 os=$(cd "$(dirname "$0")/.." && pwd)
+board=${1:-pi4}
 cache=${BR_CACHE:-$HOME/.cache/fliks-os/buildroot}
 q=$cache/qemu
+images=$cache/output-$board-release/images
 mkdir -p "$q"
-if [ ! -f "$q/Image" ]; then
+if [ "$board" != pi3 ] && [ ! -f "$q/Image" ]; then
 	docker run --rm --user "$(id -u):$(id -g)" -v "$cache:/cache" fliks-os-buildroot:trixie nice -n 19 sh -ec '
 		rm -rf /cache/qemu/linux && mkdir -p /cache/qemu/linux
 		tar -xf /cache/dl/linux/linux-*.tar.gz -C /cache/qemu/linux --strip-components=1
@@ -22,7 +25,7 @@ if [ ! -f "$q/Image" ]; then
 		cp arch/arm64/boot/Image /cache/qemu/Image
 		cd / && rm -rf /cache/qemu/linux'
 fi
-cp "$cache/output-pi4-release/images/sdcard.img" "$q/disk.img"
+cp "$images/sdcard.img" "$q/disk.img"
 truncate -s 4G "$q/disk.img"   # a bigger card: the data partition must grow
 (echo "#guest"; cat "$os/tests/guest.sh") > "$q/guest.sh"
 truncate -s 1M "$q/guest.sh"
@@ -30,12 +33,25 @@ docker build -q -t fliks-os-qemu:trixie - >/dev/null <<'DOCKER'
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends qemu-system-arm && rm -rf /var/lib/apt/lists/*
 DOCKER
-# The guest script is found by its first bytes: virtio disks have no stable order.
-run='for d in /dev/vd?; do [ "$(head -c6 $d)" = "#guest" ] && tr -d \\000 <$d >/run/guest.sh; done; sh /run/guest.sh >/dev/ttyAMA0 2>&1'
-cmd="root=PARTLABEL=rootA rootfstype=squashfs ro rootwait console=ttyAMA0 loglevel=4 panic=5 systemd.run=\"/bin/sh -c 'sleep 45; $(printf %s "$run" | base64 -w0 | sed 's/.*/echo & | base64 -d | sh/')'\" systemd.run_success_action=poweroff systemd.run_failure_action=poweroff"
+run_cmd() { # guest-side command finding and running the script, then the kernel command line
+	printf "root=PARTLABEL=rootA rootfstype=squashfs ro rootwait console=$1,115200 loglevel=4 panic=5 $3 systemd.run=\"/bin/sh -c 'sleep 45; %s'\" systemd.run_success_action=poweroff systemd.run_failure_action=poweroff" \
+		"$(printf %s "$2" | base64 -w0 | sed 's/.*/echo & | base64 -d | sh/')"
+}
+if [ "$board" = pi3 ]; then
+	# One SD slot and no virtio: the script sits in the spare partition, which nothing else reads.
+	spare=$(sfdisk -d "$q/disk.img" | sed -n 's/.*start= *\([0-9]*\),.*name="spare".*/\1/p')
+	dd if="$q/guest.sh" of="$q/disk.img" bs=512 seek="$spare" conv=notrunc 2>/dev/null
+	cp "$images/Image" "$images/bcm2710-rpi-3-b.dtb" "$q/"
+	# QEMU resets the machine as soon as the watchdog is armed; its PL011 is ttyAMA1 with this DTB.
+	cmd=$(run_cmd ttyAMA1 'tr -d \\000 </dev/disk/by-partlabel/spare >/run/guest.sh; sh /run/guest.sh >/dev/console 2>&1' systemd.watchdog_sec=0)
+	set -- -M raspi3b -kernel /q/Image -dtb /q/bcm2710-rpi-3-b.dtb -drive if=sd,file=/q/disk.img,format=raw
+else
+	# The guest script is found by its first bytes: virtio disks have no stable order.
+	cmd=$(run_cmd ttyAMA0 'for d in /dev/vd?; do [ "$(head -c6 $d)" = "#guest" ] && tr -d \\000 <$d >/run/guest.sh; done; sh /run/guest.sh >/dev/ttyAMA0 2>&1')
+	set -- -M virt -cpu cortex-a72 -smp 4 -m 2048 -nic none -kernel /q/Image \
+		-drive if=none,file=/q/disk.img,format=raw,id=d0 -device virtio-blk-device,drive=d0 \
+		-drive if=none,file=/q/guest.sh,format=raw,id=d1,readonly=on -device virtio-blk-device,drive=d1
+fi
 docker run --rm --name fliks-os-qemu --user "$(id -u):$(id -g)" -v "$q:/q" fliks-os-qemu:trixie \
-	timeout 900 qemu-system-aarch64 -M virt -cpu cortex-a72 -smp 4 -m 2048 -nographic -no-reboot -nic none \
-	-kernel /q/Image -append "$cmd" \
-	-drive if=none,file=/q/disk.img,format=raw,id=d0 -device virtio-blk-device,drive=d0 \
-	-drive if=none,file=/q/guest.sh,format=raw,id=d1,readonly=on -device virtio-blk-device,drive=d1 | tee "$q/boot.log"
+	timeout 1500 qemu-system-aarch64 "$@" -nographic -no-reboot -append "$cmd" | tee "$q/boot.log"
 grep -q "=== end: 0 failures" "$q/boot.log"
