@@ -41,7 +41,7 @@ services:
       db-role:
         condition: service_completed_successfully
     ports:
-      - '${BENCH_PORT:?}:4848'
+      - '127.0.0.1:${BENCH_PORT:?}:4848' # the box comes through the SSH tunnel
     environment:
       <<: *db
       PORT: 4848
