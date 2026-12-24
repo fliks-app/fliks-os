@@ -996,6 +996,9 @@ msgstr "OK"
 msgid "Installing, the box restarts"
 msgstr "Installation, la box redémarre"
 
+msgid "Restarts after playback"
+msgstr "Redémarre après la lecture"
+
 msgid "The memory card is damaged"
 msgstr "La carte mémoire est abîmée"
 

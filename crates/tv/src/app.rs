@@ -141,6 +141,7 @@ pub fn start(
         libraries: Vec::new(),
         cmds: Vec::new(),
         signing_in: false,
+        plays: false,
         music: None,
         sought: Sought::default(),
         sys,
