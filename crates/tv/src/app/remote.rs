@@ -83,10 +83,12 @@ impl App {
                 if let Ok(Some(Leave::Next(target))) = done {
                     return self.begin(id, target, Load::default());
                 }
+                let refused = done.as_ref().err().copied();
+                self.leave(done.ok().flatten());
                 // First what it changed, so that the answer comes with it.
                 self.player_tick();
                 self.music_tick();
-                self.settle(id, done.err());
+                self.settle(id, refused);
             }
         }
     }
