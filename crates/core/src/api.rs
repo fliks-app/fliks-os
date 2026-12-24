@@ -600,6 +600,11 @@ impl Client {
             }
             if res.status() != 401 || replayed {
                 drop(self.during(turn)?);
+                // The server words its own 404s in JSON: another is a proxy's, with the server off.
+                let json = res.headers().get("content-type").is_some_and(|t| t.as_bytes().starts_with(b"application/json"));
+                if res.status() == 404 && !json {
+                    return Err(Error::Offline("404 without the server".into()));
+                }
                 return Ok(res);
             }
             self.refresh(&token)?;
@@ -793,7 +798,9 @@ pub(crate) mod tests {
                     let target = first.rsplit_once(' ').unwrap().0;
                     let (status, json) = answer(target, &auth, std::str::from_utf8(&body).unwrap());
                     let mut stream = stream;
-                    write!(stream, "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json}", json.len()).unwrap();
+                    let kind = if json.starts_with(['{', '[']) { "application/json" } else { "text/plain" };
+                    let head = format!("HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nContent-Length: {}", json.len());
+                    write!(stream, "{head}\r\nConnection: close\r\n\r\n{json}").unwrap();
                 });
             }
         });
@@ -1035,6 +1042,18 @@ pub(crate) mod tests {
         let c = client("secure", "http://a.test", Some(("a", "r")));
         c.update(|s| s.moved("http://a.test", "https://a.test")).unwrap();
         assert!(c.signed_in() && c.server().as_deref() == Some("https://a.test"));
+        cleanup(&c);
+    }
+
+    #[test]
+    fn a_proxys_404_is_a_server_that_is_away() {
+        let base = serve(|target, _, _| match target {
+            "GET /api/proxy" => (404, "404 page not found".into()),
+            _ => (404, r#"{"statusCode":404}"#.into()),
+        });
+        let c = client("proxy", &base, Some(("a", "r")));
+        assert!(c.get::<Value>("/api/proxy").is_err_and(|e| e.passes()));
+        assert!(matches!(c.get::<Value>("/api/gone"), Err(Error::Status(404))));
         cleanup(&c);
     }
 
