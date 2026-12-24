@@ -60,14 +60,18 @@ impl CodePage {
         }
         let Some(status) = self.status() else { return };
         self.busy = true;
-        cx.fetch(status, |page: &mut Self, cx, status| {
-            match status {
-                // Still busy: nothing is left to ask.
-                PairingStatus::Approved(approval) => cx.cmds.push(Cmd::Approved(approval)),
-                PairingStatus::Over => page.ask(cx),
-                PairingStatus::Pending => page.busy = false,
-            }
-        });
+        cx.spawn(status, Self::polled);
+    }
+
+    fn polled(&mut self, cx: &mut Cx, status: Result<PairingStatus>) {
+        match status {
+            // Still busy: nothing is left to ask.
+            Ok(PairingStatus::Approved(approval)) => cx.cmds.push(Cmd::Approved(approval)),
+            Ok(PairingStatus::Pending) => self.busy = false,
+            // The next poll asks again, about the same code.
+            Err(e) if e.passes() => self.busy = false,
+            Ok(PairingStatus::Over) | Err(_) => self.ask(cx),
+        }
     }
 }
 
@@ -131,6 +135,15 @@ mod tests {
     use std::io::{BufRead, BufReader, Write};
 
     use super::*;
+
+    #[test]
+    fn a_missed_answer_keeps_the_code() {
+        let pairing = Pairing { pairing_id: "p".into(), code: "1234".into(), expires_in: 60 };
+        let pairing = Some((pairing, Instant::now() + Duration::from_secs(60), String::new()));
+        let mut page = CodePage { pairing, busy: true, ..CodePage::default() };
+        page.polled(&mut Cx::test(), Err(fliks_core::api::Error::Offline("blip".into())));
+        assert_eq!((page.code(), page.busy), (Some("1234"), false));
+    }
 
     #[test]
     fn a_code_page_never_asks_another_server() {
