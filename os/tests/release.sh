@@ -31,6 +31,8 @@ for u in timer path; do
 done
 
 [ "$(head -c 4 "$root/usr/libexec/fliks-storage" 2>/dev/null | tail -c 3)" = ELF ] || fail "no storage helper"
+media=$(awk -F: '$1 == "fliks-media" { print $3 }' "$root/etc/group")
+[ "$media" = 972 ] || fail "the group of the disks is $media, their files belong to 972"
 
 open=$(awk -F: '$2 !~ /^[*!]/ { print $1 }' "$root/etc/shadow" | tr '\n' ' ')
 [ -z "$open" ] || fail "accounts with a password or none: $open"

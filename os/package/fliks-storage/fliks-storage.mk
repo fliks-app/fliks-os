@@ -3,8 +3,9 @@ FLIKS_STORAGE_SITE = $(FLIKS_STORAGE_PKGDIR)
 FLIKS_STORAGE_SITE_METHOD = local
 FLIKS_STORAGE_LICENSE = AGPL-3.0-only
 
+# Fixed numbers: files on /data and on the user's disks keep their owner from one version to the next.
 define FLIKS_STORAGE_USERS
-	- - fliks-media -1 - - - - Reads the disks
+	- - fliks-media 972 - - - - Reads the disks
 endef
 
 ifneq ($(FLIKS_STORAGE_BINARY),)
