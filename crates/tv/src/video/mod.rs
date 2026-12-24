@@ -1,6 +1,7 @@
 //! libmpv as the core's `Player`, under the window on a PC and on its own plane on the box.
 
 mod away;
+mod jump;
 mod underlay;
 
 use std::cell::{Cell, RefCell};
@@ -12,6 +13,7 @@ use fliks_core::playback::{Load, Player, PlayerEvent, Position, SubtitleSource};
 use fliks_screen::mpv::{Happened, Left, Mpv, Surface};
 use fliks_screen::{Display, Screen};
 use fliks_system::audio::Mix;
+use jump::Jumps;
 use slint::{Timer, TimerMode};
 
 use crate::AppWindow;
@@ -36,13 +38,35 @@ fn told(last: Position, seconds: Option<f64>, duration: Option<f64>, paused: Opt
     }
 }
 
+/// What a restart leads to.
+#[derive(Debug, PartialEq)]
+enum Restart {
+    /// The keyframe's picture was only on the way: ask exactly for this place.
+    GoOn(f64),
+    /// A picture shows at mpv's own place, which may not be the one asked for.
+    Shows(f64),
+    Nothing,
+}
+
 /// A restart: a picture shows once mpv is done seeking, at a place the file's data reaches.
-/// `last` takes mpv's own place, which may not be the one asked for.
-fn restarted(last: &mut Position, sought: &mut bool, seeking: Option<&str>, at: Option<f64>, data_to: Option<f64>) -> Option<f64> {
-    // A place or a last data unknown shows nothing: a stream refused restarts where it was asked.
-    let (at, _) = at.zip(data_to).filter(|&(at, end)| seeking == Some("no") && at <= end + 1.0)?;
+fn restarted(
+    (jumps, last, sought): (&mut Jumps, &mut Position, &mut bool),
+    seeking: Option<&str>,
+    at: Option<f64>,
+    data_to: Option<f64>,
+    now: Instant,
+) -> Restart {
+    // A newer seek on its way brings its own restart.
+    let Some(at) = at.filter(|_| seeking == Some("no")) else { return Restart::Nothing };
+    if let Some(to) = jumps.shown(at, data_to, now) {
+        return Restart::GoOn(to);
+    }
+    // A last data unknown shows nothing: a stream refused restarts where it was asked.
+    if data_to.is_none_or(|end| at > end + 1.0) {
+        return Restart::Nothing;
+    }
     (last.seconds, *sought) = (at, false);
-    Some(at)
+    Restart::Shows(at)
 }
 
 /// What the end of a file means. `unshown`: the position asked for never showed.
@@ -106,6 +130,7 @@ pub struct Video {
     music: Cell<bool>,
     /// What mpv was last told: telling it again would cut the sound.
     mix: RefCell<Option<Mix>>,
+    jumps: Jumps,
     /// mpv's playlist entry of the last `load`; events of any other are dropped.
     entry: i64,
     /// The entry chained behind it.
@@ -199,6 +224,7 @@ impl Video {
             filters: RefCell::default(),
             music: Cell::new(false),
             mix: RefCell::default(),
+            jumps: Jumps::default(),
             entry: -1,
             chained: None,
             broke: None,
@@ -311,6 +337,26 @@ impl Video {
     /// Crops the picture to fill the screen instead of leaving black bars.
     pub fn set_zoom(&self, fill: bool) {
         self.mpv.command(&["set", "panscan", if fill { "1" } else { "0" }]);
+    }
+
+    /// A marker or a chapter: never short of it.
+    pub fn seek_exact(&mut self, seconds: f64) {
+        self.jumps.cancel();
+        self.go(seconds, "absolute+exact");
+    }
+
+    fn go(&mut self, seconds: f64, how: &str) {
+        (self.last.seconds, self.sought) = (seconds, true);
+        self.mpv.expect("time-pos", seconds.to_string());
+        self.mpv.command(&["seek", &format!("{seconds:.3}"), how]);
+    }
+
+    /// Pixels in a second of film, when the Pi's H.264 decoder has it: it is slow to reach a place.
+    fn slow_load(&self) -> Option<f64> {
+        self.screen.as_ref()?;
+        (self.mpv.ask("hwdec-current")? == "v4l2m2m").then_some(())?;
+        let number = |name| self.mpv.ask(name)?.parse::<f64>().ok();
+        Some(number("video-params/w")? * number("video-params/h")? * number("container-fps")?)
     }
 
     pub fn on_box(&self) -> bool {
@@ -441,6 +487,7 @@ impl Player for Video {
         self.chained = None;
         self.entry = self.mpv.ask("playlist/0/id").and_then(|id| id.parse().ok()).unwrap_or(-1);
         (self.current, self.ready, self.sought) = (false, false, true);
+        self.jumps = Jumps::default();
         self.last = Position { seconds: load.start, duration: 0.0, paused };
         self.surface.active.set(load.music.is_none());
     }
@@ -467,14 +514,20 @@ impl Player for Video {
     }
 
     fn seek(&mut self, seconds: f64) {
-        (self.last.seconds, self.sought) = (seconds, true);
-        self.mpv.expect("time-pos", seconds.to_string());
-        self.mpv.command(&["seek", &format!("{seconds:.3}"), "absolute"]);
+        let from = self.position().seconds;
+        match self.ready.then(|| self.slow_load()).flatten() {
+            Some(load) => {
+                self.jumps.begin(from, seconds, load, Instant::now());
+                self.go(seconds, "absolute+keyframes");
+            }
+            None => self.seek_exact(seconds),
+        }
     }
 
     fn stop(&mut self) {
         (self.entry, self.chained, self.current, self.ready, self.broke) = (-1, None, false, false, None);
         self.loaded = None;
+        self.jumps.cancel();
         self.away.stop();
         self.surface.active.set(false);
         self.mpv.command(&["stop"]);
@@ -511,7 +564,8 @@ impl Player for Video {
             return self.last;
         }
         let paused = self.mpv.get("pause").map(|p| p == "yes");
-        told(self.last, self.mpv.number("time-pos"), self.mpv.number("duration"), paused)
+        let seconds = self.jumps.target().or_else(|| self.mpv.number("time-pos"));
+        told(self.last, seconds, self.mpv.number("duration"), paused)
     }
 
     fn seeking(&self) -> bool {
@@ -528,9 +582,13 @@ impl Player for Video {
                 Happened::Restarted if self.current => {
                     let seeking = self.mpv.ask("seeking");
                     let at = self.mpv.ask("time-pos").and_then(|v| v.parse().ok());
-                    if let Some(at) = restarted(&mut self.last, &mut self.sought, seeking.as_deref(), at, self.mpv.data_to()) {
+                    let data_to = self.mpv.data_to();
+                    let place = (&mut self.jumps, &mut self.last, &mut self.sought);
+                    match restarted(place, seeking.as_deref(), at, data_to, Instant::now()) {
+                        Restart::GoOn(to) => self.go(to, "absolute+exact"),
                         // The observed value may still be the one asked for.
-                        self.mpv.expect("time-pos", at.to_string());
+                        Restart::Shows(at) => self.mpv.expect("time-pos", at.to_string()),
+                        Restart::Nothing => {}
                     }
                     if self.ready {
                         continue;
@@ -555,6 +613,7 @@ impl Player for Video {
                     return Some(PlayerEvent::Ready);
                 }
                 Happened::Finished { entry, failed, left } if entry == self.entry => {
+                    self.jumps = Jumps::default();
                     let cut = broke_off(self.last, !self.surface.active.get(), self.broke);
                     self.broke = cut.then_some(self.last.seconds);
                     let opened = self.ready;
@@ -621,7 +680,30 @@ mod tests {
     }
 
     fn shows(seeking: Option<&str>, place: Option<f64>, data_to: Option<f64>) -> bool {
-        restarted(&mut at(0.0), &mut true, seeking, place, data_to).is_some()
+        let state = (&mut Jumps::default(), &mut at(0.0), &mut true);
+        matches!(restarted(state, seeking, place, data_to, Instant::now()), Restart::Shows(_))
+    }
+
+    #[test]
+    fn the_position_moves_after_a_jump_that_stays_on_the_keyframe() {
+        const LOAD: f64 = 1920.0 * 1080.0 * 24.0;
+        let (mut jumps, mut last, mut sought) = (Jumps::default(), at(0.0), true);
+        let start = Instant::now();
+        let soon = start + Duration::from_millis(100);
+        // The first jump goes on exactly and tells the decoder's pace: 3 s of film a second.
+        jumps.begin(0.0, 100.0, LOAD, start);
+        let state = (&mut jumps, &mut last, &mut sought);
+        assert_eq!(restarted(state, Some("no"), Some(91.0), Some(120.0), soon), Restart::GoOn(100.0));
+        assert!(sought && jumps.target() == Some(100.0), "nothing to tell while the exact seek runs");
+        let state = (&mut jumps, &mut last, &mut sought);
+        let landed = soon + Duration::from_millis(3100);
+        assert_eq!(restarted(state, Some("no"), Some(100.0), Some(120.0), landed), Restart::Shows(100.0));
+        // The next one would take too long: the keyframe is the place, and the film goes on from it.
+        (sought, last.seconds) = (true, 200.0);
+        jumps.begin(100.0, 200.0, LOAD, start);
+        let state = (&mut jumps, &mut last, &mut sought);
+        assert_eq!(restarted(state, Some("no"), Some(191.0), Some(220.0), soon), Restart::Shows(191.0));
+        assert_eq!((jumps.target(), sought, last.seconds), (None, false, 191.0));
     }
 
     #[test]
@@ -639,7 +721,8 @@ mod tests {
     fn a_restart_on_the_last_picture_is_that_place_and_no_end_of_film() {
         // Cut at 180 s of 300: asked for 290, mpv restarts on its last picture.
         let (mut last, mut sought) = (at(290.0), true);
-        assert_eq!(restarted(&mut last, &mut sought, Some("no"), Some(179.9), Some(180.0)), Some(179.9));
+        let state = (&mut Jumps::default(), &mut last, &mut sought);
+        assert_eq!(restarted(state, Some("no"), Some(179.9), Some(180.0), Instant::now()), Restart::Shows(179.9));
         assert_eq!((last.seconds, sought), (179.9, false), "the place asked is told to nobody");
         let left = Left { stream_pos: Some(995), file_size: Some(1000), data_to: Some(180.0) };
         let cut = broke_off(last, false, None);
