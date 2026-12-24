@@ -19,6 +19,10 @@ reset() {
 	ln -s ../fliks-fetch.timer "$r/etc/systemd/system/timers.target.wants/fliks-fetch.timer"
 	ln -s ../fliks-fetch.path "$r/etc/systemd/system/multi-user.target.wants/fliks-fetch.path"
 	echo 'root:*:::::::' > "$r/etc/shadow"
+	touch "$r/usr/lib/libseccomp.so.2"
+	for u in etc/systemd/system/fliks-app usr/lib/systemd/system/fliks-fetch; do
+		printf 'SystemCallFilter=@system-service\nSystemCallErrorNumber=EPERM\n' > "$r/$u.service"
+	done
 	printf 'VERSION=1.0.0\nVARIANT=release\n' > "$r/etc/fliks/release"
 	cp "$t/key.pub" "$r/etc/fliks/update.pub"
 	cp "$t/spare.pub" "$r/etc/fliks/update-spare.pub"
@@ -73,6 +77,9 @@ refused "empty password" "accounts with a password" 'echo root:::::::: > root/et
 refused "getty" "not masked" 'rm root/etc/systemd/system/getty@.service'
 refused "debug shell unit" "console enabled" 'mkdir root/etc/systemd/system/x.wants && touch root/etc/systemd/system/x.wants/debug-shell.service'
 refused "unknown unit" "units not in the list" 'mkdir root/etc/systemd/system/x.wants && touch root/etc/systemd/system/x.wants/smbd.service'
+refused "no libseccomp" "no system call filtering" 'rm root/usr/lib/libseccomp.so.2'
+refused "app not filtered" "fliks-app.service lacks" 'rm root/etc/systemd/system/fliks-app.service'
+refused "fetcher kills" "fliks-fetch.service lacks SystemCallErrorNumber" 'echo SystemCallFilter=@system-service > root/usr/lib/systemd/system/fliks-fetch.service'
 refused "dev variant" "VARIANT" 'echo VARIANT=dev > root/etc/fliks/release'
 refused "dev update key" "update key" 'echo dev > root/etc/fliks/update.pub'
 refused "no spare key" "spare key" 'rm root/etc/fliks/update-spare.pub'
