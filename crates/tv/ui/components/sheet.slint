@@ -5,8 +5,8 @@ import { Icon, Label } from "basics.slint";
 import { Button } from "button.slint";
 
 export enum RowKind { card, item, header }
-export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, language, name, address, gateway, dns, mode, version }
-export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort }
+export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, language, name, address, gateway, dns, mode, version, screen, speaker }
+export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output }
 export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
     reachable, unreachable, auto, fixed,
@@ -18,6 +18,7 @@ export enum Title {
     // One block per settings section: add under its own comment.
     // picture
     // sound
+    tv-screen, speakers, sound-auto, stereo, surround, passthrough,
     // playback
     // power
     // system
@@ -62,6 +63,12 @@ export global TitleText {
             : title == Title.forget ? @tr("Forget “{}”?", text)
             // picture
             // sound
+            : title == Title.tv-screen ? @tr("TV")
+            : title == Title.speakers ? @tr("Speakers")
+            : title == Title.sound-auto ? @tr("Automatic")
+            : title == Title.stereo ? @tr("Stereo")
+            : title == Title.surround ? "5.1"
+            : title == Title.passthrough ? @tr("Dolby and DTS to the amplifier")
             // playback
             // power
             // system
@@ -109,6 +116,7 @@ export component RowView inherits Rectangle {
             : data.head == Head.device ? @tr("This device")
             : data.head == Head.genre ? @tr("Genre")
             : data.head == Head.sort ? @tr("Sort by")
+            : data.head == Head.output ? @tr("Output")
             : "";
     }
     if data.kind != RowKind.header: Rectangle {
@@ -128,6 +136,7 @@ export component RowView inherits Rectangle {
                 : data.icon == RowIcon.remote ? @image-url("../icons/tv.svg")
                 : data.icon == RowIcon.keyboard ? @image-url("../icons/keyboard.svg")
                 : data.icon == RowIcon.headphones ? @image-url("../icons/headphones.svg")
+                : data.icon == RowIcon.speaker ? @image-url("../icons/volume-2.svg")
                 : data.icon == RowIcon.gamepad || data.icon == RowIcon.bluetooth ? @image-url("../icons/bluetooth.svg")
                 : data.icon == RowIcon.language ? @image-url("../icons/languages.svg")
                 : data.icon == RowIcon.name ? @image-url("../icons/pencil.svg")

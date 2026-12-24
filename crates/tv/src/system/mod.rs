@@ -8,6 +8,7 @@ use std::sync::{Arc, RwLock};
 
 use fliks_core::api::Client;
 use fliks_setup::{Fault, Setup, Status};
+use fliks_system::audio;
 use fliks_system::bluetooth::{self as bt, Step};
 use fliks_system::device;
 use fliks_system::input;
@@ -36,6 +37,9 @@ pub trait System: Send + Sync {
     fn product(&self) -> &str;
     /// Whether H.264 above 1080p plays here.
     fn h264_4k(&self) -> bool;
+
+    /// Where the sound can go. `hdmi` is the port the screen is on, from 1.
+    fn outputs(&self, hdmi: Option<u32>) -> Vec<audio::Output>;
 
     /// Whether a phone can set the box up.
     fn phone_offered(&self) -> bool {

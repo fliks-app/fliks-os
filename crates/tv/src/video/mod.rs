@@ -9,6 +9,7 @@ use std::time::Duration;
 use fliks_core::playback::{Load, Player, PlayerEvent, Position, SubtitleSource};
 use fliks_screen::Screen;
 use fliks_screen::mpv::{Happened, Mpv, Surface};
+use fliks_system::audio::Mix;
 use slint::{Timer, TimerMode};
 
 use crate::AppWindow;
@@ -85,8 +86,6 @@ impl Video {
             ("demuxer-lavf-o", RECONNECT),
             ("stream-lavf-o", RECONNECT),
         ];
-        // The HDMI port the screen is on: port 1 is the card vc4hdmi0.
-        let sound = screen.as_ref().and_then(Screen::hdmi_port).map(|port| format!("alsa/sysdefault:CARD=vc4hdmi{}", port - 1));
         if screen.is_some() {
             options.extend([
                 ("hwdec", "drm,v4l2m2m"),
@@ -97,7 +96,6 @@ impl Video {
                 ("demuxer-max-bytes", "48MiB"),
                 ("demuxer-max-back-bytes", "16MiB"),
             ]);
-            options.extend(sound.as_deref().map(|device| ("audio-device", device)));
         } else {
             options.push(("hwdec", "auto-safe"));
         }
@@ -119,6 +117,13 @@ impl Video {
     pub fn set_volume(&self, level: Level) {
         self.mpv.command(&["set", "volume", &level.value.to_string()]);
         self.mpv.command(&["set", "mute", if level.muted { "yes" } else { "no" }]);
+    }
+
+    /// Where the sound goes and how: a film goes on while it moves.
+    pub fn set_sound(&self, mix: &Mix) {
+        for (name, value) in [("audio-device", mix.device.as_str()), ("audio-channels", mix.channels), ("audio-spdif", &mix.spdif)] {
+            self.mpv.command(&["set", name, value]);
+        }
     }
 
     pub fn on_box(&self) -> bool {
