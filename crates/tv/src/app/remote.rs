@@ -32,8 +32,7 @@ impl App {
             Event::Reachable => return self.cx.images.retry_failed(),
         };
         self.used();
-        // Only what puts something on screen brings the box out of standby.
-        if matches!(action, Action::Load(_) | Action::Browse { .. } | Action::Play | Action::Toggle | Action::Next) {
+        if wakes(&action) {
             self.wake();
         }
         match action {
@@ -151,5 +150,21 @@ impl App {
         let status = self.status();
         self.cx.music.iter_mut().for_each(|m| m.music.report(status.clone()));
         self.playing.iter().for_each(|p| p.report(status.clone()));
+    }
+}
+
+/// Only what puts something on screen or in the speakers brings the box out of standby.
+fn wakes(action: &Action) -> bool {
+    matches!(action, Action::Load(_) | Action::Listen(_) | Action::Browse { .. } | Action::Play | Action::Toggle | Action::Next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn music_sent_from_a_phone_wakes_the_box_like_a_film() {
+        assert!(wakes(&Action::Listen(Listen::default())) && wakes(&Action::Load(Load::default())));
+        assert!(!wakes(&Action::Pause) && !wakes(&Action::Mute(true)));
     }
 }

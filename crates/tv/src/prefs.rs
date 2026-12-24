@@ -5,7 +5,8 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-use fliks_core::tracks;
+use fliks_core::api::Client;
+use fliks_core::{memory, tracks};
 use fliks_system::audio;
 use fliks_system::remotes::UserMaps;
 use serde::de::DeserializeOwned;
@@ -36,7 +37,7 @@ pub struct Settings {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Playback {
-    /// Preferred languages, by [`fliks_core::api::Client::account`].
+    /// Preferred languages, by [`fliks_core::memory::account`].
     pub languages: BTreeMap<String, tracks::Prefs>,
     pub subtitles: SubtitleStyle,
     pub skip_intro: bool,
@@ -206,6 +207,11 @@ fn store(file: &std::path::Path, value: &impl Serialize) -> io::Result<()> {
     let tmp = file.with_extension("tmp");
     fs::write(&tmp, serde_json::to_vec(value)?)?;
     fs::rename(tmp, file)
+}
+
+/// The name the signed-in account's choices are kept under.
+pub fn account(client: &Client) -> String {
+    memory::account(&client.server().unwrap_or_default(), client.user().map(|u| u.id))
 }
 
 #[cfg(test)]

@@ -32,7 +32,7 @@ fn setup(id: u32, server: &str, wifi: Option<(&str, &str)>) -> Value {
 #[test]
 fn a_box_is_set_up_from_the_phone() {
     let fake = FakeBox::start(Default::default());
-    let (handle, statuses) = fake.setup(Default::default());
+    let (mut handle, statuses) = fake.setup(Default::default());
 
     let waiting = until(&statuses, |_| true);
     assert_eq!((waiting.step, waiting.name.as_str()), (Step::Waiting, "Fliks Box 4F2A"));
@@ -87,6 +87,9 @@ fn a_box_is_set_up_from_the_phone() {
     let done = until(&statuses, |s| s.step == Step::Done);
     let chosen = done.chosen.unwrap();
     assert_eq!((chosen.lang.as_str(), chosen.name.as_str()), ("fr", "Salon"));
+    // The setup stores nothing: the interface does.
+    assert!(!fake.client.signed_in());
+    fake.client.sign_in(handle.approvals().unwrap().try_recv().unwrap()).unwrap();
     assert!(fake.client.signed_in());
     assert_eq!(fake.read()["step"], "done");
     // Nothing hides the success.
@@ -213,13 +216,14 @@ fn another_server_replaces_the_session_only_once_approved() {
     fake.approve("pending");
     let other = fake.other_server();
 
-    let (_handle, statuses) = fake.setup(Default::default());
+    let (mut handle, statuses) = fake.setup(Default::default());
     fake.write(&setup(1, &other, None));
     until(&statuses, |s| matches!(s.step, Step::Approval(_)));
     assert_eq!((fake.client.server().as_deref(), fake.client.signed_in()), (Some(fake.server.as_str()), true));
 
     fake.approve("approved");
     until(&statuses, |s| s.step == Step::Done);
+    fake.client.sign_in(handle.approvals().unwrap().try_recv().unwrap()).unwrap();
     assert_eq!((fake.client.server().as_deref(), fake.client.signed_in()), (Some(other.as_str()), true));
 }
 

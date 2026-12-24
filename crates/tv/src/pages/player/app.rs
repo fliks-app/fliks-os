@@ -16,6 +16,7 @@ use super::preview::Sheet;
 use super::view;
 use super::{Leave, Session, Target};
 use crate::app::{self, App};
+use crate::prefs;
 use crate::{PlayerData, Screen, StageState, Transition, Ui};
 
 const TICK: Duration = Duration::from_millis(250);
@@ -94,7 +95,7 @@ impl App {
 
     /// The signed-in person's preferred languages.
     fn tracks(&self) -> Prefs {
-        self.cx.prefs.tracks(&self.cx.client.account())
+        self.cx.prefs.tracks(&prefs::account(&self.cx.client))
     }
 
     fn describe(&self, id: u64, media: i64) {
@@ -128,11 +129,11 @@ impl App {
             Some(playback) => {
                 self.closing.retain(|h| !h.is_finished());
                 self.closing.push(release(
-                || playback.shutdown(),
-                |a| {
-                    a.returned_from_player();
-                    then(a);
-                },
+                    || playback.shutdown(),
+                    |a| {
+                        a.returned_from_player();
+                        then(a);
+                    },
                 ));
             }
             None => {
@@ -185,7 +186,7 @@ impl App {
         }
         session.title = old.title.take().filter(|_| known);
         session.continues(old);
-        if asked.is_some() {
+        if session.asked.is_some() {
             session.watching = Watching::new(Instant::now());
         }
         session.timer.start(TimerMode::Repeated, TICK, || app::with(App::player_tick));

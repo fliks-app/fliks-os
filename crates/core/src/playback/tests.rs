@@ -449,8 +449,19 @@ fn detached() -> (Playback, Receiver<Command>, Sender<Update>) {
     let (out, updates) = channel();
     let worker = std::thread::spawn(|| {});
     let info = Info::default();
-    let playback =
-        Playback { commands, updates, worker, info, subtitle: None, ready: false, paused: None, number: 0, stale: false, sent: None, seek_to: None };
+    let playback = Playback {
+        commands,
+        updates,
+        worker,
+        info,
+        subtitle: None,
+        ready: false,
+        paused: None,
+        number: 0,
+        stale: false,
+        sent: None,
+        seek_to: None,
+    };
     (playback, inbox, out)
 }
 
@@ -592,7 +603,7 @@ fn an_end_far_from_the_server_duration_is_a_broken_stream() {
     let (mut playback, inbox, out) = detached();
     let mut player = FakePlayer::default();
     let info = Info { duration: 600.0, ..Default::default() };
-    let load = Load { url: String::new(), start: 100.0, paused: false, audio_language: None };
+    let load = Load { url: String::new(), start: 100.0, paused: false, audio_language: None, music: None };
     out.send(Update::Open(Box::new(Opened { number: 1, info, load, subtitle: None }))).unwrap();
     playback.sync(&mut player);
     player.position.duration = 0.0;
@@ -607,7 +618,7 @@ fn a_seek_made_while_the_session_reopens_is_kept() {
     let (mut playback, _inbox, out) = detached();
     let mut player = FakePlayer::default();
     let open = |number| {
-        let load = Load { url: String::new(), start: 100.0, paused: false, audio_language: None };
+        let load = Load { url: String::new(), start: 100.0, paused: false, audio_language: None, music: None };
         out.send(Update::Open(Box::new(Opened { number, info: Info::default(), load, subtitle: None }))).unwrap();
     };
     open(1);

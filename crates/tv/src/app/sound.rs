@@ -29,6 +29,7 @@ impl App {
         // Never carries on through the TV's speakers at night.
         if update == Update::HeadsetLost {
             self.video.set_paused(true);
+            self.pause_music();
         }
         self.apply_sound();
     }

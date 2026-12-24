@@ -32,7 +32,8 @@ use volume::Volume;
 use crate::images::{Images, Spec};
 use crate::nav::Nav;
 use crate::pages::{
-    Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, PhonePage, SearchPage, Section, SettingsPage, Sought, WhoPage, player, remote_key,
+    Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, PhonePage, SearchPage, Section, SettingsPage, Sought, WhoPage, player,
+    remote_key,
 };
 use crate::prefs::Prefs;
 use crate::system::System;
@@ -435,7 +436,7 @@ impl App {
     fn factory_reset(&mut self) {
         let (client, sys) = (self.cx.client.clone(), self.cx.sys.clone());
         std::thread::spawn(move || {
-            let _ = client.sign_out(None);
+            client.sign_out_all(Duration::from_secs(5));
             let done = sys.storage().reset().is_ok() && sys.restart();
             if !done {
                 // Left there, it would erase the box at some later start, unasked.

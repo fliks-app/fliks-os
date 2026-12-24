@@ -183,13 +183,6 @@ impl Client {
         lock(&self.session).server.clone()
     }
 
-    /// `server#userId` of the signed-in account, to keep a person's choices apart from another's.
-    pub fn account(&self) -> String {
-        let session = lock(&self.session);
-        let user = session.tokens.as_ref().and_then(|t| subject(&t.access_token));
-        format!("{}#{}", session.server.as_deref().unwrap_or_default(), user.map(|u| u.to_string()).unwrap_or_default())
-    }
-
     pub(crate) fn device_id(&self) -> String {
         lock(&self.session).device_id.clone()
     }
@@ -343,6 +336,27 @@ impl Client {
             log_out(&self.agent, server, tokens);
         }
         saved
+    }
+
+    /// Ends every session on this device, waiting for the server at most `limit`.
+    pub fn sign_out_all(&self, limit: Duration) {
+        let mut gone = Vec::new();
+        let _ = self.update(|s| {
+            s.park();
+            gone = std::mem::take(&mut s.others);
+        });
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        for Other { server, tokens, .. } in gone {
+            let (agent, done) = (self.agent.clone(), done.clone());
+            std::thread::spawn(move || {
+                let body = json!({"refreshToken": tokens.refresh_token});
+                let _ = send(&agent, "POST", &format!("{server}/api/auth/logout"), &[], Some(&body));
+                drop(done);
+            });
+        }
+        drop(done);
+        // Ends as soon as the last sender is gone.
+        let _ = wait.recv_timeout(limit);
     }
 
     // ---- sign-in ----
@@ -621,29 +635,6 @@ fn origin(uri: &Uri, path: &str) -> Option<String> {
     Some(format!("{}://{}{prefix}", uri.scheme_str()?, uri.authority()?))
 }
 
-/// The `sub` claim of a JWT, read without checking it: the server does that.
-fn subject(token: &str) -> Option<i64> {
-    let payload = token.split('.').nth(1)?;
-    let (mut bits, mut held, mut bytes) = (0u32, 0, Vec::new());
-    for c in payload.bytes() {
-        let six = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'-' => 62,
-            b'_' => 63,
-            _ => return None,
-        };
-        bits = (bits << 6) | u32::from(six);
-        held += 6;
-        if held >= 8 {
-            held -= 8;
-            bytes.push((bits >> held) as u8);
-        }
-    }
-    serde_json::from_slice::<serde_json::Value>(&bytes).ok()?["sub"].as_i64()
-}
-
 pub fn encode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
@@ -772,19 +763,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn signing_out_everyone_tells_the_server_of_each() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let seen = log.clone();
+        let base = serve(move |target, _, body| {
+            seen.lock().unwrap().push(format!("{target} {body}"));
+            (204, String::new())
+        });
+        let c = client("everyone", &base, Some(("a1", "r1")));
+        c.use_server(format!("{base}/other")).unwrap();
+        c.update(|s| s.tokens = Some(Tokens { access_token: "a2".into(), refresh_token: "r2".into() })).unwrap();
+        c.sign_out_all(Duration::from_secs(5));
+        assert!(c.accounts().is_empty());
+        let log = log.lock().unwrap().join("\n");
+        assert!(log.contains("r1") && log.contains("r2"), "{log}");
+        cleanup(&c);
+    }
+
+    #[test]
     fn a_refresh_in_flight_never_makes_a_change_wait() {
         let client = client("locked", "http://localhost", None);
         let _refresh = client.lock_file("refresh").unwrap();
         client.forget_server().unwrap();
         assert_eq!(client.server(), None);
         cleanup(&client);
-    }
-
-    #[test]
-    fn the_account_is_the_subject_of_the_token() {
-        // {"sub":7,"exp":1}
-        assert_eq!(subject("x.eyJzdWIiOjcsImV4cCI6MX0.y"), Some(7));
-        assert_eq!(subject("opaque"), None);
     }
 
     #[test]

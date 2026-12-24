@@ -71,7 +71,7 @@ impl Player for Deck {
         self.events.clear();
     }
     fn set_audio(&mut self, _: usize) {}
-    fn set_subtitle(&mut self, _: Option<&SubtitleSource>) {}
+    fn set_subtitle(&mut self, _: Option<&SubtitleSource>, _: bool) {}
     fn position(&self) -> Position {
         self.position
     }
@@ -114,7 +114,7 @@ impl Stage {
         let client = Arc::new(client(name, &base, Some(("a", "r"))));
         let song = |item| Song { item, album: 7, seconds: 120.0, gain: Some(-3.0), ..Song::default() };
         let queue = Queue::new([1, 2, 3].map(song).to_vec(), start).unwrap();
-        let caps = DeviceCaps { name: "Box".into(), hdr10: false, h264_4k: false };
+        let caps = DeviceCaps { name: "Box".into(), hdr10: false, h264_4k: false, hevc: true, max_bitrate: 0 };
         let music = Music::start(client.clone(), caps, queue, Start::default(), Status { volume: 40, ..Status::default() });
         let mut stage = Self { server, client, music, deck: Deck::default() };
         stage.until(|s| !s.music.waiting() && s.server.beats().len() == 1);

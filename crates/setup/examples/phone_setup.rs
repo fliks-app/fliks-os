@@ -11,11 +11,15 @@ fn main() {
     }
     let session = std::env::temp_dir().join("fliks-setup-example/session.json");
     let client = Arc::new(Client::open(session).expect("session file"));
-    let (_setup, statuses) = match Config::system(client).and_then(Setup::start) {
+    let (mut setup, statuses) = match Config::system(client.clone()).and_then(Setup::start) {
         Ok(started) => started,
         Err(fault) => return println!("cannot start: {fault:?}"),
     };
+    let approvals = setup.approvals();
     for status in statuses {
+        if let Some(approval) = approvals.as_ref().and_then(|a| a.try_recv().ok()) {
+            println!("signed in: {}", client.sign_in(approval).is_ok());
+        }
         // The codes are what the TV displays: printed here, never logged by the box.
         let shown = match &status.step {
             Step::PairingCode(code, _) => format!("type this on the phone: {}", code.0),

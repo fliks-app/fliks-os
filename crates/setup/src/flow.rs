@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use fliks_core::api::Client;
+use fliks_core::api::{Approval, Client};
 use fliks_system::network::{Network, Security};
 
 use crate::gatt::{OnAir, Shared, lock};
@@ -43,6 +43,7 @@ pub struct Flow {
     shared: Arc<Mutex<Shared>>,
     statuses: Sender<Status>,
     events: Sender<Event>,
+    approved: Sender<Approval>,
     sent: Option<Status>,
     state: State,
     chosen: Option<Chosen>,
@@ -57,7 +58,7 @@ pub struct Flow {
 }
 
 impl Flow {
-    pub fn new(config: Config, events: Sender<Event>, statuses: Sender<Status>) -> Result<Self, Fault> {
+    pub fn new(config: Config, events: Sender<Event>, statuses: Sender<Status>, approved: Sender<Approval>) -> Result<Self, Fault> {
         let shared = Arc::<Mutex<Shared>>::default();
         let state = State { v: protocol::VERSION, check: check_number().ok_or(Fault::Unavailable)?, ..State::default() };
         let on_air = OnAir::start(config.bus, &config.product, shared.clone(), events.clone()).map_err(|_| Fault::Unavailable)?;
@@ -69,6 +70,7 @@ impl Flow {
             shared,
             statuses,
             events,
+            approved,
             sent: None,
             state,
             chosen: None,
@@ -244,6 +246,7 @@ impl Flow {
                     network: self.network.clone(),
                     client: self.client.clone(),
                     events: self.events.clone(),
+                    approved: self.approved.clone(),
                     server_retry: self.timing.server_retry,
                     code_poll: self.timing.code_poll,
                     number: self.job.0,

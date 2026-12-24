@@ -6,7 +6,7 @@ use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use fliks_core::api::{self, Client, PairingStatus};
+use fliks_core::api::{self, Approval, Client, PairingStatus};
 use fliks_system::network::{self, Network, Security};
 
 use crate::flow::Event;
@@ -23,6 +23,8 @@ pub struct Job {
     pub network: Network,
     pub client: Arc<Client>,
     pub events: Sender<Event>,
+    /// The interface stores the sign-in.
+    pub approved: Sender<Approval>,
     pub server_retry: Duration,
     pub code_poll: Duration,
     /// Tells the events of this attempt from those of one it replaced.
@@ -70,7 +72,7 @@ impl Job {
                 // Dropped when cancelled, which signs it out.
                 Ok(PairingStatus::Approved(_)) if self.cancelled() => return Ok(None),
                 Ok(PairingStatus::Approved(approval)) => {
-                    return self.client.sign_in(approval).map(Some).map_err(|_| Fault::CodeExpired);
+                    return self.approved.send(approval).map(Some).map_err(|_| Fault::CodeExpired);
                 }
                 Ok(PairingStatus::Over) => return Err(Fault::CodeExpired),
                 _ if Instant::now() >= expires => return Err(Fault::CodeExpired),

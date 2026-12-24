@@ -128,6 +128,8 @@ impl Music {
         for notice in playback.sync(player) {
             match notice {
                 Notice::Loading => loaded = true,
+                // Paused by the session until the server answers.
+                Notice::Reconnecting => {}
                 Notice::Ended => {
                     self.advance(player);
                     return Some(News::Song);
