@@ -158,7 +158,8 @@ impl Loop {
                 self.probe_at = None;
                 match self.probe() {
                     // The same screen again: its sound may still need opening anew.
-                    Ok(false) if !self.output.setting_mode() => self.announce(),
+                    // With a mode to set, the app is told once it is on screen.
+                    Ok(_) if !self.output.setting_mode() => self.announce(),
                     Ok(_) => {}
                     Err(e) => {
                         eprintln!("screen: {e}");
@@ -276,6 +277,9 @@ impl Loop {
 
     fn render(&mut self) -> Result<drm::Frame> {
         let request = drm::Request::new()?;
+        if self.output.setting_mode() {
+            self.output.leftovers_off(&request)?;
+        }
         let surface = self.shared.video.borrow().as_ref().map(|v| v.surface.clone());
         surface.iter().for_each(|s| s.frame_start());
         let filming = surface.as_ref().is_some_and(|s| s.active.get());

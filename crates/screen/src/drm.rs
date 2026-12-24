@@ -476,15 +476,17 @@ impl Output {
             self.refused.clear();
         }
         let link = Link::new(&self.card, connector, &self.refused, self.wanted, self.link.mode)?;
-        let same = link.connector == self.link.connector && link.raw_mode == self.link.raw_mode;
-        if same || (!self.plugged() && link.raw_mode.is_none()) {
+        let moved = link.connector != self.link.connector || link.raw_mode != self.link.raw_mode;
+        // Another TV, or other modes on it: taken even when the mode stays.
+        let told = moved || link.tv != self.link.tv || link.modes != self.link.modes;
+        if !told || (!self.plugged() && link.raw_mode.is_none()) {
             return Ok(false);
         }
         if self.plugged() && (link.raw_mode.is_none() || link.crtc != self.link.crtc) {
             self.blank();
         }
         self.link = link;
-        self.modeset = true;
+        self.modeset |= moved;
         Ok(true)
     }
 
@@ -662,13 +664,6 @@ impl Output {
         request.set(link.connector, &link.connector_properties, "CRTC_ID", self.crtc().into())?;
         request.set(link.crtc, &link.crtc_properties, "MODE_ID", self.mode_blob)?;
         request.set(link.crtc, &link.crtc_properties, "ACTIVE", 1)?;
-        for plane in &link.planes {
-            let ours = self.card.get_plane(plane.handle).context("DRM plane")?.crtc() == Some(link.crtc);
-            if ours && link.overlays.iter().all(|o| o.handle != plane.handle) {
-                request.set(plane.handle, &plane.properties, "FB_ID", 0)?;
-                request.set(plane.handle, &plane.properties, "CRTC_ID", 0)?;
-            }
-        }
         Ok(())
     }
 
@@ -711,6 +706,18 @@ impl Output {
     /// False once replacing the UI's buffers failed: nothing can be drawn any more.
     pub fn has_surface(&self) -> bool {
         self.surface.is_some()
+    }
+
+    /// Switches off what the console or the last mode left, before mpv puts the film in the same request.
+    pub fn leftovers_off(&self, request: &Request) -> Result<()> {
+        for plane in &self.link.planes {
+            let ours = self.card.get_plane(plane.handle).context("DRM plane")?.crtc() == Some(self.link.crtc);
+            if ours && self.link.overlays.iter().all(|o| o.handle != plane.handle) {
+                request.set(plane.handle, &plane.properties, "FB_ID", 0)?;
+                request.set(plane.handle, &plane.properties, "CRTC_ID", 0)?;
+            }
+        }
+        Ok(())
     }
 
     fn planes_off(&self, request: &Request) -> Result<()> {

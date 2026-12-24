@@ -58,18 +58,22 @@ pub(crate) fn would_change(offered: &[Offered], tv: Option<u64>, current: Mode, 
     choose(offered, tv, wanted).is_some_and(|i| offered[i].mode != current)
 }
 
-/// What the screen prefers, and nothing higher; never a slow size, on which the menus crawl.
+/// The most chosen without a trial: a poor cable shows nothing above it, and nothing says so.
+const MOST: u32 = 1920 * 1080;
+
+/// What the screen prefers, up to 1080p; never a slow size, on which the menus crawl.
 fn automatic(offered: &[Offered]) -> Option<usize> {
     let smooth = |m: &Mode| m.refresh > 49.0;
     let preferred = offered.iter().position(|o| o.preferred);
-    let best = preferred.or_else(|| (0..offered.len()).max_by_key(|&i| offered[i].mode.area()))?;
-    let wished = offered[best].mode;
+    let largest = |keep: &dyn Fn(&Mode) -> bool| offered.iter().map(|o| o.mode).filter(|m| keep(m)).max_by_key(Mode::area);
+    let preference = preferred.map(|i| offered[i].mode);
+    let wished =
+        preference.filter(|m| m.area() <= MOST).or_else(|| largest(&|m| m.area() <= MOST)).or(preference).or_else(|| largest(&|_| true))?;
     let same = |m: &Mode, size: &Mode| (m.width, m.height) == (size.width, size.height);
     let size = if offered.iter().any(|o| same(&o.mode, &wished) && smooth(&o.mode)) {
         wished
     } else {
-        let lower = offered.iter().map(|o| o.mode).filter(|m| smooth(m) && m.area() <= wished.area());
-        lower.max_by_key(Mode::area).unwrap_or(wished)
+        largest(&|m| smooth(m) && m.area() <= wished.area()).unwrap_or(wished)
     };
     // Lower is better: the preferred mode, then 60, then 50; a monitor's 120 Hz only doubles the work.
     let rank = |i: usize| match offered[i].mode.refresh {
@@ -128,7 +132,9 @@ mod tests {
     fn automatic_takes_what_the_screen_prefers() {
         assert_eq!(chosen(&tv(), Wanted::default()), (1920, 1080, 6000));
         let uhd = list(&[(3840, 2160, 60.0), (1920, 1080, 60.0)]);
-        assert_eq!(chosen(&uhd, Wanted::default()), (3840, 2160, 6000));
+        assert_eq!(chosen(&uhd, Wanted::default()), (1920, 1080, 6000));
+        let huge = list(&[(7680, 4320, 60.0), (3840, 2160, 60.0), (1920, 1080, 60.0)]);
+        assert_eq!(chosen(&huge, Wanted::default()), (1920, 1080, 6000));
         // 4K at 30 Hz at most: the menus take 1080p60.
         let slow = list(&[(3840, 2160, 30.0), (3840, 2160, 24.0), (1280, 720, 60.0), (1920, 1080, 60.0)]);
         assert_eq!(chosen(&slow, Wanted::default()), (1920, 1080, 6000));
