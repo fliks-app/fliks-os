@@ -1,12 +1,21 @@
 //! Where the sound goes: the TV over HDMI, a USB card, or a Bluetooth headset through BlueALSA.
 
+use std::collections::BTreeMap;
 use std::fs;
+use std::sync::mpsc::Receiver;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 /// The system bus, where BlueALSA is.
 pub use zbus::blocking::Connection;
+use zbus::blocking::connection::Builder;
 
-use crate::bus::{Objects, prop};
+use crate::bus::{self, Objects, prop};
+
+/// What BlueALSA says as headsets come and go.
+pub type Changes = Receiver<zbus::Message>;
+
+const UNHEARD_VOLUME: u8 = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -25,8 +34,8 @@ pub struct Output {
     pub device: String,
     /// The one that carries `formats` untouched; empty when there is none.
     pub passthrough_device: String,
-    /// PCM channels it takes; `None` when it does not say.
-    pub channels: Option<u8>,
+    /// PCM channels it takes; stereo when it does not say.
+    pub channels: u8,
     /// What it decodes itself, as mpv's `audio-spdif` names them.
     pub formats: Vec<&'static str>,
 }
@@ -45,6 +54,10 @@ pub enum Channels {
 pub struct Choice {
     /// Never a headset: one wins by connecting.
     pub output: Option<String>,
+    /// That one was picked while a headset was there.
+    pub over_headset: bool,
+    /// Percent, by output.
+    pub volumes: BTreeMap<String, u8>,
     pub channels: Channels,
     pub passthrough: bool,
 }
@@ -58,6 +71,15 @@ pub struct Mix {
 }
 
 /// The outputs there are, and the one in use.
+/// What a new list of outputs did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Update {
+    Same,
+    Changed,
+    /// The headset in use is gone.
+    HeadsetLost,
+}
+
 #[derive(Default)]
 pub struct Sound {
     outputs: Vec<Output>,
@@ -73,22 +95,27 @@ impl Sound {
         self.outputs.iter().find(|o| o.id == self.current)
     }
 
-    /// Takes in what is there now; false when nothing changed.
+    /// Takes in what is there now.
     /// A headset that connects takes over, and gives back what was chosen when it leaves.
-    pub fn update(&mut self, outputs: Vec<Output>, choice: &Choice) -> bool {
+    pub fn update(&mut self, outputs: Vec<Output>, choice: &Choice) -> Update {
         if outputs == self.outputs {
-            return false;
+            return Update::Same;
         }
         let find = |id: &str| outputs.iter().find(|o| o.id == id);
+        let saved = choice.output.as_deref().and_then(find);
+        // ponytail: a headset already there when the app starts does not undo a pick made over one.
+        let held = self.outputs.is_empty() && choice.over_headset && saved.is_some();
         let new = outputs.iter().find(|o| o.kind == Kind::Headset && !self.outputs.iter().any(|old| old.id == o.id));
         let next = new
+            .filter(|_| !held)
             .or_else(|| find(&self.current).filter(|o| o.kind == Kind::Headset))
-            .or_else(|| find(choice.output.as_deref()?))
+            .or(saved)
             .or_else(|| find(&self.current))
             .or_else(|| outputs.first());
+        let lost = self.current().is_some_and(|o| o.kind == Kind::Headset && find(&o.id).is_none());
         self.current = next.map(|o| o.id.clone()).unwrap_or_default();
         self.outputs = outputs;
-        true
+        if lost { Update::HeadsetLost } else { Update::Changed }
     }
 
     pub fn pick(&mut self, id: &str, choice: &mut Choice) {
@@ -96,12 +123,21 @@ impl Sound {
         if output.kind != Kind::Headset {
             choice.output = Some(id.into());
         }
+        choice.over_headset = output.kind != Kind::Headset && self.outputs.iter().any(|o| o.kind == Kind::Headset);
         self.current = id.into();
     }
 
-    /// Whether 5.1 is worth offering: an output that says nothing may take it.
+    /// The level of the output in use, in percent.
+    pub fn volume(&self, choice: &Choice) -> u8 {
+        choice.volumes.get(&self.current).map_or(UNHEARD_VOLUME, |&v| v.min(100))
+    }
+
+    pub fn set_volume(&self, level: u8, choice: &mut Choice) {
+        choice.volumes.insert(self.current.clone(), level);
+    }
+
     pub fn surround(&self) -> bool {
-        self.current().is_some_and(|o| o.channels.is_none_or(|n| n >= 6))
+        self.current().is_some_and(|o| o.channels >= 6)
     }
 
     /// Whether the output in use decodes something itself.
@@ -113,16 +149,22 @@ impl Sound {
         let output = self.current()?;
         let spdif = if choice.passthrough && self.passes_through() { output.formats.join(",") } else { String::new() };
         let channels = match (choice.channels, output.channels) {
-            (Channels::Stereo, _) => "stereo",
-            (Channels::Surround, None) => "5.1,stereo",
-            (_, Some(8..)) if choice.channels == Channels::Auto => "7.1,5.1,stereo",
-            (_, Some(6..)) => "5.1,stereo",
-            (_, Some(_)) => "stereo",
-            (_, None) => "auto-safe",
+            (Channels::Auto, 8..) => "7.1,5.1,stereo",
+            (Channels::Auto | Channels::Surround, 6..) => "5.1,stereo",
+            _ => "stereo",
         };
         let device = if spdif.is_empty() { &output.device } else { &output.passthrough_device };
         Some(Mix { device: device.clone(), channels, spdif })
     }
+}
+
+/// A stuck daemon never stalls a read for long.
+pub fn bus() -> Option<Connection> {
+    Builder::system().ok()?.method_timeout(Duration::from_secs(5)).build().ok()
+}
+
+pub fn changes(bus: &Connection) -> Option<Changes> {
+    bus::signals(bus, "org.bluealsa").ok()
 }
 
 /// The outputs of a box. `hdmi` is the port the screen is on, from 1; `bus` the system bus.
@@ -132,6 +174,10 @@ pub fn list(hdmi: Option<u32>, bus: Option<&Connection>) -> Vec<Output> {
     let mut usb = usb_cards(&cards);
     // A microphone alone is a card too.
     usb.retain(|o| fs::exists(format!("/proc/asound/{}/pcm0p", &o.id["usb:".len()..])).unwrap_or(false));
+    for output in &mut usb {
+        let stream = fs::read_to_string(format!("/proc/asound/{}/stream0", &output.id["usb:".len()..]));
+        output.channels = stream_channels(&stream.unwrap_or_default());
+    }
     let headsets = bus.map(headsets).unwrap_or_default();
     tv.into_iter().chain(usb).chain(headsets).collect()
 }
@@ -165,7 +211,7 @@ fn tv(port: u32, listing: &str) -> Option<Output> {
         device: format!("alsa/sysdefault:CARD={card}"),
         // Only `hdmi:` takes the flags that mark a compressed stream.
         passthrough_device: format!("alsa/hdmi:CARD={card}"),
-        channels,
+        channels: channels.unwrap_or(2),
         formats,
     })
 }
@@ -196,6 +242,12 @@ fn eld(listing: &str) -> (Option<u8>, Vec<&'static str>) {
     (channels, formats)
 }
 
+/// The most channels a USB card says it plays.
+fn stream_channels(listing: &str) -> u8 {
+    let playback = listing.split_once("Playback:").map_or("", |(_, rest)| rest.split("Capture:").next().unwrap_or(rest));
+    playback.lines().filter_map(|l| l.trim().strip_prefix("Channels: ")?.parse().ok()).max().unwrap_or(2)
+}
+
 /// The USB cards of `/proc/asound/cards`.
 fn usb_cards(listing: &str) -> Vec<Output> {
     cards(listing)
@@ -207,7 +259,7 @@ fn usb_cards(listing: &str) -> Vec<Output> {
                 name: name.into(),
                 device: format!("alsa/sysdefault:CARD={id}"),
                 passthrough_device: String::new(),
-                channels: None,
+                channels: 2,
                 formats: Vec::new(),
             })
         })
@@ -239,7 +291,7 @@ pub fn headset(address: &str, name: String) -> Output {
         name,
         device: format!("alsa/bluealsa:DEV={address},PROFILE=a2dp"),
         passthrough_device: String::new(),
-        channels: Some(2),
+        channels: 2,
         formats: Vec::new(),
     }
 }
@@ -273,22 +325,31 @@ mod tests {
         // Picked by hand while a headset is there, it stays.
         sound.pick("tv", &mut choice);
         assert_eq!(now(&mut sound, &choice, &[&tv, &a]), "tv");
+        // Kept over a restart of the app too.
+        assert_eq!(now(&mut Sound::default(), &choice, &[&tv, &a]), "tv");
         sound.pick("a", &mut choice);
         assert_eq!(choice.output.as_deref(), Some("tv"));
         assert_eq!(now(&mut sound, &choice, &[&tv, &usb, &a]), "a");
+        assert_eq!(now(&mut Sound::default(), &choice, &[&tv, &a]), "a");
+        assert_eq!(sound.update(vec![tv.clone(), usb.clone()], &choice), Update::HeadsetLost);
+        assert_eq!(sound.update(vec![tv.clone()], &choice), Update::Changed);
+        sound.set_volume(80, &mut choice);
+        assert_eq!(sound.volume(&choice), 80);
+        sound.update(vec![tv.clone(), a.clone()], &choice);
+        assert_eq!(sound.volume(&choice), UNHEARD_VOLUME);
     }
 
     #[test]
     fn the_mix_follows_what_the_output_takes() {
         let tv = Output {
-            channels: Some(8),
+            channels: 8,
             formats: vec!["ac3", "dts"],
             passthrough_device: "bits".into(),
             device: "pcm".into(),
             ..out("tv", Kind::Tv)
         };
         let mix = |output: &Output, channels, passthrough| {
-            let choice = Choice { output: None, channels, passthrough };
+            let choice = Choice { channels, passthrough, ..Choice::default() };
             let mut sound = Sound::default();
             sound.update(vec![output.clone()], &choice);
             sound.mix(&choice).map(|m| (m.device, m.channels, m.spdif)).unwrap()
@@ -297,7 +358,7 @@ mod tests {
         assert_eq!(mix(&tv, Channels::Surround, true), ("bits".into(), "5.1,stereo", "ac3,dts".into()));
         assert_eq!(mix(&tv, Channels::Stereo, false).1, "stereo");
         assert_eq!(mix(&headset("x", "x".into()), Channels::Surround, true).1, "stereo");
-        assert_eq!(mix(&Output { channels: None, ..tv.clone() }, Channels::Auto, false).1, "auto-safe");
+        assert_eq!(mix(&Output { channels: 2, ..tv.clone() }, Channels::Surround, false).1, "stereo");
     }
 
     #[test]
@@ -306,6 +367,8 @@ mod tests {
                        sad1_coding_type\t[0x2] AC-3\nsad1_channels\t\t8\nsad2_coding_type\t[0xb] DTS-HD\n";
         assert_eq!(eld(listing), (Some(6), vec!["ac3", "dts-hd"]));
         assert_eq!(eld(""), (None, Vec::new()));
+        let stream = "Playback:\n  Altset 1\n    Channels: 2\n  Altset 2\n    Channels: 6\nCapture:\n    Channels: 8\n";
+        assert_eq!((stream_channels(stream), stream_channels("Capture:\n    Channels: 8\n")), (6, 2));
     }
 
     #[test]
