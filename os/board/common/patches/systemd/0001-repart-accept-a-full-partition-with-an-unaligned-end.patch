@@ -1,0 +1,20 @@
+From: systemd <systemd-devel@lists.freedesktop.org>
+Subject: [PATCH] repart: accept a full partition with an unaligned end
+
+Backport of one hunk of e26fe81b8ffa5fe91e15fbefedefacf768287580 (systemd 263), issue #45360.
+Without it, repart "can't fit" a partition that fills the card and ends off 4 KiB, which is
+data on the cards of the first images.
+
+Upstream: https://github.com/systemd/systemd/commit/e26fe81b8ffa5fe91e15fbefedefacf768287580
+---
+--- a/src/repart/repart.c	2026-12-24 17:25:48.237271170 +0100
++++ b/src/repart/repart.c	2026-12-24 17:25:48.253270885 +0100
+@@ -1410,7 +1410,7 @@
+ 
+                 /* For existing partitions, we should verify that they'll actually fit */
+                 if (PARTITION_EXISTS(p)) {
+-                        if (p->current_size + p->current_padding < required)
++                        if (round_up_size(p->offset + p->current_size, context->grain_size) - p->offset + p->current_padding < required)
+                                 return false; /* 😢 We won't be able to grow to the required min size! */
+ 
+                         continue;

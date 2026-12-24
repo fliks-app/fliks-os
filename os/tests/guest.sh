@@ -37,6 +37,12 @@ echo "=== mounts"; grep -E ' (/|/data|/var|/var/lib/bluetooth|/var/lib/NetworkMa
 echo "=== size"; df -h /data; grep -c . /proc/partitions
 echo "=== partitions (MB)"; for p in /dev/disk/by-partlabel/*; do n=$(basename "$(readlink -f "$p")"); echo "${p##*/} $(($(cat "/sys/class/block/$n/size") / 2048))"; done
 echo "=== data"; want "/data" sound "$(cat /run/fliks-data.state 2>/dev/null || echo sound)"; grep -E ' /data ' /proc/mounts; cat /etc/fliks/release; ls /etc/fliks
+echo "=== a full partition that ends off 4 KiB, as data does on the first cards"
+repart() { out=$(systemd-repart --dry-run=no --no-pager "$@" /tmp/odd.img 2>&1) || { echo "$out"; false; }; }
+repart --empty=create --size=64M --grain-size=512 --definitions=/etc/repart.d || fail "no such card"
+sum=$(sha256sum /tmp/odd.img)
+repart --definitions=/etc/repart.d || fail "systemd-repart cannot start on it"
+want "the card after that start" "$sum" "$(sha256sum /tmp/odd.img)"
 echo "=== root is read-only"; ! touch /usr/x 2>&1 || fail "root is writable"
 echo "=== rights of fliks"
 as() { su -s /bin/sh fliks -c "$1" 2>&1; }
