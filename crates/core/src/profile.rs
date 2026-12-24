@@ -9,6 +9,8 @@ pub struct DeviceCaps {
     pub hdr10: bool,
     /// Its decoder takes H.264 above 1080p.
     pub h264_4k: bool,
+    /// Its decoder takes HEVC.
+    pub hevc: bool,
 }
 
 /// The decoders are mpv's, so every one of these can at least be mixed down to PCM.
@@ -22,22 +24,25 @@ const CONTAINERS: [&str; 14] = ["mp4", "mov", "m4v", "mkv", "webm", "ts", "m2ts"
 /// Body of `playback-info`, the same for a film and a track: the server keeps one profile per device.
 pub fn device_profile(caps: &DeviceCaps) -> Value {
     let (width, height) = if caps.h264_4k { (4096, 2160) } else { (1920, 1080) };
+    let mut videos = vec!["h264", "avc1"];
+    let mut conditions = vec![json!({"codec": "h264", "profiles": ["baseline", "constrained baseline", "main", "high"],
+        "maxBitDepth": 8, "maxWidth": width, "maxHeight": height})];
+    if caps.hevc {
+        videos.extend(["hevc", "h265", "hvc1", "hev1"]);
+        conditions.push(json!({"codec": "hevc", "profiles": ["main", "main 10"],
+            "maxBitDepth": 10, "maxWidth": 4096, "maxHeight": 2160}));
+    }
     json!({
         "directPlayProfiles": [{
             "containers": CONTAINERS,
-            "videoCodecs": ["h264", "avc1", "hevc", "h265", "hvc1", "hev1"],
+            "videoCodecs": videos,
             "audioCodecs": AUDIO,
         }, {
             "containers": SOUND_FILES,
             "videoCodecs": [],
             "audioCodecs": SOUND,
         }],
-        "codecConditions": [
-            {"codec": "h264", "profiles": ["baseline", "constrained baseline", "main", "high"],
-             "maxBitDepth": 8, "maxWidth": width, "maxHeight": height},
-            {"codec": "hevc", "profiles": ["main", "main 10"],
-             "maxBitDepth": 10, "maxWidth": 4096, "maxHeight": 2160},
-        ],
+        "codecConditions": conditions,
         "maxStreamingBitrate": 0,
         // mpv mixes down to whatever the output takes, so the server never has to.
         "maxAudioChannels": 8,
@@ -63,7 +68,7 @@ mod tests {
     use super::*;
 
     fn caps(hdr10: bool) -> DeviceCaps {
-        DeviceCaps { name: "Box".into(), hdr10, h264_4k: false }
+        DeviceCaps { name: "Box".into(), hdr10, h264_4k: false, hevc: true }
     }
 
     #[test]
@@ -79,5 +84,7 @@ mod tests {
         assert_eq!(hdr["codecConditions"][1]["maxHeight"], 2160);
         let able = device_profile(&DeviceCaps { h264_4k: true, ..caps(false) });
         assert_eq!(able["codecConditions"][0]["maxHeight"], 2160);
+        let h264_only = device_profile(&DeviceCaps { hevc: false, ..caps(false) }).to_string();
+        assert!(!h264_only.contains("hevc") && !h264_only.contains("h265"));
     }
 }

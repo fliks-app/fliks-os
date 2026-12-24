@@ -82,7 +82,7 @@ pub struct Health {
 
 impl Video {
     /// `notify` runs on mpv's threads when there is something to `drain`.
-    pub fn new(window: &AppWindow, screen: Option<Screen>, notify: fn()) -> Result<Self, String> {
+    pub fn new(window: &AppWindow, screen: Option<Screen>, demuxer: (&str, &str), notify: fn()) -> Result<Self, String> {
         let mut options = vec![
             ("vo", "libmpv"),
             // Without it the picture stays black on some runs of GLES.
@@ -107,9 +107,9 @@ impl Video {
                 ("gpu-hwdec-interop", "drmprime-overlay"),
                 ("drm-drmprime-video-plane", "primary"),
                 ("gpu-shader-cache", "no"),
-                // The box has 2 GB; mpv's default keeps 200 MiB of stream.
-                ("demuxer-max-bytes", "48MiB"),
-                ("demuxer-max-back-bytes", "16MiB"),
+                // mpv's default keeps 200 MiB of stream.
+                ("demuxer-max-bytes", demuxer.0),
+                ("demuxer-max-back-bytes", demuxer.1),
             ]);
         } else {
             options.push(("hwdec", "auto-safe"));

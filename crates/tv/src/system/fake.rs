@@ -12,7 +12,7 @@ use fliks_system::input;
 use fliks_system::network::{self as net, Address, Connected, Ethernet, Ip, Link, Nearby, Security, Wifi};
 use fliks_system::remotes::{DeviceId, UserMaps};
 
-use super::System;
+use super::{Abilities, System};
 
 /// What every secured network here expects.
 pub const PASSWORD: &str = "lumiere-42";
@@ -112,8 +112,8 @@ impl System for Fake {
         "Fliks TV"
     }
 
-    fn h264_4k(&self) -> bool {
-        !self.real_input
+    fn abilities(&self) -> Abilities {
+        Abilities { h264_4k: !self.real_input, ..Default::default() }.overridden()
     }
 
     fn outputs(&self, _hdmi: Option<u32>) -> Vec<audio::Output> {

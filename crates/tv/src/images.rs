@@ -1,16 +1,19 @@
 //! Pictures: fetched, resized and rounded on worker threads, kept in a bounded cache.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use fliks_core::api::Client;
 use image::imageops::FilterType;
 use image::{DynamicImage, RgbaImage};
-use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
+use slint::{Image, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode};
 
-const BUDGET: usize = 64 * 1024 * 1024;
-const WORKERS: usize = 4;
+use crate::system::Abilities;
+
+/// Between two hand-overs of new pictures: one per frame.
+const FRAME: Duration = Duration::from_millis(16);
 const QUEUE: usize = 96;
 const BG: [u8; 3] = [0x14, 0x19, 0x1f];
 
@@ -93,25 +96,73 @@ impl<K: Eq + Hash + Clone, V: Clone> Cache<K, V> {
 
 type Queue = Arc<(Mutex<VecDeque<Spec>>, Condvar)>;
 
-pub struct Images {
-    cache: Cache<Spec, Image>,
-    pending: HashSet<Spec>,
-    failed: HashSet<Spec>,
-    queue: Queue,
+/// What the workers made, and whether a hand-over to the UI thread is already on its way.
+type Inbox = Arc<Mutex<(Vec<(Spec, Option<Pixels>)>, bool)>>;
+
+/// Before a failed picture is asked for again, doubled at each failure.
+const RETRY: Duration = Duration::from_secs(120);
+const RETRY_MAX: Duration = Duration::from_secs(3600);
+/// Those that failed together come due together, for one redraw.
+const SLACK: Duration = Duration::from_secs(10);
+
+/// The pictures that did not come: when to ask again, and how often it was tried.
+#[derive(Default)]
+struct Failures(HashMap<Spec, (Instant, u32)>);
+
+impl Failures {
+    fn waiting(&self, spec: &Spec, now: Instant) -> bool {
+        self.0.get(spec).is_some_and(|&(again, _)| now < again)
+    }
+
+    fn add(&mut self, spec: Spec, now: Instant) -> Duration {
+        let entry = self.0.entry(spec).or_insert((now, 0));
+        entry.1 += 1;
+        let wait = RETRY.saturating_mul(1 << (entry.1 - 1).min(8)).min(RETRY_MAX);
+        entry.0 = now + wait;
+        wait
+    }
+
+    /// How long until the next ones are worth a redraw.
+    fn next(&self, now: Instant) -> Option<Duration> {
+        self.0.values().filter(|(again, _)| *again > now).map(|(again, _)| *again - now + SLACK).min()
+    }
+
+    /// Every one may be asked for again now; one that fails again still waits longer.
+    fn retry_now(&mut self, now: Instant) {
+        self.0.values_mut().for_each(|(again, _)| *again = now);
+    }
 }
 
-/// What a worker hands back to the UI thread.
-pub struct Loaded(Spec, Option<Pixels>);
+pub struct Images {
+    cache: Cache<Spec, Image>,
+    /// Asked for and not there yet, numbered in the order asked.
+    pending: HashMap<Spec, u64>,
+    failed: Failures,
+    queue: Queue,
+    inbox: Inbox,
+    budget: usize,
+    upload: usize,
+    clock: u64,
+    next: Timer,
+    /// For the failed pictures, all of them.
+    again: Timer,
+    deliver: fn(),
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 impl Images {
-    pub fn new(client: Arc<Client>, deliver: fn(Loaded)) -> Self {
-        let queue = Queue::default();
-        for _ in 0..WORKERS {
-            let (queue, client) = (queue.clone(), client.clone());
+    /// `deliver` runs on the UI thread and calls `Images::deliver`.
+    pub fn new(client: Arc<Client>, able: &Abilities, deliver: fn()) -> Self {
+        let (queue, inbox) = (Queue::default(), Inbox::default());
+        for _ in 0..able.picture_workers {
+            let (queue, inbox, client) = (queue.clone(), inbox.clone(), client.clone());
             std::thread::spawn(move || {
                 loop {
                     let spec = {
-                        let mut jobs = queue.0.lock().unwrap_or_else(PoisonError::into_inner);
+                        let mut jobs = lock(&queue.0);
                         loop {
                             // Newest first: it is what is on screen now.
                             match jobs.pop_back() {
@@ -121,14 +172,30 @@ impl Images {
                         }
                     };
                     let pixels = load(&client, &spec);
-                    let loaded = Loaded(spec, pixels);
-                    if slint::invoke_from_event_loop(move || deliver(loaded)).is_err() {
+                    let wake = {
+                        let mut inbox = lock(&inbox);
+                        inbox.0.push((spec, pixels));
+                        !std::mem::replace(&mut inbox.1, true)
+                    };
+                    if wake && slint::invoke_from_event_loop(deliver).is_err() {
                         break;
                     }
                 }
             });
         }
-        Self { cache: Cache::new(BUDGET), pending: HashSet::new(), failed: HashSet::new(), queue }
+        Self {
+            cache: Cache::new(able.picture_bytes),
+            pending: HashMap::new(),
+            failed: Failures::default(),
+            queue,
+            inbox,
+            budget: able.picture_bytes,
+            upload: able.upload_bytes,
+            clock: 0,
+            next: Timer::default(),
+            again: Timer::default(),
+            deliver,
+        }
     }
 
     /// The picture if it is ready; otherwise it is asked for.
@@ -136,16 +203,23 @@ impl Images {
         if let Some(image) = self.cache.get(&spec) {
             return Some(image);
         }
-        if !self.failed.contains(&spec) && self.pending.insert(spec.clone()) {
-            let mut jobs = self.queue.0.lock().unwrap_or_else(PoisonError::into_inner);
-            jobs.push_back(spec);
-            if jobs.len() > QUEUE
-                && let Some(dropped) = jobs.pop_front()
-            {
-                self.pending.remove(&dropped);
-            }
-            self.queue.1.notify_one();
+        if self.failed.waiting(&spec, Instant::now()) {
+            return None;
         }
+        // A redraw asks again for all that is missing: the first ask keeps its turn.
+        if self.pending.contains_key(&spec) {
+            return None;
+        }
+        self.clock += 1;
+        self.pending.insert(spec.clone(), self.clock);
+        let mut jobs = lock(&self.queue.0);
+        jobs.push_back(spec);
+        if jobs.len() > QUEUE
+            && let Some(dropped) = jobs.pop_front()
+        {
+            self.pending.remove(&dropped);
+        }
+        self.queue.1.notify_one();
         None
     }
 
@@ -155,26 +229,53 @@ impl Images {
     }
 
     pub fn failed(&self, spec: &Spec) -> bool {
-        self.failed.contains(spec)
+        self.failed.0.contains_key(spec)
     }
 
     /// Lets every picture go, to be asked for again when a page shows it.
     pub fn clear(&mut self) {
-        self.cache = Cache::new(BUDGET);
+        self.cache = Cache::new(self.budget);
+        self.failed = Failures::default();
     }
 
     pub fn retry_failed(&mut self) {
-        self.failed.clear();
+        self.failed.retry_now(Instant::now());
     }
 
-    pub fn store(&mut self, Loaded(spec, pixels): Loaded) {
+    /// Takes in what arrived, the last asked first, up to one frame's uploads; the rest comes next frame.
+    pub fn deliver(&mut self) {
+        let mut arrived = std::mem::take(&mut lock(&self.inbox).0);
+        arrived.sort_by_key(|(spec, _)| self.pending.get(spec).copied().unwrap_or(0));
+        let mut bytes = 0;
+        while bytes < self.upload
+            && let Some((spec, pixels)) = arrived.pop()
+        {
+            bytes += self.store(spec, pixels);
+        }
+        // A page drawn then asks for them again.
+        if let Some(wait) = self.failed.next(Instant::now()) {
+            self.again.start(TimerMode::SingleShot, wait, self.deliver);
+        }
+        let mut inbox = lock(&self.inbox);
+        inbox.0.extend(arrived);
+        // Awake for one more frame after the last picture, so that a burst is taken in together.
+        inbox.1 = bytes > 0 || !inbox.0.is_empty();
+        if inbox.1 {
+            let deliver = self.deliver;
+            self.next.start(TimerMode::SingleShot, FRAME, deliver);
+        }
+    }
+
+    fn store(&mut self, spec: Spec, pixels: Option<Pixels>) -> usize {
         self.pending.remove(&spec);
         let Some(pixels) = pixels else {
-            self.failed.insert(spec);
-            return;
+            self.failed.add(spec, Instant::now());
+            return 1;
         };
+        self.failed.0.remove(&spec);
         let bytes = pixels.as_bytes().len();
         self.cache.put(spec, Image::from_rgba8(pixels), bytes);
+        bytes
     }
 }
 
@@ -318,5 +419,20 @@ mod tests {
         }
         assert_eq!(image.get_pixel(10, 0).0[3], 255);
         assert_eq!(image.get_pixel(8, 8).0, [9, 9, 9, 255]);
+    }
+
+    #[test]
+    fn a_failed_picture_is_asked_again_later_and_later() {
+        let (mut failed, spec, now) = (Failures::default(), Spec::new("/a", 1, 1, Fit::Contain), Instant::now());
+        assert_eq!(failed.add(spec.clone(), now), RETRY);
+        assert!(failed.waiting(&spec, now) && !failed.waiting(&spec, now + RETRY));
+        assert_eq!(failed.add(spec.clone(), now), RETRY * 2);
+        failed.retry_now(now);
+        assert!(!failed.waiting(&spec, now) && failed.next(now).is_none());
+        for _ in 0..40 {
+            failed.add(spec.clone(), now);
+        }
+        assert_eq!(failed.add(spec, now), RETRY_MAX);
+        assert_eq!(failed.next(now), Some(RETRY_MAX + SLACK));
     }
 }

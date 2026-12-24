@@ -26,7 +26,7 @@ use fliks_system::input::{self, Action};
 use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
 use volume::Volume;
 
-use crate::images::{Images, Loaded, Spec};
+use crate::images::{Images, Spec};
 use crate::nav::Nav;
 use crate::pages::{
     Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, SearchPage, Section, SettingsPage, Sought, WhoPage, player, remote_key,
@@ -34,7 +34,7 @@ use crate::pages::{
 use crate::prefs::Prefs;
 use crate::system::System;
 use crate::video::Video;
-use crate::{AppWindow, RemoteKey, StageState, Transition, Ui};
+use crate::{AppWindow, Motion, RemoteKey, StageState, Transition, Ui};
 
 thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
 
@@ -83,7 +83,10 @@ pub fn start(
     sys: Arc<dyn System>,
     prefs: Prefs,
 ) -> Result<(), String> {
-    let images = Images::new(client.clone(), |loaded: Loaded| with(|a| a.cx.images.store(loaded)));
+    let able = sys.abilities();
+    i_slint_renderer_femtovg::set_spare_textures(able.spare_texture_bytes);
+    window.global::<Motion>().set_calm(able.calm);
+    let images = Images::new(client.clone(), &able, || with(|a| a.cx.images.deliver()));
     let maps = Arc::new(RwLock::new(prefs.maps()));
     let (events, drives_keys) = sys.input(maps.clone());
     std::thread::spawn(move || {
@@ -134,7 +137,7 @@ pub fn start(
         popup: false,
         popup_timer: Timer::default(),
         screen: screen.clone(),
-        video: Video::new(window, screen, || drop(slint::invoke_from_event_loop(woken)))?,
+        video: Video::new(window, screen, able.demuxer, || drop(slint::invoke_from_event_loop(woken)))?,
         memory: Memory::open(crate::config_dir().join("choices.json")),
         playing: None,
         players: 0,
