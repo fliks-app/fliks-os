@@ -140,7 +140,8 @@ impl Video {
         };
         let (hide, watching, margin) = (Timer::default(), Cell::new(false), Cell::new(0));
         let (spdif, resampled) = (RefCell::default(), Cell::new(false));
-        let away = Away { held: screen.as_ref().is_some_and(|s| !s.plugged()), ..Away::default() };
+        let mut away = Away::default();
+        away.held = screen.as_ref().is_some_and(|s| !s.plugged());
         Ok(Self {
             mpv,
             surface,
