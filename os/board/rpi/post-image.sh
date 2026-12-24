@@ -11,7 +11,7 @@ if [ -e "$TARGET_DIR/usr/bin/dropbear" ]; then
 fi
 rm -f rpi-firmware/cmdline.txt
 files=$(for f in *.dtb rpi-firmware/* Image; do printf '\\t\\t\\t"%s",\\n' "$f"; done)
-table=gpt mbr= select='"autoboot.txt"'
+table=gpt mbr='' select='"autoboot.txt"'
 # Up to the Pi 3 the chip reads bootcode.bin from the first partition, found through an MBR entry.
 if [ -f rpi-firmware/bootcode.bin ]; then
 	table=hybrid mbr='partition-type = 0x0c' select="$select, \"rpi-firmware/bootcode.bin\""
