@@ -374,7 +374,8 @@ impl System for Fake {
 
     fn updates(&self) -> Updates {
         let at = |name| self.folder.join(name);
-        Updates { flags: at("update"), status: at("status"), result: at("result"), release: at("release") }
+        let (flags, status, result, release) = (at("update"), at("status"), at("result"), at("release"));
+        Updates { flags, status, result, release, installing: at("installing") }
     }
 
     fn set_time_zone(&self, zone: &str) {
