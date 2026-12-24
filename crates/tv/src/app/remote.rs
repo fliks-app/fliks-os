@@ -6,9 +6,9 @@ use fliks_core::remote::{self, Action, Answer, Event, Load};
 
 use super::App;
 use super::volume::Level;
-use crate::Transition;
 use crate::pages::player::{Leave, Target};
 use crate::pages::title;
+use crate::{Screen, Transition};
 
 impl App {
     /// What the heartbeat says of this device.
@@ -23,6 +23,8 @@ impl App {
             Event::Superseded(sid) => return self.playing.iter().for_each(|p| p.taken_over(&sid)),
         };
         match action {
+            // The account is changing.
+            Action::Load(_) if self.nav.top().is_some_and(|e| e.page.screen() == Screen::Loading) => self.settle(id, Some("busy")),
             Action::Load(load) => {
                 (self.bar, self.confirm) = (None, None);
                 self.begin(id, Target { media: load.media, episode: load.episode }, load);

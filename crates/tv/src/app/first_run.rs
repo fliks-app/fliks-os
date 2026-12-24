@@ -61,6 +61,10 @@ impl App {
 
     pub(super) fn change_server(&mut self) {
         let old = self.cx.client.server().unwrap_or_default();
+        // The accounts of the old server stay: Back leads to them.
+        if !self.cx.client.accounts().is_empty() {
+            return self.open(Box::new(AddressPage::new(old.trim_start_matches("http://"))), Transition::Forward);
+        }
         match self.cx.client.forget_server() {
             // Above the network, so that Back leads to it.
             Ok(()) => {

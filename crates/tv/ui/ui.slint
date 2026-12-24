@@ -1,5 +1,5 @@
 // What the frame around the pages shows; each page has its own global in its file.
-export enum Screen { loading, address, code, home, grid, search, film, series, settings, list, entry, welcome, phone }
+export enum Screen { loading, address, code, home, grid, search, film, series, settings, list, entry, welcome, phone, who }
 
 export global Ui {
     callback key(string, bool);
@@ -11,8 +11,11 @@ export global Ui {
     // 0 none, 1 server unreachable, 2 other failure
     in property <int> failure;
     in property <int> failure-focus;
-    // -1 none, 0 cancel, 1 sign out
+    // -1 none, 0 cancel, 1 sign out or remove
     in property <int> confirm: -1;
+    // An account is removed, instead of the one in use signing out.
+    in property <bool> confirm-remove;
+    in property <string> confirm-name;
     // 1 remote connected, 2 action failed
     in property <int> toast;
     in property <bool> toast-shown;
@@ -29,6 +32,8 @@ export global Ui {
     in property <int> tab-focus: -1;
     in property <int> tool-focus: -1;
     in property <string> clock;
+    // Who is signed in, once known.
+    in property <string> account;
 
     in property <image> backdrop-a;
     in property <image> backdrop-b;

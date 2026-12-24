@@ -102,10 +102,10 @@ impl SettingsPage {
             SERVER if self.account.is_empty() => {
                 self.busy = true;
                 cx.spawn(
-                    |c| c.get::<serde_json::Value>("/api/auth/me"),
+                    |c| c.identify(),
                     |page: &mut Self, _, me| {
                         page.busy = false;
-                        page.account = me.ok().and_then(|me| Some(me["username"].as_str()?.to_string())).unwrap_or_default();
+                        page.account = me.map(|me| me.name).unwrap_or_default();
                     },
                 );
             }
@@ -130,7 +130,7 @@ impl SettingsPage {
                 let address = cx.client.server().unwrap_or_default();
                 cx.cmds.push(Cmd::Open(Box::new(AddressPage::new(address.trim_start_matches("http://")))));
             }
-            Some(ServerItem::SignOut) => cx.cmds.push(Cmd::AskSignOut),
+            Some(ServerItem::SignOut) => cx.cmds.push(Cmd::AskSignOut(None)),
             None => {}
         }
         true

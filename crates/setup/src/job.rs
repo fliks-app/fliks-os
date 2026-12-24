@@ -67,7 +67,11 @@ impl Job {
                 return Ok(None);
             }
             match self.client.pairing_status_on(&server, &pairing.pairing_id) {
-                Ok(PairingStatus::Approved) => return Ok(Some(())),
+                // Dropped when cancelled, which signs it out.
+                Ok(PairingStatus::Approved(_)) if self.cancelled() => return Ok(None),
+                Ok(PairingStatus::Approved(approval)) => {
+                    return self.client.sign_in(approval).map(Some).map_err(|_| Fault::CodeExpired);
+                }
                 Ok(PairingStatus::Over) => return Err(Fault::CodeExpired),
                 _ if Instant::now() >= expires => return Err(Fault::CodeExpired),
                 // Pending, or no answer for now.

@@ -2,7 +2,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
-use crate::api::tests::{cleanup, client, serve};
+use crate::api::tests::{change_account, cleanup, client, serve};
 use crate::tracks::{AudioMode, SubtitleMode};
 
 const MEDIA: &str = r#"{"id":5,"originalLanguage":"en","files":[
@@ -515,5 +515,22 @@ fn what_another_app_asks_for_is_opened_and_reported() {
     assert!(!m.done);
     m.handle(Command::TakenOver("s1".into()), t);
     assert!(m.done && std::iter::from_fn(|| updates.try_recv().ok()).any(|u| matches!(u, Update::Superseded)));
+    cleanup(&client);
+}
+
+#[test]
+fn a_playback_never_goes_on_as_another_account() {
+    let (server, client) = server("turn");
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    let t = Instant::now();
+    report(&mut m, 125.4, false, t);
+    let before = server.log.lock().unwrap().len();
+    assert!(server.beats() > 0);
+    change_account(&client);
+    report(&mut m, 300.0, true, t + Duration::from_secs(60));
+    m.tick(t + Duration::from_secs(61));
+    m.release();
+    assert_eq!(server.log.lock().unwrap().len(), before);
     cleanup(&client);
 }

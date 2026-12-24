@@ -13,7 +13,7 @@ use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use fliks_core::api::Client;
+use fliks_core::api::{self, Account, Approval, Client};
 use fliks_core::focus::Key;
 use fliks_core::keyboard::Keyboard;
 use fliks_core::memory::Memory;
@@ -26,7 +26,7 @@ use volume::Volume;
 use crate::images::{Images, Loaded, Spec};
 use crate::nav::Nav;
 use crate::pages::{
-    Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, SearchPage, Section, SettingsPage, player, remote_key,
+    Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, SearchPage, Section, SettingsPage, WhoPage, player, remote_key,
 };
 use crate::prefs::Prefs;
 use crate::system::System;
@@ -130,6 +130,7 @@ pub fn start(
         playing: None,
         players: 0,
         closing: Vec::new(),
+        approval: None,
         changed: false,
         visit: Rc::new(VecModel::default()),
         backdrop: Backdrop::default(),
@@ -155,7 +156,7 @@ pub fn start(
     if app.cx.client.signed_in() {
         app.go_home();
     } else if app.cx.client.server().is_some() {
-        app.go_code();
+        app.go_sign_in();
     } else {
         app.reset(Box::new(Blank));
         app.advance(None);
@@ -172,6 +173,14 @@ struct Backdrop {
     b_front: bool,
 }
 
+/// The question before an account leaves this device.
+struct Question {
+    /// `None`: the one in use, from the settings.
+    account: Option<Account>,
+    /// Whether the answer that has focus is yes.
+    yes: bool,
+}
+
 pub struct App {
     pub nav: Nav<Box<dyn Page>>,
     pub cx: Cx,
@@ -181,8 +190,7 @@ pub struct App {
     clock: Timer,
     /// When the last key came.
     pressed: Instant,
-    /// The sign-out question: whether "Sign out" has focus.
-    confirm: Option<bool>,
+    confirm: Option<Question>,
     /// Which message, and whether it is up.
     pub toast: (i32, bool),
     toast_timer: Timer,
@@ -198,6 +206,8 @@ pub struct App {
     pub players: u64,
     /// Sessions being released.
     pub closing: Vec<JoinHandle<()>>,
+    /// An account approved during a playback, for when that one is over.
+    pub approval: Option<Approval>,
     /// A page changed something the root page shows.
     pub changed: bool,
     visit: Rc<VecModel<i32>>,
@@ -255,11 +265,19 @@ impl App {
         self.load();
     }
 
-    pub fn go_code(&mut self) {
-        self.reset(Box::new(CodePage::default()));
+    /// Nobody is signed in: one of the accounts kept here, or else a new one.
+    pub fn go_sign_in(&mut self) {
+        if self.cx.client.accounts().is_empty() {
+            self.reset(Box::new(CodePage::default()));
+        } else {
+            self.reset(Box::new(WhoPage::new(false)));
+        }
     }
 
     fn go_home(&mut self) {
+        // They may be those of another server.
+        self.cx.images.clear();
+        self.cx.images.retry_failed();
         self.reset(Box::new(HomePage::new()));
     }
 
@@ -318,7 +336,8 @@ impl App {
                 Section::Library(id) => Box::new(GridPage::new(id)),
                 Section::Search => Box::new(SearchPage::new()),
                 Section::Settings => Box::new(SettingsPage::default()),
-                Section::Home | Section::Account => Box::new(HomePage::new()),
+                Section::Account => Box::new(WhoPage::new(true)),
+                Section::Home => Box::new(HomePage::new()),
             },
         );
         if made {
@@ -330,17 +349,58 @@ impl App {
         }
     }
 
-    fn sign_out(&mut self) {
+    /// `work` changes the account in use, once what it played is over: everything starts again.
+    fn change_account(&mut self, work: impl FnOnce(&Client) -> api::Result<()> + Send + 'static) {
+        self.adopt_choices();
         self.reset(Box::new(Blank));
-        let client = self.cx.client.clone();
+        let (client, closing) = (self.cx.client.clone(), std::mem::take(&mut self.closing));
         std::thread::spawn(move || {
-            let failed = client.sign_out().is_err();
+            closing.into_iter().for_each(|c| drop(c.join()));
+            let failed = work(&client).is_err();
             let _ = slint::invoke_from_event_loop(move || {
                 with(|a| {
                     if failed {
                         a.show_toast(2);
                     }
-                    a.go_code();
+                    if a.cx.client.signed_in() { a.go_home() } else { a.go_sign_in() }
+                });
+            });
+        });
+    }
+
+    pub fn approved(&mut self, approval: Approval) {
+        if self.playing.is_some() {
+            self.approval = Some(approval);
+        } else {
+            self.change_account(|c| c.sign_in(approval));
+        }
+    }
+
+    pub fn expired(&mut self) {
+        self.show_toast(3);
+        self.go_sign_in();
+    }
+
+    fn watch(&mut self, account: Account) {
+        if account.current {
+            return self.section(Section::Home);
+        }
+        self.change_account(move |c| c.switch_to(&account));
+    }
+
+    fn sign_out(&mut self, account: Option<Account>) {
+        let Some(account) = account.filter(|a| !a.current) else {
+            return self.change_account(|c| c.sign_out(None));
+        };
+        let client = self.cx.client.clone();
+        std::thread::spawn(move || {
+            let failed = client.sign_out(Some(&account)).is_err();
+            let _ = slint::invoke_from_event_loop(move || {
+                with(|a| {
+                    if failed {
+                        a.show_toast(2);
+                    }
+                    if a.cx.client.accounts().is_empty() { a.go_sign_in() } else { a.returned() }
                 });
             });
         });
@@ -417,15 +477,22 @@ impl App {
                     }
                     Cmd::Back => self.back(),
                     Cmd::OpenBar => self.open_bar(),
-                    Cmd::SignIn => self.go_code(),
+                    Cmd::SignIn => self.expired(),
+                    Cmd::Approved(approval) => self.approved(approval),
                     Cmd::Home => self.go_home(),
                     Cmd::ChangeServer => self.change_server(),
                     Cmd::Changed => self.changed = true,
                     Cmd::Play(target) => self.play(target),
                     Cmd::ActionFailed => self.show_toast(2),
                     Cmd::Next(step) => self.advance(Some(step)),
-                    Cmd::Pair if self.signed_in() => self.go_code(),
-                    Cmd::Pair => self.open(Box::new(CodePage::default()), Transition::Forward),
+                    Cmd::Watch(account) => self.watch(account),
+                    Cmd::Pair => {
+                        // Above the accounts, so that Back leads to them.
+                        if !self.cx.client.accounts().is_empty() {
+                            self.go_sign_in();
+                        }
+                        self.open(Box::new(CodePage::default()), Transition::Forward);
+                    }
                     Cmd::Entered(text) => {
                         self.back();
                         if let Some(entry) = self.nav.top_mut() {
@@ -433,7 +500,7 @@ impl App {
                             entry.page.entered(text, &mut self.cx);
                         }
                     }
-                    Cmd::AskSignOut => self.confirm = Some(false),
+                    Cmd::AskSignOut(account) => self.confirm = Some(Question { account, yes: false }),
                 }
             }
         }
@@ -547,13 +614,16 @@ impl App {
         if self.playing.is_some() {
             return self.player_key(key);
         }
-        if let Some(yes) = self.confirm {
+        if let Some(question) = &mut self.confirm {
             match key {
-                Key::Left => self.confirm = Some(false),
-                Key::Right => self.confirm = Some(true),
+                Key::Left => question.yes = false,
+                Key::Right => question.yes = true,
                 Key::Back => self.confirm = None,
-                Key::Ok if yes => self.sign_out(),
-                Key::Ok => self.confirm = None,
+                Key::Ok => {
+                    if let Some(Question { account, yes: true }) = self.confirm.take() {
+                        self.sign_out(account);
+                    }
+                }
                 _ => {}
             }
             return;
@@ -603,7 +673,13 @@ impl App {
         let Some(window) = self.cx.window.upgrade() else { return };
         let ui = window.global::<Ui>();
         let stage = window.global::<StageState>();
-        ui.set_confirm(self.confirm.map_or(-1, i32::from));
+        ui.set_confirm(self.confirm.as_ref().map_or(-1, |q| i32::from(q.yes)));
+        // Kept while the question fades out.
+        if let Some(question) = &self.confirm {
+            ui.set_confirm_remove(question.account.is_some());
+            let user = question.account.as_ref().and_then(|a| a.user.as_ref());
+            ui.set_confirm_name(user.map(|u| u.name.as_str()).unwrap_or_default().into());
+        }
         ui.set_toast(self.toast.0);
         ui.set_toast_shown(self.toast.1);
         self.volume.render(&ui);

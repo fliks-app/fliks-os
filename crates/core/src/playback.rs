@@ -302,7 +302,9 @@ impl Playback {
     pub fn start(client: Arc<Client>, caps: DeviceCaps, request: Request) -> Self {
         let (commands, inbox) = channel();
         let (out, updates) = channel();
-        let worker = std::thread::spawn(move || work(Machine::new(client, caps, request, out), inbox));
+        // Made here: it plays for the account in use now.
+        let machine = Machine::new(client, caps, request, out);
+        let worker = std::thread::spawn(move || work(machine, inbox));
         Self { commands, updates, worker, info: Info::default(), subtitle: None, ready: false, number: 0, stale: false, sent: None }
     }
 
@@ -517,8 +519,8 @@ fn refusal(status: u16, body: &[u8]) -> PlaybackError {
     }
 }
 
-fn request<T: DeserializeOwned>(client: &Client, method: &str, path: &str, body: Option<&Value>) -> Result<T, PlaybackError> {
-    let (status, bytes) = client.exchange(method, path, body)?;
+fn request<T: DeserializeOwned>(client: &Client, turn: u64, method: &str, path: &str, body: Option<&Value>) -> Result<T, PlaybackError> {
+    let (status, bytes) = client.exchange(turn, method, path, body)?;
     if !(200..300).contains(&status) {
         return Err(refusal(status, &bytes));
     }
@@ -548,6 +550,8 @@ fn next_episode(title: &Title, current: i64) -> Option<NextEpisode> {
 
 struct Machine {
     client: Arc<Client>,
+    /// The account it plays for: nothing is sent as another one.
+    turn: u64,
     caps: DeviceCaps,
     request: Request,
     out: Sender<Update>,
@@ -575,6 +579,7 @@ impl Machine {
     fn new(client: Arc<Client>, caps: DeviceCaps, request: Request, out: Sender<Update>) -> Self {
         let position = Position { paused: request.paused, ..Position::default() };
         Self {
+            turn: client.turn(),
             client,
             caps,
             request,
@@ -605,13 +610,13 @@ impl Machine {
     /// The file and its tracks: read once, kept across reopenings.
     fn prepare(&mut self) -> Result<(), PlaybackError> {
         let media = self.request.media_id;
-        let title: Title = request(&self.client, "GET", &format!("/api/media/{media}"), None)?;
+        let title: Title = request(&self.client, self.turn, "GET", &format!("/api/media/{media}"), None)?;
         let mut files = title.files.0.iter().filter(|f| f.episode_id == self.request.episode_id);
         let named = files.clone().find(|f| Some(f.id) == self.request.file_id);
         let file = named.or_else(|| files.next()).ok_or(PlaybackError::FileMissing)?;
         self.file_id = file.id;
         // A title still plays when its subtitle list cannot be read.
-        let rows = self.client.get::<List<SubtitleRow>>(&format!("/api/media/{media}/subtitles"));
+        let rows = request::<List<SubtitleRow>>(&self.client, self.turn, "GET", &format!("/api/media/{media}/subtitles"), None);
         let rows = rows.map(|l| l.0).unwrap_or_default();
         let no_streams = StreamInfo::default();
         let streams = file.stream_info.as_ref().unwrap_or(&no_streams);
@@ -644,7 +649,7 @@ impl Machine {
             stream_token: String,
         }
         let body = json!({"mediaFileId": self.file_id});
-        let token: Token = request(&self.client, "POST", "/api/auth/stream-token", Some(&body))?;
+        let token: Token = request(&self.client, self.turn, "POST", "/api/auth/stream-token", Some(&body))?;
         self.token = encode(&token.stream_token);
 
         let mut burn = self.subtitle().filter(|s| s.needs_burn_in(true)).map(|s| s.id);
@@ -662,7 +667,7 @@ impl Machine {
             if let Some(id) = burn {
                 path += &format!("&burnInSubtitleId={id}");
             }
-            let answer: Answer = request(&self.client, "POST", &path, Some(&device_profile(&self.caps)))?;
+            let answer: Answer = request(&self.client, self.turn, "POST", &path, Some(&device_profile(&self.caps)))?;
             self.sid = Some(answer.session_id.clone());
             let direct = answer.play_method == "DirectPlay";
             match self.subtitle().filter(|s| s.needs_burn_in(direct)) {
@@ -872,7 +877,7 @@ impl Machine {
             "lastCmdRefused": answer.as_ref().and_then(|a| a.refused),
         });
         let path = format!("/api/playback/media/{}/state", self.request.media_id);
-        let (status, bytes) = self.client.exchange("PUT", &path, Some(&body))?;
+        let (status, bytes) = self.client.exchange(self.turn, "PUT", &path, Some(&body))?;
         if status >= 300 {
             return Err(refusal(status, &bytes));
         }
@@ -882,7 +887,7 @@ impl Machine {
     fn release(&mut self) {
         if let Some(sid) = self.sid.take() {
             // Unreachable server: its own timeout reaps the session.
-            let _ = self.client.exchange("DELETE", &format!("/api/stream/sessions/{}", encode(&sid)), None);
+            let _ = self.client.exchange(self.turn, "DELETE", &format!("/api/stream/sessions/{}", encode(&sid)), None);
         }
     }
 

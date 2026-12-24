@@ -140,8 +140,26 @@ msgstr "Annuler"
 msgid "Sign out"
 msgstr "Se déconnecter"
 
+msgid "Remove"
+msgstr "Retirer"
+
+msgid "Remove {}?"
+msgstr "Retirer {} ?"
+
+msgid "Remove this account?"
+msgstr "Retirer ce compte ?"
+
+msgid "You will need to sign in again to come back."
+msgstr "Il faudra vous reconnecter pour revenir."
+
+msgid "Who is watching?"
+msgstr "Qui regarde ?"
+
 msgid "Remote connected"
 msgstr "Télécommande connectée"
+
+msgid "Session expired"
+msgstr "Session expirée"
 
 msgid "That did not work"
 msgstr "Cela n’a pas fonctionné"

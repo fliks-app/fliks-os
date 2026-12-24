@@ -22,13 +22,14 @@ mod series;
 mod settings;
 mod steps;
 mod welcome;
+mod who;
 
 use std::any::Any;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use fliks_core::api::{Client, Error, Result};
+use fliks_core::api::{Account, Approval, Client, Error, Result};
 use fliks_core::focus::Key;
 use fliks_core::keyboard::{Event, Keyboard};
 use fliks_core::models::{Kind, Library, Media};
@@ -45,6 +46,7 @@ pub use search::SearchPage;
 pub use settings::SettingsPage;
 pub use steps::{LanguagePage, NetworkStep};
 pub use welcome::WelcomePage;
+pub use who::WhoPage;
 
 use crate::app::{self, App};
 use crate::first_start::Step;
@@ -72,8 +74,10 @@ pub enum Cmd {
     Open(Box<dyn Page>),
     Back,
     OpenBar,
-    /// The sign-in is over, or has succeeded.
+    /// The session has expired.
     SignIn,
+    /// A new account was approved.
+    Approved(Approval),
     Home,
     ChangeServer,
     /// Something shown on the root page was changed.
@@ -86,7 +90,10 @@ pub enum Cmd {
     Pair,
     /// What the entry page on top typed, for the page below.
     Entered(String),
-    AskSignOut,
+    /// Asks before an account leaves this device: `None` is the one in use.
+    AskSignOut(Option<Account>),
+    /// Someone was chosen.
+    Watch(Account),
 }
 
 /// What a page works with.

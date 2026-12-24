@@ -7,6 +7,7 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use fakes::FakeBox;
+use fliks_core::api::PairingStatus;
 use fliks_setup::{Code, Fault, Progress, Status, Step};
 use serde_json::{Value, json};
 
@@ -207,7 +208,8 @@ fn another_server_replaces_the_session_only_once_approved() {
     let fake = FakeBox::start(Default::default());
     fake.client.use_server(fake.server.clone()).unwrap();
     fake.approve("approved");
-    fake.client.pairing_status("p1").unwrap();
+    let Ok(PairingStatus::Approved(approval)) = fake.client.pairing_status("p1") else { panic!("not approved") };
+    fake.client.sign_in(approval).unwrap();
     fake.approve("pending");
     let other = fake.other_server();
 

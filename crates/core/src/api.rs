@@ -1,4 +1,5 @@
-//! Fliks server client: one stored session, one refresh at a time, one replay after a 401.
+//! Fliks server client: one session in use, those of the other accounts kept aside, one refresh at a time,
+//! one replay after a 401.
 
 use std::fs;
 use std::io::{self, Write};
@@ -33,8 +34,71 @@ pub type Result<T> = std::result::Result<T, Error>;
 struct Session {
     #[serde(default)]
     device_id: String,
+    /// The account in use.
     server: Option<String>,
     tokens: Option<Tokens>,
+    #[serde(default)]
+    user: Option<User>,
+    #[serde(default)]
+    others: Vec<Other>,
+    /// Counts the changes of account.
+    #[serde(skip)]
+    turn: u64,
+}
+
+/// The session of an account not in use. No `Debug`: it holds the tokens.
+#[derive(Clone, Serialize, Deserialize)]
+struct Other {
+    server: String,
+    tokens: Tokens,
+    user: Option<User>,
+}
+
+/// Who a session belongs to.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct User {
+    pub id: i64,
+    #[serde(rename = "username")]
+    pub name: String,
+    pub avatar: Option<String>,
+}
+
+/// An account signed in on this device.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Account {
+    pub server: String,
+    /// `None` until the server has told.
+    pub user: Option<User>,
+    pub current: bool,
+}
+
+impl Session {
+    /// The account in use, if any, goes with the others.
+    fn park(&mut self) {
+        self.turn += 1;
+        let user = self.user.take();
+        if let (Some(server), Some(tokens)) = (self.server.clone(), self.tokens.take()) {
+            self.others.push(Other { server, tokens, user });
+        }
+    }
+
+    fn position(&self, account: &Account) -> Option<usize> {
+        let id = |user: &Option<User>| user.as_ref().map(|u| u.id);
+        self.others.iter().position(|o| o.server == account.server && id(&o.user) == id(&account.user))
+    }
+
+    /// The outcome of a refresh, wherever its account is by now. A sign-out during the refresh wins.
+    fn renew(&mut self, old: &Tokens, next: Option<Tokens>) {
+        if self.tokens.as_ref() == Some(old) {
+            self.user = self.user.take().filter(|_| next.is_some());
+            self.tokens = next;
+        } else if let Some(at) = self.others.iter().position(|o| o.tokens == *old) {
+            match next {
+                Some(next) => self.others[at].tokens = next,
+                None => drop(self.others.remove(at)),
+            }
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -52,12 +116,26 @@ pub struct Pairing {
     pub expires_in: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PairingStatus {
     Pending,
-    Approved,
+    Approved(Approval),
     /// Denied, expired or unknown to the server: ask for a new code.
     Over,
+}
+
+/// A session just handed out, stored nowhere: dropped before `sign_in`, it is signed out.
+/// No `Debug`: it holds the tokens.
+pub struct Approval {
+    agent: ureq::Agent,
+    session: Option<(String, Tokens)>,
+}
+
+impl Drop for Approval {
+    fn drop(&mut self) {
+        if let Some((server, tokens)) = self.session.take() {
+            log_out(&self.agent, server, tokens);
+        }
+    }
 }
 
 pub struct Client {
@@ -122,11 +200,11 @@ impl Client {
 
     // ---- server ----
 
-    /// Keeps the server `find` gave; another one than before loses the tokens.
+    /// Keeps the server `find` gave; nobody is signed in yet on another one than before.
     pub fn use_server(&self, server: String) -> Result<()> {
         self.update(|s| {
             if s.server.as_ref() != Some(&server) {
-                s.tokens = None;
+                s.park();
             }
             s.server = Some(server);
         })
@@ -162,9 +240,78 @@ impl Client {
 
     pub fn forget_server(&self) -> Result<()> {
         self.update(|s| {
+            s.park();
             s.server = None;
-            s.tokens = None;
         })
+    }
+
+    // ---- accounts ----
+
+    /// Everyone signed in on this device, by name.
+    pub fn accounts(&self) -> Vec<Account> {
+        let s = lock(&self.session);
+        let others = s.others.iter().map(|o| Account { server: o.server.clone(), user: o.user.clone(), current: false });
+        let mut all: Vec<_> = others.collect();
+        if let (Some(server), Some(_)) = (&s.server, &s.tokens) {
+            all.push(Account { server: server.clone(), user: s.user.clone(), current: true });
+        }
+        all.sort_by_cached_key(|a| (a.user.as_ref().map(|u| (u.name.to_lowercase(), u.id)), a.server.clone()));
+        all
+    }
+
+    /// Who is signed in, as last told.
+    pub fn user(&self) -> Option<User> {
+        lock(&self.session).user.clone()
+    }
+
+    /// Asks the server who is signed in. An older session of the same account ends.
+    pub fn identify(&self) -> Result<User> {
+        let turn = lock(&self.session).turn;
+        let user: User = self.get("/api/auth/me")?;
+        if self.user().as_ref() == Some(&user) {
+            return Ok(user);
+        }
+        let mut older = None;
+        self.update(|s| {
+            if s.turn == turn && s.tokens.is_some() {
+                s.user = Some(user.clone());
+                let same = Account { server: s.server.clone().unwrap_or_default(), user: s.user.clone(), current: false };
+                older = s.position(&same).map(|at| s.others.remove(at));
+            }
+        })?;
+        if let Some(older) = older {
+            log_out(&self.agent, older.server, older.tokens);
+        }
+        Ok(user)
+    }
+
+    /// The requests of the account left behind fail rather than go on as this one.
+    pub fn switch_to(&self, account: &Account) -> Result<()> {
+        self.update(|s| {
+            if let Some(at) = s.position(account).filter(|_| !account.current) {
+                let next = s.others.remove(at);
+                s.park();
+                (s.server, s.tokens, s.user) = (Some(next.server), Some(next.tokens), next.user);
+            }
+        })
+    }
+
+    /// Ends the session of `account`, by default the one in use.
+    pub fn sign_out(&self, account: Option<&Account>) -> Result<()> {
+        let mut gone = None;
+        let saved = self.update(|s| {
+            gone = match account.filter(|a| !a.current) {
+                Some(account) => s.position(account).map(|at| s.others.remove(at)).map(|o| (o.server, o.tokens)),
+                None => {
+                    s.user = None;
+                    s.server.clone().zip(s.tokens.take())
+                }
+            };
+        });
+        if let Some((server, tokens)) = gone {
+            log_out(&self.agent, server, tokens);
+        }
+        saved
     }
 
     // ---- sign-in ----
@@ -180,12 +327,11 @@ impl Client {
         read(&mut self.send("POST", &format!("{server}/api/auth/pairing/request"), &headers, Some(&body))?)
     }
 
-    /// The tokens of an approved request are handed out once: they are stored before anything else.
     pub fn pairing_status(&self, pairing_id: &str) -> Result<PairingStatus> {
         self.pairing_status_on(&self.server().ok_or(Error::SignedOut)?, pairing_id)
     }
 
-    /// An approval stores `server` together with its tokens.
+    /// Stores nothing: an approval is given to `sign_in`.
     pub fn pairing_status_on(&self, server: &str, pairing_id: &str) -> Result<PairingStatus> {
         let id = lock(&self.session).device_id.clone();
         let url = format!("{server}/api/auth/pairing/status?pairingId={pairing_id}");
@@ -197,64 +343,63 @@ impl Client {
             Some("pending") => Ok(PairingStatus::Pending),
             Some("approved") => {
                 let Ok(tokens) = serde_json::from_value::<Tokens>(answer) else { return Ok(PairingStatus::Over) };
-                self.update(|s| {
-                    s.server = Some(server.into());
-                    s.tokens = Some(tokens);
-                })?;
-                Ok(PairingStatus::Approved)
+                Ok(PairingStatus::Approved(Approval { agent: self.agent.clone(), session: Some((server.into(), tokens)) }))
             }
             _ => Ok(PairingStatus::Over),
         }
     }
 
-    pub fn sign_out(&self) -> Result<()> {
-        let tokens = lock(&self.session).tokens.clone();
-        if let (Some(t), Ok(url)) = (&tokens, self.url("/api/auth/logout")) {
-            let _ = self.send("POST", &url, &[], Some(&json!({"refreshToken": t.refresh_token})));
-        }
-        self.update(|s| s.tokens = None)
+    /// Puts the approved account in use; who was signed in stays on the device.
+    pub fn sign_in(&self, mut approval: Approval) -> Result<()> {
+        let Some((server, tokens)) = approval.session.take() else { return Ok(()) };
+        self.update(|s| {
+            s.park();
+            s.server = Some(server);
+            s.tokens = Some(tokens);
+        })?;
+        // Asked again later if it fails.
+        let _ = self.identify();
+        Ok(())
     }
 
     /// `used` is the access token the server just refused.
     fn refresh(&self, used: &str) -> Result<()> {
         let _one = lock(&self.refreshing);
-        let Some(tokens) = lock(&self.session).tokens.clone() else { return Err(Error::SignedOut) };
+        let (server, tokens) = {
+            let s = lock(&self.session);
+            s.server.clone().zip(s.tokens.clone()).ok_or(Error::SignedOut)?
+        };
         if tokens.access_token != used {
             return Ok(());
         }
         let body = json!({"refreshToken": tokens.refresh_token});
-        let answer = read::<Tokens>(&mut self.send("POST", &self.url("/api/auth/refresh")?, &[], Some(&body))?);
+        let answer = read::<Tokens>(&mut self.send("POST", &format!("{server}/api/auth/refresh"), &[], Some(&body))?);
         let next = match answer {
             Ok(next) => Some(next),
             Err(Error::Status(401 | 403)) => None,
             Err(e) => return Err(e),
         };
         let signed_out = next.is_none();
-        self.update(|s| {
-            // A sign-out during the refresh wins.
-            if s.tokens.as_ref() == Some(&tokens) {
-                s.tokens = next;
-            }
-        })?;
+        self.update(|s| s.renew(&tokens, next))?;
         if signed_out { Err(Error::SignedOut) } else { Ok(()) }
     }
 
     // ---- requests ----
 
     pub fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
-        read(&mut self.authed("GET", path, None)?)
+        read(&mut self.authed(self.turn(), "GET", path, None)?)
     }
 
     pub fn call(&self, method: &str, path: &str, body: &Value) -> Result<()> {
-        check(&self.authed(method, path, Some(body))?)
+        check(&self.authed(self.turn(), method, path, Some(body))?)
     }
 
     pub(crate) fn post<T: DeserializeOwned>(&self, path: &str, body: &Value) -> Result<T> {
-        read(&mut self.authed("POST", path, Some(body))?)
+        read(&mut self.authed(self.turn(), "POST", path, Some(body))?)
     }
 
     pub fn bytes(&self, path: &str) -> Result<Vec<u8>> {
-        let mut res = self.authed("GET", path, None)?;
+        let mut res = self.authed(self.turn(), "GET", path, None)?;
         check(&res)?;
         res.body_mut().read_to_vec().map_err(|e| Error::Offline(e.to_string()))
     }
@@ -271,28 +416,40 @@ impl Client {
         res.body_mut().read_to_vec().map_err(|e| Error::Offline(e.to_string()))
     }
 
-    /// Status and body as they came, for routes whose refusals carry a code.
-    pub(crate) fn exchange(&self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Vec<u8>)> {
-        let mut res = self.authed(method, path, body)?;
+    /// Status and body as they came, for routes whose refusals carry a code. Fails once `turn` is over.
+    pub(crate) fn exchange(&self, turn: u64, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Vec<u8>)> {
+        let mut res = self.authed(turn, method, path, body)?;
         let bytes = res.body_mut().read_to_vec().map_err(|e| Error::Offline(e.to_string()))?;
         Ok((res.status().as_u16(), bytes))
     }
 
+    /// Names the account in use, for what must not go on as another one.
+    pub(crate) fn turn(&self) -> u64 {
+        lock(&self.session).turn
+    }
+
+    fn during(&self, turn: u64) -> Result<MutexGuard<'_, Session>> {
+        let session = lock(&self.session);
+        if session.turn == turn { Ok(session) } else { Err(Error::Offline("another account is in use".into())) }
+    }
+
     /// The answer is not status-checked: callers do it.
-    fn authed(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Response<ureq::Body>> {
-        let url = self.url(path)?;
+    fn authed(&self, turn: u64, method: &str, path: &str, body: Option<&Value>) -> Result<Response<ureq::Body>> {
         // Ties a playback to this device, for the apps that drive it.
         let connection = self.target().map(|t| format!("polled:{t}"));
         let mut replayed = false;
         loop {
-            let Some(token) = lock(&self.session).tokens.as_ref().map(|t| t.access_token.clone()) else {
-                return Err(Error::SignedOut);
+            let (url, token) = {
+                let s = self.during(turn)?;
+                let (server, tokens) = s.server.as_ref().zip(s.tokens.as_ref()).ok_or(Error::SignedOut)?;
+                (format!("{server}{path}"), tokens.access_token.clone())
             };
             let bearer = format!("Bearer {token}");
             let mut headers = vec![("Authorization", bearer.as_str())];
             headers.extend(connection.as_deref().map(|c| ("X-Fliks-Sse-Connection", c)));
             let res = self.send(method, &url, &headers, body)?;
             if res.status() != 401 || replayed {
+                drop(self.during(turn)?);
                 return Ok(res);
             }
             self.refresh(&token)?;
@@ -306,19 +463,32 @@ impl Client {
     }
 
     fn send(&self, method: &str, url: &str, headers: &[(&str, &str)], body: Option<&Value>) -> Result<Response<ureq::Body>> {
-        let mut req = Request::builder().method(method).uri(url).header("X-Fliks-Client", CLIENT).header("X-Fliks-Kinds", KINDS);
-        for (name, value) in headers {
-            req = req.header(*name, *value);
-        }
-        let sent = match body {
-            Some(body) => req.header("Content-Type", "application/json").body(body.to_string()).map(|r| {
-                // The likes route takes a body on DELETE.
-                self.agent.run(self.agent.configure_request(r).allow_non_standard_methods(true).build())
-            }),
-            None => req.body(()).map(|r| self.agent.run(r)),
-        };
-        sent.map_err(|e| Error::Decode(e.to_string()))?.map_err(|e| Error::Offline(e.to_string()))
+        send(&self.agent, method, url, headers, body)
     }
+}
+
+/// Best effort and out of the way: the tokens are already forgotten here.
+fn log_out(agent: &ureq::Agent, server: String, tokens: Tokens) {
+    let agent = agent.clone();
+    std::thread::spawn(move || {
+        let body = json!({"refreshToken": tokens.refresh_token});
+        let _ = send(&agent, "POST", &format!("{server}/api/auth/logout"), &[], Some(&body));
+    });
+}
+
+fn send(agent: &ureq::Agent, method: &str, url: &str, headers: &[(&str, &str)], body: Option<&Value>) -> Result<Response<ureq::Body>> {
+    let mut req = Request::builder().method(method).uri(url).header("X-Fliks-Client", CLIENT).header("X-Fliks-Kinds", KINDS);
+    for (name, value) in headers {
+        req = req.header(*name, *value);
+    }
+    let sent = match body {
+        Some(body) => req.header("Content-Type", "application/json").body(body.to_string()).map(|r| {
+            // The likes route takes a body on DELETE.
+            agent.run(agent.configure_request(r).allow_non_standard_methods(true).build())
+        }),
+        None => req.body(()).map(|r| agent.run(r)),
+    };
+    sent.map_err(|e| Error::Decode(e.to_string()))?.map_err(|e| Error::Offline(e.to_string()))
 }
 
 fn check(res: &Response<ureq::Body>) -> Result<()> {
@@ -430,8 +600,54 @@ pub(crate) mod tests {
         client
     }
 
+    /// Another account of the same server is now in use.
+    pub(crate) fn change_account(client: &Client) {
+        client
+            .update(|s| {
+                s.park();
+                s.tokens = Some(Tokens { access_token: "b".into(), refresh_token: "s".into() });
+            })
+            .unwrap();
+    }
+
     pub(crate) fn cleanup(client: &Client) {
         fs::remove_dir_all(client.file.parent().unwrap()).unwrap();
+    }
+
+    fn approved(client: &Client, pairing: &str) -> Approval {
+        match client.pairing_status(pairing) {
+            Ok(PairingStatus::Approved(approval)) => approval,
+            _ => panic!("not approved"),
+        }
+    }
+
+    /// A sign-out reaches the server on its own thread.
+    fn soon(what: impl Fn() -> bool) -> bool {
+        (0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            what()
+        })
+    }
+
+    #[test]
+    fn an_approval_nobody_takes_changes_nothing_and_is_signed_out() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let seen = log.clone();
+        let base = serve(move |target, _, body| {
+            seen.lock().unwrap().push(format!("{target} {body}"));
+            match target {
+                "GET /api/auth/pairing/status?pairingId=p" => {
+                    (200, r#"{"status":"approved","accessToken":"a2","refreshToken":"r2"}"#.into())
+                }
+                _ => (204, String::new()),
+            }
+        });
+        let c = client("dropped", &base, Some(("a1", "r1")));
+        let (before, turn) = (fs::read(&c.file).unwrap(), c.turn());
+        drop(approved(&c, "p"));
+        assert!(soon(|| log.lock().unwrap().iter().any(|l| l.starts_with("POST /api/auth/logout") && l.contains("r2"))));
+        assert_eq!((fs::read(&c.file).unwrap(), c.turn(), c.accounts().len()), (before, turn, 1));
+        cleanup(&c);
     }
 
     #[test]
@@ -491,11 +707,12 @@ pub(crate) mod tests {
         });
         let c = client("pairing", &base, None);
         assert_eq!(c.pairing_request("Box").unwrap().code, "012345");
-        assert_eq!(c.pairing_status("p1").unwrap(), PairingStatus::Pending);
-        assert_eq!(c.pairing_status("p3").unwrap(), PairingStatus::Over);
-        assert_eq!(c.pairing_status("gone").unwrap(), PairingStatus::Over);
+        assert!(matches!(c.pairing_status("p1"), Ok(PairingStatus::Pending)));
+        assert!(matches!(c.pairing_status("p3"), Ok(PairingStatus::Over)));
+        assert!(matches!(c.pairing_status("gone"), Ok(PairingStatus::Over)));
+        let approval = approved(&c, "p2");
         assert!(!c.signed_in());
-        assert_eq!(c.pairing_status("p2").unwrap(), PairingStatus::Approved);
+        c.sign_in(approval).unwrap();
         assert!(c.signed_in());
         cleanup(&c);
     }
@@ -513,6 +730,95 @@ pub(crate) mod tests {
         c.use_server(found).unwrap();
         assert_eq!(c.server().as_deref(), Some(base.as_str()));
         assert!(!c.signed_in());
+        cleanup(&c);
+    }
+
+    #[test]
+    fn each_account_keeps_its_own_session() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let seen = log.clone();
+        let base = serve(move |target, auth, body| {
+            seen.lock().unwrap().push(format!("{target} {body}"));
+            let me = |id, name| (200, format!(r#"{{"id":{id},"username":"{name}","avatar":null,"isAdmin":true}}"#));
+            match (target, auth) {
+                ("GET /api/auth/pairing/status?pairingId=alex", _) => {
+                    (200, r#"{"status":"approved","accessToken":"a2","refreshToken":"r2"}"#.into())
+                }
+                ("GET /api/auth/pairing/status?pairingId=again", _) => {
+                    (200, r#"{"status":"approved","accessToken":"a3","refreshToken":"r3"}"#.into())
+                }
+                ("GET /api/auth/me", "Bearer a1" | "Bearer a3") => me(1, "Salon"),
+                ("GET /api/auth/me", "Bearer a2") => me(2, "Alex"),
+                _ => (204, String::new()),
+            }
+        });
+        let c = client("accounts", &base, Some(("a1", "r1")));
+        let names =
+            |c: &Client| c.accounts().into_iter().map(|a| (a.user.map_or(String::new(), |u| u.name), a.current)).collect::<Vec<_>>();
+        let refresh = |c: &Client| lock(&c.session).tokens.as_ref().map(|t| t.refresh_token.clone());
+        assert_eq!(names(&c), [(String::new(), true)]);
+        c.identify().unwrap();
+
+        // A second account, then the first one signs in again: its older session ends.
+        c.sign_in(approved(&c, "alex")).unwrap();
+        assert_eq!(names(&c), [("Alex".into(), true), ("Salon".into(), false)]);
+        c.sign_in(approved(&c, "again")).unwrap();
+        assert_eq!(names(&c), [("Alex".into(), false), ("Salon".into(), true)]);
+        let ended = |token: &str| log.lock().unwrap().iter().any(|l| l.starts_with("POST /api/auth/logout") && l.contains(token));
+        assert!(soon(|| ended("r1")) && !ended("r2") && !ended("r3"));
+
+        // Changing account survives a restart, and removing the other one leaves this one alone.
+        c.switch_to(&c.accounts()[0]).unwrap();
+        let c = Client::open(c.file.clone()).unwrap();
+        assert_eq!((names(&c), refresh(&c).as_deref()), (vec![("Alex".into(), true), ("Salon".into(), false)], Some("r2")));
+        c.sign_out(Some(&c.accounts()[1])).unwrap();
+        assert!(soon(|| ended("r3")) && !ended("r2") && c.signed_in());
+        c.sign_out(None).unwrap();
+        assert!(soon(|| ended("r2")) && c.accounts().is_empty() && c.server().is_some());
+        cleanup(&c);
+    }
+
+    #[test]
+    fn a_change_of_account_during_a_request_mixes_nothing_up() {
+        let (asked, changed) = (Arc::new(std::sync::Barrier::new(2)), Arc::new(std::sync::Barrier::new(2)));
+        let (ask, change) = (asked.clone(), changed.clone());
+        let base = serve(move |target, auth, _| match (target, auth) {
+            ("POST /api/auth/refresh", _) => {
+                ask.wait();
+                change.wait();
+                (200, r#"{"accessToken":"a2","refreshToken":"r2"}"#.into())
+            }
+            (_, "Bearer a1") => (401, "{}".into()),
+            _ => (200, "1".into()),
+        });
+        let c = client("midway", &base, Some(("a1", "r1")));
+        c.update(|s| {
+            let tokens = Tokens { access_token: "b1".into(), refresh_token: "s1".into() };
+            s.others.push(Other { server: base.clone(), tokens, user: Some(User { id: 2, name: "Alex".into(), avatar: None }) });
+        })
+        .unwrap();
+        std::thread::scope(|s| {
+            let request = s.spawn(|| c.get::<i32>("/api/x"));
+            asked.wait();
+            c.switch_to(&c.accounts()[1]).unwrap();
+            changed.wait();
+            // Not replayed as the other account.
+            assert!(matches!(request.join().unwrap(), Err(Error::Offline(_))));
+        });
+        let s = lock(&c.session).clone();
+        assert_eq!(s.tokens.unwrap().refresh_token, "s1");
+        assert_eq!(s.others[0].tokens.refresh_token, "r2", "the new pair went to its own account");
+        cleanup(&c);
+    }
+
+    #[test]
+    fn a_session_of_an_older_version_is_read() {
+        let c = client("older", "http://x.test", None);
+        let old = r#"{"device_id":"d","server":"http://x.test","tokens":{"accessToken":"a","refreshToken":"r"}}"#;
+        fs::write(&c.file, old).unwrap();
+        let c = Client::open(c.file.clone()).unwrap();
+        assert!(c.signed_in() && c.device_id() == "d");
+        assert_eq!(c.accounts(), [Account { server: "http://x.test".into(), user: None, current: true }]);
         cleanup(&c);
     }
 
