@@ -23,6 +23,8 @@ pub struct Abilities {
     pub upload_bytes: usize,
     /// mpv's stream cache, ahead and behind.
     pub demuxer: (&'static str, &'static str),
+    /// Pictures while seeking: their whole sheet is decoded at once, 100 MiB and more for a long film.
+    pub seek_pictures: bool,
 }
 
 impl Default for Abilities {
@@ -36,6 +38,7 @@ impl Default for Abilities {
             spare_texture_bytes: 64 * MIB,
             upload_bytes: 3 * MIB,
             demuxer: ("48MiB", "16MiB"),
+            seek_pictures: true,
         }
     }
 }
@@ -65,10 +68,11 @@ impl Abilities {
 
     fn low_memory(&mut self) {
         self.picture_workers = 2;
-        self.picture_bytes = 32 * MIB;
+        self.picture_bytes = 48 * MIB;
         self.spare_texture_bytes = 24 * MIB;
         self.upload_bytes = MIB;
         self.demuxer = ("24MiB", "8MiB");
+        self.seek_pictures = false;
     }
 
     fn with(mut self, lines: &str) -> Self {
@@ -109,6 +113,6 @@ mod tests {
     fn a_small_board_gets_small_budgets_and_what_its_file_asks() {
         let small = Abilities::from("model=pi3\nmotion=calm\n", 920, false);
         assert!(small.calm && !small.hevc);
-        assert_eq!((small.picture_workers, small.picture_bytes), (2, 32 * MIB));
+        assert_eq!((small.picture_workers, small.picture_bytes), (2, 48 * MIB));
     }
 }

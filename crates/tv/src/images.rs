@@ -100,6 +100,8 @@ type Inbox = Arc<Mutex<(Vec<(Spec, Option<Pixels>)>, bool)>>;
 /// Before a failed picture is asked for again, doubled at each failure.
 const RETRY: Duration = Duration::from_secs(120);
 const RETRY_MAX: Duration = Duration::from_secs(3600);
+/// Those that failed together come due together, for one redraw.
+const SLACK: Duration = Duration::from_secs(10);
 
 /// The pictures that did not come: when to ask again, and how often it was tried.
 #[derive(Default)]
@@ -110,13 +112,17 @@ impl Failures {
         self.0.get(spec).is_some_and(|&(again, _)| now < again)
     }
 
-    /// Returns how long until it is worth asking again.
     fn add(&mut self, spec: Spec, now: Instant) -> Duration {
         let entry = self.0.entry(spec).or_insert((now, 0));
         entry.1 += 1;
         let wait = RETRY.saturating_mul(1 << (entry.1 - 1).min(8)).min(RETRY_MAX);
         entry.0 = now + wait;
         wait
+    }
+
+    /// How long until the next ones are worth a redraw.
+    fn next(&self, now: Instant) -> Option<Duration> {
+        self.0.values().filter(|(again, _)| *again > now).map(|(again, _)| *again - now + SLACK).min()
     }
 
     /// Every one may be asked for again now; one that fails again still waits longer.
@@ -127,7 +133,7 @@ impl Failures {
 
 pub struct Images {
     cache: Cache<Spec, Image>,
-    /// Asked for and not there yet, with when a page last wanted it.
+    /// Asked for and not there yet, numbered in the order asked.
     pending: HashMap<Spec, u64>,
     failed: Failures,
     queue: Queue,
@@ -136,6 +142,8 @@ pub struct Images {
     upload: usize,
     clock: u64,
     next: Timer,
+    /// For the failed pictures, all of them.
+    again: Timer,
     deliver: fn(),
 }
 
@@ -183,6 +191,7 @@ impl Images {
             upload: able.upload_bytes,
             clock: 0,
             next: Timer::default(),
+            again: Timer::default(),
             deliver,
         }
     }
@@ -195,18 +204,13 @@ impl Images {
         if self.failed.waiting(&spec, Instant::now()) {
             return None;
         }
-        self.clock += 1;
-        let asked = self.pending.insert(spec.clone(), self.clock).is_some();
-        let mut jobs = lock(&self.queue.0);
-        if asked {
-            // Wanted again: ahead of what was asked for since. Gone from the queue, a worker has it.
-            if let Some(at) = jobs.iter().position(|s| *s == spec)
-                && let Some(job) = jobs.remove(at)
-            {
-                jobs.push_back(job);
-            }
+        // A redraw asks again for all that is missing: the first ask keeps its turn.
+        if self.pending.contains_key(&spec) {
             return None;
         }
+        self.clock += 1;
+        self.pending.insert(spec.clone(), self.clock);
+        let mut jobs = lock(&self.queue.0);
         jobs.push_back(spec);
         if jobs.len() > QUEUE
             && let Some(dropped) = jobs.pop_front()
@@ -236,7 +240,7 @@ impl Images {
         self.failed.retry_now(Instant::now());
     }
 
-    /// Takes in what arrived, the last wanted first, up to one frame's uploads; the rest comes next frame.
+    /// Takes in what arrived, the last asked first, up to one frame's uploads; the rest comes next frame.
     pub fn deliver(&mut self) {
         let mut arrived = std::mem::take(&mut lock(&self.inbox).0);
         arrived.sort_by_key(|(spec, _)| self.pending.get(spec).copied().unwrap_or(0));
@@ -245,6 +249,10 @@ impl Images {
             && let Some((spec, pixels)) = arrived.pop()
         {
             bytes += self.store(spec, pixels);
+        }
+        // A page drawn then asks for them again.
+        if let Some(wait) = self.failed.next(Instant::now()) {
+            self.again.start(TimerMode::SingleShot, wait, self.deliver);
         }
         let mut inbox = lock(&self.inbox);
         inbox.0.extend(arrived);
@@ -259,9 +267,7 @@ impl Images {
     fn store(&mut self, spec: Spec, pixels: Option<Pixels>) -> usize {
         self.pending.remove(&spec);
         let Some(pixels) = pixels else {
-            // A page drawn then asks for it again.
-            let (wait, deliver) = (self.failed.add(spec, Instant::now()), self.deliver);
-            Timer::single_shot(wait, deliver);
+            self.failed.add(spec, Instant::now());
             return 1;
         };
         self.failed.0.remove(&spec);
@@ -390,10 +396,11 @@ mod tests {
         assert!(failed.waiting(&spec, now) && !failed.waiting(&spec, now + RETRY));
         assert_eq!(failed.add(spec.clone(), now), RETRY * 2);
         failed.retry_now(now);
-        assert!(!failed.waiting(&spec, now));
+        assert!(!failed.waiting(&spec, now) && failed.next(now).is_none());
         for _ in 0..40 {
             failed.add(spec.clone(), now);
         }
         assert_eq!(failed.add(spec, now), RETRY_MAX);
+        assert_eq!(failed.next(now), Some(RETRY_MAX + SLACK));
     }
 }

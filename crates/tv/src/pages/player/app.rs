@@ -161,7 +161,7 @@ impl App {
         let leave = session.tick(&mut self.video, &mut sheet);
         let failed = session.unanswered();
         let (id, due) = (session.id, !session.released && session.picture_since.is_some_and(|at| at.elapsed() >= RELEASE));
-        if let Some(file) = sheet {
+        if let Some(file) = sheet.filter(|_| self.cx.sys.abilities().seek_pictures) {
             let client = self.cx.client.clone();
             std::thread::spawn(move || {
                 let sheet = Sheet::load(&client, file);
