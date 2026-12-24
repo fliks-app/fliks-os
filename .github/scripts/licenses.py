@@ -6,7 +6,7 @@ version = sys.argv[1]
 legal = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else None
 repo = pathlib.Path(__file__).resolve().parents[2]
 about = subprocess.run(
-    ["cargo", "about", "generate", "--workspace", "--locked", "--fail", "--include-local", "vendor",
+    ["cargo", "about", "generate", "--workspace", "--locked", "--fail",
      "-c", ".github/about.toml", ".github/about.hbs"],
     cwd=repo, check=True, stdout=subprocess.PIPE, text=True).stdout
 
