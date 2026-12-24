@@ -8,7 +8,7 @@ repo = pathlib.Path(__file__).resolve().parents[2]
 about = subprocess.run(
     ["cargo", "about", "generate", "--workspace", "--locked", "--fail", "--include-local", "vendor",
      "-c", ".github/about.toml", ".github/about.hbs"],
-    cwd=repo, check=True, capture_output=True, text=True).stdout
+    cwd=repo, check=True, stdout=subprocess.PIPE, text=True).stdout
 
 rows = list(csv.DictReader((legal / "manifest.csv").open())) if legal else []
 toolchain = next((r["VERSION"] for r in rows if r["PACKAGE"] == "toolchain-external-bootlin"), "")
