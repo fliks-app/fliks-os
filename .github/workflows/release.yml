@@ -79,9 +79,10 @@ jobs:
           pattern: '{signed,downloads}'
           path: assets
           merge-multiple: true
-      # The release is a draft until every file is on it, so it can be made immutable.
+      # A draft until every file is on it, so it can be made immutable. A re-run skips to the pointer.
       - name: Publish the release
         run: |
+          [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ] || exit 0
           gh release upload "$TAG" assets/* --clobber
           gh release edit "$TAG" --draft=false
       - name: Point beta at it
