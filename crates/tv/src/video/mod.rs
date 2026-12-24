@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use away::Away;
 use fliks_core::playback::{Load, Player, PlayerEvent, Position, SubtitleSource};
 use fliks_screen::mpv::{Happened, Mpv, Surface};
 use fliks_screen::{Display, Screen};
@@ -439,7 +440,7 @@ impl Player for Video {
                 Happened::Restarted if self.current && !self.ready => {
                     self.ready = true;
                     // The TV left while this was loading.
-                    if self.held {
+                    if self.away.held {
                         self.pause(true);
                     }
                     return Some(PlayerEvent::Ready);
