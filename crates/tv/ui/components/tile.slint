@@ -5,7 +5,7 @@ import { Label, Progress, FocusRing } from "basics.slint";
 // `open`: the poster has become its wide picture, whose logo goes over it.
 export struct Card {
     title: string, image: image, loaded: bool, wide: image, open: bool, logo: image,
-    progress: float, x: length, row: int, shown: bool, focused: bool,
+    progress: float, watched: bool, x: length, row: int, shown: bool, focused: bool,
 }
 
 // A picture with its focus ring; the corners are already rounded in the pixels.
@@ -72,6 +72,15 @@ export component Tile inherits Rectangle {
         opacity: root.card.open ? 1 : 0;
         visible: self.opacity > 0;
         animate opacity { duration: root.card.open ? Motion.base : Motion.quick; easing: Motion.enter; }
+    }
+    // One picture in its own colours: nothing to compose over the poster.
+    if card.watched: Image {
+        x: parent.width - self.width - 12px;
+        y: 12px;
+        width: 36px;
+        height: 36px;
+        source: @image-url("../icons/watched.svg");
+        opacity: root.own;
     }
     if card.progress > 0: Progress {
         x: 16px;

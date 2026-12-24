@@ -548,7 +548,7 @@ impl GridPage {
             let (thing, kind) = match item {
                 Item::Title(media) | Item::Set(_, media) if media.kind != Kind::Album => {
                     let (image, loaded) = draw::ready(&mut cx.images, draw::poster(media, width.round() as u32));
-                    cells.push(Card { title: media.title.as_str().into(), image, loaded, x, row, shown: true, focused, ..Card::default() });
+                    cells.push(Card { image, loaded, x, row, focused, ..poster(media) });
                     continue;
                 }
                 Item::Title(media) | Item::Set(_, media) => (Thing::from(&**media), CoverKind::Cover),
@@ -602,13 +602,28 @@ fn members(c: &Client, set: Set, path: &str) -> Result<Vec<Media>> {
     let of = |entries: Vec<Entry>| entries.into_iter().map(|e| e.media);
     Ok(match set {
         Set::Collection(_) => of(c.get::<Collection>(path)?.entries).collect(),
-        Set::Playlist(_) => of(c.get_of::<List<Entry>>(VIDEOS, path)?.0).collect(),
+        Set::Playlist(_) => c.get_of::<List<Entry>>(VIDEOS, path)?.0.into_iter().map(listed).collect(),
         Set::Person(_) => {
             let work = c.get::<Filmography>(path)?;
             let directed = work.crew.into_iter().filter(|e| e.job.as_deref().is_some_and(|j| j.eq_ignore_ascii_case("director")));
             of(work.cast).chain(directed.map(|e| e.media)).collect()
         }
     })
+}
+
+/// A film of a playlist, with what its item says; a show's item says it of one episode.
+fn listed(entry: Entry) -> Media {
+    let Entry { mut media, watched, progress_percent, .. } = entry;
+    if media.kind == Kind::Movie {
+        (media.watched, media.progress_percent) = (watched, progress_percent);
+    }
+    media
+}
+
+/// A title's poster, with how far it was watched.
+fn poster(media: &Media) -> Card {
+    let progress = if media.progress_percent < 100.0 { media.progress_percent / 100.0 } else { 0.0 };
+    Card { title: media.title.as_str().into(), watched: media.watched, progress, shown: true, ..Card::default() }
 }
 
 /// One page of a view, and how many items there are when it is known.
@@ -878,5 +893,21 @@ mod tests {
         assert!(!page.query().contains("excludeWatched"));
         page.unwatched = true;
         assert!(page.query().ends_with("&excludeWatched=true"));
+    }
+
+    #[test]
+    fn a_poster_says_what_was_watched_and_how_far() {
+        let film = |json: &str| poster(&serde_json::from_str::<Media>(json).unwrap());
+        let seen = film(r#"{"id":1,"title":"A","watched":true,"progressPercent":100}"#);
+        assert!(seen.watched && seen.progress == 0.0);
+        let started = film(r#"{"id":2,"title":"B","watched":false,"progressPercent":40}"#);
+        assert!(!started.watched && started.progress == 0.4);
+    }
+
+    #[test]
+    fn a_playlist_marks_its_films_and_no_show_for_one_episode() {
+        let item = |kind: &str| format!(r#"{{"media":{{"id":1,"title":"A","type":"{kind}"}},"watched":true,"progressPercent":100}}"#);
+        let film = |kind| listed(serde_json::from_str::<Entry>(&item(kind)).unwrap()).watched;
+        assert!(film("movie") && !film("series"));
     }
 }

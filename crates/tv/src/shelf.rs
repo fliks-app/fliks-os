@@ -117,6 +117,7 @@ impl Shelf {
                 logo: logo.unwrap_or_default(),
                 progress: resume.map_or(0.0, |r| r.2),
                 x,
+                watched: false,
                 row: 0,
                 shown: true,
                 focused,
