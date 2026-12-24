@@ -123,6 +123,8 @@ jobs:
         run: os/tests/qemu.sh
       - name: Disks and network folders
         run: os/tests/qemu.sh pi4 storage
+      - name: Only the disk it started from
+        run: os/tests/qemu.sh pi4 own-disk && os/tests/qemu.sh pi4 own-disk-first
       - name: Compress the card image
         run: xz -T0 -c "$BR/output-pi4-release/images/sdcard.img" > out/fliks-os-pi4-sdcard.img.xz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

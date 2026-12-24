@@ -3,7 +3,7 @@
 # The box's own server: fliks-update server [BUNDLE]; without one, a trial that a power cut stopped goes on.
 set -eu
 etc=${FLIKS_ETC:-/etc}
-parts=${FLIKS_PARTS:-/dev/disk/by-partlabel}
+fpart=${FLIKS_PART:-/usr/libexec/fliks-part}
 work=${FLIKS_WORK:-/data/update}
 boot=${FLIKS_BOOT:-/usr/libexec/fliks-boot}
 probe=${FLIKS_PROBE:-/usr/libexec/fliks-probe}
@@ -55,6 +55,8 @@ wait_working() {
 		[ "$pid" != 0 ] && [ "$(app_pid)" = "$pid" ] || continue
 		# Without /data nothing shows what worked before: the trial timer takes the old system back.
 		[ ! -e "$damaged" ] || continue
+		# A /data turned read-only cannot keep the result: a new file there, or no confirmation.
+		new=$(mktemp "$work/writable.XXXXXX" 2>/dev/null) && rm -f "$new" || continue
 		[ "$(val "$work/state" net)" != 1 ] || network || continue
 		[ "$(val "$work/state" source)" != 1 ] || "$probe" || continue
 		return 0
@@ -133,13 +135,14 @@ count_try() {
 install_bundle() {
 	take "$1"
 	"$boot" on-trial && die "the running system is not confirmed yet"
-	current=$("$boot" booted)
-	[ "$current" = "$("$boot" default)" ] || die "not running the default system"
-	if [ "$current" = a ]; then slot=b letter=B; else slot=a letter=A; fi
 
 	accept os "$(val "$etc/fliks-device" model)" system
 	newer "$version" "$running" || die "version $version is not newer than $running"
 	count_try
+	# After the count: a box that cannot update from where it runs must not fetch this one for ever.
+	current=$("$boot" booted)
+	[ "$current" = "$("$boot" default)" ] || die "not running the default system"
+	if [ "$current" = a ]; then slot=b letter=B; else slot=a letter=A; fi
 
 	# One boot image for both slots is accepted too: boxes in homes must know it beforehand.
 	bootfile=boot-$slot.vfat.gz
@@ -152,12 +155,12 @@ install_bundle() {
 
 	# Everything fits before anything is written.
 	for pair in "boot.vfat:boot$letter" "root.squashfs:root$letter"; do
-		part=$parts/${pair#*:}
-		[ -e "$part" ] || die "no partition ${pair#*:}"
+		part=$("$fpart" "${pair#*:}") || die "no partition ${pair#*:}"
 		[ "$(wc -c < "$tmp/${pair%:*}")" -le "$(room "$part")" ] || die "${pair%:*} does not fit"
 	done
 	for pair in "boot.vfat:boot$letter" "root.squashfs:root$letter"; do
-		image=$tmp/${pair%:*} part=$parts/${pair#*:}
+		image=$tmp/${pair%:*}
+		part=$("$fpart" "${pair#*:}") || die "no partition ${pair#*:}"
 		dd if="$image" of="$part" bs=1M conv=notrunc,fsync 2>/dev/null
 		echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
 		[ "$(head -c "$(wc -c < "$image")" "$part" | sha256sum)" = "$(sha256sum < "$image")" ] || die "bad write on ${pair#*:}"
@@ -297,17 +300,22 @@ server)
 	if [ -n "${2:-}" ]; then install_server "$2"; elif [ -e "$work/trial" ]; then try_server; fi ;;
 install) install_bundle "${2:?bundle}" ;;
 confirm)
-	if "$boot" on-trial; then
+	trial=0; "$boot" on-trial || trial=$?
+	if [ $trial = 0 ]; then
 		wait_working
 		"$boot" set-default "$("$boot" booted)"
 		state result=ok "version=$running" tries=0
 		# Tells the card what the update wrote and deleted is free again.
 		fstrim "$work" 2>/dev/null || true
 		echo "fliks-update: confirmed"
-	else
+	elif [ $trial = 1 ]; then
 		settle
+	else
+		die "cannot tell if this system is on trial"
 	fi ;;
 check-trial)
-	if "$boot" on-trial; then $reboot; else settle; fi ;;
+	# In doubt, the default system.
+	trial=0; "$boot" on-trial || trial=$?
+	if [ $trial = 1 ]; then settle; else $reboot; fi ;;
 *) die "usage: fliks-update install BUNDLE | confirm | check-trial | server [BUNDLE]" ;;
 esac

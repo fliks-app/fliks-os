@@ -1,5 +1,5 @@
 #!/bin/sh
-# release.sh against small images made here. Needs mksquashfs, mkfs.vfat and mtools.
+# release.sh against small images made here. Needs mksquashfs, mkfs.vfat, mtools and sfdisk.
 set -eu
 os=$(cd "$(dirname "$0")/.." && pwd)
 PATH=$PATH:/usr/sbin
@@ -26,16 +26,26 @@ reset() {
 	cp "$t/key.pub" "$r/etc/fliks/update.pub"
 	cp "$t/spare.pub" "$r/etc/fliks/update-spare.pub"
 	for u in getty@ serial-getty@ autovt@; do ln -s /dev/null "$r/etc/systemd/system/$u.service"; done
-	echo 'root=x console=tty3' > "$t/boot/cmdline.txt"
+	for n in 4 5; do echo "root=/dev/mmcblk0p$n console=tty3" > "$t/cmdline-$n"; done
+	cp "$t/cmdline-4" "$t/boot/cmdline.txt"
+	rm -f "$t/extra"
 	echo 'kernel=Image' > "$t/boot/config.txt"
 }
 check() {
 	rm -f "$t"/*.squashfs "$t"/*.vfat
 	mksquashfs "$t/root" "$t/rootfs.squashfs" -quiet -no-progress >/dev/null
-	for s in a b; do
+	for s in a:4 b:5; do
+		n=${s#*:} s=${s%:*}
+		# What a case changes in boot/cmdline.txt goes to both slots.
+		sed "s/mmcblk0p4/mmcblk0p$n/" "$t/boot/cmdline.txt" > "$t/cmdline-$n"
 		mkfs.vfat -C "$t/boot-$s.vfat" 1024 >/dev/null
-		mcopy -i "$t/boot-$s.vfat" "$t/boot/cmdline.txt" "$t/boot/config.txt" ::/
+		mcopy -i "$t/boot-$s.vfat" "$t/cmdline-$n" ::/cmdline.txt
+		mcopy -i "$t/boot-$s.vfat" "$t/boot/config.txt" ::/
 	done
+	truncate -s 8M "$t/sdcard.img"
+	printf 'label: gpt\n' > "$t/table"
+	for p in select bootA bootB rootA rootB; do echo "size=1M, name=$p" >> "$t/table"; done
+	sfdisk -q "$t/sdcard.img" < "$t/table"
 	"$os/tests/release.sh" "$t" "$t/key.pub" "$t/spare.pub" 2>&1
 }
 
@@ -70,10 +80,10 @@ refused "no storage helper" "no storage helper" 'rm root/usr/libexec/fliks-stora
 refused "the group of the disks moved" "belong to 972" 'sed -i s/972/112/ root/etc/group'
 refused "probe replaced" "fliks-probe is not" 'rm root/usr/libexec/fliks-probe && touch root/usr/libexec/fliks-probe'
 refused "timer off" "not enabled" 'rm root/etc/systemd/system/timers.target.wants/fliks-fetch.timer'
-refused "serial console" "serial console" 'echo console=serial0,115200 > boot/cmdline.txt'
-refused "debug shell" "serial console or shell" 'echo systemd.debug_shell > boot/cmdline.txt'
+refused "serial console" "serial console" 'echo root=/dev/mmcblk0p4 console=serial0,115200 > boot/cmdline.txt'
+refused "debug shell" "serial console or shell" 'echo root=/dev/mmcblk0p4 systemd.debug_shell > boot/cmdline.txt'
 refused "serial port" "serial port" 'echo enable_uart=1 >> boot/config.txt'
-refused "USB gadget" "USB gadget" 'echo modules-load=dwc2,g_serial > boot/cmdline.txt'
+refused "USB gadget" "USB gadget" 'echo root=/dev/mmcblk0p4 modules-load=dwc2,g_serial > boot/cmdline.txt'
 refused "root password" "accounts with a password" 'echo "root:\$6\$abc:::::::" > root/etc/shadow'
 refused "empty password" "accounts with a password" 'echo root:::::::: > root/etc/shadow'
 refused "the app's user moved" "belong to 103:111" 'sed -i s/103/104/ root/etc/passwd'
@@ -82,6 +92,8 @@ refused "no database user" "belong to 970:970" 'sed -i /fliks-db/d root/etc/pass
 refused "getty" "not masked" 'rm root/etc/systemd/system/getty@.service'
 refused "debug shell unit" "console enabled" 'mkdir root/etc/systemd/system/x.wants && touch root/etc/systemd/system/x.wants/debug-shell.service'
 refused "unknown unit" "units not in the list" 'mkdir root/etc/systemd/system/x.wants && touch root/etc/systemd/system/x.wants/smbd.service'
+refused "root by name" "does not start rootA" 'echo root=PARTLABEL=rootA > boot/cmdline.txt'
+refused "root on the other slot" "does not start rootA" 'echo root=/dev/mmcblk0p5 > boot/cmdline.txt'
 refused "dev variant" "VARIANT" 'echo VARIANT=dev > root/etc/fliks/release'
 refused "dev update key" "update key" 'echo dev > root/etc/fliks/update.pub'
 refused "no spare key" "spare key" 'rm root/etc/fliks/update-spare.pub'
