@@ -49,6 +49,6 @@ while [ "$run" -le "$runs" ]; do
     FLIKS_TV_SCRIPT=$(walk)
     export FLIKS_TV_SCRIPT
     echo "run $run"
-    if [ -n "${FRAMES_RUN:-}" ]; then sh -c "$FRAMES_RUN"; else "${FRAMES_APP:-fliks-tv}"; fi | grep -E '^(frames|shot)' | grep -v '^frames pause'
+    if [ -n "${FRAMES_RUN:-}" ]; then sh -c "$FRAMES_RUN"; else "${FRAMES_APP:-fliks-tv}"; fi | grep -E '^(bin|frames|shot)' | grep -v '^frames pause'
     run=$((run + 1))
 done
