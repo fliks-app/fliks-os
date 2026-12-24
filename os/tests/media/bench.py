@@ -302,6 +302,22 @@ def served(session):
     return {"method": (session or {}).get("mode", ""), "reasons": ",".join(sorted(reasons))}
 
 
+def first_picture(mpv, timeout):
+    """When the picture showed: mpv's event, or a place that moves when the event never came."""
+    deadline, last = time.monotonic() + timeout, None
+    while time.monotonic() < deadline:
+        try:
+            return mpv.wait("playback-restart", 1)
+        except RuntimeError as e:
+            if not str(e).startswith("no playback-restart"):
+                raise
+        now = mpv.get("time-pos")
+        if last is not None and now is not None and now > last:
+            return time.monotonic()
+        last = now
+    raise RuntimeError(f"no picture in {timeout} s")
+
+
 def play_one(api, mpv, lock, target, title, seconds, check=False):
     media, file = title[2], title[3]
     command = lambda body: api("POST", f"/api/remote/{urllib.parse.quote(target, safe='')}/command", body)
@@ -311,7 +327,7 @@ def play_one(api, mpv, lock, target, title, seconds, check=False):
     command({"action": "load", "mediaId": media, "mediaFileId": file, "positionSeconds": 0})
     mpv.wait("start-file", 30)
     try:
-        shown = mpv.wait("playback-restart", 45)
+        shown = first_picture(mpv, 45)
     except RuntimeError as e:
         # A file that never starts still says what the server answered.
         screen = box(lock, "sh", "grep -ohm1 'mode: \"[^\"]*\": [0-9]*' /sys/kernel/debug/dri/*/state || true")
@@ -370,20 +386,16 @@ def play_one(api, mpv, lock, target, title, seconds, check=False):
     streams = next((f.get("streamInfo") or {} for f in api("GET", f"/api/media/{media}").get("files", []) if f["id"] == file), {})
     if not streams.get("audio"):
         row["sound"] = "none"  # nothing to hear in the file
-    converted = row["method"] not in ("directplay", "")
-    if converted:
-        # Its hang after a seek is known: start and play only.
-        row["seek_mid_s"] = row["seek_end_s"] = "known"
-    elif duration > 12 and not row["cut_at_s"]:  # a jump past the data says nothing about the player
+    if duration > 12 and not row["cut_at_s"]:  # a jump past the data says nothing about the player
         for key, at in (("seek_mid_s", duration / 2), ("seek_end_s", duration - 8)):
             mpv.events.clear()
             try:
                 command({"action": "seek", "positionSeconds": at})
                 asked = mpv.wait("seek", 15)
-                row[key] = round(mpv.wait("playback-restart", 30) - asked, 2)
+                row[key] = round(first_picture(mpv, 30) - asked, 2)
             except RuntimeError as e:
                 row[key], row["error"] = "fail", f"{key}: {e}"
-    if not converted and not row["cut_at_s"]:
+    if not row["cut_at_s"]:
         switches(api, mpv, command, media, file, streams, row)
     command({"action": "stop"})
     return row
