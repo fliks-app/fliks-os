@@ -131,6 +131,10 @@ struct Loop {
     bare: bool,
     /// A video was on screen at the last frame.
     filming: bool,
+    /// The backdrop is on its way somewhere.
+    moving: bool,
+    /// The last drawn frame had the video on a plane of its own.
+    overlaid: bool,
     proxy: Proxy,
     flip_pending: bool,
     flip_due: Instant,
@@ -188,16 +192,19 @@ impl Loop {
                 self.redraw();
             }
             self.reconsider()?;
-            if self.shared.video.borrow().as_ref().and_then(|v| v.render.as_ref()).is_some_and(|render| render.has_frame()) {
-                self.shared.dirty.set(true);
-            }
+            let video = self.shared.video.borrow().as_ref().and_then(|v| v.render.as_ref()).is_some_and(|render| render.has_frame());
             // Left set while a frame waits, so that no redraw asked for in between is lost.
             let shown = self.output.plugged() && !off && !self.dark;
             if self.next.is_none() && shown && self.retry_at.is_none() {
                 let ui = self.shared.ui_visible.get() && (self.adapter.redraw.replace(false) | self.adapter.window.has_active_animations());
-                if ui || self.shared.dirty.get() {
-                    self.shared.dirty.set(false);
-                    let frame = self.render()?;
+                let moves = video || self.moving;
+                if ui || self.shared.dirty.get() || moves {
+                    let frame = if ui || self.shared.dirty.get() || !self.planes_alone(video) {
+                        self.shared.dirty.set(false);
+                        self.render()?
+                    } else {
+                        self.move_planes()?
+                    };
                     if self.flip_pending {
                         self.next = Some(frame);
                     } else {
@@ -290,13 +297,7 @@ impl Loop {
                 self.probe_at = Some(self.shared.asked.get().look_at(Instant::now()));
             }
         }
-        if self.bare {
-            self.output.place(&request, 0, None, 0.0, 0.0)?;
-            self.output.place(&request, 1, None, 0.0, 0.0)?;
-        } else if self.backdrop.frame(&self.output, &request, &self.shared.backdrop)? {
-            self.shared.dirty.set(true);
-        }
-        self.shared.backdrop_visible.set(!self.bare && self.backdrop.visible());
+        self.place_backdrop(&request)?;
         // mpv adds its video plane to this request while the frame is drawn.
         self.shared.request.set(request.as_ptr().cast());
         let planned = request.len();
@@ -310,6 +311,7 @@ impl Loop {
         };
         self.shared.request.set(std::ptr::null_mut());
         drawn?;
+        self.overlaid = filming && request.len() > planned;
         surface.iter().for_each(|s| s.frame_end());
         let (mut film, mut cut) = (request.len() > planned, false);
         if film && self.suspect {
@@ -326,6 +328,51 @@ impl Loop {
         }
         // Stopped, or refused, the plane would keep showing its last picture.
         let mut frame = self.output.frame(request, cut || !surface.is_some_and(|s| s.active.get()))?;
+        frame.film = film;
+        Ok(frame)
+    }
+
+    /// Puts the backdrop on its planes; true when that shows or hides it, which the UI draws by.
+    fn place_backdrop(&mut self, request: &drm::Request) -> Result<bool> {
+        self.moving = false;
+        if self.bare {
+            self.output.place(request, 0, None, 0.0, 0.0)?;
+            self.output.place(request, 1, None, 0.0, 0.0)?;
+        } else {
+            self.moving = self.backdrop.frame(&self.output, request, &self.shared.backdrop)?;
+        }
+        let visible = !self.bare && self.backdrop.visible();
+        Ok(self.shared.backdrop_visible.replace(visible) != visible)
+    }
+
+    /// Whether the UI on screen still holds, so that only the planes under it move.
+    fn planes_alone(&self, video: bool) -> bool {
+        let surface = self.shared.video.borrow().as_ref().map(|v| v.surface.clone());
+        let filming = surface.as_ref().is_some_and(|s| s.active.get());
+        self.output.showing()
+            && !self.output.setting_mode()
+            // A refused plane is sorted out on a whole frame.
+            && !self.suspect
+            && filming == self.filming
+            // A video drawn by the GPU, or with subtitles, is part of the UI's picture.
+            && (!video || (self.overlaid && surface.is_some_and(|s| !s.captions.get())))
+    }
+
+    /// A frame that leaves the UI's picture as it is: the video's next image, the backdrop's next step.
+    fn move_planes(&mut self) -> Result<drm::Frame> {
+        let request = drm::Request::new()?;
+        let surface = self.shared.video.borrow().as_ref().map(|v| v.surface.clone());
+        surface.iter().for_each(|s| s.frame_start());
+        if self.place_backdrop(&request)? {
+            self.redraw();
+        }
+        self.shared.request.set(request.as_ptr().cast());
+        let planned = request.len();
+        self.shared.draw_video();
+        self.shared.request.set(std::ptr::null_mut());
+        surface.iter().for_each(|s| s.frame_end());
+        let film = request.len() > planned;
+        let mut frame = drm::Frame::planes(request);
         frame.film = film;
         Ok(frame)
     }
@@ -510,6 +557,8 @@ pub fn install(shared: Rc<Shared>, output: drm::Output, signals: OwnedFd, hotplu
         retry_at: None,
         bare: false,
         filming: false,
+        moving: false,
+        overlaid: false,
         proxy: proxy.clone(),
         flip_pending: false,
         flip_due: Instant::now(),

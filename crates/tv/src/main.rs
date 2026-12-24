@@ -53,7 +53,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         unsafe { libc::mallopt(libc::M_ARENA_MAX, 2) };
     }
     // Before any thread and before the window: it blocks the signals and becomes Slint's platform.
-    let screen = boxed.then(|| fliks_screen::Screen::open(Default::default())).transpose()?;
+    let screen = boxed
+        .then(|| {
+            let able = system::Abilities::of_box();
+            fliks_screen::Screen::open(fliks_screen::Options { ui_lines: Some(able.ui_lines), calm: able.calm, ..Default::default() })
+        })
+        .transpose()?;
     let client = Arc::new(Client::open(config_dir().join("session.json"))?);
     let window = AppWindow::new()?;
     let sys = system::open(boxed);
@@ -69,6 +74,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         weak.upgrade().iter().for_each(fit);
         app::with(|_| ());
     });
+    // The box's UI may be drawn smaller than 1080p from the first frame: no resize says so.
+    if boxed {
+        fit(&window);
+    }
     app::start(&window, screen, client, sys, prefs)?;
     #[cfg(feature = "dev")]
     script::start(&window);

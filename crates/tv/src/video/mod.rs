@@ -393,6 +393,7 @@ impl Player for Video {
         (self.current, self.ready) = (false, false);
         self.last = Position { seconds: load.start, duration: 0.0, paused };
         self.surface.active.set(load.music.is_none());
+        self.surface.captions.set(false);
     }
 
     fn line_up(&mut self, load: Option<&Load>) {
@@ -442,6 +443,7 @@ impl Player for Video {
         // Sticky: styled text and pictures stay where their author put them.
         let margin = if plain { self.margin.get().min(MARGIN_MAX) } else { 0 };
         self.mpv.command(&["set", "sub-pos", &(100 - margin).to_string()]);
+        self.surface.captions.set(source.is_some());
         match source {
             None => self.mpv.command(&["set", "sid", "no"]),
             Some(SubtitleSource::Url(url)) => self.mpv.command(&["sub-add", url, "select"]),

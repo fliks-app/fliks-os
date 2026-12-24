@@ -14,6 +14,8 @@ pub struct Abilities {
     pub h264_4k: bool,
     /// No full-screen fade and no scaled picture.
     pub calm: bool,
+    /// The most lines the UI is drawn with.
+    pub ui_lines: u32,
     pub picture_workers: usize,
     /// Decoded pictures kept by the app.
     pub picture_bytes: usize,
@@ -41,6 +43,7 @@ impl Default for Abilities {
             hevc: true,
             h264_4k: false,
             calm: false,
+            ui_lines: 1080,
             picture_workers: 4,
             picture_bytes: 64 * MIB,
             spare_texture_bytes: 64 * MIB,
@@ -79,6 +82,7 @@ impl Abilities {
     }
 
     fn low_memory(&mut self) {
+        self.ui_lines = 720;
         self.picture_workers = 2;
         self.picture_bytes = 48 * MIB;
         self.spare_texture_bytes = 24 * MIB;
@@ -131,6 +135,7 @@ mod tests {
     fn a_small_board_gets_small_budgets_and_what_its_file_asks() {
         let small = Abilities::from("model=pi3\nmotion=calm\n", 920, false);
         assert!(small.calm && !small.hevc);
+        assert_eq!(small.ui_lines, 720);
         assert_eq!((small.picture_workers, small.picture_bytes), (2, 48 * MIB));
     }
 }
