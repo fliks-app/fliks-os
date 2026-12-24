@@ -7,6 +7,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use super::cast::Cast;
 use super::player::Target;
+use super::title_buttons::{Buttons, TitleButton, in_row, unresume};
 use super::{Cmd, Cx, Page, confirmed, title};
 use crate::draw;
 use crate::images::Spec;
@@ -31,8 +32,11 @@ pub struct FilmPage {
     shelf: Shelf,
     credits: Credits,
     cast: Cast,
-    /// "From the start" is among the buttons.
-    restart: bool,
+    buttons: Buttons,
+    /// In "Continue watching".
+    started: bool,
+    /// The dialog that asks before it leaves that row is up.
+    leaving: bool,
     tags: ModelRc<SharedString>,
     loaded: bool,
 }
@@ -58,7 +62,9 @@ impl FilmPage {
             shelf: Shelf::default(),
             credits: Credits::default(),
             cast: Cast::default(),
-            restart: false,
+            buttons: Buttons::new(&[TitleButton::Play, TitleButton::Like, TitleButton::Watched]),
+            started: false,
+            leaving: false,
             tags: ModelRc::default(),
             loaded: false,
         }
@@ -75,32 +81,30 @@ impl FilmPage {
         self.resume.as_ref().is_some_and(|r| r.position_seconds > 0.0)
     }
 
-    /// Play, like, watched, "from the start" once there is a place to leave, the cast once known.
+    /// Play, like, watched, then what is known later: the cast comes last.
     fn lay(&mut self) {
+        let later =
+            [(TitleButton::Restart, self.resumes()), (TitleButton::Unresume, self.started), (TitleButton::Cast, !self.cast.is_empty())];
         let col = self.focus.col_of(0);
-        let (on_cast, gone) = (col == self.cast_at(), self.restart && !self.resumes() && col == 3);
-        self.restart = self.resumes();
-        self.focus.resize(&[3 + usize::from(self.restart) + usize::from(!self.cast.is_empty()), self.similar.len()]);
-        // The focus stays on the cast; a button that goes leaves it to Play, not to the toggle beside.
-        if on_cast || gone {
-            let row = self.focus.row();
-            self.focus.set(0, if on_cast { self.cast_at() } else { 0 });
-            self.focus.set(row, self.focus.col_of(row));
-        }
-    }
-
-    /// The cast comes last: what arrives late moves no other button.
-    fn cast_at(&self) -> usize {
-        3 + usize::from(self.restart)
+        let col = self.buttons.lay(vec![TitleButton::Play, TitleButton::Like, TitleButton::Watched], later, col);
+        self.focus.resize(&[self.buttons.len(), self.similar.len()]);
+        let row = self.focus.row();
+        self.focus.set(0, col);
+        self.focus.set(row, self.focus.col_of(row));
     }
 
     fn button(&mut self, armed: Option<Instant>, cx: &mut Cx) {
         let id = self.media.id;
-        match self.focus.col() {
-            0 => cx.cmds.push(Cmd::Play(Target { media: id, episode: None })),
-            3 if self.restart => cx.cmds.push(Cmd::Restart(Target { media: id, episode: None })),
-            3.. => self.cast.open(cx),
-            1 => {
+        match self.buttons.get(self.focus.col()) {
+            None => {}
+            Some(TitleButton::Play) => cx.cmds.push(Cmd::Play(Target { media: id, episode: None })),
+            Some(TitleButton::Restart) => cx.cmds.push(Cmd::Restart(Target { media: id, episode: None })),
+            Some(TitleButton::Cast) => self.cast.open(cx),
+            Some(TitleButton::Unresume) => {
+                self.leaving = true;
+                cx.cmds.push(Cmd::AskUnresume { name: self.media.title.clone(), series: false });
+            }
+            Some(TitleButton::Like) => {
                 let Some(liked) = self.liked else {
                     cx.cmds.push(Cmd::ActionFailed);
                     return self.ask_liked(cx);
@@ -109,13 +113,13 @@ impl FilmPage {
                 let body = serde_json::json!({"mediaId": id});
                 cx.act(method, "/api/likes".into(), body, |page: &mut Self, _| page.liked = page.liked.map(|l| !l));
             }
-            _ if self.watched.is_none() => {
+            Some(TitleButton::Watched) if self.watched.is_none() => {
                 cx.cmds.push(Cmd::ActionFailed);
                 self.ask_watched(cx);
             }
             // Marking as watched forgets where it was left: asked twice.
-            _ if self.watched == Some(false) && self.resumes() && !confirmed(&mut self.armed, armed) => {}
-            _ => {
+            Some(TitleButton::Watched) if self.watched == Some(false) && self.resumes() && !confirmed(&mut self.armed, armed) => {}
+            Some(TitleButton::Watched) => {
                 let path = format!("/api/playback/media/{id}/toggle-watched");
                 cx.act("POST", path, serde_json::json!({"episodeId": null}), |page: &mut Self, cx| {
                     page.watched = page.watched.map(|w| !w);
@@ -151,6 +155,13 @@ impl FilmPage {
         );
         self.ask_liked(cx);
         self.ask_watched(cx);
+        cx.extra(
+            move |c| in_row(c, id),
+            |page: &mut Self, _, found| {
+                page.started = found;
+                page.lay();
+            },
+        );
         cx.extra(
             move |c| c.get::<Option<Resume>>(&format!("/api/playback/media/{id}")),
             |page: &mut Self, _, found| {
@@ -205,6 +216,7 @@ impl Page for FilmPage {
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
         let armed = self.armed.take();
+        self.leaving = false;
         match key {
             Key::Back => cx.cmds.push(Cmd::Back),
             Key::PlayPause => cx.cmds.push(Cmd::Play(Target { media: self.media.id, episode: None })),
@@ -223,6 +235,12 @@ impl Page for FilmPage {
     }
 
     fn chosen(&mut self, index: usize, cx: &mut Cx) {
+        if std::mem::take(&mut self.leaving) {
+            return unresume(cx, self.media.id, |page: &mut Self, _| {
+                page.started = false;
+                page.lay();
+            });
+        }
         self.cast.chosen(index, cx);
     }
 
@@ -245,7 +263,8 @@ impl Page for FilmPage {
         data.set_caption(self.shelf.caption.clone());
         data.set_tags(self.tags.clone());
         data.set_cast(self.credits.cast.clone());
-        data.set_cast_button(if self.cast.is_empty() { -1 } else { self.cast_at() as i32 });
+        data.set_cast_button(self.buttons.at(TitleButton::Cast));
+        data.set_unresume_button(self.buttons.at(TitleButton::Unresume));
         data.set_directors(self.credits.directors.clone());
         data.set_liked(self.liked == Some(true));
         data.set_watched(self.watched == Some(true));
@@ -285,5 +304,21 @@ mod tests {
         page.resume = None;
         page.lay();
         assert_eq!(page.focus.col(), 3);
+    }
+
+    #[test]
+    fn the_button_that_leaves_continue_watching_goes_with_the_title() {
+        let mut page = FilmPage::new(Media::default());
+        page.cast.cast = vec![serde_json::from_value(serde_json::json!({"person": {"name": "n"}})).unwrap()];
+        page.lay();
+        assert_eq!(page.buttons.at(TitleButton::Unresume), -1);
+        page.focus.set(0, 3);
+        page.started = true;
+        page.lay();
+        assert_eq!((page.focus.col(), page.buttons.at(TitleButton::Unresume)), (4, 3), "the focus stays on the cast");
+        page.focus.set(0, 3);
+        page.started = false;
+        page.lay();
+        assert_eq!((page.focus.row(), page.focus.col()), (0, 0));
     }
 }

@@ -7,6 +7,7 @@ use fliks_core::models::{ContinueItem, Kind, Library, List, Media};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::player::Target;
+use super::title_buttons::unresume;
 use super::{Cmd, Cx, Page, Section, title};
 use crate::covers::{CoverShelf, Thing};
 use crate::draw::{self, sync};
@@ -320,7 +321,7 @@ impl Page for HomePage {
 
     fn chosen(&mut self, _index: usize, cx: &mut Cx) {
         if let Some(id) = self.leaving.take() {
-            cx.act("DELETE", format!("/api/playback/hide/{id}"), serde_json::Value::Null, |page: &mut Self, cx| page.load(cx));
+            unresume(cx, id, |page: &mut Self, cx| page.load(cx));
         }
     }
 

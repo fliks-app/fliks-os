@@ -1318,6 +1318,9 @@ msgstr "Historique"
 msgid "Cast and crew"
 msgstr "Distribution"
 
+msgid "Remove from Continue watching"
+msgstr "Retirer de « Reprendre la lecture »"
+
 msgid "Remove from Continue watching?"
 msgstr "Retirer de « Reprendre la lecture » ?"
 
