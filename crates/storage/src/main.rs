@@ -11,6 +11,7 @@ use std::fs::{self, Permissions};
 use std::io;
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -246,7 +247,12 @@ impl Storage {
         let whole = disk.whole();
         for part in disks::all().iter().filter(|part| part.whole() == whole) {
             if let Some(mount) = self.usb.mount(&part.name) {
-                mount::detach(&mount.target, false).map_err(busy)?;
+                match mount::detach(&mount.target, false) {
+                    // Analysing its films takes hours; nothing is lost on a disk that is only read.
+                    Err(Errno::BUSY) if !mount.writable && !watched() => mount::detach(&mount.target, true),
+                    done => done,
+                }
+                .map_err(busy)?;
             }
         }
         disk.power_off();
@@ -323,6 +329,11 @@ fn problem(error: &Error) -> &'static str {
         Error::Unsupported(_) => "unsupported",
         _ => "failed",
     }
+}
+
+/// Does someone play something from the box's own server?
+fn watched() -> bool {
+    Command::new("/usr/libexec/fliks-fetch").args(["ask", "watched"]).status().is_ok_and(|done| done.success())
 }
 
 fn busy(error: Errno) -> Error {

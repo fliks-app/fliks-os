@@ -80,17 +80,18 @@ before=$(cpu); sleep 10; used=$((($(cpu) - before) / 1000000))
 
 echo "=== eject"
 a=$(echo /media/usb/PartA-*) b=$(echo /media/usb/PartB-*)
-for held in "$a" "$b"; do
-	exec 3< "$held"
-	case $(call Eject s "${a##*/}") in *busy*) ;; *) fail "ejected while ${held##*/} is read" ;; esac
-	exec 3<&-
-	[ -n "$(at "$a")" ] && [ -n "$(at "$b")" ] && echo "ok   ${held##*/} in use: both parts still there" || fail "${held##*/} in use: a part was lost"
-done
-want "eject both parts" "" "$(call Eject s "${b##*/}")"
+call SetWritable sb "${b##*/}" true
+exec 3< "$b"
+case $(call Eject s "${a##*/}") in *busy*) ;; *) fail "ejected while the server may write to it" ;; esac
+[ -n "$(at "$a")" ] && [ -n "$(at "$b")" ] && echo "ok   one part in use: both still there" || fail "one part in use: a part was lost"
+exec 3<&-
+exec 3< "$a"
+want "eject both parts, films of one being analysed" "" "$(call Eject s "${b##*/}")"
 until_ok 10 "[ ! -e '$a' ] && [ ! -e '$b' ]" || fail "a part is still there"
+exec 3<&-
 sh -c 'exec 3<"$1"; sleep 5' - "$ext4/film" &
 sleep 1
-case $(call Eject s "${ext4##*/}") in *busy*) echo "ok   not while it is read" ;; *) fail "ejected while it is read" ;; esac
+case $(call Eject s "${ext4##*/}") in *busy*) echo "ok   not while it is used" ;; *) fail "ejected while it is used" ;; esac
 wait $!
 systemctl stop reader
 want "eject" "" "$(call Eject s "${ext4##*/}")"

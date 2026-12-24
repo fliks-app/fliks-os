@@ -134,7 +134,7 @@ Only root and `fliks` may call it, on the system bus: `media.fliks.Storage`, obj
 | Method | |
 |---|---|
 | `Disks()`, `Shares()` | what is there: `mounted`, `writable`, `problem`. The signal `Changed` says to ask again |
-| `Eject(name)` | the whole disk; `Error.Busy` while it is read |
+| `Eject(name)` | the whole disk; `Error.Busy` while a film plays from it, or while it is used and may be written to |
 | `SetWritable(name, bool)` | |
 | `AddShare(name, kind, host, path, user, password, writable)` | `kind` is `smb` or `nfs`; kept only if it works, else `Error.Denied`, `NotFound`, `Unreachable`, `Unsupported` |
 | `RemoveShare(name)` | |
