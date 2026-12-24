@@ -7,32 +7,42 @@ status=${FLIKS_RUN:-/run}/fliks-data.state
 if [ "${1:-}" = erase ]; then
 	rm -f /data/fliks/erase
 	grep -qsx state=damaged "$status" || exit 0
-	mke2fs -F -q -t ext4 -L data "$dev"
+	# A card that cannot even be formatted has to be replaced.
+	mke2fs -F -q -t ext4 -L data "$dev" || { echo state=replace > "$status"; exit 1; }
 	exec systemctl reboot
 fi
+
+bind() {
+	mkdir -p "$2" 2>/dev/null || true
+	mount --bind "$1" "$2"
+}
+# Called in a condition, where "set -e" is off: one chain, so that any failure is the result.
+setup() {
+	# A card that went read-only mounts all the same.
+	touch /data/.writable && rm /data/.writable &&
+	install -d -m 0700 -o fliks -g fliks /data/fliks &&
+	install -d -m 0700 -o fliks -g fliks /data/fliks/config /data/fliks/cache /data/fliks/update &&
+	install -d -m 0700 /data/nm /data/nm/connections /data/nm/state /data/bluetooth /data/dropbear &&
+	chmod 0755 /data &&
+	bind /data/nm/connections /etc/NetworkManager/system-connections &&
+	bind /data/nm/state /var/lib/NetworkManager &&
+	bind /data/bluetooth /var/lib/bluetooth &&
+	# timesyncd keeps the last known time there: the Pi has no clock.
+	install -d -o systemd-timesync -g systemd-timesync /data/timesync &&
+	bind /data/timesync /var/lib/systemd/timesync
+}
 
 rc=0
 e2fsck -p "$dev" || rc=$?
 [ "$rc" -lt 4 ] || e2fsck -y "$dev" || true
 if mount -t ext4 -o noatime,nosuid,nodev "$dev" /data; then
 	resize2fs "$dev" || true
-else
-	mount -t tmpfs -o size=50%,nosuid,nodev tmpfs /data
-	echo state=damaged > "$status"
+	! setup || exit 0
+	for target in /etc/NetworkManager/system-connections /var/lib/NetworkManager /var/lib/bluetooth /var/lib/systemd/timesync; do
+		umount "$target" 2>/dev/null || true
+	done
+	umount -l /data
 fi
-
-install -d -m 0700 -o fliks -g fliks /data/fliks
-install -d -m 0700 -o fliks -g fliks /data/fliks/config /data/fliks/cache /data/fliks/update
-install -d -m 0700 /data/nm /data/nm/connections /data/nm/state /data/bluetooth /data/dropbear
-chmod 0755 /data
-
-bind() {
-	mkdir -p "$2" 2>/dev/null || true
-	mount --bind "$1" "$2"
-}
-bind /data/nm/connections /etc/NetworkManager/system-connections
-bind /data/nm/state /var/lib/NetworkManager
-bind /data/bluetooth /var/lib/bluetooth
-# timesyncd keeps the last known time there: the Pi has no clock.
-install -d -o systemd-timesync -g systemd-timesync /data/timesync
-bind /data/timesync /var/lib/systemd/timesync
+mount -t tmpfs -o size=50%,nosuid,nodev tmpfs /data
+echo state=damaged > "$status"
+setup

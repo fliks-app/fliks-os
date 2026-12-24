@@ -121,6 +121,7 @@ impl Bench {
             result: dir.join("state"),
             run: dir.join("run"),
             app_run: dir.join("app"),
+            damaged: dir.join("fliks-data.state"),
             url: base.clone(),
         };
         Self { dir, cfg, base, site, uptime: 600, app_failed: false }
@@ -249,6 +250,15 @@ fn an_app_that_gave_up_gets_the_fix_at_once() {
     b.app_failed = true;
     b.step();
     assert!(b.file("bundle.tar").is_some());
+}
+
+#[test]
+fn a_damaged_data_partition_fetches_nothing() {
+    let mut b = Bench::new("damaged");
+    b.publish(&GOOD);
+    fs::write(&b.cfg.damaged, "state=damaged\n").unwrap();
+    b.step();
+    assert_eq!((b.asked("/v1/pi4/stable/manifest"), b.file("bundle.part")), (0, None));
 }
 
 #[test]

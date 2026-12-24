@@ -77,7 +77,8 @@ These sizes never change once a box has left.
 `/data` holds the session (`fliks/`), networks (`nm/`), Bluetooth pairings, the last known time
 and downloaded updates. It is repaired at boot. If it cannot be, it is left as it is: the box runs
 from memory, `/run/fliks-data.state` says `state=damaged`, no update is installed or confirmed,
-and it is formatted only when `/data/fliks/erase` is created.
+and it is formatted only when `/data/fliks/erase` is created. A partition that mounts but cannot be
+written counts as damaged; `state=replace` means formatting failed too.
 
 ## What the app gets
 
@@ -93,7 +94,9 @@ and it is formatted only when `/data/fliks/erase` is created.
   `bundle.tar`.
 - Logo of the loading page, in 1920x1080 coordinates: `x 860, y 430, width 200, height 219`,
   on `#14191f`.
-- Five crashes in five minutes: the app stays stopped and the screen says to unplug the box.
+- It must send `WATCHDOG=1` to `$NOTIFY_SOCKET` from its event loop at least every minute, else
+  it is restarted. Five crashes or hangs in 15 minutes: the screen says to leave the box plugged
+  in, and the app is started again after 10 minutes.
 
 ## Updates
 

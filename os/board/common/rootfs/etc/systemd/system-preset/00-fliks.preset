@@ -1,0 +1,6 @@
+# Enabling reboot.target would undo the mask of Ctrl+Alt+Del; the rest starts for nothing.
+disable reboot.target
+disable systemd-report*.socket
+disable systemd-network-generator.service
+disable systemd-pstore.service
+disable systemd-journald-audit.socket

@@ -1,5 +1,9 @@
 # shellcheck shell=sh
 # systemd.run= replaces the default target: start the real one.
+# The real app needs a GPU: a stand-in keeps the service, its sandbox and its watchdog under test.
+printf '#!/bin/sh\ntouch /run/fliks/healthy\nwhile :; do systemd-notify WATCHDOG=1; sleep 20; done\n' > /run/stand-in
+chmod 755 /run/stand-in
+mount --bind /run/stand-in /usr/bin/fliks-tv
 systemctl start --no-block multi-user.target timers.target
 sleep 40
 echo "=== failed units"; systemctl list-units --failed --no-pager --plain
@@ -39,10 +43,21 @@ echo "=== update on the real partitions"
 	cat work/state
 	head -c 80 /dev/disk/by-partlabel/select >/dev/null; grep -a -A0 -m3 boot_partition /dev/disk/by-partlabel/select
 )
+echo "=== hardening"
+echo "ctrl-alt-del -> $(readlink /etc/systemd/system/ctrl-alt-del.target)"
+echo "started for nothing: $(systemctl list-units --no-legend --plain "systemd-report*" "systemd-pstore*" "systemd-network-generator*" "systemd-journald-audit*" | awk "{print \$1}" | tr "\n" " ")"
+systemctl show -p Restart -p RestartUSec -p StartLimitIntervalUSec bluetooth
+ffmpeg -hide_banner -protocols 2>&1 | tr "\n" " "; echo
+grep -E " /proc/sys | /sys/fs/cgroup " /proc/"$(systemctl show -P MainPID fliks-app)"/mounts | cut -d" " -f2,4 | cut -d, -f1
+echo "=== frozen app"
+pid=$(systemctl show -P MainPID fliks-app)
+kill -STOP "$pid"; sleep 80
+echo "pid $pid -> $(systemctl show -P MainPID fliks-app), restarts $(systemctl show -P NRestarts fliks-app), $(systemctl is-active fliks-app)"
 echo "=== crash loop"
 mount --bind /bin/false /usr/bin/fliks-tv
 systemctl restart fliks-app; sleep 25
 echo "fliks-app $(systemctl is-failed fliks-app), restarts $(systemctl show -P NRestarts fliks-app), fallback $(systemctl show -P ExecMainStartTimestampMonotonic fliks-failed)"
 journalctl -b --no-pager -u fliks-failed | tail -5
+echo "retry $(systemctl is-active fliks-retry.timer)"
 echo "=== journal"; journalctl --disk-usage; journalctl -b -p err --no-pager | tail -30
 echo "=== end"
