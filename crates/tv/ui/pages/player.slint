@@ -87,6 +87,7 @@ global Format {
             : c.kind == 3 ? @tr("Zoom to fill") : c.kind == 4 ? @tr("Chapters") : c.kind == 5 ? @tr("Version")
             : c.kind == 6 ? Format.time(c.flags) + "  " + (c.label != "" ? c.label : @tr("Chapter {}", c.channels))
             : c.kind == 8 ? TitleText.of(Title.sub-size, "")
+            : c.kind == 9 ? TitleText.of(Title.night, "")
             : c.off ? @tr("Off") : c.automatic ? @tr("Automatic") : c.label != "" ? c.label + (c.eco ? " · " + @tr("Slow connection") : "")
             : Format.language(c.language) + Format.channels(c.channels) + Format.flags(c.flags);
     }
@@ -299,6 +300,8 @@ component Choices inherits Rectangle {
                     text: Format.choice(row) + (row.title != "" && row.label == "" && !row.off ? " · " + row.title : ""),
                     stepper: row.kind == 1 || row.kind == 7 || row.kind == 8,
                     value: row.value,
+                    switch: row.kind == 9,
+                    on: row.flags == 1,
                     value-text: row.kind == 1 ? Format.seconds(row.channels) : row.kind == 7 ? row.label : "",
                 };
             }

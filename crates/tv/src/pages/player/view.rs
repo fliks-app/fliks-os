@@ -61,7 +61,8 @@ impl Session {
                     ..PlayerChoice::default()
                 });
                 let delay = PlayerChoice { kind: 7, label: format!("{:+} ms", self.sound_delay).into(), ..PlayerChoice::default() };
-                tracks.chain([delay]).collect()
+                let night = PlayerChoice { kind: 9, flags: i32::from(self.night), ..PlayerChoice::default() };
+                tracks.chain([delay, night]).collect()
             }
             Menu::Subtitles => {
                 let off = PlayerChoice { off: true, current: info.subtitle_index.is_none(), ..PlayerChoice::default() };

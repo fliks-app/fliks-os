@@ -48,6 +48,8 @@ pub enum Leave {
     Quality(Option<String>),
     /// A place in [`prefs::SIZES`], the Playback setting.
     SubtitleSize(usize),
+    /// Night mode, the Sound setting, to the other side.
+    Night,
 }
 
 #[derive(Clone, Copy)]
@@ -126,6 +128,8 @@ pub struct Session {
     pub sound_delay: i32,
     /// The subtitle size setting.
     pub size: usize,
+    /// The night mode setting.
+    pub night: bool,
     /// A place in [`SPEEDS`]; this and `zoom` carry over to the next episode, like the player's own state.
     speed: usize,
     zoom: bool,
@@ -169,6 +173,7 @@ impl Session {
             delay: 0,
             sound_delay: 0,
             size: 0,
+            night: false,
             speed: NORMAL,
             zoom: false,
             habits: Habits::default(),
@@ -621,6 +626,11 @@ fn within(marker: Option<Marker>, at: Option<f64>) -> Option<Marker> {
     marker.filter(|m| at.is_some_and(|at| at >= m.start_seconds && at < m.end_seconds))
 }
 
+/// The night mode row, under the sound delay.
+fn night_row(info: &Info) -> usize {
+    info.audio.len() + 1
+}
+
 /// The size row under the delay, for a track the size applies to.
 fn size_row(info: &Info) -> Option<usize> {
     info.plain_subtitle().then(|| info.subtitles.len() + 2)
@@ -635,6 +645,7 @@ fn comfort(info: &Info, size: usize, menu: Menu, row: usize, way: Option<i32>) -
             let next = way.map_or_else(|| (size + 1) % (last + 1), |way| size.saturating_add_signed(way as isize).min(last));
             (next != size).then_some(Leave::SubtitleSize(next))
         }
+        Menu::Audio if way.is_none() && night_row(info) == row => Some(Leave::Night),
         _ => None,
     }
 }
@@ -675,5 +686,13 @@ mod tests {
         assert_eq!((resized(&text, 4, Some(1)), resized(&text, 4, Some(-1))), (Some(5), Some(3)));
         assert_eq!((resized(&text, 6, Some(1)), resized(&text, 6, None)), (None, Some(0)), "arrows stop, OK goes round");
         assert_eq!(size_row(&with(Subtitle { image: true, ..Subtitle::default() })), None, "a picture has its own size");
+    }
+
+    #[test]
+    fn night_mode_is_switched_under_the_sound_delay() {
+        let info = Info { audio: vec![Default::default(); 2], ..Info::default() };
+        assert!(matches!(comfort(&info, 4, Menu::Audio, 3, None), Some(Leave::Night)));
+        assert!(comfort(&info, 4, Menu::Audio, 2, None).is_none(), "that one is the delay");
+        assert!(comfort(&info, 4, Menu::Audio, 3, Some(1)).is_none());
     }
 }
