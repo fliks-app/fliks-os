@@ -10,6 +10,7 @@ use fliks_system::audio::Kind;
 use fliks_system::cec::{self, Cec, Event};
 use fliks_system::input::Action;
 use fliks_system::remotes::DeviceId;
+use fliks_system::updates::State;
 use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, Timer, TimerMode};
 
@@ -22,6 +23,8 @@ use crate::{Screen, StandbyData};
 pub struct Power {
     /// Minutes before the screen saver; 0 for never.
     pub saver: u32,
+    /// Minutes without a button or a playback before the box sleeps; 0 for never.
+    pub sleep_idle: u32,
     pub pause_with_tv: bool,
     pub wake_tv: bool,
     pub tv_volume: bool,
@@ -29,7 +32,7 @@ pub struct Power {
 
 impl Default for Power {
     fn default() -> Self {
-        Self { saver: 5, pause_with_tv: true, wake_tv: true, tv_volume: true }
+        Self { saver: 5, sleep_idle: 120, pause_with_tv: true, wake_tv: true, tv_volume: true }
     }
 }
 
@@ -118,6 +121,11 @@ fn setting_up(server: bool, top: Option<Screen>) -> bool {
     !server || matches!(top, Some(Screen::Welcome | Screen::Phone))
 }
 
+/// A film left paused does not keep the box up.
+fn sleep_due(minutes: u32, plays: bool, idle: Duration) -> bool {
+    minutes > 0 && !plays && idle >= Duration::from_secs(u64::from(minutes) * 60)
+}
+
 /// A film left paused is covered too.
 fn saver_due(minutes: u32, film: bool, idle: Duration) -> bool {
     minutes > 0 && !film && idle >= Duration::from_secs(u64::from(minutes) * 60)
@@ -141,6 +149,13 @@ impl App {
             say_idle(&standby.idle_file, plays);
         }
         if self.cx.sleep.is_some_and(|(_, end)| now >= end) {
+            self.sleep_by_choice();
+            return true;
+        }
+        if !self.standby.asleep
+            && sleep_due(self.cx.prefs.settings.power.sleep_idle, plays, now.saturating_duration_since(self.standby.busy))
+            && !self.stays_up()
+        {
             self.sleep_by_choice();
             return true;
         }
@@ -172,6 +187,13 @@ impl App {
         self.signed_in() && self.nav.top_mut().is_some_and(|e| e.failure == 0 && e.page.screen() != Screen::Welcome)
     }
 
+    /// The first setup, or an update on its way: the box does not go to sleep by itself.
+    fn stays_up(&mut self) -> bool {
+        let top = self.nav.top_mut().map(|e| e.page.screen());
+        setting_up(self.cx.client.server().is_some(), top)
+            || matches!(self.cx.sys.updates().read().state, State::Downloading(_) | State::Installing)
+    }
+
     /// At start: the TV may be on another input.
     pub(super) fn take_input(&mut self) {
         if self.cx.prefs.settings.power.wake_tv && self.cx.sys.powered_on() {
@@ -179,10 +201,10 @@ impl App {
         }
     }
 
-    /// The dev script's: as if a day had gone by.
+    /// The dev script's: as if two hours had gone by, short of the sleep when idle.
     #[cfg(feature = "dev")]
     pub fn pretend_idle(&mut self) {
-        self.idle(Instant::now() + Duration::from_secs(86_400));
+        self.idle(Instant::now() + Duration::from_secs(7_199));
     }
 
     /// Screen off and nothing plays on; what was there stays.
@@ -399,6 +421,17 @@ mod tests {
         assert!(setting_up(false, Some(Screen::Home)), "no server yet");
         assert!(setting_up(true, Some(Screen::Welcome)) && setting_up(true, Some(Screen::Phone)));
         assert!(!setting_up(true, Some(Screen::Home)) && !setting_up(true, Some(Screen::Who)));
+    }
+
+    #[test]
+    fn a_box_left_alone_sleeps_and_never_under_a_playback() {
+        let minutes = |m: u64| Duration::from_secs(m * 60);
+        assert_eq!(Power::default().sleep_idle, 120);
+        assert!(!sleep_due(120, false, minutes(119)) && sleep_due(120, false, minutes(120)));
+        assert!(!sleep_due(120, true, minutes(600)), "a film or music");
+        assert!(!sleep_due(0, false, minutes(600)), "never");
+        let chosen: Power = serde_json::from_str(r#"{"sleep_idle":0}"#).unwrap();
+        assert_eq!(chosen.sleep_idle, 0);
     }
 
     #[test]

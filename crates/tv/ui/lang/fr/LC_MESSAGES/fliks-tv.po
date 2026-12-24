@@ -964,6 +964,9 @@ msgstr "Écran de veille"
 msgid "Turn off after"
 msgstr "Arrêt automatique"
 
+msgid "Turn off when idle"
+msgstr "Éteindre si inutilisée"
+
 msgid "Pause when the TV turns off"
 msgstr "Pause si la TV s’éteint"
 
