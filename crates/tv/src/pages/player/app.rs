@@ -34,6 +34,15 @@ fn release(end: impl FnOnce() + Send + 'static, then: impl FnOnce(&mut App) + Se
     })
 }
 
+/// glibc keeps what a film freed, hundreds of MB: given back once the player has let go.
+fn give_memory_back() {
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(2));
+        // SAFETY: no preconditions, it takes the allocator's own locks.
+        unsafe { libc::malloc_trim(0) };
+    });
+}
+
 impl App {
     pub fn play(&mut self, target: Target) {
         self.launch(target, None, Load::default());
@@ -165,6 +174,7 @@ impl App {
         if self.playing.is_some() {
             return;
         }
+        give_memory_back();
         if let Some(approval) = self.approval.take() {
             return self.approved(approval);
         }
