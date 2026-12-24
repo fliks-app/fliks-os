@@ -175,6 +175,10 @@ impl SharesPage {
         match result {
             Ok(()) => cx.cmds.push(Cmd::Back),
             Err(Problem::Denied) => self.denied(cx),
+            // The machine named this folder itself: what fails is the machine.
+            Err(Problem::Unreachable | Problem::NotFound | Problem::Failed) if self.open.is_some() => {
+                self.wrong = self.cursor.current().cloned().map(|item| (item, Sub::Unreachable));
+            }
             Err(problem) => self.note = notes::storage(problem),
         }
     }
@@ -211,11 +215,16 @@ impl SharesPage {
         }
     }
 
+    fn wrong(&self, item: &Item) -> Option<Sub> {
+        self.wrong.as_ref().filter(|(at, _)| at == item).map(|(_, sub)| *sub)
+    }
+
     fn rows(&self) -> Vec<Row> {
         if self.open.is_some() {
             let row_of = |f: &Folder| {
                 let name = f.path.trim_matches('/').rsplit('/').next().unwrap_or_default();
-                let line = Row { icon: RowIcon::Folder, text: name.into(), ..row() };
+                let sub = self.wrong(&Item::Folder(f.clone())).unwrap_or(Sub::None);
+                let line = Row { icon: RowIcon::Folder, text: name.into(), sub, ..row() };
                 // Nothing to press: no card.
                 if self.added(f) { Row { kind: RowKind::Plain, sub: Sub::AlreadyAdded, check: true, ..line } } else { line }
             };
@@ -229,11 +238,10 @@ impl SharesPage {
                 "computer" => Sub::Computer,
                 _ => Sub::None,
             };
-            let wrong = self.wrong.as_ref().filter(|(item, _)| *item == Item::Machine(m.address.clone()));
             Row {
                 icon: if m.kind == "computer" { RowIcon::Screen } else { RowIcon::Server },
                 text: m.name.as_str().into(),
-                sub: wrong.map_or(kind, |(_, sub)| *sub),
+                sub: self.wrong(&Item::Machine(m.address.clone())).unwrap_or(kind),
                 detail: end.into(),
                 chevron: true,
                 ..row()
@@ -367,6 +375,9 @@ mod tests {
         assert_eq!(page.focus(), Some(1));
         let rows = page.rows();
         assert!(rows[0].check && rows[0].kind == RowKind::Plain && !rows[1].check);
+        page.wrong = page.cursor.current().cloned().map(|item| (item, Sub::Unreachable));
+        let subs: Vec<_> = page.rows().iter().map(|r| r.sub).collect();
+        assert_eq!(subs, [Sub::AlreadyAdded, Sub::Unreachable]);
         // The same name on another machine is not that one.
         page.shares[0].host = "192.0.2.6".into();
         page.place();
