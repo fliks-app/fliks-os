@@ -327,10 +327,24 @@ mod tests {
                 }
                 pick(item, index, &mut tracks, &mut style);
                 let checked = options(item, &tracks, &style, None).1.iter().position(|o| o.check);
-                // "Preferred" without a language reads as itself, "Any" language leaves that mode.
                 assert_eq!(checked, Some(index), "item {} index {index}", item as usize);
             }
         }
+    }
+
+    #[test]
+    fn what_an_older_choice_kept_is_shown_and_left_alone() {
+        let kept = |audio| Prefs { audio, ..Prefs::default() };
+        let shown = |tracks: &Prefs| {
+            let rows = options(Item::Audio, tracks, &SubtitleStyle::default(), None).1;
+            (rows.iter().position(|r| r.check), rows.len())
+        };
+        let mut first = kept(AudioMode::First);
+        let (checked, rows) = shown(&first);
+        assert_eq!((checked, rows), (Some(rows - 1), LANGUAGES.len() + 3));
+        pick(Item::Audio, rows - 1, &mut first, &mut SubtitleStyle::default());
+        assert_eq!(first.audio, AudioMode::First);
+        assert_eq!(shown(&kept(AudioMode::Language(String::new()))).0, Some(1), "the original version");
     }
 
     #[test]

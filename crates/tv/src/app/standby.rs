@@ -38,7 +38,7 @@ impl Default for Power {
 
 /// The saver's art and clock go elsewhere this often.
 const MOVE: Duration = Duration::from_secs(30);
-const SLEEP: u16 = 142;
+pub(crate) const SLEEP: u16 = 142;
 
 pub struct Standby {
     cec: Cec,

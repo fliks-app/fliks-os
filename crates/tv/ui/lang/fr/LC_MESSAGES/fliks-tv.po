@@ -876,9 +876,6 @@ msgstr "Translucide"
 msgid "Black"
 msgstr "Noir"
 
-msgid "Any"
-msgstr "Indifférente"
-
 msgid "Catalan"
 msgstr "Catalan"
 
@@ -1531,3 +1528,12 @@ msgstr "À suivre : {}"
 
 msgid "Stop"
 msgstr "Arrêter"
+
+msgid "TV remote"
+msgstr "Télécommande de la TV"
+
+msgid "Nothing was saved"
+msgstr "Rien n’a été enregistré"
+
+msgid "“{}” would have no button left"
+msgstr "« {} » n’aurait plus aucune touche"

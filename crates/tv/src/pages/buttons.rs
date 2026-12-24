@@ -1,7 +1,12 @@
 //! "Set up buttons": the actions of a remote, one is chosen and taught.
 
+use std::time::Duration;
+
 use fliks_core::focus::Key;
+use fliks_system::bluetooth as bt;
+use fliks_system::input;
 use fliks_system::remotes::{DeviceId, UserMaps};
+use slint::{ComponentHandle, Timer, TimerMode};
 
 use super::learn::{LearnPage, TIMED_OUT};
 use super::list::{Head, ListView};
@@ -9,7 +14,7 @@ use super::{Cmd, Cx, Page, remote_key};
 use crate::cursor::Cursor;
 use crate::sheet::{Sheet, row};
 use crate::system::System;
-use crate::{AppWindow, Btn, Head as Heading, Note, Row, Screen, Sub, Title};
+use crate::{AppWindow, Btn, Head as Heading, Note, Row, Screen, Sub, Title, WelcomeData};
 
 pub const KEYS: [Key; 15] = [
     Key::Up,
@@ -30,23 +35,36 @@ pub const KEYS: [Key; 15] = [
 ];
 const VISIBLE: usize = 5;
 
-/// The connected remotes and their names. Blocking: to be called off the UI thread.
-pub fn remotes(sys: &dyn System, french: bool) -> Vec<(DeviceId, String)> {
-    let paired = sys.bluetooth().map(|s| s.devices).unwrap_or_default();
-    let name = |d: fliks_system::input::Device| {
-        let own = paired.iter().find(|p| !d.address.is_empty() && p.address == d.address).map(|p| p.name.clone());
-        let tv = d.cec.then(|| String::from(if french { "Télécommande de la TV" } else { "TV remote" }));
-        (d.id, tv.or(own).unwrap_or(d.name))
-    };
-    let mut all: Vec<_> = sys.inputs().into_iter().map(name).collect();
-    all.dedup_by_key(|r| r.0);
+/// A connected remote and its name; `None` is the TV's.
+pub type Remote = (DeviceId, Option<String>);
+
+/// The name Bluetooth knows wins: it can be changed there.
+fn named(inputs: Vec<input::Device>, paired: &[bt::Device]) -> Vec<Remote> {
+    let mut all: Vec<Remote> = Vec::new();
+    for d in inputs {
+        if all.iter().any(|r| r.0 == d.id) {
+            continue;
+        }
+        let own = paired.iter().find(|p| !d.address.is_empty() && p.address.eq_ignore_ascii_case(&d.address));
+        all.push((d.id, (!d.cec).then(|| own.map_or(d.name, |p| p.name.clone()))));
+    }
     all
 }
 
+/// Blocking: to be called off the UI thread.
+pub fn remotes(sys: &dyn System) -> Vec<Remote> {
+    named(sys.inputs(), &sys.bluetooth().map(|s| s.devices).unwrap_or_default())
+}
+
+/// What to call a connected remote; `tv` names the TV's.
+pub fn name_of<'a>(remotes: &'a [Remote], id: DeviceId, tv: &'a str) -> Option<&'a str> {
+    remotes.iter().find(|r| r.0 == id).map(|r| r.1.as_deref().unwrap_or(tv))
+}
+
 /// Whose buttons were taught `key`.
-fn taught_on(maps: &UserMaps, remotes: &[(DeviceId, String)], key: Key) -> String {
+fn taught_on(maps: &UserMaps, remotes: &[Remote], key: Key, tv: &str) -> String {
     let taught = remotes.iter().filter(|r| maps.taught(r.0, key).next().is_some());
-    taught.map(|r| r.1.as_str()).collect::<Vec<_>>().join(", ")
+    taught.filter_map(|r| name_of(remotes, r.0, tv)).collect::<Vec<_>>().join(", ")
 }
 
 #[derive(Clone, PartialEq)]
@@ -58,7 +76,9 @@ enum Item {
 #[derive(Default)]
 pub struct ButtonsPage {
     cursor: Cursor<Item>,
-    remotes: Vec<(DeviceId, String)>,
+    remotes: Vec<Remote>,
+    reading: bool,
+    timer: Timer,
     note: Note,
     offset: f32,
     view: ListView,
@@ -71,6 +91,15 @@ impl ButtonsPage {
         self.cursor.set(rows, if taught { vec![Item::Reset] } else { Vec::new() });
     }
 
+    /// Remotes come and go to save their battery.
+    fn read(&mut self, cx: &mut Cx) {
+        if std::mem::replace(&mut self.reading, true) {
+            return;
+        }
+        let sys = cx.sys.clone();
+        cx.run(move || remotes(sys.as_ref()), |page: &mut Self, _, remotes| (page.remotes, page.reading) = (remotes, false));
+    }
+
     fn reset(&mut self, cx: &mut Cx) {
         // Asked first: it can take away the only OK or Back.
         if self.note != Note::ResetAgain {
@@ -78,7 +107,8 @@ impl ButtonsPage {
             return;
         }
         let mut maps = cx.maps.write().unwrap_or_else(|e| e.into_inner());
-        self.remotes.iter().for_each(|r| maps.reset(r.0));
+        // All of them: one asleep now would otherwise keep its buttons.
+        *maps = UserMaps::default();
         self.note = Note::Saved;
         if cx.prefs.save_maps(&maps).is_err() {
             cx.cmds.push(Cmd::ActionFailed);
@@ -93,8 +123,12 @@ impl Page for ButtonsPage {
 
     fn load(&mut self, cx: &mut Cx) {
         self.follow(cx);
-        let (sys, french) = (cx.sys.clone(), cx.prefs.french());
-        cx.run(move || remotes(sys.as_ref(), french), |page: &mut Self, _, remotes| page.remotes = remotes);
+        self.read(cx);
+        cx.after(&self.timer, TimerMode::Repeated, Duration::from_secs(1), Self::read);
+    }
+
+    fn returned(&mut self, _changed: bool, cx: &mut Cx) {
+        self.read(cx);
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
@@ -123,8 +157,9 @@ impl Page for ButtonsPage {
         self.follow(cx);
         let current = self.cursor.current().cloned().filter(|_| cx.focused);
         let maps = cx.maps.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let tv = window.global::<WelcomeData>().get_tv_remote();
         let rows = KEYS.iter().map(|&key| {
-            let on = taught_on(&maps, &self.remotes, key);
+            let on = taught_on(&maps, &self.remotes, key, &tv);
             let sub = if on.is_empty() { Sub::None } else { Sub::SetOn };
             Row { key: remote_key(key), sub, text: on.into(), chevron: true, ..row() }
         });
@@ -147,14 +182,42 @@ impl Page for ButtonsPage {
 mod tests {
     use super::*;
 
+    const A: DeviceId = DeviceId { vendor: 1, product: 1 };
+    const B: DeviceId = DeviceId { vendor: 2, product: 2 };
+
     #[test]
     fn a_row_names_the_remotes_taught_for_it() {
-        let (a, b) = (DeviceId { vendor: 1, product: 1 }, DeviceId { vendor: 2, product: 2 });
-        let remotes = [(a, "A".to_string()), (b, "B".to_string())];
+        let remotes = [(A, Some("A".to_string())), (B, None)];
         let mut maps = UserMaps::default();
-        assert_eq!(taught_on(&maps, &remotes, Key::Menu), "");
-        maps.learn(a, 400, Key::Menu);
-        maps.learn(b, 401, Key::Menu);
-        assert_eq!(taught_on(&maps, &remotes, Key::Menu), "A, B");
+        assert_eq!(taught_on(&maps, &remotes, Key::Menu, "TV"), "");
+        maps.learn(A, 400, Key::Menu);
+        maps.learn(B, 401, Key::Menu);
+        assert_eq!(taught_on(&maps, &remotes, Key::Menu, "TV"), "A, TV");
+    }
+
+    #[test]
+    fn a_renamed_remote_is_found_whatever_the_case_of_its_address() {
+        let device = |id, address: &str, name: &str| input::Device {
+            node: Default::default(),
+            name: name.into(),
+            id,
+            address: address.into(),
+            cec: false,
+            navigates: true,
+        };
+        let paired = bt::Device {
+            address: "AA:BB".into(),
+            name: "Salon".into(),
+            kind: bt::Kind::Remote,
+            paired: true,
+            connected: true,
+            battery: None,
+            ready: true,
+            seen: false,
+            near: false,
+        };
+        // One remote may be two input devices, not next to each other.
+        let inputs = vec![device(A, "aa:bb", "factory"), device(B, "", "Keys"), device(A, "aa:bb", "factory 2")];
+        assert_eq!(named(inputs, &[paired]), [(A, Some("Salon".into())), (B, Some("Keys".into()))]);
     }
 }

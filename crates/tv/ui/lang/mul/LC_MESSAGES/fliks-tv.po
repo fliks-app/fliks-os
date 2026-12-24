@@ -172,9 +172,6 @@ msgstr "Connexion impossible. Réessayez · Could not connect. Try again"
 msgid "Please wait, connecting"
 msgstr "Patientez, connexion en cours · Please wait, connecting"
 
-msgid "Your only remote: connect another first"
-msgstr "Votre seule télécommande : connectez-en une autre · Your only remote: connect another first"
-
 msgid "No device found"
 msgstr "Aucun appareil trouvé · No device found"
 
@@ -186,9 +183,6 @@ msgstr "Encore OK : revenir aux touches d’origine · OK again: back to the ori
 
 msgid "Or plug a network cable into the box"
 msgstr "Ou branchez un câble réseau à la box · Or plug a network cable into the box"
-
-msgid "Arrows, OK and Back are required"
-msgstr "Flèches, OK et Retour obligatoires · Arrows, OK and Back are required"
 
 msgid "Press the “{}” button"
 msgstr "Appuyez · Press : « {} »"
@@ -226,3 +220,9 @@ msgstr "Droite · Right"
 
 msgid "Back"
 msgstr "Retour · Back"
+
+msgid "Nothing was saved"
+msgstr "Rien n’a été enregistré · Nothing was saved"
+
+msgid "“{}” would have no button left"
+msgstr "« {0} » n’aurait plus aucune touche · “{0}” would have no button left"

@@ -5,7 +5,7 @@ import { Button, ButtonRow } from "../components/button.slint";
 import { StatusLine, Note } from "../components/status.slint";
 import { Remote, RemoteKey, KeyName } from "../components/remote.slint";
 
-export enum LearnPhase { waiting, recorded, already, ready }
+export enum LearnPhase { waiting, recorded, already, ready, lost }
 
 export global WelcomeData {
     // Setting up buttons instead of pairing.
@@ -24,6 +24,7 @@ export global WelcomeData {
     in property <RemoteKey> refused;
     in property <RemoteKey> last;
     in property <bool> undo-focused;
+    out property <string> tv-remote: @tr("TV remote");
     // A remote is paired already and may only be asleep.
     in property <bool> paired;
     // Left of a search that was asked for, or before giving up on a press; 0 hides it.
@@ -67,6 +68,7 @@ export component WelcomePage inherits Rectangle {
         wrap: word-wrap;
         text: !WelcomeData.learning ? (WelcomeData.paired ? @tr("Press a button on your remote") : @tr("Connect your remote"))
             : WelcomeData.phase == LearnPhase.ready ? @tr("Your remote is ready")
+            : WelcomeData.phase == LearnPhase.lost ? @tr("Nothing was saved")
             : WelcomeData.phase == LearnPhase.already ? @tr("This button already does “{}”", KeyName.of(WelcomeData.key))
             : WelcomeData.phase == LearnPhase.recorded ? @tr("“{}” is set", KeyName.of(WelcomeData.key))
             : WelcomeData.round ? @tr("Press the “{}” button", KeyName.of(WelcomeData.key))
@@ -103,8 +105,14 @@ export component WelcomePage inherits Rectangle {
         text: WelcomeData.round && WelcomeData.key == RemoteKey.back ? @tr("No Back button? Wait {} s", WelcomeData.seconds)
             : @tr("To cancel, wait {} s", WelcomeData.seconds);
     }
+    if WelcomeData.learning && WelcomeData.phase == LearnPhase.lost: Line {
+        y: 468px;
+        color: Theme.error;
+        text: @tr("“{}” would have no button left", KeyName.of(WelcomeData.refused));
+    }
     if WelcomeData.learning && WelcomeData.phase == LearnPhase.recorded: Line {
         y: 468px;
+        overflow: elide;
         color: Theme.tx;
         text: WelcomeData.device;
     }
