@@ -85,7 +85,9 @@ pub fn ask() -> BTreeMap<Ipv4Addr, Machine> {
             asked += 1;
         }
         for (net, socket) in &sockets {
-            while let Ok((size, SocketAddr::V4(from))) = socket.recv_from(&mut buffer) {
+            // One that never stops talking holds nothing back.
+            while start.elapsed() < LISTEN {
+                let Ok((size, SocketAddr::V4(from))) = socket.recv_from(&mut buffer) else { break };
                 packets += 1;
                 let from = *from.ip();
                 if packets > PACKETS || !net.holds(from) {
@@ -103,13 +105,19 @@ pub fn ask() -> BTreeMap<Ipv4Addr, Machine> {
         asks.into_iter().filter_map(|t| t.join().ok()?).collect()
     });
     for (address, machine) in named {
-        found
-            .entry(address)
-            .and_modify(|m: &mut Machine| m.kind = if m.kind == Default::default() { machine.kind } else { m.kind })
-            .or_insert(machine);
+        named_too(found.entry(address).or_default(), machine);
     }
     found.retain(|_, m| !m.address.is_empty());
     found
+}
+
+/// What a machine said by itself comes first.
+fn named_too(told: &mut Machine, machine: Machine) {
+    let kind = if told.kind == Default::default() { machine.kind } else { told.kind };
+    if told.address.is_empty() {
+        *told = machine;
+    }
+    told.kind = kind;
 }
 
 /// An entry of `told` without an address is a machine that has not said it shares anything.
@@ -137,6 +145,7 @@ fn heard(packet: &[u8], from: Ipv4Addr, told: &mut BTreeMap<Ipv4Addr, Machine>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Kind;
 
     const ROUTES: &str = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
         wlan0\t00000000\t010200C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n\
@@ -150,6 +159,17 @@ mod tests {
         let holds = |a: [u8; 4]| nets[0].holds(a.into());
         assert!(holds([192, 0, 2, 7]) && holds([192, 0, 2, 254]));
         assert!(!holds([192, 0, 2, 0]) && !holds([192, 0, 2, 255]) && !holds([192, 0, 3, 7]) && !holds([127, 0, 0, 1]));
+    }
+
+    #[test]
+    fn a_machine_that_told_nothing_of_its_folders_is_kept_once_named() {
+        let named = || Machine { address: "192.0.2.7".into(), name: "PC".into(), kind: Kind::Computer };
+        let mut web_only = Machine { kind: Kind::Nas, ..Machine::default() };
+        named_too(&mut web_only, named());
+        assert_eq!(web_only, Machine { kind: Kind::Nas, ..named() });
+        let mut told = Machine { address: "192.0.2.7".into(), name: "NAS".into(), kind: Kind::Unknown };
+        named_too(&mut told, named());
+        assert_eq!((told.name.as_str(), told.kind), ("NAS", Kind::Computer));
     }
 
     #[test]

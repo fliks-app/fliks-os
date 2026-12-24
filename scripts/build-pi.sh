@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds for the Pi in Docker: scripts/build-pi.sh [cargo args], default the app, the update fetcher the storage helper and the search of network disks.
+# Builds for the Pi in Docker: scripts/build-pi.sh [cargo args], default the app, the update fetcher, the storage helper and the search of network disks.
 # The result is in $(scripts/cross-cache.sh target)/aarch64-unknown-linux-gnu/$PROFILE/ (default release).
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)

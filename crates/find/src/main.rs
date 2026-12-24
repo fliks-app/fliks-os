@@ -79,10 +79,11 @@ fn clean(name: &str) -> String {
     kept.trim().to_string()
 }
 
-/// A folder is mounted by its exact name: one that `clean` would change is left out.
+/// A folder is mounted by its exact name: one that `clean` would change is left out, like a whole disk, which has none.
 fn folders(kind: &'static str, paths: impl IntoIterator<Item = String>) -> Vec<Folder> {
-    let sound = |p: &String| !p.is_empty() && !p.starts_with('.') && !p.ends_with('$') && p.len() < 256 && clean(p) == *p;
-    paths.into_iter().filter(sound).take(FOLDERS).map(|path| Folder { kind, path }).collect()
+    let mut seen = std::collections::BTreeSet::new();
+    let sound = |p: &String| !p.trim_matches('/').is_empty() && !p.starts_with('.') && !p.ends_with('$') && p.len() < 256 && clean(p) == *p;
+    paths.into_iter().filter(sound).filter(|p| seen.insert(p.clone())).take(FOLDERS).map(|path| Folder { kind, path }).collect()
 }
 
 fn machines() -> Vec<Machine> {
@@ -136,6 +137,8 @@ mod tests {
         let names = ["Films", "Séries TV", "", "C$", ".hidden", "a\u{202e}b", " space ", &"x".repeat(80)];
         let got: Vec<_> = folders("smb", names.map(String::from)).into_iter().map(|f| f.path).collect();
         assert_eq!(got, ["Films", "Séries TV"]);
+        let exports: Vec<_> = folders("nfs", ["/", "/a", "/a", "/b"].map(String::from)).into_iter().map(|f| f.path).collect();
+        assert_eq!(exports, ["/a", "/b"]);
         assert_eq!(folders("smb", (0..1000).map(|n| n.to_string())).len(), FOLDERS);
     }
 
