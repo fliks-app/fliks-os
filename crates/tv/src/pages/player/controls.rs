@@ -170,7 +170,11 @@ impl Controls {
         self.used = Some(at);
         if let Some((menu, row)) = self.menu {
             match key {
-                Key::Up => self.menu = Some((menu, row.saturating_sub(1))),
+                Key::Up => {
+                    // From the first track round to the settings, past none of the others.
+                    let round = matches!(menu, Menu::Audio | Menu::Subtitles).then(|| rows.saturating_sub(1));
+                    self.menu = Some((menu, row.checked_sub(1).or(round).unwrap_or(0)));
+                }
                 Key::Down => self.menu = Some((menu, (row + 1).min(rows.saturating_sub(1)))),
                 Key::Back => {
                     let nested = matches!(menu, Menu::Speed | Menu::Chapters | Menu::Versions);
@@ -343,6 +347,9 @@ mod tests {
         assert_eq!(c.key(Key::Left, start, CX, 4), Some(Action::Adjust(Menu::Subtitles, 3, -1)));
         assert_eq!(c.key(Key::Right, start, CX, 4), Some(Action::Adjust(Menu::Subtitles, 3, 1)));
         assert!(c.menu.is_some());
+        c.menu = Some((Menu::Subtitles, 0));
+        c.key(Key::Up, start, CX, 4);
+        assert_eq!(c.menu, Some((Menu::Subtitles, 3)));
     }
 
     #[test]

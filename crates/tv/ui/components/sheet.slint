@@ -6,7 +6,7 @@ import { Button } from "button.slint";
 
 export enum RowKind { card, item, header }
 export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, language, name, address, gateway, dns, mode, version, film, show, disc, song, playlist, screen, speaker, collection, heart, history }
-export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output, audio-track, subtitles, tv, time, updates, help, episodes, accepts }
+export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output, audio-track, subtitles, tv, time, updates, help, episodes, accepts, adjustments }
 export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
     reachable, unreachable, auto, fixed, going-back,
@@ -229,6 +229,7 @@ export component RowView inherits Rectangle {
             : data.head == Head.sound ? @tr("Sound")
             : data.head == Head.others ? @tr("Other devices")
             : data.head == Head.language ? @tr("Language")
+            : data.head == Head.adjustments ? @tr("player" => "Settings")
             : data.head == Head.server ? @tr("Server and account")
             : data.head == Head.device ? @tr("This box")
             : data.head == Head.genre ? @tr("Genre")

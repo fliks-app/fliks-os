@@ -173,6 +173,10 @@ msgstr "Serveur Fliks"
 msgid "Language"
 msgstr "Langue"
 
+msgctxt "player"
+msgid "Settings"
+msgstr "Réglages"
+
 msgid "Version"
 msgstr "Version"
 

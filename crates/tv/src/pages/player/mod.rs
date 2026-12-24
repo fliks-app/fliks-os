@@ -117,6 +117,7 @@ pub struct Session {
     /// Standby came while loading.
     held: bool,
     rows: Rc<VecModel<PlayerChoice>>,
+    settings: Rc<VecModel<PlayerChoice>>,
     /// When the statistics were last read; `None` while they are hidden.
     pub stats: Option<Instant>,
     stat_lines: Rc<VecModel<StatLine>>,
@@ -167,6 +168,7 @@ impl Session {
             released: false,
             held: false,
             rows: Rc::default(),
+            settings: Rc::default(),
             stats: None,
             stat_lines: Rc::default(),
             marks: Rc::default(),
