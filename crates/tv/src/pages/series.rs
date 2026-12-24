@@ -24,6 +24,12 @@ pub struct SeriesPage {
     progress: HashMap<i64, f32>,
     liked: bool,
     resume: Option<Resume>,
+    /// The server has said whether there is a place to resume.
+    resume_read: bool,
+    /// Play was asked before it could be told which episode.
+    asked: bool,
+    /// One of the two answers that name the episode did not come.
+    failed: bool,
     season: usize,
     /// Row 0: the two buttons, then one row per season.
     left: Focus,
@@ -61,6 +67,9 @@ impl SeriesPage {
             progress: HashMap::new(),
             liked: false,
             resume: None,
+            resume_read: false,
+            asked: false,
+            failed: false,
             season: 0,
             left: Focus::new(&[2], Vertical::Remember),
             episodes: Focus::new(&[], Vertical::Align),
@@ -144,12 +153,11 @@ impl SeriesPage {
         cx.spawn(
             move |c| c.get::<Vec<i64>>(&format!("/api/playback/media/{id}/watched-episodes")),
             |page: &mut Self, cx, found| match found {
-                Ok(ids) => page.apply(|page| page.watched = Some(ids)),
-                Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
-                Err(e) => {
-                    eprintln!("watched episodes not read: {e:?}");
-                    cx.cmds.push(Cmd::Partial);
+                Ok(ids) => {
+                    page.apply(|page| page.watched = Some(ids));
+                    page.answered(cx);
                 }
+                Err(e) => page.unread("watched episodes", e, cx),
             },
         );
         cx.extra(
@@ -157,10 +165,52 @@ impl SeriesPage {
             |page: &mut Self, _, found| page.progress = found,
         );
         cx.extra(move |c| c.get::<Likes>(&format!("/api/likes/state/{id}")), |page: &mut Self, _, found| page.liked = found.media);
-        cx.extra(
+        cx.spawn(
             move |c| c.get::<Option<Resume>>(&format!("/api/playback/media/{id}")),
-            |page: &mut Self, _, found| page.apply(|page| page.resume = found),
+            |page: &mut Self, cx, found| match found {
+                Ok(found) => {
+                    page.resumed(found);
+                    page.answered(cx);
+                }
+                Err(e) => page.unread("resume place", e, cx),
+            },
         );
+    }
+
+    fn resumed(&mut self, resume: Option<Resume>) {
+        self.resume_read = true;
+        self.apply(|page| page.resume = resume);
+    }
+
+    fn unread(&mut self, what: &str, error: Error, cx: &mut Cx) {
+        if matches!(error, Error::SignedOut) {
+            return cx.cmds.push(Cmd::SignIn);
+        }
+        eprintln!("{what} not read: {error:?}");
+        self.failed = true;
+        if std::mem::take(&mut self.asked) {
+            cx.cmds.push(Cmd::ActionFailed);
+        }
+        cx.cmds.push(Cmd::Partial);
+    }
+
+    /// The episode Play starts now; `None` keeps the ask until the server has said which.
+    fn ask_play(&mut self) -> Option<(usize, usize)> {
+        self.asked = true;
+        self.due_play()
+    }
+
+    fn due_play(&mut self) -> Option<(usize, usize)> {
+        let known = self.watched.is_some() && self.resume_read;
+        (known && std::mem::take(&mut self.asked)).then(|| self.next_episode())?
+    }
+
+    fn answered(&mut self, cx: &mut Cx) {
+        if cx.id == cx.top
+            && let Some(at) = self.due_play()
+        {
+            self.play(at, cx);
+        }
     }
 
     fn seat(&mut self, season: usize, episode: usize) {
@@ -294,9 +344,11 @@ impl SeriesPage {
         });
     }
 
-    fn play_next(&self, cx: &mut Cx) {
-        if let Some(at) = self.next_episode() {
+    fn play_next(&mut self, cx: &mut Cx) {
+        if let Some(at) = self.ask_play() {
             self.play(at, cx);
+        } else if std::mem::take(&mut self.failed) {
+            self.parts(cx);
         }
     }
 
@@ -350,6 +402,8 @@ impl Page for SeriesPage {
     fn key(&mut self, key: Key, cx: &mut Cx) {
         let armed = self.armed.take();
         self.held |= self.loaded;
+        // Moving on takes back a Play still waiting.
+        self.asked = false;
         let seasons = self.media.seasons.len();
         match key {
             Key::Back => cx.cmds.push(Cmd::Back),
@@ -470,6 +524,18 @@ mod tests {
         page.left.set(3, 0);
         page.apply(|page| page.watched = Some(vec![1, 2, 3]));
         assert_eq!(page.left.row(), 3);
+    }
+
+    #[test]
+    fn play_before_the_place_is_known_waits_for_it() {
+        let mut page = SeriesPage::new(Media::default());
+        page.set_media(media());
+        assert_eq!(page.ask_play(), None);
+        page.apply(|page| page.watched = Some(vec![1]));
+        assert_eq!(page.due_play(), None, "the resume place is still out");
+        page.resumed(Some(serde_json::from_value(serde_json::json!({"episodeId": 3, "positionSeconds": 60.0})).unwrap()));
+        assert_eq!(page.due_play(), Some((1, 1)));
+        assert_eq!(page.due_play(), None, "once");
     }
 
     #[test]
