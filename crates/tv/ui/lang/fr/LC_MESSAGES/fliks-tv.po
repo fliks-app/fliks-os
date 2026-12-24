@@ -445,8 +445,17 @@ msgstr "Gardez votre téléphone à proximité."
 msgid "Bluetooth devices"
 msgstr "Appareils Bluetooth"
 
-msgid "General"
-msgstr "Général"
+msgid "Picture"
+msgstr "Image"
+
+msgid "Playback"
+msgstr "Lecture"
+
+msgid "Power"
+msgstr "Alimentation"
+
+msgid "System"
+msgstr "Système"
 
 msgid "Last button received"
 msgstr "Dernière touche reçue"
@@ -846,3 +855,13 @@ msgstr "Répéter ce titre"
 
 msgid "Stop the music"
 msgstr "Arrêter la musique"
+
+# picture
+
+# sound
+
+# playback
+
+# power
+
+# system

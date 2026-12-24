@@ -516,6 +516,13 @@ impl App {
                         }
                     }
                     Cmd::AskSignOut(account) => self.confirm = Some(Question { account, yes: false }),
+                    Cmd::Chosen(index) => {
+                        self.back();
+                        if let Some(entry) = self.nav.top_mut() {
+                            self.cx.id = entry.id;
+                            entry.page.chosen(index, &mut self.cx);
+                        }
+                    }
                 }
             }
         }
