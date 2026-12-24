@@ -491,6 +491,15 @@ fn positions_are_sent_on_changes_and_events_of_a_released_load_are_dropped() {
 }
 
 #[test]
+fn a_file_the_device_cannot_show_is_told_to_the_session() {
+    let (mut playback, inbox, _out) = detached();
+    let mut player = FakePlayer::default();
+    player.events.push_back(PlayerEvent::Unplayable);
+    playback.sync(&mut player);
+    assert!(inbox.try_iter().any(|c| matches!(c, Command::Unplayable { .. })));
+}
+
+#[test]
 fn a_track_picked_while_the_session_reopens_is_kept() {
     let (mut playback, _inbox, out) = detached();
     let mut player = FakePlayer::default();

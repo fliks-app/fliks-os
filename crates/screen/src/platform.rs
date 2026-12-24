@@ -306,6 +306,7 @@ impl Loop {
                 self.shared.dirty.set(true);
             } else if request.cut_refused(planned, |r| self.output.fits(r)) {
                 (film, cut) = (false, true);
+                eprintln!("screen: the film's plane is refused, the GPU draws it");
                 self.shared.draw_on_gpu();
             }
         }

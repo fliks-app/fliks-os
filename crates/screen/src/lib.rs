@@ -117,9 +117,8 @@ impl Shared {
         }
     }
 
-    /// The display refuses the film's plane: mpv copies the picture, draws it in the UI's and turns it itself.
+    /// Off the film's plane: mpv copies the picture, draws it in the UI's and turns it itself.
     fn draw_on_gpu(&self) {
-        eprintln!("screen: the film's plane is refused, the GPU draws it");
         if let Some(video) = self.video.borrow().as_ref() {
             video.mpv.command(&["set", "file-local-options/hwdec", "drm-copy,v4l2m2m-copy,no"]);
         }
@@ -220,6 +219,11 @@ impl Screen {
     /// Calls `told` from the event loop after each plug event.
     pub fn on_display(&self, told: impl Fn(Display) + 'static) {
         *self.0.on_display.borrow_mut() = Some(Rc::new(told));
+    }
+
+    /// For a film the plane cannot show as it is.
+    pub fn draw_on_gpu(&self) {
+        self.0.draw_on_gpu();
     }
 
     /// Puts mpv's picture under the UI, on its own plane, while the surface is active.

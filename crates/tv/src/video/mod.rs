@@ -444,6 +444,17 @@ impl Player for Video {
                     if self.away.held {
                         self.pause(true);
                     }
+                    let number = |name| self.mpv.number(name).unwrap_or(0.0);
+                    let size = (number("video-params/w") as u32, number("video-params/h") as u32);
+                    let turn = turn(number("video-params/rotate"), size);
+                    if let Some(screen) = self.screen.as_ref().filter(|_| turn != Turn::Plane) {
+                        if turn == Turn::Never {
+                            self.mpv.command_now(&["stop"]);
+                            (self.current, self.ready) = (false, false);
+                            return Some(PlayerEvent::Unplayable);
+                        }
+                        screen.draw_on_gpu();
+                    }
                     return Some(PlayerEvent::Ready);
                 }
                 Happened::Finished { entry, failed } if entry == self.entry => {
@@ -468,6 +479,23 @@ impl Player for Video {
     }
 }
 
+/// Who shows a picture of this rotation and size.
+#[derive(Debug, PartialEq)]
+enum Turn {
+    Plane,
+    Gpu,
+    Never,
+}
+
+/// The video plane cannot turn a picture, and the GPU keeps up with a turned one up to 1080p only.
+fn turn(degrees: f64, (width, height): (u32, u32)) -> Turn {
+    match (degrees == 0.0, width * height <= 1920 * 1080) {
+        (true, _) => Turn::Plane,
+        (false, true) => Turn::Gpu,
+        (false, false) => Turn::Never,
+    }
+}
+
 impl Drop for Video {
     fn drop(&mut self) {
         if let Some(screen) = &self.screen {
@@ -479,6 +507,14 @@ impl Drop for Video {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_turned_film_leaves_the_plane() {
+        assert_eq!(turn(0.0, (3840, 2160)), Turn::Plane);
+        assert_eq!(turn(90.0, (1440, 1080)), Turn::Gpu);
+        assert_eq!(turn(180.0, (1920, 1080)), Turn::Gpu);
+        assert_eq!(turn(90.0, (3840, 2160)), Turn::Never);
+    }
 
     #[test]
     fn a_song_with_a_wrong_length_ends_where_it_stops_twice() {
