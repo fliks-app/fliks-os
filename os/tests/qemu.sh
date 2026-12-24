@@ -33,8 +33,9 @@ DOCKER
 # The guest script is found by its first bytes: virtio disks have no stable order.
 run='for d in /dev/vd?; do [ "$(head -c6 $d)" = "#guest" ] && tr -d \\000 <$d >/run/guest.sh; done; sh /run/guest.sh >/dev/ttyAMA0 2>&1'
 cmd="root=PARTLABEL=rootA rootfstype=squashfs ro rootwait console=ttyAMA0 loglevel=4 panic=5 systemd.run=\"/bin/sh -c 'sleep 45; $(printf %s "$run" | base64 -w0 | sed 's/.*/echo & | base64 -d | sh/')'\" systemd.run_success_action=poweroff systemd.run_failure_action=poweroff"
-exec docker run --rm --name fliks-os-qemu --user "$(id -u):$(id -g)" -v "$q:/q" fliks-os-qemu:trixie \
+docker run --rm --name fliks-os-qemu --user "$(id -u):$(id -g)" -v "$q:/q" fliks-os-qemu:trixie \
 	timeout 900 qemu-system-aarch64 -M virt -cpu cortex-a72 -smp 4 -m 2048 -nographic -no-reboot -nic none \
 	-kernel /q/Image -append "$cmd" \
 	-drive if=none,file=/q/disk.img,format=raw,id=d0 -device virtio-blk-device,drive=d0 \
-	-drive if=none,file=/q/guest.sh,format=raw,id=d1,readonly=on -device virtio-blk-device,drive=d1
+	-drive if=none,file=/q/guest.sh,format=raw,id=d1,readonly=on -device virtio-blk-device,drive=d1 | tee "$q/boot.log"
+grep -q "=== end: 0 failures" "$q/boot.log"

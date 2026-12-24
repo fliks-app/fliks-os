@@ -257,8 +257,9 @@ fn a_damaged_data_partition_fetches_nothing() {
     let mut b = Bench::new("damaged");
     b.publish(&GOOD);
     fs::write(&b.cfg.damaged, "state=damaged\n").unwrap();
+    b.flag("check");
     b.step();
-    assert_eq!((b.asked("/v1/pi4/stable/manifest"), b.file("bundle.part")), (0, None));
+    assert_eq!((b.asked("/v1/pi4/stable/manifest"), b.file("bundle.part"), b.file("check")), (0, None, None));
 }
 
 #[test]
