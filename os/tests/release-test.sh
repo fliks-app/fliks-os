@@ -1,0 +1,67 @@
+#!/bin/sh
+# release.sh against small images made here. Needs mksquashfs, mkfs.vfat and mtools.
+set -eu
+os=$(cd "$(dirname "$0")/.." && pwd)
+PATH=$PATH:/usr/sbin
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+echo key > "$t/key.pub"
+echo spare > "$t/spare.pub"
+
+reset() {
+	rm -rf "$t/root" "$t/boot"
+	r=$t/root
+	mkdir -p "$r/etc/fliks" "$r/etc/systemd/system" "$r/usr/bin" "$r/usr/lib/systemd/system" "$t/boot"
+	printf '\177ELF app' > "$r/usr/bin/fliks-tv"
+	echo 'root:*:::::::' > "$r/etc/shadow"
+	printf 'VERSION=1.0.0\nVARIANT=release\n' > "$r/etc/fliks/release"
+	cp "$t/key.pub" "$r/etc/fliks/update.pub"
+	cp "$t/spare.pub" "$r/etc/fliks/update-spare.pub"
+	for u in getty@ serial-getty@ autovt@; do ln -s /dev/null "$r/etc/systemd/system/$u.service"; done
+	echo 'root=x console=tty3' > "$t/boot/cmdline.txt"
+	echo 'kernel=Image' > "$t/boot/config.txt"
+}
+check() {
+	rm -f "$t"/*.squashfs "$t"/*.vfat
+	mksquashfs "$t/root" "$t/rootfs.squashfs" -quiet -no-progress >/dev/null
+	for s in a b; do
+		mkfs.vfat -C "$t/boot-$s.vfat" 1024 >/dev/null
+		mcopy -i "$t/boot-$s.vfat" "$t/boot/cmdline.txt" "$t/boot/config.txt" ::/
+	done
+	"$os/tests/release.sh" "$t" "$t/key.pub" "$t/spare.pub" 2>&1
+}
+
+fails=0
+ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
+# name, expected message, change made to the good image
+refused() {
+	reset
+	(cd "$t" && eval "$3")
+	out=$(check) && code=0 || code=$?
+	ok "$1" "[ $code != 0 ] && echo \"\$out\" | grep -q '$2'"
+}
+
+reset
+out=$(check) && code=0 || code=$?
+ok "a release image passes" '[ $code = 0 ]' || true
+[ $code = 0 ] || echo "$out"
+refused "SSH server" "development files" 'touch root/usr/bin/dropbear'
+refused "authorized keys" "development files" 'mkdir -p root/root/.ssh && touch root/root/.ssh/authorized_keys'
+refused "gdb" "development files" 'touch root/usr/bin/gdb'
+refused "ctl" "development files" 'touch root/usr/bin/ctl'
+refused "script in the app" "FLIKS_TV_SCRIPT" 'echo FLIKS_TV_SCRIPT >> root/usr/bin/fliks-tv'
+refused "MCP in the app" "SLINT_MCP_PORT" 'echo SLINT_MCP_PORT >> root/usr/bin/fliks-tv'
+refused "placeholder app" "no app" 'echo "#!/bin/sh" > root/usr/bin/fliks-tv'
+refused "serial console" "serial console" 'echo console=serial0,115200 > boot/cmdline.txt'
+refused "debug shell" "serial console or shell" 'echo systemd.debug_shell > boot/cmdline.txt'
+refused "serial port" "serial port" 'echo enable_uart=1 >> boot/config.txt'
+refused "USB gadget" "USB gadget" 'echo modules-load=dwc2,g_serial > boot/cmdline.txt'
+refused "root password" "accounts with a password" 'echo "root:\$6\$abc:::::::" > root/etc/shadow'
+refused "empty password" "accounts with a password" 'echo root:::::::: > root/etc/shadow'
+refused "getty" "not masked" 'rm root/etc/systemd/system/getty@.service'
+refused "debug shell unit" "console enabled" 'mkdir root/etc/systemd/system/x.wants && touch root/etc/systemd/system/x.wants/debug-shell.service'
+refused "dev variant" "VARIANT" 'echo VARIANT=dev > root/etc/fliks/release'
+refused "dev update key" "update key" 'echo dev > root/etc/fliks/update.pub'
+refused "no spare key" "spare key" 'rm root/etc/fliks/update-spare.pub'
+
+[ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
