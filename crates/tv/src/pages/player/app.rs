@@ -169,7 +169,7 @@ impl App {
         self.video.stop();
         let again = old.target == target;
         let resume = (again && old.position.seconds >= 1.0).then_some(old.position.seconds);
-        load.at = load.at.or(resume);
+        load.at = load.at.or(resume).or(old.start_at.filter(|_| again));
         // A retry keeps the version that was playing.
         let playing = old.playback.as_ref().map(|p| p.info().file_id).filter(|&file| again && file > 0);
         load.file = load.file.or(playing);

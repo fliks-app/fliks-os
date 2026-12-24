@@ -167,23 +167,30 @@ impl Page for DiscPage {
 
     fn load(&mut self, cx: &mut Cx) {
         let id = self.id;
+        // Read again, a failure leaves the songs shown.
         if self.playlist {
-            return cx.fetch(
-                move |c| c.get::<List<PlaylistRow>>(&format!("/api/playlists/{id}/items")),
-                |page: &mut Self, _, List(rows)| page.set(rows.into_iter().filter_map(PlaylistRow::song).map(Row::of_playlist).collect()),
-            );
+            let work = move |c: &Client| c.get::<List<PlaylistRow>>(&format!("/api/playlists/{id}/items"));
+            let done = |page: &mut Self, _: &mut Cx, List(rows): List<PlaylistRow>| {
+                page.set(rows.into_iter().filter_map(PlaylistRow::song).map(Row::of_playlist).collect());
+            };
+            return if self.loaded { cx.extra(work, done) } else { cx.fetch(work, done) };
         }
-        cx.fetch(
-            move |c| album(c, id),
-            |page: &mut Self, _, (media, liked)| {
-                page.title.clone_from(&media.title);
-                page.by = media.album.as_ref().map(|a| by(&a.artists)).unwrap_or_default();
-                page.year = media.year.unwrap_or(0);
-                page.cover = media.cover().cloned();
-                page.liked = liked;
-                page.set(media.tracks().into_iter().map(|t| Row::of_album(t, &page.by)).collect());
-            },
-        );
+        let work = move |c: &Client| album(c, id);
+        let done = |page: &mut Self, _: &mut Cx, (media, liked): (Media, bool)| {
+            page.title.clone_from(&media.title);
+            page.by = media.album.as_ref().map(|a| by(&a.artists)).unwrap_or_default();
+            page.year = media.year.unwrap_or(0);
+            page.cover = media.cover().cloned();
+            page.liked = liked;
+            page.set(media.tracks().into_iter().map(|t| Row::of_album(t, &page.by)).collect());
+        };
+        if self.loaded { cx.extra(work, done) } else { cx.fetch(work, done) }
+    }
+
+    fn returned(&mut self, changed: bool, cx: &mut Cx) {
+        if changed {
+            self.load(cx);
+        }
     }
 
     fn plays(&self) -> bool {

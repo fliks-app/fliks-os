@@ -12,13 +12,16 @@ use crate::{AppWindow, EntryData, Note, Screen, Title, draw};
 pub struct EntryPage {
     title: Title,
     keyboard: Keyboard,
+    /// Which text this is, for the draft.
+    which: String,
     chars: Rc<VecModel<SharedString>>,
 }
 
 impl EntryPage {
     pub fn new(title: Title, text: &str) -> Self {
         let digits = matches!(title, Title::Address | Title::Gateway | Title::Dns);
-        Self { title, keyboard: Keyboard::new(text, if digits { 2 } else { 0 }, true), chars: Rc::default() }
+        let keyboard = Keyboard::new(text, if digits { 2 } else { 0 }, true);
+        Self { title, keyboard, which: format!("{title:?} {text}"), chars: Rc::default() }
     }
 }
 
@@ -27,8 +30,15 @@ impl Page for EntryPage {
         Screen::Entry
     }
 
+    fn load(&mut self, cx: &mut Cx) {
+        if let Some((_, text)) = cx.draft.as_ref().filter(|(which, _)| *which == self.which) {
+            self.keyboard = Keyboard::new(text, self.keyboard.layer(), true);
+        }
+    }
+
     fn key(&mut self, key: Key, cx: &mut Cx) {
         if key == Key::Back {
+            cx.draft = Some((self.which.clone(), self.keyboard.text.clone()));
             return cx.cmds.push(Cmd::Back);
         }
         let event = self.keyboard.press(key);
@@ -42,6 +52,7 @@ impl Page for EntryPage {
     fn text_event(&mut self, event: Event, cx: &mut Cx) {
         // No DNS server at all is a choice; an empty address is not.
         if event == Event::Submit && (self.title == Title::Dns || !self.keyboard.text.trim().is_empty()) {
+            cx.draft = None;
             cx.cmds.push(Cmd::Entered(self.keyboard.text.trim().into()));
         }
     }

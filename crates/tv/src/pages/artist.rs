@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use fliks_core::api::Client;
 use fliks_core::focus::{Focus, Key, Vertical};
 use fliks_core::models::{Kind, Media};
 use fliks_core::music::queue::{Queue, Song};
@@ -100,7 +101,15 @@ impl Page for ArtistPage {
 
     fn load(&mut self, cx: &mut Cx) {
         let path = format!("/api/persons/{}/discography", self.artist.id);
-        cx.fetch(move |c| c.get(&path), |page: &mut Self, _, found| page.set(found));
+        let work = move |c: &Client| c.get(&path);
+        let done = |page: &mut Self, _: &mut Cx, found| page.set(found);
+        if self.loaded { cx.extra(work, done) } else { cx.fetch(work, done) }
+    }
+
+    fn returned(&mut self, changed: bool, cx: &mut Cx) {
+        if changed {
+            self.load(cx);
+        }
     }
 
     fn plays(&self) -> bool {

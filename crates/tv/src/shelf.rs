@@ -63,12 +63,17 @@ fn scroll(at: usize, count: usize, room: f32) -> f32 {
     (at as f32 * PITCH).min((total - room).max(0.0))
 }
 
+/// How many cards of a row are made: up to a screen past the focused one.
+fn built(at: usize, count: usize, width: f32) -> usize {
+    (at + (width / PITCH) as usize + 3).min(count)
+}
+
 fn wide(media: &Media) -> Option<Spec> {
     media.fanart_url.as_deref().map(|u| Spec::new(u, OPEN as u32, HEIGHT as u32, Fit::Wide(14)))
 }
 
 impl Shelf {
-    /// `follow` when the row has focus; `near` when its pictures are worth asking for.
+    /// `follow` when the row has focus; `near` when its cards are worth making.
     pub fn draw<'a>(
         &mut self,
         images: &mut Images,
@@ -82,10 +87,12 @@ impl Shelf {
         self.scroll = scroll(at, items.len(), room);
         self.caption.shown = false;
         let mut x = 0.0;
-        let mut cards = Vec::with_capacity(items.len());
-        for (c, Shown { media, resume }) in items.enumerate() {
+        // A far row has no card at all; a near one only those it can soon show.
+        let count = if near { built(at, items.len(), size.0) } else { 0 };
+        let mut cards = Vec::with_capacity(count);
+        for (c, Shown { media, resume }) in items.enumerate().take(count) {
             let left = x - self.scroll;
-            let near = near && left > -room && left < room + 5.0 * PITCH;
+            let near = left > -room && left < room + 5.0 * PITCH;
             let focused = follow.is_some() && c == at;
             let (image, loaded) = draw::ready(images, draw::poster(media, WIDTH as u32).filter(|_| near));
             // The neighbours are made ready; a card that closes keeps its picture while it fades.
@@ -130,5 +137,10 @@ mod tests {
         let end = scroll(19, 20, 1728.0);
         assert_eq!(19.0 * PITCH - end + OPEN, 1728.0);
         assert_eq!(scroll(2, 4, 1728.0), 0.0, "everything fits");
+    }
+
+    #[test]
+    fn a_row_makes_only_the_cards_it_can_show() {
+        assert_eq!([built(0, 20, 1920.0), built(5, 20, 1920.0), built(19, 20, 1920.0)], [11, 16, 20]);
     }
 }

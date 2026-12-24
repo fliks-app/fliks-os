@@ -1,7 +1,7 @@
 import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
 import { Heading, Label } from "../components/basics.slint";
-import { Button, ButtonRow, PlayButton, LikeButton } from "../components/button.slint";
+import { Button, ButtonRow, PlayButton, LikeButton, RestartButton } from "../components/button.slint";
 import { Card } from "../components/tile.slint";
 import { Shelf, Caption } from "../components/shelf.slint";
 import { Meta } from "../components/meta.slint";
@@ -15,6 +15,8 @@ export global FilmData {
     in property <string> directors;
     in property <bool> liked;
     in property <bool> watched;
+    // OK once more marks it watched.
+    in property <bool> confirm;
     in property <int> resume-seconds;
     // -1 when focus is elsewhere
     in property <int> button: -1;
@@ -67,11 +69,12 @@ export component FilmPage inherits Rectangle {
                     LikeButton { liked: FilmData.liked; focused: FilmData.button == 1; }
                     Button {
                         has-icon: true;
-                        icon: @image-url("../icons/check.svg");
-                        hint: FilmData.watched ? @tr("Watched") : @tr("Mark as watched");
+                        icon: FilmData.watched ? @image-url("../icons/check-filled.svg") : @image-url("../icons/check.svg");
+                        hint: FilmData.confirm ? @tr("OK to confirm") : FilmData.watched ? @tr("Mark as unwatched") : @tr("Mark as watched");
                         focused: FilmData.button == 2;
                         icon-color: FilmData.watched ? Theme.ok : self.focused ? Theme.bg : Theme.tx;
                     }
+                    if FilmData.resume-seconds > 0: RestartButton { focused: FilmData.button == 3; }
                 }
             }
         }
