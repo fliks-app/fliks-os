@@ -516,9 +516,12 @@ impl App {
     pub fn data<P: Page, T>(&mut self, id: u64, done: impl FnOnce(&mut P, &mut Cx, T), answer: Result<T>) {
         match answer {
             Ok(data) => {
-                // Loaded again by itself.
-                if let Some(entry) = self.nav.get_mut(id).filter(|e| matches!(e.failure, 1 | 3)) {
-                    entry.failure = 0;
+                if let Some(entry) = self.nav.get_mut(id) {
+                    entry.tries = 0;
+                    // Loaded again by itself.
+                    if matches!(entry.failure, 1 | 3) {
+                        entry.failure = 0;
+                    }
                 }
                 self.on_page(id, |page, cx| done(page, cx, data));
             }
@@ -541,6 +544,8 @@ impl App {
                     Error::Status(429) => app::RETRY * 30,
                     _ => app::RETRY * 5,
                 };
+                let delay = slowed(delay, entry.tries);
+                entry.tries += 1;
                 // The network comes a few seconds after the app: the boot logo waits for it.
                 if shown {
                     let page = matches!(e, Error::SignInPage);
@@ -555,6 +560,11 @@ impl App {
     }
 }
 
+/// Twice as long after each silence, up to a minute or the wait already asked for.
+fn slowed(delay: Duration, tries: u32) -> Duration {
+    (delay * (1 << tries.min(5))).min(delay.max(Duration::from_secs(60)))
+}
+
 /// The notice for a server that cannot be had: the Wi-Fi is blamed only for a sign-in page it really has.
 pub fn notice(sign_in_page: bool) -> i32 {
     if sign_in_page { 3 } else { 1 }
@@ -563,6 +573,15 @@ pub fn notice(sign_in_page: bool) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_silent_server_is_asked_less_and_less() {
+        let (short, long) = (Duration::from_secs(2), Duration::from_secs(300));
+        assert_eq!(slowed(short, 0), short);
+        assert_eq!(slowed(short, 3), short * 8);
+        assert_eq!(slowed(short, 40), Duration::from_secs(60));
+        assert_eq!(slowed(long, 3), long);
+    }
 
     #[test]
     fn only_the_last_look_up_starts_and_not_after_another_play() {

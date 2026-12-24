@@ -163,8 +163,8 @@ impl App {
         standby.saver
     }
 
-    /// Never over the setup, a sign-in code or a failure: without a paired remote, nothing would
-    /// bring the picture back.
+    /// The saver never covers the setup, a sign-in code or a failure: without a paired remote,
+    /// nothing would bring the picture back.
     fn may_cover(&mut self) -> bool {
         self.signed_in() && self.nav.top_mut().is_some_and(|e| e.failure == 0 && e.page.screen() != Screen::Welcome)
     }
@@ -193,7 +193,7 @@ impl App {
         self.cx.sleep = None;
         // A Play still waiting would start in the dark, also with music left on another output.
         self.cx.sought.forget();
-        if self.standby.asleep || (self.playing.is_none() && !self.may_cover()) {
+        if self.standby.asleep {
             return;
         }
         (self.standby.asleep, self.standby.saver, self.standby.by_tv) = (true, false, false);
@@ -257,6 +257,13 @@ impl App {
         (self.standby.asleep, self.standby.refused) = (false, false);
         self.standby.cec.set_asleep(false);
         self.switch_output(true);
+        // A silent server is asked again at once, not after its long delay.
+        if let Some(id) = self.nav.top_mut().filter(|e| e.failure != 0).map(|e| {
+            e.tries = 0;
+            e.id
+        }) {
+            self.retry_later(id, super::RETRY);
+        }
     }
 
     /// Takes the buttons that only wake the box.

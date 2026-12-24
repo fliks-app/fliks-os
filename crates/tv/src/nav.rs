@@ -13,6 +13,8 @@ pub struct Entry<P> {
     pub failure_focus: usize,
     /// Loads an unreachable page again; each page has its own.
     pub retry: Timer,
+    /// Loads in a row the server did not answer.
+    pub tries: u32,
     /// Already on screen once: what it holds does not arrive again.
     visited: bool,
     /// When the page last read its data on coming back; `None` when it is due again.
@@ -44,6 +46,7 @@ impl<P> Nav<P> {
             failure: 0,
             failure_focus: 0,
             retry: Timer::default(),
+            tries: 0,
             visited: false,
             read: Some(Instant::now()),
         });
