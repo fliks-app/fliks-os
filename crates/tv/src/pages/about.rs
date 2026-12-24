@@ -1,0 +1,58 @@
+//! What this box is: versions, name, addresses, health.
+
+use std::net::Ipv4Addr;
+
+use fliks_core::focus::Key;
+use fliks_system::health;
+
+use super::list::{Head, ListView};
+use super::{Cmd, Cx, Page};
+use crate::sheet::{Sheet, row};
+use crate::{AppWindow, Row, Screen, Title};
+
+#[derive(Default)]
+pub struct AboutPage {
+    addresses: String,
+    view: ListView,
+}
+
+impl Page for AboutPage {
+    fn screen(&self) -> Screen {
+        Screen::List
+    }
+
+    fn load(&mut self, cx: &mut Cx) {
+        let sys = cx.sys.clone();
+        cx.run(
+            move || {
+                let Ok(state) = sys.network() else { return String::new() };
+                let wired = state.ethernet.into_iter().flat_map(|e| e.ip.addresses);
+                let wireless = state.wifi.into_iter().flat_map(|w| w.ip.addresses);
+                wired.chain(wireless).map(|(a, _): (Ipv4Addr, u8)| a.to_string()).collect::<Vec<_>>().join(", ")
+            },
+            |page: &mut Self, _, addresses| page.addresses = addresses,
+        );
+    }
+
+    fn key(&mut self, key: Key, cx: &mut Cx) {
+        if matches!(key, Key::Back | Key::Ok) {
+            cx.cmds.push(Cmd::Back);
+        }
+    }
+
+    fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
+        let mut sheet = Sheet::new(ListView::WIDTH);
+        let card = |title, text: String| Row { title, value_text: text.into(), ..row() };
+        sheet.card(card(Title::DeviceName, cx.prefs.name().into()), None);
+        sheet.card(card(Title::SystemVersion, cx.sys.updates().read().installed), None);
+        sheet.card(card(Title::Version, env!("CARGO_PKG_VERSION").into()), None);
+        sheet.card(card(Title::Address, self.addresses.clone()), None);
+        if let Some(degrees) = health::temperature() {
+            sheet.card(card(Title::Temperature, format!("{degrees} °C")), None);
+        }
+        if health::weak_power() {
+            sheet.card(Row { title: Title::WeakPower, ..row() }, None);
+        }
+        self.view.draw(window, Head { title: Title::About, ..Head::default() }, sheet);
+    }
+}

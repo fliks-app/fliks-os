@@ -2,6 +2,7 @@
 //! and when a page takes the screen.
 
 mod bar;
+mod battery;
 mod first_run;
 pub mod music;
 mod remote;
@@ -157,6 +158,8 @@ pub fn start(
         retry: Timer::default(),
         booting: false,
         standby,
+        battery: Default::default(),
+        zone: String::new(),
     };
     app.video.set_volume(app.volume.level());
     app.watch_sound();
@@ -179,10 +182,25 @@ pub fn start(
         app.reset(Box::new(Blank));
         app.advance(None);
     }
+    if app.cx.sys.storage().damaged() {
+        app.confirm = Some(Question { ask: Ask::Erase, account: None, yes: false });
+    } else if app.cx.sys.storage().dead() {
+        app.confirm = Some(Question { ask: Ask::Replace, account: None, yes: false });
+    }
     app.take_input();
     app.update();
     APP.set(Some(app));
     Ok(())
+}
+
+/// What the dialog asks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    SignOut,
+    Reset,
+    Erase,
+    /// Nothing to do but say it.
+    Replace,
 }
 
 /// What the two backdrop layers hold.
@@ -192,8 +210,9 @@ struct Backdrop {
     b_front: bool,
 }
 
-/// The question before an account leaves this device.
+/// What the dialog asks, and about whom.
 struct Question {
+    ask: Ask,
     /// `None`: the one in use, from the settings.
     account: Option<Account>,
     /// Whether the answer that has focus is yes.
@@ -245,6 +264,9 @@ pub struct App {
     /// The first real page is ready: the boot logo is on its way out.
     booting: bool,
     standby: standby::Standby,
+    battery: battery::Battery,
+    /// The time zone last applied.
+    zone: String,
 }
 
 /// Keys closer than this come from a held arrow: the kernel repeats a TV remote's every 125 ms.
@@ -281,12 +303,17 @@ impl App {
     fn reset(&mut self, page: Box<dyn Page>) {
         self.bar = None;
         self.cx.libraries.clear();
-        self.confirm = None;
+        self.dismiss();
         self.changed = false;
         self.close_player();
         self.end_music();
         self.nav.reset(page);
         self.load();
+    }
+
+    /// Closes the dialog; the damaged storage keeps asking.
+    fn dismiss(&mut self) {
+        self.confirm = self.confirm.take().filter(|q| q.ask == Ask::Erase);
     }
 
     /// Nobody is signed in: one of the accounts kept here, or else a new one.
@@ -373,6 +400,34 @@ impl App {
         } else {
             self.returned();
         }
+    }
+
+    /// The dialog's yes.
+    fn answered(&mut self, question: Question) {
+        let asked = match question.ask {
+            Ask::SignOut => return self.sign_out(question.account),
+            Ask::Reset => return self.factory_reset(),
+            Ask::Replace => return,
+            // The box erases and restarts by itself.
+            Ask::Erase => self.cx.sys.storage().erase(),
+        };
+        if asked.is_err() {
+            self.show_toast(2);
+        }
+    }
+
+    /// The server forgets the box first, if it answers; then the reset at the next start.
+    fn factory_reset(&mut self) {
+        let (client, sys) = (self.cx.client.clone(), self.cx.sys.clone());
+        std::thread::spawn(move || {
+            let _ = client.sign_out(None);
+            let done = sys.storage().reset().is_ok() && sys.restart();
+            if !done {
+                // Left there, it would erase the box at some later start, unasked.
+                sys.storage().cancel_reset();
+                let _ = slint::invoke_from_event_loop(|| with(|a| a.show_toast(2)));
+            }
+        });
     }
 
     /// `work` changes the account in use, once what it played is over: everything starts again.
@@ -528,7 +583,7 @@ impl App {
                             entry.page.entered(text, &mut self.cx);
                         }
                     }
-                    Cmd::AskSignOut(account) => self.confirm = Some(Question { account, yes: false }),
+                    Cmd::AskSignOut(account) => self.confirm = Some(Question { ask: Ask::SignOut, account, yes: false }),
                     Cmd::Chosen(index) => {
                         self.back();
                         if let Some(entry) = self.nav.top_mut() {
@@ -536,6 +591,7 @@ impl App {
                             entry.page.chosen(index, &mut self.cx);
                         }
                     }
+                    Cmd::AskReset => self.confirm = Some(Question { ask: Ask::Reset, account: None, yes: false }),
                     Cmd::Sound => self.apply_sound(),
                     Cmd::Standby => self.sleep(),
                     Cmd::Restart => self.restart(),
@@ -676,8 +732,9 @@ impl App {
                 Key::Right => question.yes = true,
                 Key::Back => self.confirm = None,
                 Key::Ok => {
-                    if let Some(Question { account, yes: true }) = self.confirm.take() {
-                        self.sign_out(account);
+                    let question = self.confirm.take();
+                    if let Some(question) = question.filter(|q| q.yes) {
+                        self.answered(question);
                     }
                 }
                 _ => {}
@@ -725,6 +782,10 @@ impl App {
     // ---- drawing ----
 
     fn update(&mut self) {
+        if self.zone != self.cx.prefs.time_zone() {
+            self.zone = self.cx.prefs.time_zone().into();
+            self.cx.sys.set_time_zone(&self.zone);
+        }
         self.run_commands();
         self.refuse_void();
         self.cx.top = self.nav.top().map_or(0, |e| e.id);
@@ -734,6 +795,7 @@ impl App {
         ui.set_confirm(self.confirm.as_ref().map_or(-1, |q| i32::from(q.yes)));
         // Kept while the question fades out.
         if let Some(question) = &self.confirm {
+            ui.set_ask(question.ask as i32);
             ui.set_confirm_remove(question.account.is_some());
             let user = question.account.as_ref().and_then(|a| a.user.as_ref());
             ui.set_confirm_name(user.map(|u| u.name.as_str()).unwrap_or_default().into());

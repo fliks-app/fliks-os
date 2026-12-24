@@ -57,7 +57,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = Arc::new(Client::open(config_dir().join("session.json"))?);
     let window = AppWindow::new()?;
     let sys = system::open(boxed);
-    let prefs = prefs::Prefs::open(config_dir(), sys.product());
+    let prefs = prefs::Prefs::open(config_dir(), &sys.default_name());
     prefs.apply_language();
     window.global::<Ui>().on_key(|text, modified| {
         if !modified {

@@ -1,0 +1,50 @@
+// A long text, a screenful at a time.
+import { Theme } from "../theme.slint";
+import { Heading, Label } from "../components/basics.slint";
+import { Icon } from "../components/basics.slint";
+import { Title, TitleText } from "../components/sheet.slint";
+import { Spinner } from "../components/spinner.slint";
+
+export global TextData {
+    in property <Title> title;
+    in property <[string]> lines;
+    in property <bool> waiting;
+    in property <bool> empty;
+    in property <bool> more;
+}
+
+export component TextPage inherits Rectangle {
+    Heading {
+        x: 160px;
+        y: 96px;
+        width: 1600px;
+        height: 78px;
+        font-size: Theme.title;
+        horizontal-alignment: center;
+        text: TitleText.of(TextData.title, "");
+    }
+    for line[i] in TextData.lines: Label {
+        x: 160px;
+        y: 200px + i * 32px;
+        width: 1600px;
+        height: 32px;
+        font-size: Theme.small;
+        overflow: elide;
+        text: line;
+    }
+    if TextData.empty: Label {
+        x: 160px;
+        y: 504px;
+        width: 1600px;
+        horizontal-alignment: center;
+        color: Theme.mu;
+        text: @tr("Nothing to show");
+    }
+    if TextData.more: Icon {
+        x: (parent.width - self.width) / 2;
+        y: 992px;
+        colorize: Theme.mu;
+        source: @image-url("../icons/chevron-down.svg");
+    }
+    if TextData.waiting: Spinner { x: (parent.width - self.width) / 2; y: 504px; }
+}

@@ -18,6 +18,8 @@ pub struct Settings {
     /// `fr` or `en`; the system's when never chosen.
     pub language: Option<String>,
     pub name: Option<String>,
+    /// Such as `Europe/Paris`; guessed from the language when never chosen.
+    pub time_zone: Option<String>,
     pub sound: audio::Choice,
     /// What the web client keeps in the browser; the server stores none of it.
     #[serde(default)]
@@ -104,7 +106,12 @@ impl Prefs {
         }
     }
 
+    pub fn time_zone(&self) -> &str {
+        self.settings.time_zone.as_deref().unwrap_or_else(|| fliks_system::clock::guess(self.french()))
+    }
+
     pub fn apply_language(&self) {
+        crate::draw::TWELVE_HOURS.store(!self.french(), std::sync::atomic::Ordering::Relaxed);
         // Only fails for a language that is not bundled.
         let _ = slint::select_bundled_translation(if self.french() { "fr" } else { "" });
     }

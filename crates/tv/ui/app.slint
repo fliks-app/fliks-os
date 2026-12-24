@@ -32,12 +32,13 @@ import { ArtistPage, ArtistData, ArtistRow, ArtistGroup } from "pages/artist.sli
 import { PlayingPage, PlayingData } from "pages/playing.slint";
 import { Cover, CoverKind } from "components/covers.slint";
 import { MusicPopup, NowData, Song } from "components/music.slint";
+import { TextPage, TextData } from "pages/text.slint";
 import { Row, RowKind, RowIcon, Head, Sub, Title, Btn, SheetButton } from "components/sheet.slint";
 import { Note } from "components/status.slint";
 import { RemoteKey } from "components/remote.slint";
 
 export { Row, RowKind, RowIcon, Head, Sub, Title, Btn, SheetButton, Note, RemoteKey }
-export { StandbyData }
+export { StandbyData, TextData }
 export { SettingsData, ListData, EntryData, WelcomeData, PhoneData, WhoData, Face }
 export { Ui, Screen, Caption, StageState, Transition, KeyboardData, Card, Meta, HomeRow, SeasonRow, EpisodeRow, PlayerChoice, Stat, StatLine }
 export { DiscData, ArtistData, ArtistRow, ArtistGroup, PlayingData, Cover, CoverKind, NowData, Song, View, SearchRow, Found }
@@ -90,6 +91,7 @@ export component AppWindow inherits Window {
                 if Ui.failure == 0 && Ui.screen == Screen.welcome: Centred { WelcomePage { } }
                 if Ui.failure == 0 && Ui.screen == Screen.phone: Centred { PhonePage { } }
                 if Ui.failure == 0 && Ui.screen == Screen.who: WhoPage { }
+                if Ui.failure == 0 && Ui.screen == Screen.text: Centred { TextPage { } }
             }
         }
     }

@@ -6,7 +6,7 @@ import { Button } from "button.slint";
 
 export enum RowKind { card, item, header }
 export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, language, name, address, gateway, dns, mode, version, film, show, disc, song, playlist, screen, speaker }
-export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output, audio-track, subtitles, tv }
+export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output, audio-track, subtitles, tv, time, updates, help }
 export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
     reachable, unreachable, auto, fixed,
@@ -28,6 +28,10 @@ export enum Title {
     // power
     off, screen-saver, sleep-timer, pause-with-tv, wake-tv, tv-volume,
     // system
+    time-zone, check-now, update-now, try-again, automatic-updates, channel, box-restarts,
+    up-to-date, update-available, update-checking, update-ready, update-refused, update-no-source,
+    update-install-failed, update-server-old, update-server-away, update-no-space, update-download-failed,
+    update-damaged, update-installing, about, licences, report, reset, system-version, temperature, weak-power,
 }
 
 export struct Row {
@@ -131,6 +135,33 @@ export global TitleText {
             : title == Title.wake-tv ? @tr("Turn the TV on with the box")
             : title == Title.tv-volume ? @tr("Volume buttons control the TV")
             // system
+            : title == Title.time-zone ? @tr("Time zone")
+            : title == Title.check-now ? @tr("Check for updates")
+            : title == Title.update-now ? @tr("Update now")
+            : title == Title.try-again ? @tr("Try again")
+            : title == Title.automatic-updates ? @tr("Automatic updates")
+            : title == Title.channel ? @tr("Try new versions early")
+            : title == Title.box-restarts ? @tr("The box restarts")
+            : title == Title.up-to-date ? @tr("Up to date")
+            : title == Title.update-available ? @tr("New version")
+            : title == Title.update-checking ? @tr("Checking…")
+            : title == Title.update-ready ? @tr("Ready to install")
+            : title == Title.update-refused ? @tr("Update refused")
+            : title == Title.update-no-source ? @tr("No update found")
+            : title == Title.update-install-failed ? @tr("The update did not work")
+            : title == Title.update-server-old ? @tr("Update your Fliks server first")
+            : title == Title.update-server-away ? @tr("Server unreachable")
+            : title == Title.update-no-space ? @tr("Not enough space")
+            : title == Title.update-download-failed ? @tr("Download failed")
+            : title == Title.update-damaged ? @tr("Damaged download")
+            : title == Title.update-installing ? @tr("Installing, the box restarts")
+            : title == Title.about ? @tr("About")
+            : title == Title.licences ? @tr("Licences")
+            : title == Title.report ? @tr("Problem report")
+            : title == Title.reset ? @tr("Factory reset")
+            : title == Title.system-version ? @tr("System version")
+            : title == Title.temperature ? @tr("Temperature")
+            : title == Title.weak-power ? @tr("Power supply too weak")
             : text;
     }
 }
@@ -179,6 +210,9 @@ export component RowView inherits Rectangle {
             : data.head == Head.audio-track ? @tr("Audio")
             : data.head == Head.subtitles ? @tr("Subtitles")
             : data.head == Head.tv ? @tr("TV")
+            : data.head == Head.time ? @tr("Time")
+            : data.head == Head.updates ? @tr("Updates")
+            : data.head == Head.help ? @tr("Help")
             : "";
     }
     if data.kind != RowKind.header: Rectangle {

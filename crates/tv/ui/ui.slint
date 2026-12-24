@@ -1,5 +1,5 @@
 // What the frame around the pages shows; each page has its own global in its file.
-export enum Screen { loading, address, code, home, grid, search, film, series, settings, list, entry, welcome, phone, who, disc, artist, playing }
+export enum Screen { loading, address, code, home, grid, search, film, series, settings, list, entry, welcome, phone, who, disc, artist, playing, text }
 
 export global Ui {
     callback key(string, bool);
@@ -16,6 +16,8 @@ export global Ui {
     // An account is removed, instead of the one in use signing out.
     in property <bool> confirm-remove;
     in property <string> confirm-name;
+    // What the dialog asks: sign out, reset, erase.
+    in property <int> ask;
     // 1 remote connected, 2 action failed
     in property <int> toast;
     in property <bool> toast-shown;
