@@ -134,6 +134,8 @@ pub struct Video {
     watching: Cell<bool>,
     /// Percent of the picture under plain subtitles.
     margin: Cell<u32>,
+    /// The subtitle picked is plain text, which `margin` moves.
+    plain: Cell<bool>,
     /// The formats sent undecoded, and whether the speed stops that for now.
     spdif: RefCell<String>,
     resampled: Cell<bool>,
@@ -220,7 +222,7 @@ impl Video {
             Some(screen) => screen.show_video(mpv.clone()).map_err(|e| e.to_string())?,
             None => underlay::attach(window, mpv.clone())?,
         };
-        let (hide, watching, margin) = (Timer::default(), Cell::new(false), Cell::new(0));
+        let (hide, watching, margin, plain) = (Timer::default(), Cell::new(false), Cell::new(0), Cell::default());
         let (spdif, resampled) = (RefCell::default(), Cell::new(false));
         let mut away = Away::default();
         away.held = screen.as_ref().is_some_and(|s| !s.plugged());
@@ -232,6 +234,7 @@ impl Video {
             settle: Timer::default(),
             watching,
             margin,
+            plain,
             spdif,
             around: RefCell::default(),
             resampled,
@@ -342,6 +345,12 @@ impl Video {
     pub fn set_subtitle_style(&self, style: &SubtitleStyle) {
         self.margin.set(style.margin);
         style.properties().iter().for_each(|(name, value)| self.mpv.command(&["set", name, value]));
+        self.place_subtitles();
+    }
+
+    /// Sticky: styled text and pictures stay where their author put them.
+    fn place_subtitles(&self) {
+        self.mpv.command(&["set", "sub-pos", &sub_pos(self.plain.get(), self.margin.get()).to_string()]);
     }
 
     /// Seconds later the subtitles show; negative for earlier.
@@ -575,9 +584,8 @@ impl Player for Video {
     }
 
     fn set_subtitle(&mut self, source: Option<&SubtitleSource>, plain: bool) {
-        // Sticky: styled text and pictures stay where their author put them.
-        let margin = if plain { self.margin.get().min(MARGIN_MAX) } else { 0 };
-        self.mpv.command(&["set", "sub-pos", &(100 - margin).to_string()]);
+        self.plain.set(plain);
+        self.place_subtitles();
         // Off is taken from mpv, once the line is gone.
         if source.is_some() {
             self.surface.captions.set(true);
@@ -710,6 +718,11 @@ fn moving_subtitle(sid: &str, codec: Option<&str>) -> bool {
     sid != "no" && matches!(codec, None | Some("ass" | "ssa"))
 }
 
+/// mpv's `sub-pos`: 100 is where the subtitle's author put it.
+fn sub_pos(plain: bool, margin: u32) -> u32 {
+    100 - if plain { margin.min(MARGIN_MAX) } else { 0 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -732,6 +745,11 @@ mod tests {
         // What mpv reports for a PQ film with no metadata.
         assert_eq!(said([10000.0, 0.000001, 0.0, 0.0]), [0; 4]);
         assert_eq!(light(|_| None), [0; 4]);
+    }
+
+    #[test]
+    fn only_plain_text_is_raised() {
+        assert_eq!((sub_pos(true, 10), sub_pos(true, 90), sub_pos(false, 10)), (90, 80, 100));
     }
 
     #[test]
