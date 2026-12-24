@@ -806,27 +806,33 @@ impl Output {
         }
         self.mode_blob = blob.into();
         let signal = self.signal();
-        let link = &self.link;
-        if let Some(colour) = link.colour {
-            if self.metadata_blob != 0 {
-                let _ = self.card.destroy_property_blob(std::mem::take(&mut self.metadata_blob));
-            }
-            if let Some(signal) = signal {
-                self.metadata_blob = self.card.create_property_blob(&Metadata::of(signal)).context("HDR metadata blob")?.into();
-            }
-            let (space, depth, video) =
-                if signal.is_some() { (colour.bt2020, colour.max_bpc, colour.bt2020_video) } else { (colour.sdr, 8, colour.bt709_video) };
-            let connector = &link.connector_properties;
-            request.set(link.connector, connector, "HDR_OUTPUT_METADATA", self.metadata_blob)?;
-            request.set(link.connector, connector, "Colorspace", space)?;
-            request.set(link.connector, connector, "max bpc", depth)?;
-            if let Some(plane) = link.planes.iter().find(|p| p.handle == link.primary) {
-                request.set(plane.handle, &plane.properties, "COLOR_ENCODING", video)?;
-            }
+        if self.metadata_blob != 0 {
+            let _ = self.card.destroy_property_blob(std::mem::take(&mut self.metadata_blob));
         }
+        if let Some(signal) = signal.filter(|_| self.link.colour.is_some()) {
+            self.metadata_blob = self.card.create_property_blob(&Metadata::of(signal)).context("HDR metadata blob")?.into();
+        }
+        self.add_colour(request, signal.is_some())?;
+        let link = &self.link;
         request.set(link.connector, &link.connector_properties, "CRTC_ID", self.crtc().into())?;
         request.set(link.crtc, &link.crtc_properties, "MODE_ID", self.mode_blob)?;
         request.set(link.crtc, &link.crtc_properties, "ACTIVE", 1)?;
+        Ok(())
+    }
+
+    /// The connector's and the video plane's colours, as HDR with the blob of the last metadata, or SDR.
+    fn add_colour(&self, request: &Request, hdr: bool) -> Result<()> {
+        let link = &self.link;
+        let Some(colour) = link.colour else { return Ok(()) };
+        let (space, depth, video) =
+            if hdr { (colour.bt2020, colour.max_bpc, colour.bt2020_video) } else { (colour.sdr, 8, colour.bt709_video) };
+        let connector = &link.connector_properties;
+        request.set(link.connector, connector, "HDR_OUTPUT_METADATA", self.metadata_blob)?;
+        request.set(link.connector, connector, "Colorspace", space)?;
+        request.set(link.connector, connector, "max bpc", depth)?;
+        if let Some(plane) = link.planes.iter().find(|p| p.handle == link.primary) {
+            request.set(plane.handle, &plane.properties, "COLOR_ENCODING", video)?;
+        }
         Ok(())
     }
 
@@ -894,10 +900,18 @@ impl Output {
     }
 
     pub fn disable(&mut self) {
+        // The connector keeps its signal once the app is gone: back to SDR first.
+        let hdr = self.metadata_blob != 0;
+        if hdr {
+            let _ = self.card.destroy_property_blob(std::mem::take(&mut self.metadata_blob));
+        }
         let off = || -> Result<()> {
             let request = Request::new()?;
             self.planes_off(&request)?;
-            request.commit(self.fd(), 0).context("switching the planes off")
+            if hdr {
+                self.add_colour(&request, false)?;
+            }
+            request.commit(self.fd(), if hdr { ALLOW_MODESET } else { 0 }).context("switching the planes off")
         };
         if let Err(e) = off() {
             eprintln!("screen: {e}");
