@@ -277,7 +277,13 @@ impl Pane for Playback {
                 continue;
             }
             if let Some((title, &mut on)) = switched(item, &mut settings) {
-                let sub = if item == Item::Replay { Sub::Replay } else { Sub::None };
+                // With no idle delay the box stays on, and only the playback stops.
+                let sub = match item {
+                    Item::Replay => Sub::Replay,
+                    Item::StillWatching if cx.prefs.settings.power.sleep_idle > 0 => Sub::AsksThenSleeps,
+                    Item::StillWatching => Sub::AsksThenStops,
+                    _ => Sub::None,
+                };
                 rows.push(Row { title, switch: true, on, sub, ..row() });
                 continue;
             }

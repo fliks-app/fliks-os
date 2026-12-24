@@ -924,8 +924,8 @@ msgstr "Chapitre {}"
 msgid "More"
 msgstr "Plus"
 
-msgid "Still watching?"
-msgstr "Toujours là ?"
+msgid "Are you still watching?"
+msgstr "Vous regardez toujours ?"
 
 msgid "Next episode"
 msgstr "Épisode suivant"
@@ -1525,3 +1525,9 @@ msgstr "Votre télécommande est prête"
 
 msgid "“{}” is set"
 msgstr "« {} » : c’est enregistré"
+
+msgid "Up next: {}"
+msgstr "À suivre : {}"
+
+msgid "Stop"
+msgstr "Arrêter"

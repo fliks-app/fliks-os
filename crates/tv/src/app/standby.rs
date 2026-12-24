@@ -115,7 +115,7 @@ fn heard(music: Option<Position>) -> bool {
 }
 
 /// Whether the box is in use (no idle file) and whether the saver is kept away: music shows under it.
-fn running(film: bool, music: bool) -> (bool, bool) {
+pub(crate) fn running(film: bool, music: bool) -> (bool, bool) {
     (film || music, film)
 }
 
@@ -130,7 +130,7 @@ fn quiet(now: Instant, busy: Instant, played: Instant) -> Duration {
 }
 
 /// A film left paused does not keep the box up.
-fn sleep_due(minutes: u32, plays: bool, idle: Duration) -> bool {
+pub(crate) fn sleep_due(minutes: u32, plays: bool, idle: Duration) -> bool {
     minutes > 0 && !plays && idle >= Duration::from_secs(u64::from(minutes) * 60)
 }
 

@@ -157,6 +157,8 @@ pub struct Session {
     watching: Watching,
     /// The episode ended and the next one waits for a key.
     ended: bool,
+    /// "Are you still watching?": Stop has the focus rather than Continue.
+    stop_focused: bool,
     skipped_intro: bool,
     skipped_credits: bool,
     stalls: Stalls,
@@ -210,6 +212,7 @@ impl Session {
             since: Instant::now(),
             watching: Watching::new(Instant::now()),
             ended: false,
+            stop_focused: false,
             skipped_intro: false,
             skipped_credits: false,
             stalls: Stalls::default(),
@@ -525,7 +528,33 @@ impl Session {
         }
     }
 
+    /// The card asks whether anyone still watches.
+    fn asks(&self) -> bool {
+        let card = self.ended || self.controls.countdown.offered();
+        let covered = self.controls.menu.is_some() || self.controls.cursor.is_some() || self.trouble.is_some();
+        card && !covered && self.waits() == Some(2)
+    }
+
+    /// Every button is the question's: none may count as watching before it is answered.
+    fn answer(&mut self, key: Key) -> Option<Leave> {
+        match key {
+            Key::Left => self.stop_focused = false,
+            Key::Right => self.stop_focused = true,
+            Key::Back => return Some(Leave::Close),
+            Key::Ok | Key::PlayPause if self.stop_focused => return Some(Leave::Close),
+            Key::Ok | Key::PlayPause => {
+                self.watched();
+                return self.next().map(Leave::Next);
+            }
+            _ => {}
+        }
+        None
+    }
+
     pub fn key(&mut self, key: Key, client: &Client, memory: &mut Memory, video: &mut Video) -> Option<Leave> {
+        if self.asks() {
+            return self.answer(key);
+        }
         self.watched();
         if self.ended {
             return match key {
@@ -1006,6 +1035,32 @@ mod tests {
         assert!(session.watching.asks(Instant::now()));
         session.watched();
         assert!(!session.watching.asks(Instant::now()));
+    }
+
+    #[test]
+    fn an_unanswered_question_lets_the_box_turn_off() {
+        use crate::app::standby::{running, sleep_due};
+
+        let mut session = Session::new(1, Target { media: 1, episode: Some(2) });
+        (session.habits.next_episode, session.habits.still_watching) = (true, true);
+        (0..3).for_each(|_| session.watching.chained());
+        session.ended = true;
+        assert!(session.asks());
+        assert!(session.answer(Key::Right).is_none() && session.asks(), "the question stays");
+        assert!(session.answer(Key::Up).is_none() && session.asks());
+        // What the idle rule reads: nothing plays, so its delay runs out.
+        let plays = running(session.runs(), false).0;
+        let idle = |minutes: u64| Duration::from_secs(minutes * 60);
+        assert!(!sleep_due(120, plays, idle(119)) && sleep_due(120, plays, idle(120)));
+        assert!(!sleep_due(0, plays, idle(600)), "set to never, the box stays on");
+    }
+
+    #[test]
+    fn stop_and_back_close_the_player() {
+        let mut session = Session::new(1, Target { media: 1, episode: Some(2) });
+        assert!(matches!(session.answer(Key::Back), Some(Leave::Close)));
+        session.answer(Key::Right);
+        assert!(matches!(session.answer(Key::Ok), Some(Leave::Close)));
     }
 
     #[test]

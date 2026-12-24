@@ -200,6 +200,7 @@ impl Session {
         let offered = self.ended || self.controls.countdown.offered();
         data.set_next_in(next.map_or(-1, |s| s as i32));
         data.set_next_waits(if offered { self.waits().unwrap_or(1) } else { 0 });
+        data.set_stop_focused(self.stop_focused);
         let card = next.is_some() || offered;
         let lower = self.lower().filter(|_| self.offer.is_some() && !card && picture);
         data.set_lower_same_name(lower.as_ref().is_some_and(|l| l.same_name));
