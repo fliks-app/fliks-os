@@ -5,6 +5,7 @@ mod bar;
 mod first_run;
 pub mod music;
 mod remote;
+mod sound;
 pub mod volume;
 
 use std::cell::RefCell;
@@ -115,6 +116,7 @@ pub fn start(
         top: 0,
         last: RemoteKey::None,
         heard: Vec::new(),
+        sound: Default::default(),
     };
     let volume = Volume::new(cx.prefs.settings.volume);
     let mut app = App {
@@ -149,6 +151,7 @@ pub fn start(
         booting: false,
     };
     app.video.set_volume(app.volume.level());
+    app.watch_sound();
     window.global::<Ui>().set_backdrop_below(app.screen.is_some());
     app.behind(None);
     window.global::<Ui>().set_visit(app.visit.clone().into());
@@ -523,6 +526,7 @@ impl App {
                             entry.page.chosen(index, &mut self.cx);
                         }
                     }
+                    Cmd::Sound => self.apply_sound(),
                 }
             }
         }

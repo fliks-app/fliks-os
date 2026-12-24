@@ -4,6 +4,7 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
+use fliks_system::audio;
 use fliks_system::remotes::UserMaps;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,8 @@ pub struct Settings {
     pub name: Option<String>,
     /// Percent.
     pub volume: Option<u8>,
+    #[serde(default)]
+    pub sound: audio::Choice,
 }
 
 pub struct Prefs {

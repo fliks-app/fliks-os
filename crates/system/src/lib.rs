@@ -1,5 +1,6 @@
-//! System settings of the box: network, Bluetooth, remote key maps and input devices.
+//! System settings of the box: network, Bluetooth, sound, remote key maps and input devices.
 
+pub mod audio;
 pub mod bluetooth;
 pub mod bus;
 pub mod device;

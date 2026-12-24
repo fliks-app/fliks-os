@@ -865,3 +865,18 @@ msgstr "Arrêter la musique"
 # power
 
 # system
+
+msgid "TV"
+msgstr "TV"
+
+msgid "Speakers"
+msgstr "Enceintes"
+
+msgid "Stereo"
+msgstr "Stéréo"
+
+msgid "Dolby and DTS to the amplifier"
+msgstr "Dolby et DTS vers l'ampli"
+
+msgid "Output"
+msgstr "Sortie"

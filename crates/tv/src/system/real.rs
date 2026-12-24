@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use fliks_core::api::Client;
 use fliks_setup::{Config, Fault, Setup, Status};
+use fliks_system::audio;
 use fliks_system::bluetooth::{self as bt, Bluetooth, Step};
 use fliks_system::input;
 use fliks_system::network::{self as net, Address, Link, Nearby, Network, Security};
@@ -15,6 +16,7 @@ pub struct Real {
     product: String,
     network: Option<Network>,
     bluetooth: Option<Bluetooth>,
+    bus: Option<audio::Connection>,
 }
 
 impl Real {
@@ -22,7 +24,7 @@ impl Real {
         let network = Network::system().ok();
         // Nothing else on the box could turn Wi-Fi back on.
         let _ = network.as_ref().map(Network::enable_wifi);
-        Self { product, network, bluetooth: Bluetooth::system().ok() }
+        Self { product, network, bluetooth: Bluetooth::system().ok(), bus: audio::Connection::system().ok() }
     }
 
     fn net(&self) -> Result<&Network, net::Error> {
@@ -42,6 +44,10 @@ impl System for Real {
     // ponytail: the Pi 4's limit for every device, by model once there is a second one.
     fn h264_4k(&self) -> bool {
         false
+    }
+
+    fn outputs(&self, hdmi: Option<u32>) -> Vec<audio::Output> {
+        audio::list(hdmi, self.bus.as_ref())
     }
 
     fn network(&self) -> Result<net::State, net::Error> {
