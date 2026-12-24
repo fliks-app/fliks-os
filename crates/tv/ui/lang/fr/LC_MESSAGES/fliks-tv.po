@@ -1308,14 +1308,20 @@ msgstr "Suivre la cadence du film"
 msgid "Current picture"
 msgstr "Image actuelle"
 
-msgid "Keep this picture?"
-msgstr "Garder cette image ?"
+msgid "Does the picture look right?"
+msgstr "L’image s’affiche bien ?"
+
+msgid "Black screen? Hold Back for 10 s"
+msgstr "Écran noir ? Maintenir Retour 10 s"
+
+msgid "Going back in {} s"
+msgstr "Retour automatique dans {} s"
+
+msgid "Yes"
+msgstr "Oui"
+
+msgid "No"
+msgstr "Non"
 
 msgid "This TV accepts"
 msgstr "Cette TV accepte"
-
-msgid "Keep"
-msgstr "Garder"
-
-msgid "Go back"
-msgstr "Revenir"

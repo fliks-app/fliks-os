@@ -7,7 +7,7 @@ use crate::cursor::Cursor;
 use crate::pages::choice::{ChoicePage, choice};
 use crate::pages::{Cmd, Cx};
 use crate::sheet::{Sheet, row};
-use crate::{Btn, Head, Note, Row, Title};
+use crate::{Btn, Head, Note, Row, Sub, Title};
 
 /// A mode as it is stored: width, height, hundredths of a hertz.
 type Key3 = (u32, u32, u32);
@@ -153,13 +153,14 @@ impl Pane for Picture {
         sheet.list(vec![resolution, rate], focus.map(|i| usize::from(*i == Item::Rate)), 2, &mut 0.0);
         if let (Some(trial), Some(left)) = (&self.trial, left) {
             sheet.gap();
-            sheet.card(Row { title: Title::KeepPicture, detail: format!("{left} s").into(), ..row() }, None);
-            let button = if trial.keep { Btn::Keep } else { Btn::GoBack };
-            sheet.buttons(&[Btn::GoBack, Btn::Keep], focused.then_some(button));
+            sheet.card(Row { title: Title::KeepPicture, sub: Sub::GoingBack, text: left.to_string().into(), ..row() }, None);
+            let button = if trial.keep { Btn::Yes } else { Btn::No };
+            sheet.buttons(&[Btn::No, Btn::Yes], focused.then_some(button));
             return Note::None;
         }
         let now = format!("{} · {} Hz", size(current), hertz(current)).into();
         sheet.card(Row { title: Title::CurrentPicture, detail: now, ..row() }, None);
+        sheet.card(Row { title: Title::BlackScreen, ..row() }, None);
         sheet.gap();
         sheet.header(Head::Accepts);
         // The four largest fit on the pane; the choice above lists them all.
