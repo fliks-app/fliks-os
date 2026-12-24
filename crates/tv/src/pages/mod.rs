@@ -223,6 +223,7 @@ pub struct Cx {
     pub window: Weak<AppWindow>,
     /// Whether the page, not the top bar or a dialog, has focus.
     pub focused: bool,
+    pub bar_open: bool,
     /// What was typed on a page left with Back, and which text it was.
     pub draft: Option<(String, String)>,
     /// The arrow is held: what is shown about each card waits for its release.
@@ -258,6 +259,11 @@ pub struct Cx {
 }
 
 impl Cx {
+    /// Where a page scrolls its row in focus to: lower while the open top bar needs the top.
+    pub fn high(&self) -> f32 {
+        if self.bar_open { 178.0 } else { 56.0 }
+    }
+
     pub fn song(&self) -> Option<&Song> {
         self.music.as_ref().map(|m| m.music.song())
     }
