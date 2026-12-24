@@ -12,7 +12,8 @@ export component Label inherits Text {
     color: Theme.tx;
     font-size: Theme.body;
     font-weight: 500;
-    vertical-alignment: center;
+    // Centred, a wrapped text too tall for its box would lose its first line.
+    vertical-alignment: self.wrap != TextWrap.no-wrap && self.preferred-height > self.height ? top : center;
 }
 
 export component Heading inherits Label {

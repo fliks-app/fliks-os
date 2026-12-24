@@ -274,7 +274,10 @@ impl SeriesPage {
         let later =
             [(TitleButton::Restart, self.resumes()), (TitleButton::Unresume, self.started), (TitleButton::Cast, !self.cast.is_empty())];
         let col = self.left.col_of(0);
-        let col = self.buttons.lay(vec![TitleButton::Play, TitleButton::Like], later, col);
+        // No Play without an episode to start.
+        let first = [(TitleButton::Play, self.next_episode().is_some()), (TitleButton::Like, true)];
+        let first = first.into_iter().filter_map(|(button, shown)| shown.then_some(button)).collect();
+        let col = self.buttons.lay(first, later, col);
         let mut lens = vec![self.buttons.len()];
         lens.resize(1 + self.media.seasons.len() + usize::from(self.markable()), 1);
         self.left.resize(&lens);
@@ -524,6 +527,7 @@ impl Page for SeriesPage {
         data.set_season_first(self.season_first as i32);
         data.set_first(self.first as i32);
         data.set_liked(self.liked);
+        data.set_playable(self.buttons.at(TitleButton::Play) >= 0);
         data.set_cast_button(self.buttons.at(TitleButton::Cast));
         data.set_unresume_button(self.buttons.at(TitleButton::Unresume));
         data.set_all_shown(self.markable());
@@ -602,6 +606,14 @@ mod tests {
         let mut page = SeriesPage::new(Media::default());
         page.set_media(media());
         assert!(!page.markable());
+    }
+
+    #[test]
+    fn a_series_without_episodes_has_no_play() {
+        let mut page = SeriesPage::new(Media::default());
+        page.set_media(serde_json::from_value(serde_json::json!({"id": 7, "title": "Show", "type": "series"})).unwrap());
+        assert_eq!((page.buttons.at(TitleButton::Play), page.buttons.at(TitleButton::Like)), (-1, 0));
+        assert_eq!((page.left.row(), page.left.col()), (0, 0));
     }
 
     #[test]

@@ -142,7 +142,7 @@ component Controls inherits Rectangle {
             font-weight: 700;
             overflow: elide;
             text: PlayerData.season < 0 ? PlayerData.title
-                : @tr("S{} E{}", PlayerData.season, PlayerData.episode) + " · " + PlayerData.episode-title;
+                : @tr("S{} E{}", PlayerData.season, PlayerData.episode) + (PlayerData.episode-title == "" ? "" : " · " + PlayerData.episode-title);
         }
         HorizontalLayout {
             x: Theme.page-margin;
@@ -496,7 +496,7 @@ export component PlayerPage inherits Rectangle {
                 height: 36px;
                 overflow: elide;
                 color: Theme.mu;
-                text: @tr("S{} E{}", PlayerData.next-season, PlayerData.next-episode) + " · " + PlayerData.next-title;
+                text: @tr("S{} E{}", PlayerData.next-season, PlayerData.next-episode) + (PlayerData.next-title == "" ? "" : " · " + PlayerData.next-title);
             }
             ButtonRow {
                 x: 32px;
@@ -586,6 +586,8 @@ export component PlayerPage inherits Rectangle {
                 height: 80px;
                 horizontal-alignment: center;
                 wrap: word-wrap;
+                // A long title loses its end, not the device at its start.
+                overflow: elide;
                 color: Theme.mu;
                 text: PlayerData.busy-title == "" ? @tr("In use on {}", PlayerData.busy-device)
                     : @tr("In use on {}: {}", PlayerData.busy-device, PlayerData.busy-title);

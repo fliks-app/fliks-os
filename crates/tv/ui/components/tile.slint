@@ -32,13 +32,12 @@ export component Tile inherits Rectangle {
             opacity: root.own;
             x: 12px;
             width: parent.width - 24px;
-            height: parent.height;
+            y: 12px; height: parent.height - 2 * self.y;
             text: root.card.title;
             font-size: Theme.caption;
             wrap: word-wrap;
             overflow: elide;
             horizontal-alignment: center;
-            vertical-alignment: self.preferred-height > self.height ? top : center;
             color: Theme.mu;
         }
     }
