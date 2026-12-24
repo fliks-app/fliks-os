@@ -41,7 +41,8 @@ settle() {
 # The system's part for the box's server: its files mounted and systemd able to run it (200 and up: not).
 # Its health is never asked: slow or crashing, it does not send a system back.
 server_runs() { systemctl -q is-active run-hosting.mount && [ "$(systemctl show -P ExecMainStatus fliks-server)" -lt 200 ]; }
-server_trying() { [ -e "$home/update/trial" ] && [ -e "$home/on" ]; }
+# Unpacked, then on trial: a restart in either loses it.
+server_trying() { [ -e "$home/on" ] && { [ -e "$home/update/trial" ] || [ -e "${FLIKS_RUN:-/run}/fliks-server.installing" ]; }; }
 network() { [ -n "$(ip route show default; ip -6 route show default)" ]; }
 app_pid() { systemctl show -P MainPID fliks-app; }
 

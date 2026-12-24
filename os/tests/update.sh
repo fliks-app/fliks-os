@@ -52,7 +52,7 @@ reset() { # a box freshly written with 1.0.0, running slot A
 	  printf '[all]\ntryboot_a_b=1\nboot_partition=2\n[tryboot]\nboot_partition=3\n'
 	  head -c 4096 /dev/zero; } > "$t/parts/select"
 	dt partition 2; dt tryboot 0; dt boot-mode 1
-	rm -rf "$t/work" "$t/then" "$t/minutes" "$t/source" "$t/ready" "$t/mounted" "$t/status" "$t/server" "$t/fliks-data.state" "$t/fliks-update.installing"
+	rm -rf "$t/work" "$t/then" "$t/minutes" "$t/source" "$t/ready" "$t/mounted" "$t/status" "$t/server" "$t/fliks-data.state" "$t/fliks-update.installing" "$t/fliks-server.installing"
 	echo 100 > "$t/pid"; echo default > "$t/route"
 	mkdir -p "$t/fliks"; : > "$t/fliks/idle"
 	image 1.0.0; keys
@@ -154,6 +154,10 @@ reset; bundle 1.1.0 main; trying; : > "$t/server/on"
 echo "[ \$(wc -l < \"$t/minutes\") != 3 ] || rm -f \"$t/server/update/trial\"" > "$t/then"
 out=$(install) || true
 ok "own server on trial: the restart waits for it" 'echo "$out" | grep -q REBOOT && [ "$(wc -l < "$t/minutes")" = 3 ]'
+reset; bundle 1.1.0 main; : > "$t/fliks-server.installing"; mkdir -p "$t/server"; : > "$t/server/on"
+echo "[ \$(wc -l < \"$t/minutes\") != 3 ] || rm -f \"$t/fliks-server.installing\"" > "$t/then"
+out=$(install) || true
+ok "own server being unpacked: the restart waits for it" 'echo "$out" | grep -q REBOOT && [ "$(wc -l < "$t/minutes")" = 3 ]'
 reset; bundle 1.1.0 main; trying
 ok "own server turned off: its trial is not waited for" 'install | grep -q REBOOT && [ ! -e "$t/minutes" ]'
 reset; bundle 1.1.0 main; rm "$t/fliks/idle"; echo 0 > "$t/pid"
