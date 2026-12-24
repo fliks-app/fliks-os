@@ -3,6 +3,7 @@
 use fliks_core::keyboard::{Keyboard, LAYERS};
 use fliks_core::models::{Kind, Media};
 use slint::{ComponentHandle, Image, Model, SharedString, VecModel};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::images::{Fit, Images, Spec};
 use crate::{AppWindow, KeyboardData, Meta};
@@ -88,16 +89,32 @@ fn screen(media: &Media, (width, height): (f32, f32), fit: Fit) -> Option<Spec> 
     media.fanart_url.as_deref().map(|u| Spec::new(u, 1920, (1920.0 * height / width).round() as u32, fit))
 }
 
+unsafe extern "C" {
+    fn tzset();
+}
+
+/// English counts to twelve; French to twenty-four.
+pub static TWELVE_HOURS: AtomicBool = AtomicBool::new(false);
+
+fn time_of_day(hour: i32, minute: i32, twelve: bool) -> String {
+    match twelve {
+        true => format!("{}:{minute:02} {}", (hour + 11) % 12 + 1, if hour < 12 { "AM" } else { "PM" }),
+        false => format!("{hour:02}:{minute:02}"),
+    }
+}
+
 /// The local time of day, `seconds` from now.
 pub fn clock(seconds: f64) -> String {
     // SAFETY: `localtime_r` fills the zeroed struct it is given.
     let tm = unsafe {
+        // Reads `/etc/localtime` again when the zone was changed.
+        tzset();
         let at = libc::time(std::ptr::null_mut()) + seconds as libc::time_t;
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&at, &mut tm);
         tm
     };
-    format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)
+    time_of_day(tm.tm_hour, tm.tm_min, TWELVE_HOURS.load(Ordering::Relaxed))
 }
 
 pub fn keyboard(window: &AppWindow, chars: &std::rc::Rc<VecModel<SharedString>>, keyboard: &Keyboard, focused: bool) {
@@ -112,6 +129,13 @@ pub fn keyboard(window: &AppWindow, chars: &std::rc::Rc<VecModel<SharedString>>,
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_clock_follows_the_language() {
+        let time = super::time_of_day;
+        assert_eq!([time(0, 5, true), time(12, 0, true), time(15, 30, true)], ["12:05 AM", "12:00 PM", "3:30 PM"]);
+        assert_eq!(time(15, 30, false), "15:30");
+    }
+
     use super::*;
 
     #[test]

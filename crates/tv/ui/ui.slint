@@ -1,5 +1,5 @@
 // What the frame around the pages shows; each page has its own global in its file.
-export enum Screen { loading, address, code, home, grid, search, film, series, settings, list, entry, welcome, phone }
+export enum Screen { loading, address, code, home, grid, search, film, series, settings, list, entry, welcome, phone, text }
 
 export global Ui {
     callback key(string, bool);
@@ -13,6 +13,8 @@ export global Ui {
     in property <int> failure-focus;
     // -1 none, 0 cancel, 1 sign out
     in property <int> confirm: -1;
+    // What the dialog asks: sign out, reset, erase.
+    in property <int> ask;
     // 1 remote connected, 2 action failed
     in property <int> toast;
     in property <bool> toast-shown;

@@ -108,6 +108,7 @@ fn saver_due(minutes: u32, plays: bool, idle: Duration) -> bool {
 impl App {
     /// True when something changed on screen.
     fn idle(&mut self, now: Instant) -> bool {
+        self.watch_battery(now);
         // A film left paused, or stopped on an error, does not keep the box busy.
         let plays = self.playing.as_ref().is_some_and(|s| s.runs()) && !self.standby.asleep && !self.video.position().paused;
         let covers = self.may_cover();
@@ -172,7 +173,7 @@ impl App {
         }
         (self.standby.asleep, self.standby.saver, self.standby.by_tv) = (true, false, false);
         self.standby.cec.set_asleep(true);
-        self.confirm = None;
+        self.dismiss();
         // Held even while it loads. Music that plays under the pages has to be paused here too.
         if let Some(session) = self.playing.as_mut() {
             session.hold(&mut self.video);

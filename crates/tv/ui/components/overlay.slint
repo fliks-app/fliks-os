@@ -14,7 +14,7 @@ export component Dialog inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         width: 800px;
-        height: 300px;
+        height: Ui.ask == 0 ? 300px : 360px;
         border-radius: Theme.radius-field;
         background: Theme.s1;
         transform-scale: root.open ? 1 : 1 - Motion.depth;
@@ -26,13 +26,24 @@ export component Dialog inherits Rectangle {
             horizontal-alignment: center;
             font-size: Theme.subtitle;
             font-weight: 700;
-            text: @tr("Sign out?");
+            text: Ui.ask == 0 ? @tr("Sign out?") : Ui.ask == 1 ? @tr("Reset the box?") : Ui.ask == 2 ? @tr("Storage damaged") : @tr("Replace the card");
+        }
+        if Ui.ask != 0: Label {
+            y: 130px;
+            width: parent.width;
+            height: 36px;
+            horizontal-alignment: center;
+            color: Theme.mu;
+            text: Ui.ask == 3 ? @tr("The memory card is damaged") : @tr("Erases the account, Wi-Fi and remote");
         }
         ButtonRow {
             x: (parent.width - self.width) / 2;
-            y: 170px;
+            y: parent.height - 130px;
             Button { text: @tr("Cancel"); focused: Ui.confirm == 0; }
-            Button { text: @tr("Sign out"); focused: Ui.confirm == 1; }
+            Button {
+                text: Ui.ask == 0 ? @tr("Sign out") : Ui.ask == 1 ? @tr("Reset") : Ui.ask == 2 ? @tr("Erase") : @tr("OK");
+                focused: Ui.confirm == 1;
+            }
         }
     }
 }
@@ -53,7 +64,7 @@ export component Toast inherits Rectangle {
             height: parent.height;
             color: Theme.bg;
             font-weight: 600;
-            text: Ui.toast == 1 ? @tr("Remote connected") : @tr("That did not work");
+            text: Ui.toast == 1 ? @tr("Remote connected") : Ui.toast == 5 ? @tr("Remote battery low") : @tr("That did not work");
         }
     }
 }

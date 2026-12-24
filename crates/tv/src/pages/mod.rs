@@ -1,5 +1,6 @@
 //! One file per page. A new one is a module here, a `Screen` value and its line in `app.slint`.
 
+mod about;
 mod actions;
 mod add;
 mod address;
@@ -22,6 +23,7 @@ mod search;
 mod series;
 mod settings;
 mod steps;
+mod text;
 mod welcome;
 
 use std::any::Any;
@@ -38,6 +40,7 @@ use fliks_system::input;
 use fliks_system::remotes::{DeviceId, UserMaps};
 use slint::{ComponentHandle, Timer, TimerMode, Weak};
 
+pub use about::AboutPage;
 pub use address::AddressPage;
 pub use choice::{ChoicePage, choice};
 pub use code::CodePage;
@@ -47,6 +50,7 @@ pub use phone::PhonePage;
 pub use search::SearchPage;
 pub use settings::SettingsPage;
 pub use steps::{LanguagePage, NetworkStep};
+pub use text::TextPage;
 pub use welcome::WelcomePage;
 
 use crate::app::{self, App};
@@ -94,6 +98,7 @@ pub enum Cmd {
     AskSignOut,
     /// The output of the sound, or how it is mixed, changed.
     Sound,
+    AskReset,
     Standby,
     Restart,
 }

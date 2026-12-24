@@ -2,6 +2,7 @@
 //! and when a page takes the screen.
 
 mod bar;
+mod battery;
 mod first_run;
 mod remote;
 mod sound;
@@ -149,6 +150,8 @@ pub fn start(
         retry: Timer::default(),
         booting: false,
         standby,
+        battery: Default::default(),
+        zone: String::new(),
     };
     app.video.set_volume(app.volume.level());
     app.watch_sound();
@@ -171,10 +174,25 @@ pub fn start(
         app.reset(Box::new(Blank));
         app.advance(None);
     }
+    if app.cx.sys.storage().damaged() {
+        app.confirm = Some((Ask::Erase, false));
+    } else if app.cx.sys.storage().dead() {
+        app.confirm = Some((Ask::Replace, false));
+    }
     app.take_input();
     app.update();
     APP.set(Some(app));
     Ok(())
+}
+
+/// What the dialog asks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    SignOut,
+    Reset,
+    Erase,
+    /// Nothing to do but say it.
+    Replace,
 }
 
 /// What the two backdrop layers hold.
@@ -194,7 +212,7 @@ pub struct App {
     /// When the last key came.
     pressed: Instant,
     /// The sign-out question: whether "Sign out" has focus.
-    confirm: Option<bool>,
+    confirm: Option<(Ask, bool)>,
     /// Which message, and whether it is up.
     pub toast: (i32, bool),
     toast_timer: Timer,
@@ -225,6 +243,9 @@ pub struct App {
     /// The first real page is ready: the boot logo is on its way out.
     booting: bool,
     standby: standby::Standby,
+    battery: battery::Battery,
+    /// The time zone last applied.
+    zone: String,
 }
 
 /// Keys closer than this come from a held arrow: the kernel repeats a TV remote's every 125 ms.
@@ -251,11 +272,16 @@ impl App {
 
     fn reset(&mut self, page: Box<dyn Page>) {
         self.bar = None;
-        self.confirm = None;
+        self.dismiss();
         self.changed = false;
         self.close_player();
         self.nav.reset(page);
         self.load();
+    }
+
+    /// Closes the dialog; the damaged storage keeps asking.
+    fn dismiss(&mut self) {
+        self.confirm = self.confirm.filter(|c| c.0 == Ask::Erase);
     }
 
     pub fn go_code(&mut self) {
@@ -325,6 +351,34 @@ impl App {
             },
         );
         if made { self.load() } else { self.returned() }
+    }
+
+    /// The dialog's yes.
+    fn answered(&mut self, ask: Ask) {
+        let asked = match ask {
+            Ask::SignOut => return self.sign_out(),
+            Ask::Reset => return self.factory_reset(),
+            Ask::Replace => return,
+            // The box erases and restarts by itself.
+            Ask::Erase => self.cx.sys.storage().erase(),
+        };
+        if asked.is_err() {
+            self.show_toast(2);
+        }
+    }
+
+    /// The server forgets the box first, if it answers; then the reset at the next start.
+    fn factory_reset(&mut self) {
+        let (client, sys) = (self.cx.client.clone(), self.cx.sys.clone());
+        std::thread::spawn(move || {
+            let _ = client.sign_out();
+            let done = sys.storage().reset().is_ok() && sys.restart();
+            if !done {
+                // Left there, it would erase the box at some later start, unasked.
+                sys.storage().cancel_reset();
+                let _ = slint::invoke_from_event_loop(|| with(|a| a.show_toast(2)));
+            }
+        });
     }
 
     fn sign_out(&mut self) {
@@ -437,7 +491,8 @@ impl App {
                             entry.page.chosen(index, &mut self.cx);
                         }
                     }
-                    Cmd::AskSignOut => self.confirm = Some(false),
+                    Cmd::AskSignOut => self.confirm = Some((Ask::SignOut, false)),
+                    Cmd::AskReset => self.confirm = Some((Ask::Reset, false)),
                     Cmd::Sound => self.apply_sound(),
                     Cmd::Standby => self.sleep(),
                     Cmd::Restart => self.restart(),
@@ -569,13 +624,17 @@ impl App {
             }
             return self.player_key(key);
         }
-        if let Some(yes) = self.confirm {
+        if let Some((ask, yes)) = self.confirm {
             match key {
-                Key::Left => self.confirm = Some(false),
-                Key::Right => self.confirm = Some(true),
+                Key::Left => self.confirm = Some((ask, false)),
+                Key::Right => self.confirm = Some((ask, true)),
                 Key::Back => self.confirm = None,
-                Key::Ok if yes => self.sign_out(),
-                Key::Ok => self.confirm = None,
+                Key::Ok => {
+                    self.confirm = None;
+                    if yes {
+                        self.answered(ask);
+                    }
+                }
                 _ => {}
             }
             return;
@@ -625,12 +684,19 @@ impl App {
     // ---- drawing ----
 
     fn update(&mut self) {
+        if self.zone != self.cx.prefs.time_zone() {
+            self.zone = self.cx.prefs.time_zone().into();
+            self.cx.sys.set_time_zone(&self.zone);
+        }
         self.run_commands();
         self.cx.top = self.nav.top().map_or(0, |e| e.id);
         let Some(window) = self.cx.window.upgrade() else { return };
         let ui = window.global::<Ui>();
         let stage = window.global::<StageState>();
-        ui.set_confirm(self.confirm.map_or(-1, i32::from));
+        ui.set_confirm(self.confirm.map_or(-1, |c| i32::from(c.1)));
+        if let Some((ask, _)) = self.confirm {
+            ui.set_ask(ask as i32);
+        }
         ui.set_toast(self.toast.0);
         ui.set_toast_shown(self.toast.1);
         self.volume.render(&ui);

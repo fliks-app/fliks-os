@@ -26,12 +26,13 @@ import { ListPage, ListData } from "pages/list.slint";
 import { EntryPage, EntryData } from "pages/entry.slint";
 import { WelcomePage, WelcomeData } from "pages/welcome.slint";
 import { PhonePage, PhoneData } from "pages/phone.slint";
+import { TextPage, TextData } from "pages/text.slint";
 import { Row, RowKind, RowIcon, Head, Sub, Title, Btn, SheetButton } from "components/sheet.slint";
 import { Note } from "components/status.slint";
 import { RemoteKey } from "components/remote.slint";
 
 export { Row, RowKind, RowIcon, Head, Sub, Title, Btn, SheetButton, Note, RemoteKey }
-export { StandbyData }
+export { StandbyData, TextData }
 export { SettingsData, ListData, EntryData, WelcomeData, PhoneData }
 export { Ui, Screen, Caption, StageState, Transition, KeyboardData, Card, Meta, HomeRow, SeasonRow, EpisodeRow, PlayerChoice, Stat, StatLine }
 export { Motion, AddressData, CodeData, HomeData, GridData, SearchData, FilmData, SeriesData, PlayerData }
@@ -79,6 +80,7 @@ export component AppWindow inherits Window {
                 if Ui.failure == 0 && Ui.screen == Screen.entry: Centred { EntryPage { } }
                 if Ui.failure == 0 && Ui.screen == Screen.welcome: Centred { WelcomePage { } }
                 if Ui.failure == 0 && Ui.screen == Screen.phone: Centred { PhonePage { } }
+                if Ui.failure == 0 && Ui.screen == Screen.text: Centred { TextPage { } }
             }
         }
     }
