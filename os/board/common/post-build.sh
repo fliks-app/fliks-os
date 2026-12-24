@@ -12,17 +12,34 @@ for u in getty@.service serial-getty@.service autovt@.service ctrl-alt-del.targe
 done
 rm -rf "$t/etc/systemd/system/getty.target.wants" "$t/etc/systemd/system/network-online.target.wants"
 [ -s "$t/etc/fliks-device" ] || { echo "no /etc/fliks-device from the device's folder" >&2; exit 1; }
-printf 'VERSION=%s\n' "${FLIKS_VERSION:-0.1.0}" > "$t/etc/fliks/release"
-
-# Public key only: the signing key never enters the tree or the image.
-rm -f "$t/etc/fliks/update.pub"
-if [ -n "$FLIKS_UPDATE_PUBKEY" ]; then
-	grep -q 'PUBLIC KEY' "$FLIKS_UPDATE_PUBKEY"
-	install -m 0644 "$FLIKS_UPDATE_PUBKEY" "$t/etc/fliks/update.pub"
+# The dev variant is the one with dropbear selected.
+die() { echo "$*" >&2; exit 1; }
+variant=release
+[ ! -e "$t/usr/bin/dropbear" ] && [ ! -e "$t/usr/sbin/dropbear" ] || variant=dev
+if [ $variant = release ]; then
+	# A box that leaves home has the app, both keys and a version of its own.
+	[ "$(head -c4 "$t/usr/bin/fliks-tv" | tail -c3)" = ELF ] || die "release: no app (FLIKS_APP_BINARY)"
+	[ -n "${FLIKS_UPDATE_PUBKEY:-}" ] && [ -n "${FLIKS_UPDATE_SPARE_PUBKEY:-}" ] ||
+		die "release: two update keys (FLIKS_UPDATE_PUBKEY, FLIKS_UPDATE_SPARE_PUBKEY)"
+	! cmp -s "$FLIKS_UPDATE_PUBKEY" "$FLIKS_UPDATE_SPARE_PUBKEY" || die "release: the two update keys are the same"
+	echo "${FLIKS_VERSION:-}" | grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' || die "release: FLIKS_VERSION=x.y.z"
+else
+	[ -z "${FLIKS_UPDATE_SPARE_PUBKEY:-}" ] || die "dev: a development key only"
 fi
+printf 'VERSION=%s\nVARIANT=%s\n' "${FLIKS_VERSION:-0.1.0}" $variant > "$t/etc/fliks/release"
 
-# Dev variant only (dropbear selected): key login, host keys on /data.
-if [ -e "$t/usr/bin/dropbear" ] || [ -e "$t/usr/sbin/dropbear" ]; then
+# Public keys only: a signing key never enters the tree or the image.
+key() {
+	rm -f "$t/etc/fliks/$2"
+	[ -n "$1" ] || return 0
+	grep -q 'PUBLIC KEY' "$1" && ! grep -q 'PRIVATE KEY' "$1" || die "$2: not a public key"
+	install -m 0644 "$1" "$t/etc/fliks/$2"
+}
+key "${FLIKS_UPDATE_PUBKEY:-}" update.pub
+key "${FLIKS_UPDATE_SPARE_PUBKEY:-}" update-spare.pub
+
+# Dev variant only: key login, host keys on /data.
+if [ $variant = dev ]; then
 	install -D -m 0600 "${FLIKS_SSH_KEY:?dev variant needs FLIKS_SSH_KEY}" "$t/root/.ssh/authorized_keys"
 	chmod 0700 "$t/root/.ssh"
 	rm -rf "$t/etc/dropbear"

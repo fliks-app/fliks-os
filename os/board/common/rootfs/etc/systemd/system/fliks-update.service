@@ -6,5 +6,3 @@ Requires=fliks-data.service
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/fliks-update install /data/fliks/update/bundle.tar
-# Accepted or refused, the file goes: the path unit would loop on it.
-ExecStopPost=/bin/rm -f /data/fliks/update/bundle.tar

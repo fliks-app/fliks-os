@@ -1,0 +1,35 @@
+#!/bin/sh
+# Raspberry Pi boot slots (autoboot.txt, tryboot): booted | default | on-trial | set-default SLOT | try-once SLOT
+set -eu
+parts=${FLIKS_PARTS:-/dev/disk/by-partlabel}
+dt=${FLIKS_DT:-/proc/device-tree/chosen/bootloader}
+reboot=${FLIKS_REBOOT:-systemctl reboot}
+
+die() { echo "fliks-boot: $*" >&2; exit 1; }
+# The bootloader publishes big-endian 32-bit values in the device tree.
+dtval() { od -An -tu1 "$dt/$1" 2>/dev/null | awk '{ v = 0; for (i = 1; i <= NF; i++) v = v * 256 + $i; print v }'; }
+slot() { case $1 in 2) echo a ;; 3) echo b ;; *) die "unknown boot partition '$1'" ;; esac; }
+autoboot_at() { grep -abo -m1 '\[all\]' "$parts/select" | cut -d: -f1; }
+booted() { slot "$(dtval partition)"; }
+default() {
+	slot "$(dd if="$parts/select" bs=1 skip="$(autoboot_at)" count=64 2>/dev/null |
+		sed -n 's/^boot_partition=//p' | head -n 1)"
+}
+
+case ${1:-} in
+booted) booted ;;
+default) default ;;
+on-trial)
+	[ "$(dtval tryboot)" = 1 ] || exit 1
+	now=$(booted) && kept=$(default) && [ "$now" != "$kept" ] ;;
+set-default)
+	case $2 in a) n=2 ;; b) n=3 ;; *) die "slot a or b" ;; esac
+	at=$(autoboot_at)
+	[ -n "$at" ] || die "autoboot.txt not found"
+	# Same length for both choices: one in-place write, no filesystem metadata touched.
+	printf '[all]\ntryboot_a_b=1\nboot_partition=%s\n[tryboot]\nboot_partition=%s\n' "$n" "$((5 - n))" |
+		dd of="$parts/select" bs=1 seek="$at" conv=notrunc,fsync 2>/dev/null ;;
+# The firmware's "tryboot" is the slot that is not the default one, whatever SLOT says.
+try-once) $reboot --reboot-argument="0 tryboot" ;;
+*) die "usage: fliks-boot booted|default|on-trial|set-default|try-once" ;;
+esac

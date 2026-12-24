@@ -1,0 +1,8 @@
+[Unit]
+Description=Erasing a damaged data partition was asked for
+
+[Path]
+PathExists=/data/fliks/erase
+
+[Install]
+WantedBy=multi-user.target

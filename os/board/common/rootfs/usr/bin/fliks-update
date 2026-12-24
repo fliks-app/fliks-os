@@ -3,88 +3,151 @@
 set -eu
 etc=${FLIKS_ETC:-/etc}
 parts=${FLIKS_PARTS:-/dev/disk/by-partlabel}
-dt=${FLIKS_DT:-/proc/device-tree/chosen/bootloader}
 work=${FLIKS_WORK:-/data/update}
+boot=${FLIKS_BOOT:-/usr/libexec/fliks-boot}
+probe=${FLIKS_PROBE:-/usr/libexec/fliks-probe}
+damaged=${FLIKS_RUN:-/run}/fliks-data.state
 reboot=${FLIKS_REBOOT:-systemctl reboot}
 
 die() { echo "fliks-update: $*" >&2; exit 1; }
-# The bootloader publishes big-endian 32-bit values in the device tree.
-dtval() { od -An -tu1 "$dt/$1" 2>/dev/null | awk '{ v = 0; for (i = 1; i <= NF; i++) v = v * 256 + $i; print v }'; }
+# The value of KEY in a key=value file.
+val() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1; }
+running=$(val "$etc/fliks/release" VERSION)
 
-booted() {
-	n=$(dtval partition)
-	[ "$n" = 2 ] || [ "$n" = 3 ] || die "unknown boot partition '$n'"
-	echo "$n"
+# The state file, read by the app. Without a result, a version is on trial.
+state() { # [result=R] version=V tries=N ...
+	mkdir -p "$work"
+	printf '%s\n' "$@" > "$work/state.new"
+	mv "$work/state.new" "$work/state"
+	sync
 }
-autoboot_at() { grep -abo -m1 '\[all\]' "$parts/select" | cut -d: -f1; }
-default_slot() {
-	dd if="$parts/select" bs=1 skip="$(autoboot_at)" count=64 2>/dev/null |
-		sed -n 's/^boot_partition=//p' | head -n 1
+# A trial that is over and left no result: kept, or gone back from.
+settle() {
+	version=$(val "$work/state" version)
+	[ -n "$version" ] && [ -z "$(val "$work/state" result)" ] || return 0
+	if [ "$version" = "$running" ]; then
+		state result=ok "version=$version" tries=0
+	else
+		state result=returned "version=$version" "tries=$(val "$work/state" tries)"
+	fi
 }
-on_trial() { [ "$(dtval tryboot)" = 1 ] && [ "$(booted)" != "$(default_slot)" ]; }
+network() { [ -n "$(ip route show default; ip -6 route show default)" ]; }
+app_pid() { systemctl show -P MainPID fliks-app; }
 
-# Same length for both choices: one in-place write, no filesystem metadata touched.
-set_default() {
-	at=$(autoboot_at)
-	[ -n "$at" ] || die "autoboot.txt not found"
-	printf '[all]\ntryboot_a_b=1\nboot_partition=%s\n[tryboot]\nboot_partition=%s\n' "$1" "$((5 - $1))" |
-		dd of="$parts/select" bs=1 seek="$at" conv=notrunc,fsync 2>/dev/null
+# The app stays up a minute, and what worked before the update works again. The trial timer bounds it.
+wait_working() {
+	while :; do
+		pid=$(app_pid)
+		sleep 60
+		[ "$pid" != 0 ] && [ "$(app_pid)" = "$pid" ] || continue
+		# Without /data nothing shows what worked before: the trial timer takes the old system back.
+		[ ! -e "$damaged" ] || continue
+		[ "$(val "$work/state" net)" != 1 ] || network || continue
+		[ "$(val "$work/state" source)" != 1 ] || "$probe" || continue
+		return 0
+	done
 }
+
+signed() {
+	for key in "$etc/fliks/update.pub" "$etc/fliks/update-spare.pub"; do
+		[ -f "$key" ] && openssl dgst -sha256 -verify "$key" -signature "$tmp/manifest.sig" "$tmp/manifest" >/dev/null 2>&1 &&
+			return 0
+	done
+	return 1
+}
+room() {
+	# A block device's size comes from the kernel, in 512-byte sectors.
+	if [ -b "$1" ]; then
+		echo $(($(cat "/sys/class/block/$(basename "$(readlink -f "$1")")/size") * 512))
+	else
+		wc -c < "$1"
+	fi
+}
+
+# The app writes the bundle: links are never created, or they could be swapped after the checks.
+extract() { for member; do tar -xOf "$bundle" "$member" > "$tmp/$member" || return 1; done; }
 
 install_bundle() {
-	bundle=$1
-	[ -f "$etc/fliks/update.pub" ] || die "no update key in this image"
-	on_trial && die "the running system is not confirmed yet"
-	current=$(booted)
-	[ "$current" = "$(default_slot)" ] || die "not running the default system"
-	if [ "$current" = 2 ]; then letter=B boot=boot-b.vfat; else letter=A boot=boot-a.vfat; fi
-
+	# Out of the watched folder first: a cut or a hang must not start it again at every boot.
 	mkdir -p "$work"
-	tmp=$(mktemp -d "$work/XXXXXX")
-	trap 'rm -rf "$tmp"' EXIT
-	# Only named members are extracted: the archive is untrusted until verified.
-	tar -xf "$bundle" -C "$tmp" manifest manifest.sig || die "truncated or not an update bundle"
-	openssl dgst -sha256 -verify "$etc/fliks/update.pub" -signature "$tmp/manifest.sig" "$tmp/manifest" >/dev/null 2>&1 ||
-		die "bad signature"
+	bundle=$work/bundle.tar
+	mv -f "$1" "$bundle"
+	trap 'rm -f "$bundle"' EXIT
+	[ ! -e "$damaged" ] || die "the data partition is damaged"
+	[ -f "$etc/fliks/update.pub" ] || [ -f "$etc/fliks/update-spare.pub" ] || die "no update key in this image"
+	"$boot" on-trial && die "the running system is not confirmed yet"
+	current=$("$boot" booted)
+	[ "$current" = "$("$boot" default)" ] || die "not running the default system"
+	if [ "$current" = a ]; then slot=b letter=B; else slot=a letter=A; fi
 
-	model=$(sed -n 's/^model=//p' "$tmp/manifest")
-	version=$(sed -n 's/^version=//p' "$tmp/manifest")
-	[ "$model" = "$(sed -n 's/^model=//p' "$etc/fliks-device")" ] || die "made for model '$model'"
-	running=$(sed -n 's/^VERSION=//p' "$etc/fliks/release")
+	rm -rf "$work"/tmp.*
+	tmp=$(mktemp -d "$work/tmp.XXXXXX")
+	trap 'rm -rf "$tmp" "$bundle"' EXIT
+	# Only named members are extracted: the archive is untrusted until verified.
+	extract manifest manifest.sig || die "truncated or not an update bundle"
+	signed || die "bad signature"
+
+	m=$tmp/manifest
+	[ "$(val "$m" format)" = 1 ] || die "unknown bundle format"
+	[ "$(val "$m" kind)" = os ] || die "not a system update"
+	[ "$(val "$m" model)" = "$(val "$etc/fliks-device" model)" ] || die "made for model '$(val "$m" model)'"
+	variant=$(val "$etc/fliks/release" VARIANT)
+	[ "$(val "$m" variant)" = "$variant" ] || die "not a $variant bundle"
+	version=$(val "$m" version)
+	echo "$version" | grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' || die "bad version '$version'"
 	[ "$version" != "$running" ] && [ "$(printf '%s\n%s\n' "$running" "$version" | sort -V | tail -n 1)" = "$version" ] ||
 		die "version $version is not newer than $running"
 
-	tar -xf "$bundle" -C "$tmp" "$boot" root.squashfs || die "truncated bundle"
-	grep -E "  ($boot|root.squashfs)\$" "$tmp/manifest" > "$tmp/sums"
+	# From here the version is genuine: the try counts now, so a cut or a hang counts too.
+	tries=0
+	[ "$(val "$work/state" version)" != "$version" ] || tries=$(val "$work/state" tries)
+	tries=$((${tries:-0} + 1))
+	state result=failed "version=$version" "tries=$tries"
+
+	# One boot image for both slots is accepted too: boxes in homes must know it beforehand.
+	bootfile=boot-$slot.vfat.gz
+	grep -q "  $bootfile\$" "$m" || bootfile=boot.vfat.gz
+	extract "$bootfile" root.squashfs || die "truncated bundle"
+	grep -E "  ($bootfile|root.squashfs)\$" "$m" > "$tmp/sums" || true
 	[ "$(wc -l < "$tmp/sums")" = 2 ] || die "incomplete manifest"
 	(cd "$tmp" && sha256sum -c sums >/dev/null) || die "corrupted or truncated bundle"
+	gzip -dc "$tmp/$bootfile" > "$tmp/boot.vfat" || die "not enough space to unpack"
 
-	for pair in "$boot:boot$letter" "root.squashfs:root$letter"; do
-		image=$tmp/${pair%:*} part=$parts/${pair#*:}
+	# Everything fits before anything is written.
+	for pair in "boot.vfat:boot$letter" "root.squashfs:root$letter"; do
+		part=$parts/${pair#*:}
 		[ -e "$part" ] || die "no partition ${pair#*:}"
-		size=$(wc -c < "$image")
-		# A block device's size comes from the kernel, in 512-byte sectors.
-		if [ -b "$part" ]; then
-			room=$(($(cat "/sys/class/block/$(basename "$(readlink -f "$part")")/size") * 512))
-		else
-			room=$(wc -c < "$part")
-		fi
-		[ "$size" -le "$room" ] || die "${pair%:*} does not fit"
+		[ "$(wc -c < "$tmp/${pair%:*}")" -le "$(room "$part")" ] || die "${pair%:*} does not fit"
+	done
+	for pair in "boot.vfat:boot$letter" "root.squashfs:root$letter"; do
+		image=$tmp/${pair%:*} part=$parts/${pair#*:}
 		dd if="$image" of="$part" bs=1M conv=notrunc,fsync 2>/dev/null
 		echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
-		[ "$(head -c "$size" "$part" | sha256sum)" = "$(sha256sum < "$image")" ] || die "bad write on ${pair#*:}"
+		[ "$(head -c "$(wc -c < "$image")" "$part" | sha256sum)" = "$(sha256sum < "$image")" ] || die "bad write on ${pair#*:}"
 	done
 	sync
+
+	net=0 source=0
+	! network || net=1
+	! "$probe" || source=1
+	state "version=$version" "tries=$tries" "net=$net" "source=$source"
 	echo "fliks-update: $version written to slot $letter, trying it"
 	# One boot of the other slot; any reset before "confirm" comes back here.
-	$reboot --reboot-argument="0 tryboot"
+	"$boot" try-once "$slot"
 }
 
 case ${1:-} in
 install) install_bundle "${2:?bundle}" ;;
 confirm)
-	if on_trial; then set_default "$(booted)"; echo "fliks-update: confirmed"; fi ;;
+	if "$boot" on-trial; then
+		wait_working
+		"$boot" set-default "$("$boot" booted)"
+		state result=ok "version=$running" tries=0
+		echo "fliks-update: confirmed"
+	else
+		settle
+	fi ;;
 check-trial)
-	if on_trial; then $reboot; fi ;;
+	if "$boot" on-trial; then $reboot; else settle; fi ;;
 *) die "usage: fliks-update install BUNDLE | confirm | check-trial" ;;
 esac

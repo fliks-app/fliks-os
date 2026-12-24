@@ -9,15 +9,18 @@ Needs Docker, about 30 GB of disk and one to three hours for the first build. Ev
 `~/.cache/fliks-os/buildroot` (`BR_CACHE` changes it).
 
 ```sh
-os/scripts/keygen.sh                       # once; keeps the key in ~/.config/fliks-os
+os/scripts/keygen.sh                       # main key, in ~/.config/fliks-os
+os/scripts/keygen.sh /media/usb/spare      # spare key, kept offline
 FLIKS_APP_BINARY=path/to/fliks-tv \
 FLIKS_UPDATE_PUBKEY=~/.config/fliks-os/update.pub \
+FLIKS_UPDATE_SPARE_PUBKEY=/media/usb/spare/update.pub \
 FLIKS_VERSION=0.1.0 \
 os/build.sh pi4 release
 ```
 
-- Without `FLIKS_APP_BINARY` the image holds a placeholder that keeps the logo on screen.
-- Without `FLIKS_UPDATE_PUBKEY` the image refuses every update.
+- A release build fails without the app, both public keys or an `x.y.z` version.
+- `keygen.sh` asks for a passphrase (`FLIKS_KEY_PASS` gives it; empty means none). Copy each key
+  to two places. Either public key in the image accepts a bundle, so a lost key can be replaced.
 - The image is `~/.cache/fliks-os/buildroot/output-pi4-release/images/sdcard.img`.
 - Extra arguments are make targets (`linux-menuconfig`, `mpv-dirclean all`, ...).
 - mpv is our fork, pinned in `scripts/mpv-source.sh`; a new pin needs its tarball hash in
@@ -27,12 +30,12 @@ os/build.sh pi4 release
 
 - `os/board/common/`: root filesystem, services, updater, package patches, `logo.png` (the app's loading page shows
   the same file); `os/configs/common.fragment`.
-- `os/board/pi4/`: firmware and kernel settings, kernel patches, partitions, `/etc/fliks-device`;
+- `os/board/pi4/`: firmware and kernel settings, kernel patches, partitions, boot script,
+  `/etc/fliks-device`;
   `os/configs/pi4_defconfig`.
 
 A new device provides `configs/<name>_defconfig` and `board/<name>/` with its `pins.sh`, image
-script, `/etc/fliks-device` (`model=`, `name=`) and patches. The updater assumes the Raspberry Pi
-boot mechanism (`autoboot.txt`, `tryboot`): another boot chain needs its own there.
+script, `/etc/fliks-device` (`model=`, `name=`), `/usr/libexec/fliks-boot` and patches.
 
 ## Flash
 
@@ -50,6 +53,9 @@ SSH with a key, root only, no password. Kernel log on the serial pins (115200).
 FLIKS_SSH_KEY=~/.ssh/id_ed25519.pub FLIKS_APP_BINARY=... os/build.sh pi4 dev
 ```
 
+It trusts a development key only (`FLIKS_UPDATE_PUBKEY`, optional). Without `FLIKS_APP_BINARY`
+it holds a placeholder that keeps the logo on screen.
+
 `/data/boot.log` and `boot.1.log` keep the log of the last two boots, to read from the card when
 the network does not come up.
 
@@ -60,12 +66,17 @@ Never give a dev image to anyone.
 | # | Name | Content |
 |---|---|---|
 | 1 | select | `autoboot.txt`: which boot partition to use |
-| 2, 3 | bootA, bootB | firmware, kernel, `config.txt`, `cmdline.txt` |
-| 4, 5 | rootA, rootB | read-only squashfs, 256 MB each |
-| 6 | data | ext4, grown to the card at first boot |
+| 2, 3 | bootA, bootB | firmware, kernel, `config.txt`, `cmdline.txt`; 128 MB each |
+| 4, 5 | rootA, rootB | read-only squashfs, 512 MB each |
+| 6 | spare | empty, 64 MB |
+| 7 | data | ext4, grown to the card at first boot |
+
+These sizes never change once a box has left.
 
 `/data` holds the session (`fliks/`), networks (`nm/`), Bluetooth pairings, the last known time
-and downloaded updates. It is repaired at boot, and formatted if it cannot be repaired.
+and downloaded updates. It is repaired at boot. If it cannot be, it is left as it is: the box runs
+from memory, `/run/fliks-data.state` says `state=damaged`, no update is installed or confirmed,
+and it is formatted only when `/data/fliks/erase` is created.
 
 ## What the app gets
 
@@ -75,6 +86,8 @@ and downloaded updates. It is repaired at boot, and formatted if it cannot be re
 - DRM master by being the only program that opens the card. No seat manager.
 - **It must create `$RUNTIME_DIRECTORY/healthy` once its first screen is up**, else every update
   is rolled back.
+- `/data/update/state`: the last update, `result=ok|failed|returned`, `version=`, `tries=`. No
+  `result` while it is on trial.
 - To update: write the bundle under another name in `/data/fliks/update/`, then rename it to
   `bundle.tar`.
 - Logo of the loading page, in 1920x1080 coordinates: `x 860, y 430, width 200, height 219`,
@@ -84,12 +97,30 @@ and downloaded updates. It is repaired at boot, and formatted if it cannot be re
 ## Updates
 
 ```sh
-os/scripts/make-update.sh <images dir> 0.2.0 ~/.config/fliks-os/update.key update.tar
+os/scripts/make-update.sh <images dir> 0.2.0 ~/.config/fliks-os/update.key update.tar <its URL>
 ```
 
-The box checks signature, model, version and checksums, writes the other slot and reboots it once
-(`tryboot`). The app's `healthy` file makes it the default. A crash, a hang or 3 minutes without
-it bring the previous system back.
+It refuses a development image (`FLIKS_DEV_BUNDLE=1` signs one, with a development key) and takes
+`FLIKS_MIN_SERVER=x.y.z`. The bundle is a tar:
+
+| Member | Content |
+|---|---|
+| `manifest` | `format=1`, `kind=os`, `variant`, `model`, `version`, `min_server`, `url`, `size`, then `sha256sum` lines |
+| `manifest.sig` | ECDSA P-256 signature of the manifest |
+| `boot-a.vfat.gz`, `boot-b.vfat.gz` | or one `boot.vfat.gz` for both, once the firmware filter is proven |
+| `root.squashfs` | the system |
+
+This format is for good: the first updater shipped must install the last bundle. Unknown manifest
+lines are ignored.
+
+The box checks signature, format, kind, model, variant, version (`x.y.z`, newer), checksums and
+sizes, writes the other slot and reboots it once (`tryboot`). It becomes the default when the app
+has been up for a minute and, if they worked before the update, the network and the update source
+(`/usr/libexec/fliks-probe`) work again. Otherwise, after a crash, a hang or 5 minutes, the previous
+system comes back.
+
+A board's boot chain is one script, `/usr/libexec/fliks-boot`: `booted`, `default`, `on-trial`,
+`set-default`, `try-once`.
 
 ## Tests
 
@@ -109,7 +140,8 @@ restart, H.264 1080p. The rest was not tried:
 5. TV remote through CEC, power key ignored.
 6. Wi-Fi (2.4 and 5 GHz), Bluetooth headset.
 7. 20 power cuts.
-8. Update: one whose app never starts comes back, power cut in the middle.
+8. Update: one whose app never starts comes back, one without network comes back, power cut in
+   the middle. Whether `config.txt` can filter on `[boot_partition=N]` (one boot image).
 9. Hang (`echo c > /proc/sysrq-trigger` in a dev image): the box restarts.
 10. Under-voltage and temperature: `dmesg`, `/sys/class/thermal`.
 
