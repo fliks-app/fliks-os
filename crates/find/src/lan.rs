@@ -73,7 +73,8 @@ fn wsd_group() -> SocketAddr {
 /// The machines that answered, by the address they answered from: what they say theirs is counts for nothing.
 pub fn ask() -> BTreeMap<Ipv4Addr, Machine> {
     let nets = mine();
-    let sockets: Vec<_> = nets.iter().filter_map(|n| open(&n.port).map_err(|e| eprintln!("{}: {e}", n.port)).ok().map(|s| (n, s))).collect();
+    let sockets: Vec<_> =
+        nets.iter().filter_map(|n| open(&n.port).map_err(|e| eprintln!("{}: {e}", n.port)).ok().map(|s| (n, s))).collect();
     let (mut told, mut to_ask) = (BTreeMap::new(), BTreeMap::new());
     let (start, mut asked, mut packets) = (Instant::now(), 0, 0);
     let mut buffer = vec![0; 16 * 1024];
@@ -102,7 +103,10 @@ pub fn ask() -> BTreeMap<Ipv4Addr, Machine> {
         asks.into_iter().filter_map(|t| t.join().ok()?).collect()
     });
     for (address, machine) in named {
-        found.entry(address).and_modify(|m: &mut Machine| m.kind = if m.kind == Default::default() { machine.kind } else { m.kind }).or_insert(machine);
+        found
+            .entry(address)
+            .and_modify(|m: &mut Machine| m.kind = if m.kind == Default::default() { machine.kind } else { m.kind })
+            .or_insert(machine);
     }
     found.retain(|_, m| !m.address.is_empty());
     found

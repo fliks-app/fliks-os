@@ -1699,3 +1699,21 @@ msgstr "Pas assez de courant : branchez l’alimentation du disque"
 
 msgid "USB disks no longer answer"
 msgstr "Les disques USB ne répondent plus"
+
+msgid "Type the address"
+msgstr "Saisir l’adresse"
+
+msgid "NAS"
+msgstr "NAS"
+
+msgid "Computer"
+msgstr "Ordinateur"
+
+msgid "Already added"
+msgstr "Déjà ajouté"
+
+msgid "No shared folder"
+msgstr "Aucun dossier partagé"
+
+msgid "No network disk found"
+msgstr "Aucun disque réseau trouvé"

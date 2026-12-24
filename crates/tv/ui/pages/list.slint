@@ -14,6 +14,8 @@ export global ListData {
     in property <length> buttons-y;
     in property <Note> note;
     in property <bool> waiting;
+    // Nothing found: the note is in the middle, the rows under it.
+    in property <bool> empty;
     in property <string> code;
     in property <bool> logo;
 }
@@ -42,12 +44,12 @@ export component ListPage inherits Rectangle {
     }
     Sheet {
         x: 368px;
-        y: 250px;
+        y: ListData.empty ? 560px : 250px;
         width: 1184px;
         rows: ListData.rows;
         buttons: ListData.buttons;
         buttons-y: ListData.buttons-y;
     }
     if ListData.waiting: Spinner { x: (parent.width - self.width) / 2; y: 504px; }
-    StatusLine { x: 368px; y: 980px; width: 1184px; horizontal-alignment: center; note: ListData.note; code: ListData.code; }
+    StatusLine { x: 368px; y: ListData.empty ? 480px : 980px; width: 1184px; horizontal-alignment: center; note: ListData.note; code: ListData.code; }
 }

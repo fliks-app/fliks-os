@@ -61,9 +61,9 @@ impl Sheet {
         }
         let top = self.y;
         for (i, row) in rows.into_iter().enumerate() {
-            let kind = if row.kind == RowKind::Header { RowKind::Header } else { RowKind::Item };
             let at = tops[i] - *offset;
             let shown = at > -1.0 && at + tall(&row) < height + 1.0;
+            let kind = if matches!(row.kind, RowKind::Header | RowKind::Plain) { row.kind } else { RowKind::Item };
             let row = Row { kind, focused: focus == Some(i), shown, ..row };
             self.place(row, 0.0, top + at, self.width);
         }

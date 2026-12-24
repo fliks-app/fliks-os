@@ -23,6 +23,8 @@ pub struct Head<'a> {
     pub code: &'a str,
     pub logo: bool,
     pub waiting: bool,
+    /// Nothing found: the note goes to the middle.
+    pub empty: bool,
 }
 
 impl ListView {
@@ -37,6 +39,7 @@ impl ListView {
         data.set_code(head.code.into());
         data.set_logo(head.logo);
         data.set_waiting(head.waiting);
+        data.set_empty(head.empty);
         sync(&self.rows, sheet.rows);
         sync(&self.buttons, sheet.buttons);
         data.set_rows(self.rows.clone().into());

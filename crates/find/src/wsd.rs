@@ -109,14 +109,18 @@ mod tests {
     const ID: &str = "urn:uuid:3f2504e0-4f89-11d3-9a0c-0305e82c3301";
 
     fn matched(url: &str) -> String {
-        format!("<?xml?><s:Envelope><d:ProbeMatch><a:EndpointReference><a:Address>{ID}</a:Address></a:EndpointReference><d:XAddrs>{url}</d:XAddrs></d:ProbeMatch></s:Envelope>")
+        format!(
+            "<?xml?><s:Envelope><d:ProbeMatch><a:EndpointReference><a:Address>{ID}</a:Address></a:EndpointReference><d:XAddrs>{url}</d:XAddrs></d:ProbeMatch></s:Envelope>"
+        )
     }
 
     #[test]
     fn only_the_port_and_the_path_are_believed() {
         let got = door(&matched("http://203.0.113.5:5357/3f2504e0/ http://[fe80::1]:5357/x")).unwrap();
         assert_eq!(got, Door { port: 5357, path: "3f2504e0/".into(), id: ID.into() });
-        for bad in ["https://192.0.2.1/a", "http://192.0.2.1:99999/a", "http://192.0.2.1:80/a\r\nX: y", "http://192.0.2.1/a?b", "", "http://"] {
+        for bad in
+            ["https://192.0.2.1/a", "http://192.0.2.1:99999/a", "http://192.0.2.1:80/a\r\nX: y", "http://192.0.2.1/a?b", "", "http://"]
+        {
             assert!(door(&matched(bad)).is_none_or(|d| d.path == "a"), "{bad}");
         }
         assert_eq!(door("<d:XAddrs>http://192.0.2.1/a</d:XAddrs>"), None);

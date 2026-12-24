@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use fliks_system::audio;
 use fliks_system::bluetooth::{self as bt, Device, Kind, Step};
 use fliks_system::cec;
-use fliks_system::hosting::{Disk, NewShare, Own, Problem, Share};
+use fliks_system::hosting::{Disk, Folder, Machine, NewShare, Own, Problem, Share};
 use fliks_system::input;
 use fliks_system::network::{self as net, Address, Connected, Ethernet, Ip, Link, Nearby, Security, Wifi};
 use fliks_system::remotes::{DeviceId, UserMaps};
@@ -432,6 +432,29 @@ impl System for Fake {
     fn set_writable(&self, disk: &str, on: bool) -> Result<(), Problem> {
         self.lock().disks.iter_mut().filter(|d| d.name == disk).for_each(|d| d.writable = on);
         Ok(())
+    }
+
+    /// A guest share, one behind a password, one that is gone, an empty one, and two with the same name.
+    fn machines(&self) -> Vec<Machine> {
+        self.busy();
+        let known = [
+            (20, "NAS du salon", "nas"),
+            (31, "PC-BUREAU", "computer"),
+            (1, "Routeur", "unknown"),
+            (40, "disque", "nas"),
+            (41, "disque", "nas"),
+        ];
+        known.map(|(end, name, kind)| Machine { address: format!("192.0.2.{end}"), name: name.into(), kind: kind.into() }).into()
+    }
+
+    fn folders(&self, address: &str, user: &str, password: &str) -> Result<Vec<Folder>, Problem> {
+        self.busy();
+        match address {
+            "192.0.2.1" => Ok(Vec::new()),
+            "192.0.2.40" => Err(Problem::Unreachable),
+            "192.0.2.31" if user.is_empty() || password != PASSWORD => Err(Problem::Denied),
+            _ => Ok(["Films", "Musique", "Photos", "Séries"].map(|path| Folder { kind: "smb".into(), path: path.into() }).into()),
+        }
     }
 
     fn add_share(&self, share: &NewShare) -> Result<(), Problem> {
