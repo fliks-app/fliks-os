@@ -86,6 +86,7 @@ struct State {
 pub struct GLItemRenderer<'a, R: femtovg::Renderer + TextureImporter> {
     graphics_cache: &'a ItemGraphicsCache<R>,
     layer_cache: &'a LayerCache<R>,
+    layer_pool: &'a super::images::LayerPool<R>,
     texture_cache: &'a RefCell<super::images::TextureCache<R>>,
     box_shadow_cache: &'a FemtovgBoxShadowCache<R>,
     canvas: CanvasRc<R>,
@@ -1171,23 +1172,31 @@ impl<'a, R: femtovg::Renderer + TextureImporter> LayerRenderer<'a> for GLItemRen
         item_rc: &ItemRc,
         physical_size: euclid::Size2D<f32, i_slint_core::lengths::PhysicalPx>,
     ) -> Option<Self::LayerTarget> {
-        let size = physical_size.ceil().try_cast::<u32>()?;
+        // In steps, so that a layer whose content moves keeps its texture.
+        let mut size = physical_size.ceil().try_cast::<u32>()?;
+        size.width = size.width.next_multiple_of(128);
+        size.height = size.height.next_multiple_of(128);
 
         // Reuse the previously cached layer texture if its size matches: the
-        // cache entry holds the only other reference, so once we return from
-        // the outer `get_or_update_cache_entry` that ref is dropped.
+        // cache entry and the pool hold the only other references, so once we return from
+        // the outer `get_or_update_cache_entry` the first one is dropped.
         let reused = self.layer_cache.with_entry(item_rc, |cache_entry| match cache_entry {
-            Some((_, texture)) if texture.size() == Some(size.to_untyped()) => {
+            Some((_, texture))
+                if texture
+                    .size()
+                    .is_some_and(|kept| super::images::fits(kept, size.width, size.height)) =>
+            {
                 let cloned = texture.clone();
-                debug_assert_eq!(Rc::strong_count(&cloned), 2);
+                debug_assert_eq!(Rc::strong_count(&cloned), 3);
                 Some(cloned)
             }
             _ => None,
         });
 
         reused.or_else(|| {
-            *self.metrics.layers_created.as_mut().unwrap() += 1;
-            Texture::new_empty_on_gpu(&self.canvas, size.width, size.height)
+            let (texture, new) = self.layer_pool.take(&self.canvas, size.width, size.height)?;
+            *self.metrics.layers_created.as_mut().unwrap() += usize::from(new);
+            Some(texture)
         })
     }
 
@@ -1245,6 +1254,7 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
         canvas: &CanvasRc<R>,
         graphics_cache: &'a ItemGraphicsCache<R>,
         layer_cache: &'a LayerCache<R>,
+        layer_pool: &'a super::images::LayerPool<R>,
         texture_cache: &'a RefCell<super::images::TextureCache<R>>,
         box_shadow_cache: &'a FemtovgBoxShadowCache<R>,
         text_layout_cache: &'a sharedparley::TextLayoutCache,
@@ -1257,6 +1267,7 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
         Self {
             graphics_cache,
             layer_cache,
+            layer_pool,
             texture_cache,
             box_shadow_cache,
             canvas: canvas.clone(),
@@ -1542,12 +1553,19 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
                     )
                 })
                 .or_else(|| {
-                    Texture::new_from_image(
+                    self.texture_cache.borrow_mut().lookup_pixels_or_create(
                         image_inner,
-                        &self.canvas,
-                        target_size_for_scalable_source,
                         image_rendering,
                         tiling,
+                        || {
+                            Texture::new_from_image(
+                                image_inner,
+                                &self.canvas,
+                                target_size_for_scalable_source,
+                                image_rendering,
+                                tiling,
+                            )
+                        },
                     )
                 })
                 .map(ItemGraphicsCacheEntry::Texture)

@@ -8,7 +8,6 @@ use slint::{ComponentHandle, Timer, TimerMode};
 use super::remote_search::{RemoteSearch, Searches};
 use super::{Cmd, Cx, Page};
 use crate::first_start::Step as Start;
-use crate::images::Spec;
 use crate::{AppWindow, Note, RemoteKey, Screen, WelcomeData};
 
 #[derive(Default)]
@@ -55,13 +54,12 @@ impl Page for WelcomePage {
         }
     }
 
-    fn render(&mut self, window: &AppWindow, _cx: &mut Cx) -> Option<Spec> {
+    fn render(&mut self, window: &AppWindow, _cx: &mut Cx) {
         let data = window.global::<WelcomeData>();
         data.set_learning(false);
         data.set_key(RemoteKey::Home);
         data.set_note(self.search.note);
         data.set_code(self.search.code.as_str().into());
         data.set_device(self.search.target.as_ref().map(|d| d.name.as_str()).unwrap_or_default().into());
-        None
     }
 }

@@ -14,21 +14,18 @@ const WORKERS: usize = 4;
 const QUEUE: usize = 96;
 const BG: [u8; 3] = [0x14, 0x19, 0x1f];
 
-/// The dark layers baked into a backdrop.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Shade {
-    Home,
-    Film,
-    Series,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Fit {
     /// Fills the box, corners rounded by this radius.
     Cover(u32),
+    /// `Cover`, darker at the bottom for the logo that goes over it.
+    Wide(u32),
     /// Fits inside the box.
     Contain,
-    Backdrop(Shade),
+    /// The size of the screen: the picture at the top right, melting into the background beside the text.
+    Backdrop,
+    /// The size of the screen, dark enough to read a list on.
+    Faint,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -150,13 +147,13 @@ impl Images {
         None
     }
 
-    pub fn failed(&self, spec: &Spec) -> bool {
-        self.failed.contains(spec)
+    /// The picture if it is ready, without asking for it.
+    pub fn cached(&mut self, spec: &Spec) -> Option<Image> {
+        self.cache.get(spec)
     }
 
-    /// Whether there is nothing left to wait for; asks for the picture if needed.
-    pub fn settled(&mut self, spec: &Spec) -> bool {
-        self.get(spec.clone()).is_some() || self.failed(spec)
+    pub fn failed(&self, spec: &Spec) -> bool {
+        self.failed.contains(spec)
     }
 
     /// Lets every picture go, to be asked for again when a page shows it.
@@ -194,9 +191,23 @@ fn process(source: DynamicImage, spec: &Spec) -> Pixels {
             round_corners(&mut out, radius);
             rgba(&out)
         }
-        Fit::Backdrop(shade) => {
+        Fit::Wide(radius) => {
             let mut out = source.resize_to_fill(w, h, FilterType::Triangle).into_rgba8();
-            darken(&mut out, shade);
+            darken(&mut out, |_, y| 0.75 * ramp(y, 0.45, 1.0));
+            round_corners(&mut out, radius);
+            rgba(&out)
+        }
+        Fit::Faint => {
+            let mut out = source.resize_to_fill(w, h, FilterType::Triangle).into_rgba8();
+            darken(&mut out, |_, _| 0.886);
+            rgba(&out)
+        }
+        Fit::Backdrop => {
+            let (across, down) = (w * 2 / 3, h * 2 / 3);
+            let mut picture = source.resize_to_fill(across, down, FilterType::Triangle).into_rgba8();
+            darken(&mut picture, |x, y| 1.0 - smooth(ramp(x, 0.0, 0.52)) * (1.0 - smooth(ramp(y, 0.5, 1.0))));
+            let mut out = RgbaImage::from_pixel(w, h, image::Rgba([BG[0], BG[1], BG[2], 255]));
+            image::imageops::replace(&mut out, &picture, i64::from(w - across), 0);
             rgba(&out)
         }
     }
@@ -234,25 +245,16 @@ fn ramp(v: f32, from: f32, to: f32) -> f32 {
     ((v - from) / (to - from)).clamp(0.0, 1.0)
 }
 
-/// How much background covers the point (x, y), both from 0 to 1.
-fn cover(shade: Shade, x: f32, y: f32) -> f32 {
-    // The side shade holds under the text block, then fades out before the right third.
-    let (hold, stop, bottom) = match shade {
-        Shade::Home => (0.30, 0.70, 0.52),
-        Shade::Film => (0.30, 0.74, 0.58),
-        // Picture at 30 %, then a 62 % veil.
-        Shade::Series => return 1.0 - 0.3 * 0.38,
-    };
-    let across = ramp(x, hold, stop);
-    let side = 0.93 * (1.0 - across * across * (3.0 - 2.0 * across));
-    let low = 1.0 - ramp(1.0 - y, 0.06, bottom);
-    1.0 - (1.0 - side) * (1.0 - low)
+/// Slow at both ends.
+fn smooth(t: f32) -> f32 {
+    t * t * (3.0 - 2.0 * t)
 }
 
-fn darken(image: &mut RgbaImage, shade: Shade) {
+/// Mixes in as much background as `cover` says for the point (x, y), both from 0 to 1.
+fn darken(image: &mut RgbaImage, cover: impl Fn(f32, f32) -> f32) {
     let (w, h) = image.dimensions();
     for (x, y, pixel) in image.enumerate_pixels_mut() {
-        let a = (cover(shade, x as f32 / w as f32, y as f32 / h as f32) * 256.0) as u32;
+        let a = (cover(x as f32 / w as f32, y as f32 / h as f32) * 256.0) as u32;
         for (c, bg) in pixel.0.iter_mut().zip(BG) {
             *c = ((u32::from(*c) * (256 - a) + u32::from(bg) * a) >> 8) as u8;
         }

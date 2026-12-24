@@ -1,55 +1,88 @@
 import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
-import { Heading, Label } from "../components/basics.slint";
-import { Card, CardCell, Captions } from "../components/tile.slint";
+import { Label } from "../components/basics.slint";
+import { Button } from "../components/button.slint";
+import { Card, Tile } from "../components/tile.slint";
+import { Sheet, Row, Title, TitleText } from "../components/sheet.slint";
 import { Spinner } from "../components/spinner.slint";
 import { Reveal } from "../components/reveal.slint";
 
 export global GridData {
-    // 0 movies, 1 shows
-    in property <int> kind;
     in property <bool> loaded;
-    in property <bool> empty;
+    in property <int> count;
     in property <[Card]> cells;
-    in property <int> top;
-    // From one column to the next.
-    in property <length> pitch: 248px;
+    in property <length> cell-width;
+    in property <length> pitch-y;
+    in property <length> scroll;
+    // What the library is narrowed to and sorted by.
+    in property <string> genre;
+    in property <Title> sort;
+    in property <bool> filter-focused;
+    in property <bool> picking;
+    in property <[Row]> choices;
+    in property <length> choices-height;
 }
 
 export component GridPage inherits Rectangle {
-    Heading {
-        x: Theme.rail-content;
-        y: 54px;
-        height: 44px;
-        text: GridData.kind == 0 ? @tr("Movies") : @tr("Shows");
-    }
     if !GridData.loaded: Spinner { }
-    if GridData.empty: Label {
-        x: Theme.rail-content;
-        y: 160px;
-        height: 40px;
-        text: @tr("Nothing here yet");
-        color: Theme.mu;
-    }
-    if GridData.loaded: Reveal {
-        Rectangle {
-            x: Theme.rail-content;
-            y: 134px - GridData.top * 396px;
-            width: 0;
-            height: 0;
-            animate y { duration: Motion.base; easing: Motion.enter; }
-            for card in GridData.cells: CardCell {
-                x: card.col * GridData.pitch;
-                y: card.row * 396px;
-                width: 216px;
-                height: 380px;
-                tile-height: 324px;
-                captions: Captions.all;
-                card: card;
-                opacity: card.shown && card.row >= GridData.top ? 1 : 0;
-                visible: self.opacity > 0;
-                animate opacity { duration: Motion.base; easing: Motion.enter; }
+    Rectangle {
+        x: Theme.page-margin;
+        y: -GridData.scroll;
+        width: parent.width - 2 * Theme.page-margin;
+        height: 0;
+        animate y { duration: Motion.base; easing: Motion.enter; }
+        if GridData.loaded: Label {
+            x: 0;
+            y: Theme.page-top;
+            height: 64px;
+            color: Theme.mu;
+            text: GridData.count == 0 ? @tr("Nothing here yet") : @tr("{n} title" | "{n} titles" % GridData.count);
+        }
+        if GridData.loaded: Button {
+            private property <string> order: TitleText.of(GridData.sort, "");
+            x: parent.width - self.width;
+            y: Theme.page-top;
+            height: 64px;
+            has-icon: true;
+            quiet: true;
+            icon: @image-url("../icons/sliders-horizontal.svg");
+            focused: GridData.filter-focused;
+            text: GridData.genre == "" ? (GridData.sort == Title.by-added ? @tr("Sort and filter") : self.order)
+                : GridData.sort == Title.by-added ? GridData.genre : GridData.genre + " · " + self.order;
+        }
+        if GridData.loaded: Reveal {
+            for card in GridData.cells: Rectangle {
+                x: card.x;
+                y: 266px + card.row * GridData.pitch-y;
+                width: GridData.cell-width;
+                height: GridData.pitch-y - 28px;
+                visible: card.shown;
+                Tile { x: 0; y: 0; width: parent.width; height: parent.height - 56px; card: card; }
+                Label {
+                    x: 0;
+                    // Under a focused tile the text moves out of the ring.
+                    y: parent.height - 56px + (card.focused ? 24px : 14px);
+                    width: parent.width;
+                    height: 34px;
+                    text: card.title;
+                    font-size: Theme.caption;
+                    color: card.focused ? Theme.tx : Theme.mu;
+                    overflow: elide;
+                    animate y { duration: Motion.quick; easing: Motion.enter; }
+                }
             }
         }
+    }
+    Rectangle {
+        x: parent.width - Theme.page-margin - self.width;
+        y: GridData.picking ? 258px : 258px - Motion.shift;
+        width: 520px;
+        height: GridData.choices-height + 28px;
+        border-radius: Theme.radius-field;
+        background: Theme.s1;
+        opacity: GridData.picking ? 1 : 0;
+        visible: self.opacity > 0;
+        animate y, opacity { duration: GridData.picking ? Motion.base : Motion.quick; easing: Motion.enter; }
+        Sheet { x: 20px; y: 20px; width: 480px; rows: GridData.choices; }
     }
 }

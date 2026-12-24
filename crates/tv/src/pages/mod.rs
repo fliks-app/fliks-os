@@ -31,7 +31,7 @@ use std::time::Duration;
 use fliks_core::api::{Client, Error, Result};
 use fliks_core::focus::Key;
 use fliks_core::keyboard::{Event, Keyboard};
-use fliks_core::models::{Kind, Media};
+use fliks_core::models::{Kind, Library, Media};
 use fliks_system::input;
 use fliks_system::remotes::{DeviceId, UserMaps};
 use slint::{ComponentHandle, Timer, TimerMode, Weak};
@@ -53,22 +53,25 @@ use crate::prefs::Prefs;
 use crate::system::System;
 use crate::{AppWindow, RemoteKey, Screen};
 
-/// Sections of the rail, in its order.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Where the top bar leads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Home,
+    /// A library, by its id.
+    Library(i64),
     Search,
-    Movies,
-    Shows,
     Settings,
     Account,
 }
+
+/// The left and right margins of the pages.
+pub const MARGIN: f32 = 96.0;
 
 /// What a page asks of the app.
 pub enum Cmd {
     Open(Box<dyn Page>),
     Back,
-    OpenRail,
+    OpenBar,
     /// The sign-in is over, or has succeeded.
     SignIn,
     Home,
@@ -93,8 +96,12 @@ pub struct Cx {
     pub client: Arc<Client>,
     pub images: Images,
     pub window: Weak<AppWindow>,
-    /// Whether the page, not the rail or a dialog, has focus.
+    /// Whether the page, not the top bar or a dialog, has focus.
     pub focused: bool,
+    /// The arrow is held: what is shown about each card waits for its release.
+    pub running: bool,
+    /// The libraries the top bar shows, as the home page last read them.
+    pub libraries: Vec<Library>,
     pub cmds: Vec<Cmd>,
     pub sys: Arc<dyn System>,
     pub prefs: Prefs,
@@ -115,11 +122,6 @@ impl Cx {
             let size = w.window().size().to_logical(w.window().scale_factor());
             (size.width.max(1920.0), size.height.max(1080.0))
         })
-    }
-
-    /// How many cards show whole across the page, `sides` being what it keeps free left and right.
-    pub fn across(&self, sides: f32, card: f32, gap: f32) -> usize {
-        crate::draw::across(self.size().0 - sides, card, gap)
     }
 }
 
@@ -148,7 +150,7 @@ pub trait Page: Any {
         true
     }
 
-    /// Set on the pages that show the rail.
+    /// Set on the root pages: the top bar goes with them.
     fn section(&self) -> Option<Section> {
         None
     }
@@ -158,8 +160,17 @@ pub trait Page: Any {
 
     fn key(&mut self, key: Key, cx: &mut Cx);
 
-    /// Draws the page and tells which picture goes behind it.
-    fn render(&mut self, window: &AppWindow, cx: &mut Cx) -> Option<Spec>;
+    /// Whether nothing is scrolled under the top bar.
+    fn at_top(&self) -> bool {
+        true
+    }
+
+    fn render(&mut self, window: &AppWindow, cx: &mut Cx);
+
+    /// The picture behind the page.
+    fn picture(&self, _size: (f32, f32)) -> Option<Spec> {
+        None
+    }
 
     /// Back on top; `changed` when a page above altered something.
     fn returned(&mut self, _changed: bool, _cx: &mut Cx) {}
@@ -280,9 +291,7 @@ impl Page for Blank {
 
     fn key(&mut self, _key: Key, _cx: &mut Cx) {}
 
-    fn render(&mut self, _window: &AppWindow, _cx: &mut Cx) -> Option<Spec> {
-        None
-    }
+    fn render(&mut self, _window: &AppWindow, _cx: &mut Cx) {}
 }
 
 /// The app's side of `spawn`, `fetch` and `after`.

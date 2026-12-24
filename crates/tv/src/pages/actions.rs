@@ -11,7 +11,6 @@ use super::join::JoinPage;
 use super::list::{Head, ListView};
 use super::{Cmd, Cx, Page};
 use crate::cursor::Cursor;
-use crate::images::Spec;
 use crate::sheet::{Sheet, row};
 use crate::system::controls;
 use crate::{AppWindow, Btn, Note, Row, RowIcon, Screen, Sub, Title, notes};
@@ -150,7 +149,7 @@ impl Page for ActionsPage {
         );
     }
 
-    fn render(&mut self, window: &AppWindow, cx: &mut Cx) -> Option<Spec> {
+    fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let mut sheet = Sheet::new(ListView::WIDTH);
         let card = match &self.target {
             Target::Network(n) => {
@@ -170,6 +169,5 @@ impl Page for ActionsPage {
         let name = self.name();
         let title = if self.asking { Title::Forget } else { Title::None };
         self.view.draw(window, Head { title, name: &name, note: self.note, ..Head::default() }, sheet);
-        None
     }
 }

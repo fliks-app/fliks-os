@@ -6,7 +6,7 @@ import { Button } from "button.slint";
 
 export enum RowKind { card, item, header }
 export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, language, name, address, gateway, dns, mode, version }
-export enum Head { none, connection, nearby, remotes, sound, others, language, server, device }
+export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort }
 export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
     reachable, unreachable, auto, fixed,
@@ -14,6 +14,7 @@ export enum Sub {
 export enum Title {
     none, server, account, network, device-name, language, version, wired, wifi, address, gateway, dns, mode,
     addressing, choose-language, add-device, rename, network-name, password-of, forget,
+    every-genre, by-added, by-title, by-year,
 }
 
 export struct Row {
@@ -45,6 +46,10 @@ export global TitleText {
             : title == Title.add-device ? @tr("Add a device")
             : title == Title.rename ? @tr("Rename")
             : title == Title.network-name ? @tr("Network name")
+            : title == Title.every-genre ? @tr("All")
+            : title == Title.by-added ? @tr("Recently added")
+            : title == Title.by-title ? @tr("Title")
+            : title == Title.by-year ? @tr("Year")
             : title == Title.password-of ? @tr("Password for “{}”", text)
             : title == Title.forget ? @tr("Forget “{}”?", text)
             : text;
@@ -89,6 +94,8 @@ export component RowView inherits Rectangle {
             : data.head == Head.language ? @tr("Language")
             : data.head == Head.server ? @tr("Server and account")
             : data.head == Head.device ? @tr("This device")
+            : data.head == Head.genre ? @tr("Genre")
+            : data.head == Head.sort ? @tr("Sort by")
             : "";
     }
     if data.kind != RowKind.header: Rectangle {

@@ -15,6 +15,8 @@ pub struct Entry<P> {
 /// State changes at once; drawing follows: the drawn page leaves, then the top one enters.
 pub struct Nav<P> {
     stack: Vec<Entry<P>>,
+    /// The roots other ones replaced, kept as they were left.
+    parked: Vec<Entry<P>>,
     next: u64,
     drawn: Option<u64>,
     kind: Transition,
@@ -22,7 +24,7 @@ pub struct Nav<P> {
 
 impl<P> Default for Nav<P> {
     fn default() -> Self {
-        Self { stack: Vec::new(), next: 0, drawn: None, kind: Transition::Fade }
+        Self { stack: Vec::new(), parked: Vec::new(), next: 0, drawn: None, kind: Transition::Fade }
     }
 }
 
@@ -34,22 +36,40 @@ impl<P> Nav<P> {
         self.next
     }
 
+    /// Another root takes the screen, the one now there is parked. True when it had to be made.
+    pub fn switch(&mut self, kind: Transition, is: impl Fn(&P) -> bool, make: impl FnOnce() -> P) -> bool {
+        self.stack.truncate(1);
+        self.parked.append(&mut self.stack);
+        match self.parked.iter().position(|e| is(&e.page)) {
+            Some(at) => {
+                self.stack.push(self.parked.remove(at));
+                self.kind = kind;
+                false
+            }
+            None => {
+                self.push(make(), kind);
+                true
+            }
+        }
+    }
+
     /// Starts over from another root page.
     pub fn reset(&mut self, page: P) -> u64 {
         self.stack.clear();
+        self.parked.clear();
         self.push(page, Transition::Fade)
     }
 
-    pub fn back(&mut self) -> bool {
+    pub fn back(&mut self, kind: Transition) -> bool {
         let popped = self.stack.len() > 1;
         if popped {
             self.stack.pop();
-            self.kind = Transition::Back;
+            self.kind = kind;
         }
         popped
     }
 
-    /// Drops every page above the root, to then push another one there or stay.
+    /// Drops every page above the root.
     pub fn unwind(&mut self) -> bool {
         let above = self.stack.len() > 1;
         if above {
@@ -72,7 +92,7 @@ impl<P> Nav<P> {
     }
 
     pub fn get_mut(&mut self, id: u64) -> Option<&mut Entry<P>> {
-        self.stack.iter_mut().find(|e| e.id == id)
+        self.stack.iter_mut().chain(&mut self.parked).find(|e| e.id == id)
     }
 
     pub fn kind(&self) -> Transition {
@@ -114,14 +134,28 @@ mod tests {
         assert_eq!(nav.top().map(|e| e.page), Some("other"));
 
         // Back to the page still on screen: nothing to swap, and it moves back the other way.
-        assert!(nav.back() && nav.back());
+        assert!(nav.back(Transition::Back) && nav.back(Transition::Back));
         assert!(!nav.leaving() && nav.kind() == Transition::Back);
         assert!(!nav.show_top(), "home was already shown");
 
         // Back while the next page enters: it leaves again.
         nav.push("film", Transition::Forward);
         assert!(nav.show_top());
-        assert!(nav.back());
-        assert!(nav.leaving() && !nav.back());
+        assert!(nav.back(Transition::Back));
+        assert!(nav.leaving() && !nav.back(Transition::Back));
+    }
+
+    #[test]
+    fn a_root_comes_back_as_it_was_left() {
+        let mut nav = Nav::default();
+        let home = nav.reset("home");
+        nav.show_top();
+        nav.push("film", Transition::Fade);
+        assert!(nav.switch(Transition::SectionRight, |p| *p == "library", || "library"));
+        assert!(!nav.back(Transition::Back), "the film is gone with its root");
+        assert!(nav.get_mut(home).is_some(), "an answer still finds the parked page");
+        assert!(!nav.switch(Transition::SectionLeft, |p| *p == "home", || unreachable!()));
+        assert_eq!(nav.top().map(|e| e.id), Some(home));
+        assert!(!nav.show_top(), "already shown once");
     }
 }

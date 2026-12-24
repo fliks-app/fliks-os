@@ -1,6 +1,7 @@
-//! The event loop side: keys, the frame around the pages (rail, dialog, toast, backdrop)
+//! The event loop side: keys, the frame around the pages (top bar, dialog, toast, backdrop)
 //! and when a page takes the screen.
 
+mod bar;
 mod first_run;
 mod remote;
 pub mod volume;
@@ -16,7 +17,6 @@ use fliks_core::api::Client;
 use fliks_core::focus::Key;
 use fliks_core::keyboard::Keyboard;
 use fliks_core::memory::Memory;
-use fliks_core::models::Kind;
 use fliks_core::remote::Answer;
 use fliks_system::bluetooth as bt;
 use fliks_system::input::{self, Action};
@@ -31,7 +31,7 @@ use crate::pages::{
 use crate::prefs::Prefs;
 use crate::system::System;
 use crate::video::Video;
-use crate::{AppWindow, RemoteKey, Screen, StageState, Transition, Ui};
+use crate::{AppWindow, RemoteKey, StageState, Transition, Ui};
 
 thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
 
@@ -100,6 +100,8 @@ pub fn start(
         images,
         window: window.as_weak(),
         focused: true,
+        running: false,
+        libraries: Vec::new(),
         cmds: Vec::new(),
         sys,
         prefs,
@@ -113,7 +115,10 @@ pub fn start(
     let mut app = App {
         nav: Nav::default(),
         cx,
-        rail: None,
+        bar: None,
+        tab_timer: Timer::default(),
+        clock: Timer::default(),
+        pressed: Instant::now(),
         confirm: None,
         toast: (0, false),
         toast_timer: Timer::default(),
@@ -139,6 +144,7 @@ pub fn start(
     window.global::<Ui>().set_backdrop_below(app.screen.is_some());
     app.behind(None);
     window.global::<Ui>().set_visit(app.visit.clone().into());
+    app.start_clock();
     window.global::<StageState>().on_left(|| {
         with(|a| {
             if a.nav.leaving() {
@@ -169,7 +175,12 @@ struct Backdrop {
 pub struct App {
     pub nav: Nav<Box<dyn Page>>,
     pub cx: Cx,
-    rail: Option<Section>,
+    /// The section with focus in the top bar.
+    bar: Option<usize>,
+    tab_timer: Timer,
+    clock: Timer,
+    /// When the last key came.
+    pressed: Instant,
     /// The sign-out question: whether "Sign out" has focus.
     confirm: Option<bool>,
     /// Which message, and whether it is up.
@@ -203,16 +214,16 @@ pub struct App {
     booting: bool,
 }
 
+/// Keys closer than this come from a held arrow.
+const HELD: Duration = Duration::from_millis(100);
 /// Between two tries of a page whose server cannot be reached.
 const RETRY: Duration = Duration::from_secs(2);
 /// How long the boot logo waits for the network before the failure shows.
 const NETWORK_WAIT: Duration = Duration::from_secs(20);
 
-const SECTIONS: [Section; 6] = [Section::Home, Section::Search, Section::Movies, Section::Shows, Section::Settings, Section::Account];
-
 impl App {
     fn signed_in(&self) -> bool {
-        self.nav.root().is_some_and(|e| e.page.screen() == Screen::Home)
+        self.nav.root().is_some_and(|e| e.page.section().is_some())
     }
 
     // ---- going places ----
@@ -226,7 +237,7 @@ impl App {
     }
 
     fn reset(&mut self, page: Box<dyn Page>) {
-        self.rail = None;
+        self.bar = None;
         self.confirm = None;
         self.changed = false;
         self.close_player();
@@ -249,8 +260,7 @@ impl App {
 
     /// Tells the page now on top that it is back.
     fn returned(&mut self) {
-        let at_root = self.nav.top().map(|e| e.id) == self.nav.root().map(|e| e.id);
-        let changed = at_root && std::mem::take(&mut self.changed);
+        let changed = self.at_home() && std::mem::take(&mut self.changed);
         if let Some(entry) = self.nav.top_mut() {
             self.cx.id = entry.id;
             self.cx.top = entry.id;
@@ -259,11 +269,22 @@ impl App {
     }
 
     fn back(&mut self) {
-        if self.nav.back() {
+        let kind = self.nav.top().map_or(Transition::Back, |e| self.turn(e.page.as_ref(), Transition::Close, Transition::Back));
+        if self.nav.back(kind) {
             self.returned();
         } else if self.signed_in() {
-            self.rail = Some(Section::Home);
+            self.open_bar();
         }
+    }
+
+    /// A page with its own picture has its own transition.
+    fn turn(&self, page: &dyn Page, title: Transition, other: Transition) -> Transition {
+        if page.picture(self.cx.size()).is_some() { title } else { other }
+    }
+
+    /// Whether the home page has the screen.
+    pub fn at_home(&self) -> bool {
+        self.nav.top().is_some_and(|e| e.page.section() == Some(Section::Home))
     }
 
     fn unwind(&mut self) {
@@ -273,24 +294,24 @@ impl App {
     }
 
     fn section(&mut self, section: Section) {
-        if section == Section::Account {
-            self.confirm = Some(false);
-            return;
+        let Some(from) = self.nav.root().and_then(|e| e.page.section()) else { return };
+        if from == section {
+            return self.unwind();
         }
-        if !self.signed_in() {
-            return;
-        }
-        let from = self.nav.top().and_then(|e| e.page.section()).map_or(0, |s| s as i32);
-        let kind = if section as i32 > from { Transition::SectionDown } else { Transition::SectionUp };
-        let page: Box<dyn Page> = match section {
-            Section::Search => Box::new(SearchPage::new()),
-            Section::Movies => Box::new(GridPage::new(Kind::Movie)),
-            Section::Shows => Box::new(GridPage::new(Kind::Series)),
-            Section::Settings => Box::new(SettingsPage::default()),
-            _ => return self.unwind(),
-        };
-        self.nav.unwind();
-        self.open(page, kind);
+        let sections = self.sections();
+        let place = |s| sections.iter().position(|&x| x == s);
+        let kind = if place(section) > place(from) { Transition::SectionRight } else { Transition::SectionLeft };
+        let made = self.nav.switch(
+            kind,
+            |page| page.section() == Some(section),
+            || match section {
+                Section::Library(id) => Box::new(GridPage::new(id)),
+                Section::Search => Box::new(SearchPage::new()),
+                Section::Settings => Box::new(SettingsPage::default()),
+                Section::Home | Section::Account => Box::new(HomePage::new()),
+            },
+        );
+        if made { self.load() } else { self.returned() }
     }
 
     fn sign_out(&mut self) {
@@ -374,12 +395,12 @@ impl App {
         while !self.cx.cmds.is_empty() {
             for cmd in std::mem::take(&mut self.cx.cmds) {
                 match cmd {
-                    Cmd::Open(page) => self.open(page, Transition::Forward),
-                    Cmd::Back => self.back(),
-                    Cmd::OpenRail if self.signed_in() => {
-                        self.rail = Some(self.nav.top().and_then(|e| e.page.section()).unwrap_or(Section::Home));
+                    Cmd::Open(page) => {
+                        let kind = self.turn(page.as_ref(), Transition::Open, Transition::Forward);
+                        self.open(page, kind);
                     }
-                    Cmd::OpenRail => {}
+                    Cmd::Back => self.back(),
+                    Cmd::OpenBar => self.open_bar(),
                     Cmd::SignIn => self.go_code(),
                     Cmd::Home => self.go_home(),
                     Cmd::ChangeServer => self.change_server(),
@@ -405,7 +426,7 @@ impl App {
     // ---- input ----
 
     fn typing(&mut self) -> bool {
-        self.rail.is_none() && self.confirm.is_none() && self.nav.top_mut().is_some_and(|e| e.failure == 0 && e.page.keyboard().is_some())
+        self.bar.is_none() && self.confirm.is_none() && self.nav.top_mut().is_some_and(|e| e.failure == 0 && e.page.keyboard().is_some())
     }
 
     /// A key of a real keyboard, as Slint names it.
@@ -502,6 +523,8 @@ impl App {
     }
 
     pub fn key(&mut self, key: Key) {
+        self.cx.running = self.pressed.elapsed() < HELD;
+        self.pressed = Instant::now();
         if self.volume_key(key) {
             return;
         }
@@ -522,24 +545,16 @@ impl App {
         let signed_in = self.signed_in();
         if key == Key::Home {
             if signed_in {
-                self.rail = None;
-                self.unwind();
+                self.bar = None;
+                self.section(Section::Home);
             }
             return;
         }
-        if let Some(on) = self.rail {
-            let at = on as usize;
-            match key {
-                Key::Up => self.rail = Some(SECTIONS[at.saturating_sub(1)]),
-                Key::Down => self.rail = Some(SECTIONS[(at + 1).min(SECTIONS.len() - 1)]),
-                Key::Right | Key::Back => self.rail = None,
-                Key::Ok => {
-                    self.rail = None;
-                    self.section(on);
-                }
-                _ => {}
-            }
-            return;
+        if let Some(at) = self.bar {
+            return self.bar_key(at, key);
+        }
+        if key == Key::Menu && self.nav.top().is_some_and(|e| e.page.section().is_some()) {
+            return self.open_bar();
         }
         let Some(entry) = self.nav.top_mut() else { return };
         self.cx.id = entry.id;
@@ -547,7 +562,7 @@ impl App {
             return entry.page.key(key, &mut self.cx);
         }
         match key {
-            Key::Left if entry.failure_focus == 0 && signed_in => self.cx.cmds.push(Cmd::OpenRail),
+            Key::Up => self.open_bar(),
             Key::Left => entry.failure_focus = entry.failure_focus.saturating_sub(1),
             Key::Right => entry.failure_focus = (entry.failure_focus + 1).min(2),
             Key::Back => self.back(),
@@ -556,7 +571,7 @@ impl App {
                 self.cx.images.retry_failed();
                 entry.page.load(&mut self.cx);
             }
-            Key::Ok if entry.failure_focus == 1 && signed_in => self.open(Box::new(SettingsPage::default()), Transition::Forward),
+            Key::Ok if entry.failure_focus == 1 && signed_in => self.section(Section::Settings),
             Key::Ok if entry.failure_focus == 1 => self.open(Box::new(NetworkStep::new(false)), Transition::Forward),
             Key::Ok => self.change_server(),
             _ => {}
@@ -577,7 +592,6 @@ impl App {
         let ui = window.global::<Ui>();
         let stage = window.global::<StageState>();
         ui.set_confirm(self.confirm.map_or(-1, i32::from));
-        ui.set_rail_focus(self.rail.map_or(-1, |s| s as i32));
         ui.set_toast(self.toast.0);
         ui.set_toast_shown(self.toast.1);
         self.volume.render(&ui);
@@ -588,7 +602,9 @@ impl App {
         stage.set_kind(self.nav.kind());
         // While the page on screen leaves, it is left as it was.
         if self.nav.leaving() {
-            return stage.set_leaving(true);
+            stage.set_leaving(true);
+            self.show_bar(&ui);
+            return self.show_picture(&ui);
         }
         if self.nav.is_empty_screen() {
             return self.swap();
@@ -613,17 +629,14 @@ impl App {
         let ui = window.global::<Ui>();
         let Some(entry) = self.nav.top_mut() else { return };
         self.cx.id = entry.id;
-        self.cx.focused = self.rail.is_none() && self.confirm.is_none();
-        let want = entry.page.render(window, &mut self.cx);
-        let section = entry.page.section();
+        self.cx.focused = self.bar.is_none() && self.confirm.is_none();
+        entry.page.render(window, &mut self.cx);
         ui.set_screen(entry.page.screen());
         ui.set_failure(entry.failure);
         ui.set_failure_focus(entry.failure_focus as i32);
-        ui.set_rail_shown(section.is_some() || self.rail.is_some());
-        ui.set_rail_section(section.map_or(0, |s| s as i32));
-        let want = want.filter(|_| entry.failure == 0);
         let ready = entry.failure != 0 || entry.page.ready();
-        self.show_backdrop(&ui, want);
+        self.show_bar(&ui);
+        self.show_picture(&ui);
         if ready && !self.booting {
             self.boot();
         }
@@ -633,6 +646,13 @@ impl App {
     fn behind(&self, picture: Option<slint::Image>) {
         let Some(screen) = &self.screen else { return };
         screen.set_backdrop(picture.and_then(|p| p.to_rgba8()).unwrap_or_else(crate::images::plain));
+    }
+
+    /// What goes behind the page: it changes as soon as another page is on its way.
+    fn show_picture(&mut self, ui: &Ui) {
+        let size = self.cx.size();
+        let want = self.nav.top().filter(|e| e.failure == 0).and_then(|e| e.page.picture(size));
+        self.show_backdrop(ui, want);
     }
 
     /// The previous picture stays until the next one is ready, then they cross-fade.

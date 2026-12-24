@@ -6,7 +6,9 @@ import { Ui } from "../ui.slint";
 export component Stage inherits Rectangle {
     private property <float> shown: StageState.leaving || StageState.player ? 0 : 1;
     animate shown {
-        duration: StageState.leaving ? Motion.quick : StageState.player ? Motion.slow : Motion.base;
+        duration: StageState.leaving ? Motion.quick : StageState.player ? Motion.slow
+            // Its parts arrive by themselves.
+            : StageState.kind == Transition.open ? 0ms : Motion.base;
         easing: StageState.leaving ? Motion.leave : Motion.enter;
     }
     private property <Transition> kind: StageState.kind;
@@ -19,8 +21,11 @@ export component Stage inherits Rectangle {
     private property <length> far-y: StageState.player ? 0px
         : kind == Transition.forward ? (leaving ? 0px : Motion.shift / 2)
         : kind == Transition.back ? (leaving ? Motion.shift / 2 : 0px)
-        : kind == Transition.section-down ? (leaving ? -Motion.shift : Motion.shift)
-        : kind == Transition.section-up ? (leaving ? Motion.shift : -Motion.shift)
+        : kind == Transition.open ? -Motion.sink
+        : kind == Transition.close ? (leaving ? Motion.sink : -Motion.sink)
+        : 0px;
+    private property <length> far-x: kind == Transition.section-right ? (leaving ? -Motion.slide : Motion.slide)
+        : kind == Transition.section-left ? (leaving ? Motion.slide : -Motion.slide)
         : 0px;
     // Follows the animation itself, so a slow frame never swaps a half visible page.
     Timer {
@@ -32,11 +37,8 @@ export component Stage inherits Rectangle {
             }
         }
     }
-    // The open rail pushes the page aside.
-    private property <length> aside: Ui.rail-focus >= 0 ? Theme.rail-gain : 0px;
-    animate aside { duration: Motion.base; easing: Motion.enter; }
     Rectangle {
-        x: root.aside;
+        x: root.far-x * (1 - root.shown);
         y: root.far-y * (1 - root.shown);
         width: root.width;
         height: root.height;

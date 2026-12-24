@@ -22,14 +22,15 @@ export component Heading inherits Label {
 
 export component Progress inherits Rectangle {
     in property <float> value;
+    in property <float> strength: 1;
     height: 8px;
     border-radius: self.height / 2;
-    background: Theme.track;
+    background: Theme.track.with-alpha(root.strength);
     Rectangle {
         x: 0;
         width: parent.width * clamp(root.value, 0, 1);
         border-radius: parent.border-radius;
-        background: Theme.tx;
+        background: Theme.tx.with-alpha(root.strength);
     }
 }
 
@@ -37,10 +38,12 @@ export component Progress inherits Rectangle {
 export component FocusRing inherits Rectangle {
     in property <length> radius;
     in property <bool> shown;
+    in property <float> strength: 1;
     Rectangle {
-        opacity: root.shown ? 1 : 0;
+        private property <float> lit: root.shown ? 1 : 0;
+        opacity: lit * root.strength;
         visible: self.opacity > 0;
-        animate opacity { duration: Motion.quick; easing: Motion.enter; }
+        animate lit { duration: Motion.quick; easing: Motion.enter; }
         x: -Theme.ring-offset;
         y: -Theme.ring-offset;
         width: root.width + 2 * Theme.ring-offset;

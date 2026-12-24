@@ -13,6 +13,8 @@ pub type Pixels = SharedPixelBuffer<Rgba8Pixel>;
 /// How long a fade or a zoom takes.
 const MOVE: Duration = Duration::from_millis(400);
 const ZOOM: f64 = 0.12;
+/// How much closer a picture is when it starts to arrive.
+const ARRIVAL: f64 = 0.05;
 /// Frames after which nothing on its way to the display uses a removed picture any more.
 const RETIRED: u8 = 3;
 
@@ -104,8 +106,9 @@ impl Backdrop {
         let (shown, zoom) = (self.shown.at(now), self.zoom.at(now));
         output.place(request, 0, self.lower.as_ref().filter(|_| !gone), shown, zoom)?;
         // Over the lower one, so that both together never let the background through.
-        let upper = self.upper.as_ref().map(|(picture, fade)| (picture, fade.at(now) * shown));
-        output.place(request, 1, upper.map(|u| u.0), upper.map_or(0.0, |u| u.1), zoom)?;
+        let upper = self.upper.as_ref().map(|(picture, fade)| (picture, fade.at(now)));
+        let fade = upper.map_or(1.0, |u| u.1);
+        output.place(request, 1, upper.map(|u| u.0), fade * shown, zoom + (1.0 - fade) * ARRIVAL)?;
         Ok(self.upper.is_some() || wanted.picture.borrow().is_some() || self.shown.moving(now) || self.zoom.moving(now))
     }
 

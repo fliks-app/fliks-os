@@ -42,6 +42,8 @@ export component TitleArt inherits Rectangle {
 export component MetaLine inherits HorizontalLayout {
     in property <Meta> meta;
     in property <bool> with-minutes: true;
+    in property <color> ink: Theme.tx;
+    in property <[string]> tags;
     height: 36px;
     alignment: start;
     spacing: 22px;
@@ -51,13 +53,25 @@ export component MetaLine inherits HorizontalLayout {
             alignment: center;
             Icon { size: Theme.body; source: @image-url("../icons/star.svg"); colorize: Theme.star; }
         }
-        Label { text: @tr("{}.{}", floor(root.meta.rating / 10), mod(root.meta.rating, 10)); }
+        Label { color: root.ink; text: @tr("{}.{}", floor(root.meta.rating / 10), mod(root.meta.rating, 10)); }
     }
-    if meta.year > 0: Label { text: root.meta.year; }
+    if meta.year > 0: Label { color: root.ink; text: root.meta.year; }
     if with-minutes && meta.minutes > 0: Label {
+        color: root.ink;
         text: root.meta.minutes >= 60 ? @tr("{} h {} min", floor(root.meta.minutes / 60), mod(root.meta.minutes, 60)) : @tr("{} min", root.meta.minutes);
     }
-    if meta.genres != "": Label { text: root.meta.genres; overflow: elide; min-width: 0px; horizontal-stretch: 1; }
+    if meta.genres != "": Label { color: root.ink; text: root.meta.genres; overflow: elide; min-width: 0px; horizontal-stretch: tags.length > 0 ? 0 : 1; }
+    for tag in root.tags: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: name.preferred-width + 20px;
+            height: 34px;
+            border-radius: 8px;
+            border-width: 2px;
+            border-color: Theme.track;
+            name := Label { x: 10px; height: parent.height; font-size: 22px; font-weight: 600; color: root.ink; text: tag; }
+        }
+    }
 }
 
 export component Overview inherits Label {

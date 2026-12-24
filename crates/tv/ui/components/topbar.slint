@@ -1,0 +1,124 @@
+import { Theme } from "../theme.slint";
+import { Motion, StageState } from "../motion.slint";
+import { Ui } from "../ui.slint";
+import { Icon, Label } from "basics.slint";
+
+// One of several choices, told apart by its strength and size alone.
+component Choice {
+    in property <bool> focused;
+    in property <bool> selected;
+    // One of its neighbours has the focus.
+    in property <bool> passed-over;
+    in property <float> seen: 1;
+    private property <float> strength: focused ? 1 : passed-over ? 0.4 : selected ? 0.85 : 0.5;
+    animate strength { duration: Motion.quick; easing: Motion.enter; }
+    opacity: strength * seen;
+    transform-scale: focused ? 1.18 : 1;
+    animate transform-scale { duration: Motion.quick; easing: Motion.enter; }
+    @children
+}
+
+// Names side by side; a strip too long keeps the current one in the middle.
+component TabStrip inherits Rectangle {
+    in property <[string]> tabs;
+    in property <int> selected: -1;
+    in property <int> current: -1;
+    private property <length> middle;
+    private property <length> scroll: clamp(middle - self.width / 2, 0px, max(0px, strip.preferred-width - self.width));
+    animate scroll { duration: Motion.base; easing: Motion.enter; }
+    height: 64px;
+    clip: true;
+    strip := HorizontalLayout {
+        x: -root.scroll;
+        width: self.preferred-width;
+        spacing: 4px;
+        for tab[i] in root.tabs: cell := Rectangle {
+            private property <bool> here: i == (root.current >= 0 ? root.current : root.selected);
+            private property <length> center: self.x + self.width / 2;
+            private property <length> from: self.x - root.scroll;
+            function mark() {
+                if (here) {
+                    root.middle = self.center;
+                }
+            }
+            init => { self.mark(); }
+            changed here => { self.mark(); }
+            changed center => { self.mark(); }
+            width: name.preferred-width + 52px;
+            Choice {
+                x: 26px;
+                width: name.preferred-width;
+                focused: root.current == i;
+                selected: root.selected == i;
+                passed-over: root.current >= 0;
+                // A name the edge cuts fades out as it goes.
+                seen: clamp(1 - max(-cell.from, cell.from + cell.width - root.width) / cell.width, 0, 1);
+                name := Label {
+                    height: parent.height;
+                    font-weight: 700;
+                    text: tab != "" ? tab : @tr("Home");
+                }
+            }
+        }
+    }
+}
+
+export component TopBar inherits Rectangle {
+    private property <bool> shown: Ui.bar-shown && !StageState.player;
+    private property <length> away: shown ? 0px : -130px;
+    opacity: shown ? 1 : 0;
+    visible: self.opacity > 0;
+    animate opacity, away { duration: Motion.base; easing: Motion.enter; }
+    Image {
+        x: Theme.page-margin;
+        y: root.away + 41px;
+        width: 53px;
+        height: 58px;
+        source: @image-url("../fliks.png");
+    }
+    TabStrip {
+        x: 176px;
+        y: root.away + 38px;
+        width: tools.x - self.x - 40px;
+        tabs: Ui.tabs;
+        selected: Ui.tab;
+        current: Ui.tab-focus;
+    }
+    tools := Rectangle {
+        x: parent.width - Theme.page-margin - 336px;
+        y: root.away + 38px;
+        width: 216px;
+        height: 64px;
+        for tool[i] in [
+            { icon: @image-url("../icons/search.svg"), name: @tr("Search") },
+            { icon: @image-url("../icons/settings.svg"), name: @tr("Settings") },
+            { icon: @image-url("../icons/user.svg"), name: @tr("Account") },
+        ]: Rectangle {
+            x: i * 76px;
+            width: self.height;
+            Choice {
+                focused: Ui.tool-focus == i;
+                selected: Ui.tool == i;
+                passed-over: Ui.tool-focus >= 0;
+                Icon { size: 34px; source: tool.icon; colorize: Theme.tx; }
+            }
+            Label {
+                x: (parent.width - self.width) / 2;
+                y: 72px;
+                height: 34px;
+                font-size: Theme.caption;
+                font-weight: 600;
+                text: tool.name;
+                opacity: Ui.tool-focus == i ? 1 : 0;
+                animate opacity { duration: Motion.quick; easing: Motion.enter; }
+            }
+        }
+    }
+    Label {
+        x: parent.width - Theme.page-margin - self.width;
+        y: root.away + 38px;
+        height: 64px;
+        font-weight: 700;
+        text: Ui.clock;
+    }
+}

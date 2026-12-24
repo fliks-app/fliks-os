@@ -11,8 +11,8 @@ export global Theme {
     out property <color> track: #7d878f;
     out property <color> scrim: #000000b0;
     out property <color> black: #000000;
-    // How much the page dims behind the open rail.
-    out property <float> dim: 0.35;
+    // How much of the rows without focus shows.
+    out property <float> dim: 0.55;
 
     out property <length> caption: 24px;
     out property <length> small: 26px;
@@ -27,11 +27,8 @@ export global Theme {
     out property <length> digit: 104px;
 
     out property <length> page-margin: 96px;
-    out property <length> rail-content: 188px;
-    out property <length> rail-width: 360px;
-    out property <length> rail-edge: 46px;
-    // How far the page moves right when the rail opens.
-    out property <length> rail-gain: 218px;
+    // Where a page starts under the top bar.
+    out property <length> page-top: 178px;
     out property <length> gap-s: 16px;
     out property <length> gap: 24px;
     out property <length> ring: 6px;

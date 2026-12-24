@@ -28,12 +28,6 @@ msgstr "Accueil"
 msgid "Search"
 msgstr "Recherche"
 
-msgid "Movies"
-msgstr "Films"
-
-msgid "Shows"
-msgstr "Séries"
-
 msgid "Account"
 msgstr "Compte"
 
@@ -85,14 +79,8 @@ msgstr "Reprendre à {}"
 msgid "Play"
 msgstr "Lire"
 
-msgid "Remove from likes"
-msgstr "Retirer des favoris"
-
 msgid "Like"
 msgstr "J’aime"
-
-msgid "Mark as unwatched"
-msgstr "Marquer comme non vu"
 
 msgid "Mark as watched"
 msgstr "Marquer comme vu"
@@ -116,6 +104,11 @@ msgid "{n} of {} watched"
 msgid_plural "{n} of {} watched"
 msgstr[0] "{n} vu sur {}"
 msgstr[1] "{n} vus sur {}"
+
+msgid "{n} episode"
+msgid_plural "{n} episodes"
+msgstr[0] "{n} épisode"
+msgstr[1] "{n} épisodes"
 
 msgid "{}. {}"
 msgstr "{}. {}"
@@ -152,11 +145,6 @@ msgstr "Télécommande connectée"
 
 msgid "That did not work"
 msgstr "Cela n’a pas fonctionné"
-
-msgid "{n} episode"
-msgid_plural "{n} episodes"
-msgstr[0] "{n} épisode"
-msgstr[1] "{n} épisodes"
 
 msgid "Network"
 msgstr "Réseau"
@@ -713,3 +701,38 @@ msgstr "Sous-titres incrustés"
 
 msgid "Audio codec not supported"
 msgstr "Codec audio non pris en charge"
+
+msgid "See details"
+msgstr "Voir la fiche"
+
+msgid "Liked"
+msgstr "Aimé"
+
+msgid "Sort and filter"
+msgstr "Trier et filtrer"
+
+msgid "Genre"
+msgstr "Genre"
+
+msgid "Sort by"
+msgstr "Trier par"
+
+msgid "All"
+msgstr "Tous"
+
+msgid "Title"
+msgstr "Titre"
+
+msgid "Year"
+msgstr "Année"
+
+msgid "{n} title"
+msgid_plural "{n} titles"
+msgstr[0] "{n} titre"
+msgstr[1] "{n} titres"
+
+msgid "Starring"
+msgstr "Avec"
+
+msgid "Directed by"
+msgstr "De"

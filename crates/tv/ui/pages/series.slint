@@ -1,7 +1,7 @@
 import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
 import { Icon, Label, Progress, FocusRing } from "../components/basics.slint";
-import { Button, ButtonRow } from "../components/button.slint";
+import { Button, ButtonRow, LikeButton } from "../components/button.slint";
 import { RowView, RowKind } from "../components/sheet.slint";
 import { Meta, TitleArt, MetaLine, Overview } from "../components/meta.slint";
 import { Reveal } from "../components/reveal.slint";
@@ -88,19 +88,28 @@ component Episode inherits Rectangle {
 
 export component SeriesPage inherits Rectangle {
     // The column starts level with the first episode and stacks under the title, logo or not.
-    art := TitleArt {
-        x: Theme.page-margin;
-        // Text carries some space above its capitals.
-        y: SeriesData.meta.has-logo ? 96px : 84px;
-        width: SeriesData.meta.has-logo ? 400px : 470px;
-        height: SeriesData.meta.has-logo ? min(170px, self.width * self.logo-ratio) : min(170px, self.text-height);
-        meta: SeriesData.meta;
-        title-size: Theme.display;
-        from-top: true;
+    Reveal {
+        aside: Motion.aside;
+        art := TitleArt {
+            x: Theme.page-margin;
+            // Text carries some space above its capitals.
+            y: SeriesData.meta.has-logo ? 96px : 84px;
+            width: SeriesData.meta.has-logo ? 400px : 470px;
+            height: SeriesData.meta.has-logo ? min(170px, self.width * self.logo-ratio) : min(170px, self.text-height);
+            meta: SeriesData.meta;
+            title-size: Theme.display;
+            from-top: true;
+        }
     }
     private property <length> below: art.y + art.height + Theme.gap;
-    MetaLine { x: Theme.page-margin; y: root.below; width: 500px; meta: SeriesData.meta; with-minutes: false; }
+    Reveal {
+        aside: Motion.aside;
+        index: 1;
+        MetaLine { x: Theme.page-margin; y: root.below; width: 500px; meta: SeriesData.meta; with-minutes: false; }
+    }
     if SeriesData.loaded: Reveal {
+        aside: Motion.aside;
+        index: 2;
         ButtonRow {
             x: Theme.page-margin;
             y: root.below + 62px;
@@ -111,13 +120,12 @@ export component SeriesPage inherits Rectangle {
                 text: SeriesData.resume-seconds > 0 ? @tr("Resume E{}", SeriesData.resume-episode) : @tr("Play E{}", SeriesData.resume-episode);
                 focused: SeriesData.button == 0;
             }
-            Button {
-                has-icon: true;
-                icon: @image-url("../icons/heart.svg");
-                focused: SeriesData.button == 1;
-                icon-color: SeriesData.liked ? Theme.pr : self.focused ? Theme.bg : Theme.tx;
-            }
+            LikeButton { liked: SeriesData.liked; focused: SeriesData.button == 1; }
         }
+    }
+    if SeriesData.loaded: Reveal {
+        aside: Motion.aside;
+        index: 3;
         Rectangle {
             x: 70px;
             y: root.below + 186px - SeriesData.season-first * 80px;
@@ -145,7 +153,8 @@ export component SeriesPage inherits Rectangle {
         }
     }
     if SeriesData.loaded: Reveal {
-        index: 2;
+        index: 4;
+        rise: 90px;
         Rectangle {
             x: 640px;
             y: 78px - SeriesData.first * 231px;

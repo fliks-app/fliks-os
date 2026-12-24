@@ -1,89 +1,75 @@
 import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
 import { Heading } from "../components/basics.slint";
+import { Button, ButtonRow, PlayButton } from "../components/button.slint";
 import { Spinner } from "../components/spinner.slint";
-import { Card, Captions } from "../components/tile.slint";
-import { Shelf } from "../components/shelf.slint";
-import { Meta, TitleArt, MetaLine, Overview } from "../components/meta.slint";
+import { Card } from "../components/tile.slint";
+import { Shelf, Caption } from "../components/shelf.slint";
+import { Meta } from "../components/meta.slint";
+import { Hero } from "../components/hero.slint";
 import { Reveal } from "../components/reveal.slint";
 
 // kind: 0 continue watching, 1 recently added, 2 a library
-export struct HomeRow { kind: int, name: string, cards: [Card], first: int, y: length, shown: bool }
+export struct HomeRow { kind: int, name: string, cards: [Card], scroll: length, y: length, shown: bool, dim: bool, caption: Caption }
 
 export global HomeData {
     in property <bool> loaded;
     in property <[HomeRow]> rows;
-    in property <int> row;
-    in property <Meta> info-a;
-    in property <Meta> info-b;
-    in property <bool> info-b-front;
-}
-
-// What is known about the focused card; two of them cross-fade.
-component Info inherits Rectangle {
-    in property <bool> on;
+    // The title on top, in its picture, and its button with focus.
     in property <Meta> meta;
-    opacity: on ? 1 : 0;
-    visible: self.opacity > 0;
-    // Arrives with the picture behind it; the old text leaves faster, so the two hardly mix.
-    animate opacity { duration: root.on ? Motion.slow : Motion.quick; easing: Motion.enter; }
-    VerticalLayout {
-        alignment: end;
-        padding-bottom: 10px;
-        spacing: Theme.gap;
-        TitleArt { meta: root.meta; height: 130px; }
-        MetaLine { meta: root.meta; }
-        Overview { text: root.meta.overview; height: 116px; }
-    }
+    in property <bool> playable;
+    in property <int> resume-seconds;
+    in property <bool> on-top;
+    in property <int> button: -1;
 }
 
 export component HomePage inherits Rectangle {
     if !HomeData.loaded: Spinner { }
-    if HomeData.loaded: Reveal {
-        x: Theme.rail-content;
-        y: 92px;
-        width: 800px;
-        height: 436px;
-        Info { width: 100%; height: 100%; on: !HomeData.info-b-front; meta: HomeData.info-a; }
-        Info { width: 100%; height: 100%; on: HomeData.info-b-front; meta: HomeData.info-b; }
-    }
-
-    // The focused row stays at y 560; the whole stack slides under it.
-    Rectangle {
-        x: Theme.rail-content;
-        y: 560px - (HomeData.row < HomeData.rows.length ? HomeData.rows[HomeData.row].y : 0px);
-        width: 0;
-        height: 0;
-        animate y { duration: Motion.base; easing: Motion.enter; }
-        for row[r] in HomeData.rows: Rectangle {
-            x: 0;
-            y: row.y;
-            width: root.width - Theme.rail-content;
-            height: 402px;
-            opacity: row.shown ? 1 : 0;
-            visible: self.opacity > 0;
-            animate opacity { duration: Motion.base; easing: Motion.enter; }
-            Reveal {
-                index: r + 1;
-                Heading {
-                    x: 0;
-                    y: 0;
-                    height: 44px;
-                    text: row.kind == 0 ? @tr("Continue watching") : row.kind == 1 ? @tr("Recently added") : row.name;
+    if HomeData.loaded: Rectangle {
+        y: HomeData.on-top ? 0px : -260px;
+        width: root.width;
+        height: 1080px;
+        opacity: HomeData.on-top ? 1 : 0;
+        visible: self.opacity > 0;
+        animate y { duration: Motion.slow; easing: Motion.enter; }
+        animate opacity { duration: HomeData.on-top ? Motion.slow : Motion.quick; easing: Motion.enter; }
+        Hero { x: Theme.page-margin; y: 0; base: 320px; meta: HomeData.meta; }
+        Reveal {
+            aside: Motion.aside;
+            index: 3;
+            ButtonRow {
+                x: Theme.page-margin;
+                y: 502px;
+                if HomeData.playable: PlayButton { seconds: HomeData.resume-seconds; focused: HomeData.button == 0; }
+                Button {
+                    has-icon: true;
+                    icon: @image-url("../icons/film.svg");
+                    text: @tr("See details");
+                    focused: HomeData.button == 1;
                 }
-                if row.kind == 0: Shelf {
-                    x: 0;
-                    y: 72px;
-                    card-width: 380px;
-                    tile-height: 214px;
-                    gap: 36px;
-                    radius: Theme.radius-card;
-                    captions: Captions.all;
-                    cards: row.cards;
-                    first: row.first;
-                }
-                if row.kind != 0: Shelf { x: 0; y: 72px; cards: row.cards; first: row.first; }
             }
+        }
+    }
+    for row[r] in HomeData.rows: Rectangle {
+        x: Theme.page-margin;
+        y: row.y;
+        width: root.width - Theme.page-margin;
+        height: 360px;
+        // Each part takes it: on the whole row it would cost the Pi's GPU a layer as wide as the screen.
+        private property <float> strength: !row.shown ? 0 : row.dim ? Theme.dim : 1;
+        visible: strength > 0;
+        animate y { duration: Motion.slow; easing: Motion.enter; }
+        animate strength { duration: Motion.base; easing: Motion.enter; }
+        Reveal {
+            index: r + 1;
+            Heading {
+                x: 0;
+                y: 0;
+                height: 44px;
+                opacity: strength;
+                text: row.kind == 0 ? @tr("Continue watching") : row.kind == 1 ? @tr("Recently added") : row.name;
+            }
+            Shelf { x: 0; y: 60px; cards: row.cards; scroll: row.scroll; room: root.width - 2 * Theme.page-margin; caption: row.caption; strength: strength; }
         }
     }
 }

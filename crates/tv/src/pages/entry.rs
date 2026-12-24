@@ -7,7 +7,6 @@ use fliks_core::keyboard::{Event, Keyboard};
 use slint::{ComponentHandle, SharedString, VecModel};
 
 use super::{Cmd, Cx, Page};
-use crate::images::Spec;
 use crate::{AppWindow, EntryData, Note, Screen, Title, draw};
 
 pub struct EntryPage {
@@ -47,7 +46,7 @@ impl Page for EntryPage {
         }
     }
 
-    fn render(&mut self, window: &AppWindow, cx: &mut Cx) -> Option<Spec> {
+    fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         draw::keyboard(window, &self.chars, &self.keyboard, cx.focused);
         let data = window.global::<EntryData>();
         data.set_title(self.title);
@@ -57,6 +56,5 @@ impl Page for EntryPage {
         data.set_reveal_focused(false);
         data.set_submit(2);
         data.set_note(Note::None);
-        None
     }
 }

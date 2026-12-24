@@ -8,7 +8,6 @@ use fliks_system::remotes::{DeviceId, UserMaps};
 use slint::{ComponentHandle, Timer, TimerMode};
 
 use super::{Cmd, Cx, Page, remote_key};
-use crate::images::Spec;
 use crate::{AppWindow, Note, Screen, WelcomeData};
 
 const KEYS: [Key; 11] =
@@ -131,7 +130,7 @@ impl Page for LearnPage {
         true
     }
 
-    fn render(&mut self, window: &AppWindow, _cx: &mut Cx) -> Option<Spec> {
+    fn render(&mut self, window: &AppWindow, _cx: &mut Cx) {
         let data = window.global::<WelcomeData>();
         let at = self.at.min(KEYS.len() - 1);
         data.set_learning(true);
@@ -139,7 +138,6 @@ impl Page for LearnPage {
         data.set_note(self.note);
         data.set_step(at as i32 + 1);
         data.set_steps(KEYS.len() as i32);
-        None
     }
 }
 

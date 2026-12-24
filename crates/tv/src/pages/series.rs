@@ -9,7 +9,7 @@ use slint::{ComponentHandle, VecModel};
 use super::player::Target;
 use super::{Cmd, Cx, Page};
 use crate::draw::{self, scroll, slots, sync};
-use crate::images::{Shade, Spec};
+use crate::images::{Fit, Spec};
 use crate::{AppWindow, EpisodeRow, Screen, SeasonRow, SeriesData};
 
 const SLOTS: usize = 8;
@@ -189,7 +189,11 @@ impl Page for SeriesPage {
         }
     }
 
-    fn render(&mut self, window: &AppWindow, cx: &mut Cx) -> Option<Spec> {
+    fn picture(&self, size: (f32, f32)) -> Option<Spec> {
+        draw::behind(&self.media, size)
+    }
+
+    fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let data = window.global::<SeriesData>();
         let left = !self.on_episodes && cx.focused;
         data.set_meta(draw::meta(&mut cx.images, &self.media));
@@ -209,12 +213,12 @@ impl Page for SeriesPage {
         let rows = slots(start, episodes.len(), SLOTS).into_iter().map(|index| {
             let Some((i, episode)) = index.and_then(|i| Some((i, episodes.get(i)?))) else { return EpisodeRow::default() };
             let watched = self.watched.contains(&episode.id);
-            let (image, _) = draw::card(&mut cx.images, episode.still_url.as_deref(), 304, 171, 12);
+            let still = episode.still_url.as_deref().map(|u| Spec::new(u, 304, 171, Fit::Cover(12)));
             EpisodeRow {
                 number: episode.episode_number,
                 title: episode.title.as_deref().unwrap_or_default().into(),
                 overview: episode.overview.as_deref().unwrap_or_default().into(),
-                image,
+                image: draw::ready(&mut cx.images, still).0,
                 minutes: episode.runtime.unwrap_or(0),
                 progress: if watched { 0.0 } else { self.progress.get(&episode.id).map_or(0.0, |p| p / 100.0) },
                 watched,
@@ -234,7 +238,6 @@ impl Page for SeriesPage {
         data.set_resume_episode(next.map_or(1, |e| e.episode_number));
         let resume = self.resume.as_ref().filter(|r| next.is_some_and(|e| Some(e.id) == r.episode_id));
         data.set_resume_seconds(resume.map_or(0, |r| r.position_seconds as i32));
-        draw::backdrop(&self.media, Shade::Series, cx.size())
     }
 }
 

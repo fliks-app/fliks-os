@@ -8,23 +8,11 @@ use slint::{ComponentHandle, ModelRc};
 
 use super::controls::Menu;
 use super::{STATS, Session, Trouble, stats};
-use crate::draw::{scroll, sync};
+use crate::draw::{clock, scroll, sync};
 use crate::video::Video;
 use crate::{AppWindow, PlayerChoice, PlayerData};
 
 const MENU_ROWS: usize = 9;
-
-/// The local time of day, `seconds` from now.
-fn clock(seconds: f64) -> String {
-    // SAFETY: `localtime_r` fills the zeroed struct it is given.
-    let tm = unsafe {
-        let at = libc::time(std::ptr::null_mut()) + seconds as libc::time_t;
-        let mut tm: libc::tm = std::mem::zeroed();
-        libc::localtime_r(&at, &mut tm);
-        tm
-    };
-    format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)
-}
 
 /// What a subtitle says about itself besides its language.
 fn flags(s: &Subtitle) -> i32 {

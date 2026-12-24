@@ -1,30 +1,39 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::time::Duration;
 
 use fliks_core::api::{Client, Result};
 use fliks_core::focus::{Focus, Key, Vertical};
-use fliks_core::models::{ContinueItem, Library, List, Media};
-use slint::{ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
+use fliks_core::models::{ContinueItem, Kind, Library, List, Media};
+use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::player::Target;
 use super::{Cmd, Cx, Page, Section, title};
-use crate::draw::{self, near, scroll, sync};
-use crate::images::{Shade, Spec};
-use crate::{AppWindow, Card, HomeData, HomeRow, Screen};
+use crate::draw::{self, sync};
+use crate::images::Spec;
+use crate::shelf::{Follow, Shelf, Shown};
+use crate::{AppWindow, HomeData, HomeRow, Screen};
 
-/// How long focus rests before the information and the picture follow it.
-const SETTLE: Duration = Duration::from_millis(150);
-/// Heights of a row, from its heading to the space before the next one.
-const RESUME_ROW: f32 = 424.0;
-const POSTER_ROW: f32 = 462.0;
+/// Where the rows start, under the title on top and once it has left.
+const LOW: f32 = 670.0;
+const HIGH: f32 = 56.0;
+/// A row: its heading, its posters, what is under the focused one, the space before the next.
+const HEAD: f32 = 60.0;
+const POSTERS: f32 = 300.0;
+const CAPTION: f32 = 104.0;
+const SPACE: f32 = 70.0;
 
 struct Item {
     media: Media,
-    /// The episode a "continue watching" card resumes.
+    resume: Option<Resumed>,
+}
+
+/// Where a "continue watching" title was left.
+struct Resumed {
     episode: Option<i64>,
-    /// Continue watching only: episode label, minutes left, progress, still.
-    resume: Option<(String, i32, f32, Option<String>)>,
+    label: String,
+    minutes: i32,
+    progress: f32,
+    seconds: f64,
 }
 
 struct Row {
@@ -32,25 +41,26 @@ struct Row {
     kind: i32,
     name: String,
     items: Vec<Item>,
-    first: usize,
+}
+
+struct Loaded {
+    rows: Vec<Row>,
+    libraries: Vec<Library>,
 }
 
 pub struct HomePage {
     rows: Vec<Row>,
     focus: Focus,
+    /// Focus is on the title on top, on this button.
+    on_top: bool,
+    button: usize,
     loaded: bool,
-    /// The card the information and the picture are about.
-    settled: Option<(usize, usize)>,
-    settle: Timer,
+    follow: Follow,
     /// Full records of "continue watching" titles, and those being asked for.
     details: HashMap<i64, Media>,
     asked: HashSet<i64>,
-    /// The title of the front information layer, and which layer that is.
-    info: (i64, bool),
-    /// The picture that goes with it.
-    picture: Option<Spec>,
     model: Rc<VecModel<HomeRow>>,
-    cards: Vec<Rc<VecModel<Card>>>,
+    shelves: Vec<Shelf>,
 }
 
 impl HomePage {
@@ -58,40 +68,42 @@ impl HomePage {
         Self {
             rows: Vec::new(),
             focus: Focus::new(&[], Vertical::Remember),
+            on_top: true,
+            button: 0,
             loaded: false,
-            settled: None,
-            settle: Timer::default(),
+            follow: Follow::default(),
             details: HashMap::new(),
             asked: HashSet::new(),
-            info: (0, false),
-            picture: None,
             model: Rc::default(),
-            cards: Vec::new(),
+            shelves: Vec::new(),
         }
     }
 
-    fn set_rows(&mut self, cx: &mut Cx, mut rows: Vec<Row>) {
-        // A reload keeps each row where it was.
-        for row in &mut rows {
-            if let Some(old) = self.rows.iter().find(|r| r.kind == row.kind && r.name == row.name) {
-                row.first = old.first.min(row.items.len().saturating_sub(1));
-            }
-        }
-        self.focus.resize(&rows.iter().map(|r| r.items.len()).collect::<Vec<_>>());
-        self.rows = rows;
+    fn set(&mut self, cx: &mut Cx, data: Loaded) {
+        cx.libraries = data.libraries;
+        self.focus.resize(&data.rows.iter().map(|r| r.items.len()).collect::<Vec<_>>());
+        self.rows = data.rows;
         self.loaded = true;
+        self.on_top |= self.rows.is_empty();
         self.settle(cx);
     }
 
-    fn item(&self, at: (usize, usize)) -> Option<&Item> {
-        self.rows.get(at.0).and_then(|r| r.items.get(at.1))
+    fn item(&self, (row, col): (usize, usize)) -> Option<&Item> {
+        self.rows.get(row)?.items.get(col)
     }
 
-    /// Focus has rested: show what it is on, and ask for what is missing about it and its neighbours.
+    fn at(&self) -> (usize, usize) {
+        if self.on_top { (0, 0) } else { (self.focus.row(), self.focus.col()) }
+    }
+
+    fn media<'a>(&'a self, item: &'a Item) -> &'a Media {
+        self.details.get(&item.media.id).unwrap_or(&item.media)
+    }
+
+    /// Focus has rested: asks for what is missing about the card and its neighbours.
     fn settle(&mut self, cx: &mut Cx) {
-        let at = (self.focus.row(), self.focus.col());
-        self.settled = Some(at);
-        for id in around(at).filter_map(|at| self.item(at)).filter(|i| i.resume.is_some()).map(|i| i.media.id).collect::<Vec<_>>() {
+        self.follow.settle();
+        for id in around(self.at()).filter_map(|at| self.item(at)).filter(|i| i.resume.is_some()).map(|i| i.media.id).collect::<Vec<_>>() {
             if self.details.contains_key(&id) || !self.asked.insert(id) {
                 continue;
             }
@@ -107,14 +119,47 @@ impl HomePage {
         }
     }
 
-    /// OK on a card.
-    fn activate(&mut self, cx: &mut Cx) {
-        let Some(item) = self.item((self.focus.row(), self.focus.col())) else { return };
-        if item.resume.is_some() {
-            return cx.cmds.push(Cmd::Play(Target { media: item.media.id, episode: item.episode }));
+    /// A show has nothing to play before one of its episodes is chosen.
+    fn playable(item: &Item) -> bool {
+        item.resume.is_some() || item.media.kind == Kind::Movie
+    }
+
+    fn play(&self, cx: &mut Cx) {
+        if let Some(item) = self.item(self.at()).filter(|i| Self::playable(i)) {
+            let episode = item.resume.as_ref().and_then(|r| r.episode);
+            cx.cmds.push(Cmd::Play(Target { media: item.media.id, episode }));
         }
-        let media = self.details.get(&item.media.id).unwrap_or(&item.media).clone();
-        cx.cmds.push(Cmd::Open(title(media)));
+    }
+
+    fn open(&self, cx: &mut Cx) {
+        if let Some(item) = self.item(self.at()) {
+            cx.cmds.push(Cmd::Open(title(self.media(item).clone())));
+        }
+    }
+
+    /// The title on top is the first card.
+    fn go_top(&mut self) {
+        self.focus.set(0, 0);
+        self.on_top = true;
+    }
+
+    fn top_key(&mut self, key: Key, cx: &mut Cx) {
+        let first = usize::from(!self.item((0, 0)).is_some_and(Self::playable));
+        self.button = self.button.max(first);
+        match key {
+            Key::Left => self.button = first,
+            Key::Right => self.button = 1,
+            Key::Up => cx.cmds.push(Cmd::OpenBar),
+            Key::Back => cx.cmds.push(Cmd::Back),
+            Key::Down if !self.rows.is_empty() => {
+                self.on_top = false;
+                self.follow.moved(cx, Self::settle);
+            }
+            Key::Ok if self.button == 0 => self.play(cx),
+            Key::Ok => self.open(cx),
+            Key::PlayPause => self.play(cx),
+            _ => {}
+        }
     }
 }
 
@@ -132,7 +177,7 @@ impl Page for HomePage {
     }
 
     fn load(&mut self, cx: &mut Cx) {
-        cx.fetch(load_rows, |page: &mut Self, cx, rows| page.set_rows(cx, rows));
+        cx.fetch(load, |page: &mut Self, cx, data| page.set(cx, data));
     }
 
     fn returned(&mut self, changed: bool, cx: &mut Cx) {
@@ -142,109 +187,75 @@ impl Page for HomePage {
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
+        if self.on_top {
+            return self.top_key(key, cx);
+        }
         match key {
-            Key::Ok => self.activate(cx),
-            Key::PlayPause if self.item((self.focus.row(), self.focus.col())).is_some_and(|i| i.resume.is_some()) => self.activate(cx),
-            Key::Back => cx.cmds.push(Cmd::Back),
+            Key::Ok => self.open(cx),
+            Key::PlayPause => self.play(cx),
+            Key::Back => self.go_top(),
+            Key::Up if self.focus.row() == 0 => self.go_top(),
             _ => {
-                if !self.focus.press(key) {
-                    if key == Key::Left {
-                        cx.cmds.push(Cmd::OpenRail);
-                    }
-                    return;
+                if self.focus.press(key) {
+                    self.follow.moved(cx, Self::settle);
                 }
-                let (row, col) = (self.focus.row(), self.focus.col());
-                if let Some(shelf) = self.rows.get_mut(row) {
-                    let visible = across(cx, shelf.kind);
-                    shelf.first = scroll(shelf.first, col, visible);
-                }
-                cx.after(&self.settle, TimerMode::SingleShot, SETTLE, Self::settle);
             }
         }
     }
 
-    fn render(&mut self, window: &AppWindow, cx: &mut Cx) -> Option<Spec> {
+    fn at_top(&self) -> bool {
+        self.on_top
+    }
+
+    fn picture(&self, size: (f32, f32)) -> Option<Spec> {
+        self.item((0, 0)).filter(|_| self.on_top).and_then(|i| draw::backdrop(&i.media, size))
+    }
+
+    fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let data = window.global::<HomeData>();
         data.set_loaded(self.loaded);
-        let (row, col) = (self.focus.row(), self.focus.col());
+        let row = self.focus.row();
         let size = cx.size();
-        let fitting = [across(cx, 0), across(cx, 1)];
         let images = &mut cx.images;
 
-        // The neighbours are made ready too; the settled card comes last, so it is served first.
-        for at in self.settled.into_iter().flat_map(around) {
-            let Some(item) = self.rows.get(at.0).and_then(|r| r.items.get(at.1)) else { continue };
-            let media = self.details.get(&item.media.id).unwrap_or(&item.media);
-            let meta = draw::meta(images, media);
-            let picture = draw::backdrop(&item.media, Shade::Home, size);
-            let pictured = picture.as_ref().is_none_or(|spec| images.settled(spec));
-            let complete = pictured && (meta.has_logo || meta.show_title) && !self.asked.contains(&media.id);
-            // Text, logo and picture change together, once all are there.
-            if Some(at) != self.settled || !complete {
-                continue;
-            }
-            // Another title goes on the hidden layer, which then cross-fades to the front.
-            if media.id != self.info.0 {
-                self.info = (media.id, !self.info.1);
-            }
-            if self.info.1 {
-                data.set_info_b(meta);
-            } else {
-                data.set_info_a(meta);
-            }
-            data.set_info_b_front(self.info.1);
-            self.picture = picture;
+        if let Some(item) = self.item((0, 0)) {
+            data.set_meta(draw::meta(images, self.media(item)));
+            data.set_playable(Self::playable(item));
+            data.set_resume_seconds(item.resume.as_ref().map_or(0, |r| r.seconds as i32));
         }
+        data.set_on_top(self.on_top && !self.rows.is_empty());
+        data.set_button(if self.on_top && cx.focused { self.button as i32 } else { -1 });
 
+        let mut shelves = std::mem::take(&mut self.shelves);
+        shelves.resize_with(self.rows.len(), Shelf::default);
+        let mut tops = Vec::with_capacity(self.rows.len());
         let mut y = 0.0;
-        let mut rows = Vec::new();
-        self.cards.resize_with(self.rows.len(), Default::default);
-        for (r, (shelf, cards)) in self.rows.iter().zip(&self.cards).enumerate() {
-            let visible = r + 1 >= row && r <= row + 1;
-            let first = shelf.first;
-            let whole = fitting[usize::from(shelf.kind != 0)];
-            let drawn = shelf.items.iter().enumerate().map(|(c, item)| {
-                let focused = r == row && c == col && cx.focused;
-                let near = visible && near(c, first, whole);
-                let Some((label, left, progress, still)) = &item.resume else {
-                    return draw::poster(images, &item.media, c, near, 220, focused);
-                };
-                let url = still.as_deref().or(item.media.fanart_url.as_deref()).filter(|_| near);
-                let (image, loaded) = draw::card(images, url, 380, 214, 16);
-                Card {
-                    title: item.media.title.as_str().into(),
-                    label: label.as_str().into(),
-                    minutes: *left,
-                    progress: *progress,
-                    image,
-                    loaded,
-                    col: c as i32,
-                    shown: true,
-                    focused,
-                    ..Card::default()
-                }
+        for (r, (line, shelf)) in self.rows.iter().zip(&mut shelves).enumerate() {
+            let here = !self.on_top && r == row;
+            let items = line.items.iter().map(|item| Shown {
+                media: self.media(item),
+                resume: item.resume.as_ref().map(|r| (r.label.as_str(), r.minutes, r.progress)),
             });
-            sync(cards, drawn.collect());
-            rows.push(HomeRow {
-                kind: shelf.kind,
-                name: shelf.name.as_str().into(),
-                cards: ModelRc::from(cards.clone()),
-                first: first as i32,
-                y,
-                shown: r >= row,
-            });
-            y += if shelf.kind == 0 { RESUME_ROW } else { POSTER_ROW };
+            let follow = (here && cx.focused).then_some(&self.follow);
+            shelf.draw(images, items, self.focus.col_of(r), follow, r <= row + 2 && r + 1 >= row, size);
+            tops.push(y);
+            y += HEAD + POSTERS + SPACE + if here { CAPTION } else { 0.0 };
         }
-        sync(&self.model, rows);
+        let from = if self.on_top { LOW } else { HIGH - tops.get(row).copied().unwrap_or(0.0) };
+        let rows = self.rows.iter().zip(&shelves).enumerate().map(|(r, (line, shelf))| HomeRow {
+            kind: line.kind,
+            name: line.name.as_str().into(),
+            cards: ModelRc::from(shelf.cards.clone()),
+            scroll: shelf.scroll,
+            y: from + tops[r],
+            shown: r >= row && r <= row + 2,
+            dim: !self.on_top && r != row,
+            caption: shelf.caption.clone(),
+        });
+        sync(&self.model, rows.collect());
+        self.shelves = shelves;
         data.set_rows(self.model.clone().into());
-        data.set_row(row as i32);
-        self.picture.clone()
     }
-}
-
-/// How many cards of a row show whole.
-fn across(cx: &Cx, kind: i32) -> usize {
-    if kind == 0 { cx.across(284.0, 380.0, 36.0) } else { cx.across(284.0, 220.0, 30.0) }
 }
 
 /// The cards on each side of one, then itself.
@@ -252,26 +263,37 @@ fn around((row, col): (usize, usize)) -> impl Iterator<Item = (usize, usize)> {
     col.checked_sub(1).into_iter().chain([col + 1, col]).map(move |col| (row, col))
 }
 
-fn load_rows(c: &Client) -> Result<Vec<Row>> {
+fn load(c: &Client) -> Result<Loaded> {
     const RECENT: &str = "/api/media/recently-added?mode=file&limit=20&excludeWatched=true";
-    let row = |kind, name: &str, items| Row { kind, name: name.into(), items, first: 0 };
-    let plain = |list: Vec<Media>| {
-        list.into_iter().filter(|m| m.kind.supported()).map(|media| Item { media, episode: None, resume: None }).collect::<Vec<_>>()
-    };
+    let row = |kind, name: &str, items| Row { kind, name: name.into(), items };
+    let plain =
+        |list: Vec<Media>| list.into_iter().filter(|m| m.kind.supported()).map(|media| Item { media, resume: None }).collect::<Vec<_>>();
     let started = c.get::<List<ContinueItem>>("/api/playback/continue-watching")?.0;
     let started = started.into_iter().filter(|i| i.media_type.supported()).map(|i| {
-        let media = Media { id: i.media_id, title: i.media_title, kind: i.media_type, fanart_url: i.fanart_url, ..Media::default() };
-        let left = draw::minutes(i.duration_seconds - i.position_seconds);
-        let progress = if i.duration_seconds > 0.0 { (i.position_seconds / i.duration_seconds) as f32 } else { 0.0 };
-        Item { media, episode: i.episode_id, resume: Some((i.episode_label.unwrap_or_default(), left, progress, i.still_url)) }
+        let media = Media {
+            id: i.media_id,
+            title: i.media_title,
+            kind: i.media_type,
+            poster_url: i.poster_url,
+            fanart_url: i.fanart_url,
+            ..Media::default()
+        };
+        let resume = Resumed {
+            episode: i.episode_id,
+            label: i.episode_label.unwrap_or_default(),
+            minutes: draw::minutes(i.duration_seconds - i.position_seconds),
+            progress: if i.duration_seconds > 0.0 { (i.position_seconds / i.duration_seconds) as f32 } else { 0.0 },
+            seconds: i.position_seconds,
+        };
+        Item { media, resume: Some(resume) }
     });
     let mut rows = vec![row(0, "", started.collect()), row(1, "", plain(c.get::<List<Media>>(RECENT)?.0))];
-    for library in c.get::<List<Library>>("/api/libraries/mine")?.0 {
-        if library.media_types.iter().any(|k| k.supported()) {
-            let items = c.get::<List<Media>>(&format!("{RECENT}&libraryId={}", library.id))?.0;
-            rows.push(row(2, &library.name, plain(items)));
-        }
+    let mut libraries = c.get::<List<Library>>("/api/libraries/mine")?.0;
+    libraries.retain(|l| l.media_types.iter().any(|k| k.supported()));
+    for library in &libraries {
+        let items = c.get::<List<Media>>(&format!("{RECENT}&libraryId={}", library.id))?.0;
+        rows.push(row(2, &library.name, plain(items)));
     }
     rows.retain(|r| !r.items.is_empty());
-    Ok(rows)
+    Ok(Loaded { rows, libraries })
 }
