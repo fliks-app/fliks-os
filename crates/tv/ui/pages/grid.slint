@@ -22,6 +22,7 @@ export global GridData {
     in property <length> cell-width;
     in property <length> pitch-y;
     in property <length> scroll;
+    in property <bool> under-bar;
     // What the library is narrowed to and sorted by.
     in property <string> genre;
     in property <Title> sort;
@@ -124,6 +125,9 @@ export component GridPage inherits Rectangle {
                     width: GridData.cell-width;
                     height: GridData.pitch-y - 28px;
                     visible: card.shown;
+                    // A row reaching into the open bar (its names end at 144) leaves.
+                    opacity: GridData.under-bar && 266px + card.row * GridData.pitch-y - GridData.scroll < 150px ? 0 : 1;
+                    animate opacity { duration: Motion.base; easing: Motion.enter; }
                     if made >= 3 || made > abs(card.row - GridData.scroll / GridData.pitch-y) + card.x / root.width: Rectangle {
                         Tile { x: 0; y: 0; width: parent.width; height: parent.height - 66px; card: card; }
                         Label {
@@ -149,6 +153,8 @@ export component GridPage inherits Rectangle {
                     width: GridData.cell-width;
                     height: GridData.pitch-y - 28px;
                     visible: cover.shown;
+                    opacity: GridData.under-bar && 266px + cover.row * GridData.pitch-y - GridData.scroll < 150px ? 0 : 1;
+                    animate opacity { duration: Motion.base; easing: Motion.enter; }
                     if made >= 3 || made > abs(cover.row - GridData.scroll / GridData.pitch-y) + cover.x / root.width: CoverView {
                         width: 100%;
                         height: 100%;
@@ -180,7 +186,8 @@ export component GridPage inherits Rectangle {
         y: Theme.page-top - GridData.scroll;
         width: parent.width - 2 * Theme.page-margin;
         height: 64px;
-        animate y { duration: Motion.base; easing: Motion.enter; }
+        opacity: GridData.under-bar && GridData.scroll > 0px ? 0 : 1;
+        animate y, opacity { duration: Motion.base; easing: Motion.enter; }
         if root.several: HorizontalLayout {
             x: 0;
             width: self.preferred-width;

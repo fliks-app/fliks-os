@@ -18,7 +18,6 @@ use crate::{AppWindow, CoverKind, Found, Screen, SearchData, SearchRow};
 
 /// Where the first row of results is, and where the others go when they have focus.
 const RESULTS: f32 = 548.0;
-const HIGH: f32 = 56.0;
 /// A heading, what is under the focused poster, the space before the next row.
 const HEAD: f32 = 60.0;
 const CAPTION: f32 = 130.0;
@@ -167,6 +166,7 @@ impl Page for SearchPage {
         draw::keyboard(window, &self.chars, &self.keyboard, !self.in_results && cx.focused);
         let size = cx.size();
         let now = cx.song().map(|s| s.item);
+        let high = cx.high();
         let (mut y, mut raised, mut rows) = (RESULTS, 0.0, Vec::new());
         for (r, (found, _)) in self.results.rows().into_iter().enumerate() {
             let here = self.in_results && self.focus.row() == r;
@@ -180,7 +180,7 @@ impl Page for SearchPage {
                 ..SearchRow::default()
             };
             if here && r > 0 {
-                raised = y - HIGH;
+                raised = y - high;
             }
             let [artists, albums, songs] = &mut self.covers;
             let (shelf, height) = match found {
