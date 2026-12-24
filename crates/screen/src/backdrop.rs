@@ -25,6 +25,8 @@ pub struct Wanted {
     /// The video is on screen: the picture leaves.
     pub covered: Cell<bool>,
     pub zoomed: Cell<bool>,
+    /// A weak board: no zoom nor fade.
+    pub calm: Cell<bool>,
 }
 
 /// A value on its way from one end to the other.
@@ -85,8 +87,14 @@ impl Backdrop {
             *frames > 0
         });
         let now = Instant::now();
-        self.shown.go(if wanted.covered.get() { 0.0 } else { 1.0 }, now);
-        self.zoom.go(if wanted.zoomed.get() { ZOOM } else { 0.0 }, now);
+        let calm = wanted.calm.get();
+        let shown = if wanted.covered.get() { 0.0 } else { 1.0 };
+        if calm {
+            self.shown = Tween::still(shown, now);
+        } else {
+            self.shown.go(shown, now);
+        }
+        self.zoom.go(if wanted.zoomed.get() && !calm { ZOOM } else { 0.0 }, now);
         let gone = self.shown.at(now) == 0.0;
         if let Some((picture, _)) = self.upper.take_if(|(_, fade)| gone || !fade.moving(now)) {
             self.settle(picture);
@@ -96,7 +104,7 @@ impl Backdrop {
             && let Some(pixels) = wanted.picture.take()
         {
             let picture = output.picture(&pixels)?;
-            if gone || self.lower.is_none() {
+            if calm || gone || self.lower.is_none() {
                 self.settle(picture);
             } else {
                 let since = Instant::now();
