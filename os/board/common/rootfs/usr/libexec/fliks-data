@@ -1,15 +1,25 @@
 #!/bin/sh
-# Mounts /data whatever its state: repaired, or emptied when nothing else works.
+# Mounts /data: repaired, else kept untouched while the box runs from memory. "erase": the user's choice.
 set -e
 dev=/dev/disk/by-partlabel/data
+status=${FLIKS_RUN:-/run}/fliks-data.state
+
+if [ "${1:-}" = erase ]; then
+	rm -f /data/fliks/erase
+	grep -qsx state=damaged "$status" || exit 0
+	mke2fs -F -q -t ext4 -L data "$dev"
+	exec systemctl reboot
+fi
+
 rc=0
 e2fsck -p "$dev" || rc=$?
 [ "$rc" -lt 4 ] || e2fsck -y "$dev" || true
-mount -t ext4 -o noatime,nosuid,nodev "$dev" /data || {
-	mke2fs -F -q -t ext4 -L data "$dev"
-	mount -t ext4 -o noatime,nosuid,nodev "$dev" /data
-}
-resize2fs "$dev" || true
+if mount -t ext4 -o noatime,nosuid,nodev "$dev" /data; then
+	resize2fs "$dev" || true
+else
+	mount -t tmpfs -o size=50%,nosuid,nodev tmpfs /data
+	echo state=damaged > "$status"
+fi
 
 install -d -m 0700 -o fliks -g fliks /data/fliks
 install -d -m 0700 -o fliks -g fliks /data/fliks/config /data/fliks/cache /data/fliks/update

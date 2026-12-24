@@ -1,0 +1,8 @@
+[Unit]
+Description=Erase the damaged data partition
+After=fliks-data.service
+Requires=fliks-data.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/fliks-data erase

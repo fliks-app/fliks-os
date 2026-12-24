@@ -1,75 +1,232 @@
 #!/bin/sh
-# fliks-update against files standing in for partitions. Needs only sh, openssl and coreutils.
+# Updater, bundle and release-build rules, with files standing in for partitions.
+# Needs sh, bash, openssl, gzip and coreutils.
 set -eu
 os=$(cd "$(dirname "$0")/.." && pwd)
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
-mkdir -p "$t/etc/fliks" "$t/parts" "$t/dt" "$t/images"
-"$os/scripts/keygen.sh" "$t/key" >/dev/null
-"$os/scripts/keygen.sh" "$t/other" >/dev/null
-cp "$t/key/update.pub" "$t/etc/fliks/"
+mkdir -p "$t/etc/fliks" "$t/parts" "$t/dt" "$t/images" "$t/bin"
+export FLIKS_KEY_PASS=
+for k in main spare dev other; do "$os/scripts/keygen.sh" "$t/$k" >/dev/null 2>&1; done
 printf 'model=pi4\nname=Fliks Box\n' > "$t/etc/fliks-device"
-cp "$t/etc/fliks-device" "$t/images/"
-printf 'VERSION=1.0.0\n' > "$t/etc/fliks/release"
 head -c 300000 /dev/urandom > "$t/images/boot-a.vfat"
 head -c 300000 /dev/urandom > "$t/images/boot-b.vfat"
 head -c 900000 /dev/urandom > "$t/images/rootfs.squashfs"
 
+# The box around the updater: app, network, update source and time, all scripted.
+cat > "$t/bin/systemctl" <<EOF2
+#!/bin/sh
+[ "\$1" = show ] && cat "$t/pid" || echo "systemctl \$*" >> "$t/calls"
+EOF2
+printf '#!/bin/sh\ncat "%s/route" 2>/dev/null\nexit 0\n' "$t" > "$t/bin/ip"
+# Each sleep is a minute; after the fifth the trial timer is over.
+cat > "$t/bin/sleep" <<EOF2
+#!/bin/sh
+echo x >> "$t/minutes"
+[ ! -f "$t/then" ] || . "$t/then"
+[ "\$(wc -l < "$t/minutes")" -lt 5 ] || kill \$PPID
+EOF2
+printf '#!/bin/sh\n[ -f "%s/source" ]\n' "$t" > "$t/probe"
+chmod +x "$t/bin/"* "$t/probe"
+
 export FLIKS_ETC="$t/etc" FLIKS_PARTS="$t/parts" FLIKS_DT="$t/dt" FLIKS_WORK="$t/work"
-export FLIKS_REBOOT="echo REBOOT"
-up() { "$os/board/common/rootfs/usr/bin/fliks-update" "$@" 2>&1; }
+export FLIKS_RUN="$t" FLIKS_BOOT="$os/board/pi4/rootfs/usr/libexec/fliks-boot" FLIKS_PROBE="$t/probe" FLIKS_REBOOT="echo REBOOT"
+up() { PATH="$t/bin:$PATH" "$os/board/common/rootfs/usr/bin/fliks-update" "$@" 2>&1; }
+install() { cp "$t/b.tar" "$t/drop.tar"; up install "$t/drop.tar"; } # the updater consumes what it is given
 dt() { printf "\000\000\000\00$2" > "$t/dt/$1"; }
-reset() {
+image() { printf 'VERSION=%s\nVARIANT=%s\n' "$1" "${2:-release}" > "$t/etc/fliks/release"; }
+keys() { rm -f "$t"/etc/fliks/*.pub; cp "$t/main/update.pub" "$t/etc/fliks/"; cp "$t/spare/update.pub" "$t/etc/fliks/update-spare.pub"; }
+reset() { # a box freshly written with 1.0.0, running slot A
 	for p in bootA bootB rootA rootB; do head -c 1048576 /dev/zero > "$t/parts/$p"; done
 	{ head -c 4096 /dev/zero
 	  printf '[all]\ntryboot_a_b=1\nboot_partition=2\n[tryboot]\nboot_partition=3\n'
 	  head -c 4096 /dev/zero; } > "$t/parts/select"
 	dt partition 2; dt tryboot 0
+	rm -rf "$t/work" "$t/then" "$t/minutes" "$t/source" "$t/fliks-data.state"; echo 100 > "$t/pid"; echo default > "$t/route"
+	image 1.0.0; keys
 }
-bundle() { "$os/scripts/make-update.sh" "$t/images" "$1" "$t/$2/update.key" "$t/b.tar"; }
-untouched() { for p in "$t"/parts/boot? "$t"/parts/root?; do [ -z "$(tr -d '\000' < "$p" | head -c 1)" ] || return 1; done; }
+make() { # version key [variant]
+	printf 'VERSION=%s\nVARIANT=%s\n' "$1" "${3:-release}" > "$t/images/release"
+	cp "$t/etc/fliks-device" "$t/images/"
+	[ -z "${model:-}" ] || echo "model=$model" > "$t/images/fliks-device"
+	"$os/scripts/make-update.sh" "$t/images" "$1" "$t/$2/update.key" "$t/b.tar" https://example.org/b.tar 2>&1
+}
+bundle() { make "$@" >/dev/null; }
+forge() { # sed expression on the manifest, signed again with the main key
+	rm -rf "$t/x"; mkdir "$t/x"; tar -C "$t/x" -xf "$t/b.tar"
+	sed -i "$1" "$t/x/manifest"
+	openssl dgst -sha256 -sign "$t/main/update.key" -out "$t/x/manifest.sig" "$t/x/manifest"
+	repack
+}
+repack() { (cd "$t/x" && tar -cf "$t/b.tar" manifest manifest.sig *.gz root.squashfs); }
+blank() { [ -z "$(tr -d '\000' < "$t/parts/$1" | head -c 1)" ]; }
+untouched() { blank bootA && blank bootB && blank rootA && blank rootB; }
+same() { head -c "$(stat -c %s "$1")" "$2" | cmp -s - "$1"; }
 default() { grep -a -m1 '^boot_partition=' "$t/parts/select" | cut -d= -f2; }
+state() { tr '\n' ' ' < "$t/work/state" 2>/dev/null; }
 fails=0
 ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
 refused() { # name, expected message
-	want=$2; out=$(up install "$t/b.tar") && code=0 || code=$?
+	want=$2; out=$(install) && code=0 || code=$?
 	ok "$1" '[ $code != 0 ] && echo "$out" | grep -q "$want" && ! echo "$out" | grep -q REBOOT && untouched'
 }
 
+echo "--- refused bundles"
 reset; bundle 1.1.0 other; refused "wrong key" "bad signature"
-echo model=rk3576 > "$t/images/fliks-device"; reset; bundle 1.1.0 key; refused "other model" "made for model"
-cp "$t/etc/fliks-device" "$t/images/"
-reset; bundle 1.0.0 key; refused "same version" "not newer"
-reset; bundle 0.9.0 key; refused "older version" "not newer"
-reset; bundle 1.1.0 key; truncate -s 700000 "$t/b.tar"; refused "truncated file" "truncated"
-reset; bundle 1.1.0 key; truncate -s 1000 "$t/b.tar"; refused "nearly empty file" "not an update bundle"
-reset; bundle 1.1.0 key; mkdir "$t/x"; tar -C "$t/x" -xf "$t/b.tar"; echo x >> "$t/x/root.squashfs"
-tar -C "$t/x" -cf "$t/b.tar" manifest manifest.sig boot-a.vfat boot-b.vfat root.squashfs
-refused "altered image" "corrupted"
-reset; bundle 1.1.0 key; sed -i 's/version=1.1.0/version=9.9.9/' "$t/x/manifest"
-tar -C "$t/x" -cf "$t/b.tar" manifest manifest.sig boot-a.vfat boot-b.vfat root.squashfs
+reset; bundle 1.1.0 main; rm "$t"/etc/fliks/*.pub; refused "image without key" "no update key"
+reset; model=rk3576; bundle 1.1.0 main; model=; refused "other model" "made for model"
+reset; bundle 1.0.0 main; refused "same version" "not newer"
+reset; bundle 0.9.0 main; refused "older version" "not newer"
+reset; bundle 1.1.0 main; forge 's/^format=1/format=2/'; refused "unknown format" "unknown bundle format"
+reset; bundle 1.1.0 main; forge 's/^kind=os/kind=app/'; refused "other kind" "not a system update"
+reset; bundle 1.1.0 main; forge 's/^version=.*/version=1.1.0-beta.1/'; refused "version with a suffix" "bad version"
+reset; FLIKS_DEV_BUNDLE=1 bundle 1.1.0 main dev; refused "development bundle" "not a release bundle"
+reset; image 1.0.0 dev; bundle 1.1.0 main; refused "release bundle on a development box" "not a dev bundle"
+reset; bundle 1.1.0 main; truncate -s 600000 "$t/b.tar"; refused "truncated file" "truncated"
+reset; bundle 1.1.0 main; truncate -s 1000 "$t/b.tar"; refused "nearly empty file" "not an update bundle"
+reset; bundle 1.1.0 main; forge 's/^/&/'; echo x >> "$t/x/root.squashfs"; repack; refused "altered image" "corrupted"
+reset; bundle 1.1.0 main; forge 's/^/&/'; sed -i 's/version=1.1.0/version=9.9.9/' "$t/x/manifest"; repack
 refused "altered manifest" "bad signature"
-reset; bundle 1.1.0 key; truncate -s 1000 "$t/parts/rootB"
-out=$(up install "$t/b.tar") || true
-ok "image bigger than partition" 'echo "$out" | grep -q "does not fit" && ! echo "$out" | grep -q REBOOT'
-reset; rm "$t/etc/fliks/update.pub"; bundle 1.1.0 key; refused "image without key" "no update key"; cp "$t/key/update.pub" "$t/etc/fliks/"
+reset; bundle 1.1.0 main; truncate -s 100000 "$t/parts/bootB"; refused "boot partition too small" "boot.vfat does not fit"
+reset; bundle 1.1.0 main; truncate -s 100000 "$t/parts/rootB"; refused "root partition too small: nothing written" "root.squashfs does not fit"
+reset; dt partition 1; bundle 1.1.0 main; refused "unknown boot partition" "unknown boot partition"
+reset; dt partition 3; bundle 1.1.0 main; refused "not the default system" "not running the default system"
 
-same() { head -c "$(stat -c %s "$1")" "$2" | cmp -s - "$1"; }
-reset; bundle 1.1.0 key; out=$(up install "$t/b.tar")
-ok "from A: writes B, tries it" 'same "$t/images/boot-b.vfat" "$t/parts/bootB" && same "$t/images/rootfs.squashfs" "$t/parts/rootB" && echo "$out" | grep -q "REBOOT --reboot-argument=0 tryboot"'
-ok "from A: A untouched, A still default" '[ -z "$(tr -d "\000" < "$t/parts/rootA" | head -c 1)" ] && [ "$(default)" = 2 ]'
+reset; bundle 1.1.0 main; forge 's/^/&/'; mv "$t/x/root.squashfs" "$t/outside"; ln -s "$t/outside" "$t/x/root.squashfs"; repack
+refused "link in the bundle: not followed" "corrupted"
+reset; bundle 1.1.0 main; echo state=damaged > "$t/fliks-data.state"; refused "damaged data partition: no install" "data partition is damaged"
+ok "a refused bundle is gone" '[ ! -e "$t/drop.tar" ] && [ ! -e "$t/work/bundle.tar" ]'
 
-dt partition 3; dt tryboot 1
-ok "trial not confirmed: goes back" '[ "$(up check-trial)" = REBOOT ]'
-out=$(up install "$t/b.tar") || true
+echo "--- accepted bundles"
+reset; FLIKS_MIN_SERVER=4.2.0 bundle 1.1.0 main; tar -C "$t" -xf "$t/b.tar" manifest
+ok "manifest holds its keys" 'for k in format=1 kind=os variant=release model=pi4 version=1.1.0 min_server=4.2.0 url=https://example.org/b.tar "size=$(stat -c %s "$t/b.tar")"; do grep -qx "$k" "$t/manifest" || exit 1; done'
+forge 's/^format=1/&\nsomething=new/'; out=$(install) || true
+ok "unknown lines are ignored" 'echo "$out" | grep -q "REBOOT --reboot-argument=0 tryboot"'
+ok "from A: writes B, tries it" 'same "$t/images/boot-b.vfat" "$t/parts/bootB" && same "$t/images/rootfs.squashfs" "$t/parts/rootB"'
+ok "from A: A untouched, A still default" 'blank bootA && blank rootA && [ "$(default)" = 2 ]'
+reset; bundle 1.1.0 spare; out=$(install) || true
+ok "spare key accepted" 'echo "$out" | grep -q REBOOT'
+reset; bundle 1.1.0 main; forge 's/boot-b\.vfat\.gz/boot.vfat.gz/; /boot-a/d'; mv "$t/x/boot-b.vfat.gz" "$t/x/boot.vfat.gz"; rm "$t/x/boot-a.vfat.gz"; repack
+out=$(install) || true
+ok "one boot image for both slots accepted" 'echo "$out" | grep -q REBOOT && same "$t/images/boot-b.vfat" "$t/parts/bootB"'
+reset; image 1.0.0 dev; FLIKS_DEV_BUNDLE=1 bundle 1.1.0 main dev; out=$(install) || true
+ok "development box takes a development bundle" 'echo "$out" | grep -q REBOOT'
+
+echo "--- trial, confirmation and return"
+trial() { # install 1.1.0 from A and boot it
+	bundle 1.1.0 main; install >/dev/null
+	dt partition 3; dt tryboot 1; image 1.1.0; rm -f "$t/minutes"
+}
+reset; echo x > "$t/source"; trial
+ok "on trial: what worked before is noted" '[ "$(state)" = "version=1.1.0 tries=1 net=1 source=1 " ]'
+ok "trial not confirmed in time: goes back" '[ "$(up check-trial)" = REBOOT ]'
+out=$(install) || true
 ok "trial: no install over the fallback" 'echo "$out" | grep -q "not confirmed"'
 size=$(stat -c %s "$t/parts/select")
 up confirm >/dev/null
 ok "confirm: B becomes default" '[ "$(default)" = 3 ] && [ "$(stat -c %s "$t/parts/select")" = $size ]'
+ok "confirm: result ok" '[ "$(state)" = "result=ok version=1.1.0 tries=0 " ]'
 ok "confirmed: no more reboot" '[ -z "$(up check-trial)" ]'
-dt tryboot 0; bundle 1.2.0 key; out=$(up install "$t/b.tar")
+dt tryboot 0; bundle 1.2.0 main; out=$(install)
 ok "from B: writes A" 'same "$t/images/boot-a.vfat" "$t/parts/bootA" && same "$t/images/rootfs.squashfs" "$t/parts/rootA"'
-reset; up confirm >/dev/null; ok "normal boot: confirm changes nothing" '[ "$(default)" = 2 ]'
-reset; dt partition 1; bundle 1.1.0 key; refused "unknown boot partition" "unknown boot partition"
+reset; up confirm >/dev/null; ok "normal boot: confirm changes nothing" '[ "$(default)" = 2 ] && [ ! -e "$t/work/state" ]'
+
+not_confirmed() { out=$(up confirm) && code=0 || code=$?; [ $code != 0 ] && [ "$(default)" = 2 ]; }
+reset; trial; echo "echo \$\$ > \"$t/pid\"" > "$t/then"
+ok "app keeps restarting: not confirmed" 'not_confirmed'
+reset; trial; echo 0 > "$t/pid"
+ok "app stopped: not confirmed" 'not_confirmed'
+reset; trial; echo "[ \$(wc -l < \"$t/minutes\") != 1 ] || echo 200 > \"$t/pid\"" > "$t/then"
+up confirm >/dev/null
+ok "app restarted once: another minute, then confirmed" '[ "$(default)" = 3 ] && [ "$(wc -l < "$t/minutes")" = 2 ]'
+reset; trial; rm "$t/route"
+ok "network lost: not confirmed" 'not_confirmed'
+reset; echo x > "$t/source"; trial; rm "$t/source"
+ok "update source lost: not confirmed" 'not_confirmed'
+reset; trial; rm "$t/route"; echo "[ \$(wc -l < \"$t/minutes\") != 2 ] || echo default > \"$t/route\"" > "$t/then"
+up confirm >/dev/null
+ok "network back late: confirmed" '[ "$(default)" = 3 ]'
+reset; rm "$t/route"; trial; up confirm >/dev/null
+ok "no network before the update: not asked after" '[ "$(default)" = 3 ]'
+
+back() { dt partition 2; dt tryboot 0; image 1.0.0; }
+reset; trial; back; up check-trial >/dev/null
+ok "back on the old system: returned" '[ "$(state)" = "result=returned version=1.1.0 tries=1 " ]'
+reset; trial; back; up confirm >/dev/null
+ok "returned is seen when the app starts too" '[ "$(state)" = "result=returned version=1.1.0 tries=1 " ]'
+for i in 2 3; do trial; back; up check-trial >/dev/null; done
+ok "three tries of one version are counted" '[ "$(state)" = "result=returned version=1.1.0 tries=3 " ]'
+bundle 1.2.0 main; install >/dev/null
+ok "a newer version starts again" 'state | grep -q "version=1.2.0 tries=1 "'
+reset; trial; up confirm >/dev/null; dt tryboot 0; sed -i '/^result=/d' "$t/work/state"; up check-trial >/dev/null
+ok "power cut after confirming: ok" '[ "$(state)" = "result=ok version=1.1.0 tries=0 " ]'
+reset; bundle 1.1.0 main; truncate -s 100000 "$t/parts/rootB"; install >/dev/null || true
+install >/dev/null || true
+ok "failed install: counted" '[ "$(state)" = "result=failed version=1.1.0 tries=2 " ]'
+reset; bundle 1.1.0 other; install >/dev/null || true
+ok "unsigned bundle: not counted" '[ ! -e "$t/work/state" ]'
+# A power cut in the middle of the write: nothing of the updater runs after it.
+printf '#!/bin/sh\ncase "$*" in *of=*/bootB*) kill -9 $PPID ;; esac\nexec %s "$@"\n' "$(command -v dd)" > "$t/bin/dd"
+chmod +x "$t/bin/dd"; reset; bundle 1.1.0 main; install >/dev/null || true; rm "$t/bin/dd"
+ok "cut while writing: counted, not started again" '[ "$(state)" = "result=failed version=1.1.0 tries=1 " ] && [ ! -e "$t/drop.tar" ]'
+reset; trial; echo state=damaged > "$t/fliks-data.state"
+ok "data lost on trial: not confirmed" 'not_confirmed'
+
+echo "--- crash loop after confirmation"
+reset; echo 0 > "$t/pid"; bundle 1.1.0 main; out=$(install) || true
+ok "app stopped: the fix still installs" 'echo "$out" | grep -q REBOOT'
+ok "update units do not depend on the app" '! grep -q fliks-app "$os"/board/common/rootfs/etc/systemd/system/fliks-update.*'
+
+echo "--- make-update and keys"
+reset
+out=$(make 1.1.0 dev dev) && code=0 || code=$?
+ok "development image refused" '[ $code != 0 ] && echo "$out" | grep -q "development image"'
+printf 'VERSION=1.0.0\nVARIANT=release\n' > "$t/images/release"
+ok "version must be the image's" '! "$os/scripts/make-update.sh" "$t/images" 1.1.0 "$t/main/update.key" "$t/b.tar" u >/dev/null 2>&1'
+ok "version with a suffix refused" '! make 1.1.0-beta.1 main >/dev/null'
+FLIKS_KEY_PASS=sesame "$os/scripts/keygen.sh" "$t/locked" >/dev/null 2>&1
+ok "key with a passphrase" 'grep -q ENCRYPTED "$t/locked/update.key" && FLIKS_KEY_PASS=sesame bundle 1.1.0 locked && ! FLIKS_KEY_PASS=wrong make 1.1.0 locked >/dev/null'
+
+echo "--- release builds"
+target() {
+	rm -rf "$t/target"; mkdir -p "$t/target/usr/bin" "$t/target/usr/lib" "$t/target/lib/modules/k" "$t/target/etc/fliks" "$t/target/etc/systemd/system"
+	cp "$t/etc/fliks-device" "$t/target/etc/"; echo x > "$t/target/lib/modules/k/modules.dep"
+	printf '\177ELF' > "$t/target/usr/bin/fliks-tv"
+}
+build() { # app key spare version
+	out=$(TARGET_READELF=true FLIKS_UPDATE_PUBKEY=$2 FLIKS_UPDATE_SPARE_PUBKEY=$3 FLIKS_VERSION=$4 \
+		bash "$os/board/common/post-build.sh" "$t/target" 2>&1) && code=0 || code=$?
+}
+m=$t/main/update.pub s=$t/spare/update.pub
+stops() { want=$2; ok "$1" '[ $code != 0 ] && echo "$out" | grep -q "$want"'; }
+target; build x "$m" "$s" 1.0.0
+ok "complete release build" '[ $code = 0 ] && cmp -s "$m" "$t/target/etc/fliks/update.pub" && cmp -s "$s" "$t/target/etc/fliks/update-spare.pub" && grep -qx VARIANT=release "$t/target/etc/fliks/release"'
+target; printf '#!/bin/sh\n' > "$t/target/usr/bin/fliks-tv"; build x "$m" "$s" 1.0.0; stops "release without the app" "no app"
+target; build x "" "$s" 1.0.0; stops "release without the main key" "two update keys"
+target; build x "$m" "" 1.0.0; stops "release without the spare key" "two update keys"
+target; build x "$m" "$m" 1.0.0; stops "release with one key twice" "the same"
+target; build x "$m" "$s" ""; stops "release without a version" "FLIKS_VERSION"
+target; build x "$m" "$s" 1.0; stops "release with a partial version" "FLIKS_VERSION"
+target; build x "$t/main/update.key" "$s" 1.0.0; stops "private key refused" "not a public key"
+target; touch "$t/target/usr/bin/dropbear"; FLIKS_SSH_KEY="$t/dev/update.pub"; export FLIKS_SSH_KEY
+build x "$t/dev/update.pub" "$s" ""; stops "development build refuses the spare" "development key only"
+
+echo "--- damaged data partition"
+for c in e2fsck mke2fs resize2fs mount install chmod mkdir rm; do
+	printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n[ ! -f "%s/broken" ] || case "%s $*" in e2fsck*) exit 8 ;; "mount -t ext4"*) exit 32 ;; esac\n' \
+		"$c" "$t" "$t" "$c" > "$t/data-$c"
+done
+mkdir "$t/databin"; for c in "$t"/data-*; do mv "$c" "$t/databin/${c##*data-}"; done
+cp "$t/bin/systemctl" "$t/databin/"; chmod +x "$t/databin/"*
+data() { : > "$t/calls"; PATH="$t/databin:$PATH" FLIKS_RUN="$t" sh "$os/board/common/rootfs/usr/libexec/fliks-data" "$@"; }
+called() { grep -q "^$1" "$t/calls"; }
+data
+ok "sound partition: mounted, nothing said" 'called "mount -t ext4" && ! called mke2fs && [ ! -e "$t/fliks-data.state" ]'
+data erase
+ok "sound partition: never erased" '! called mke2fs'
+touch "$t/broken"; data
+ok "damaged: kept, runs from memory, app told" '! called mke2fs && called "mount -t tmpfs" && grep -qx state=damaged "$t/fliks-data.state"'
+data erase
+ok "damaged: erased when asked, then restarts" 'called mke2fs && called "systemctl reboot"'
 
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

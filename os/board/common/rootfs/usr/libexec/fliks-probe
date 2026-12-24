@@ -1,0 +1,6 @@
+#!/bin/sh
+# Does the update source answer? A TLS handshake is enough: no right clock or certificate needed.
+openssl s_client -connect os.fliks.media:443 -servername os.fliks.media </dev/null >/dev/null 2>&1 &
+pid=$!
+(sleep 15; kill $pid) >/dev/null 2>&1 &
+wait $pid
