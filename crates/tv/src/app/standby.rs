@@ -191,6 +191,8 @@ impl App {
 
     fn screen_off(&mut self) {
         self.cx.sleep = None;
+        // A Play still waiting would start in the dark, also with music left on another output.
+        self.cx.sought.forget();
         if self.standby.asleep || (self.playing.is_none() && !self.may_cover()) {
             return;
         }
