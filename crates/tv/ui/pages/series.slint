@@ -138,7 +138,8 @@ export component SeriesPage inherits Rectangle {
         ButtonRow {
             x: Theme.page-margin;
             y: root.below + 62px;
-            spacing: 14px;
+            // Four buttons must end before the episodes.
+            spacing: SeriesData.cast-button == 3 ? 8px : 14px;
             Button {
                 has-icon: true;
                 icon: @image-url("../icons/play.svg");
@@ -149,7 +150,7 @@ export component SeriesPage inherits Rectangle {
             }
             LikeButton { liked: SeriesData.liked; focused: SeriesData.button == 1; }
             if SeriesData.resume-seconds > 0: RestartButton { focused: SeriesData.button == 2; }
-            if SeriesData.cast-button >= 0: CastButton { focused: SeriesData.button == SeriesData.cast-button; }
+            if SeriesData.cast-button >= 0: CastButton { hint-inward: true; focused: SeriesData.button == SeriesData.cast-button; }
         }
     }
     if SeriesData.loaded: Reveal {
