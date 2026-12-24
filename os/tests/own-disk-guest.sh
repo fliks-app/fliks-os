@@ -43,7 +43,7 @@ case $phase in
 	as() { su -s /bin/sh "$1" -c "$2" 2>&1; }
 	install -d -o fliks-server /data/fill
 	want "the server takes the rest" "" "$(as fliks-server "fallocate -l $((($(df -kP /data | awk 'END { print $4 }') - 1024) * 1024)) /data/fill/all")"
-	case $(as fliks-server "head -c 8388608 /dev/zero > /data/fill/more") in *"No space"*) echo "ok   the card is full for the server" ;; *) fail "the server can write on" ;; esac
+	case $(as fliks-server "dd if=/dev/zero of=/data/fill/more bs=1M count=8") in *"No space"*) echo "ok   the card is full for the server" ;; *) fail "the server can write on" ;; esac
 	want "room for root" "" "$(head -c 8388608 /dev/zero 2>&1 > /data/root)"
 	want "room for an update" "" "$(as fliks 'fallocate -l 838860800 /data/fliks/fill')"
 	rm -r /data/fill /data/root /data/fliks/fill

@@ -103,7 +103,7 @@ want "the server reads its limit" "$max" "$(cat "/proc/$s/root/sys/fs/cgroup/hos
 want "falls before the app" "500 300" "$(cat "/proc/$s/oom_score_adj") $(cat "/proc/$d/oom_score_adj")"
 # Whatever the server writes, the app can still download an update.
 as fliks-server "fallocate -l $((($(df -kP /data | awk 'END { print $4 }') - 1024) * 1024)) /data/server/app/fill"
-case $(as fliks-server "head -c 8388608 /dev/zero > /data/server/app/more") in *"No space"*) echo "ok   the card is full for the server" ;; *) fail "the server can write on" ;; esac
+case $(as fliks-server "dd if=/dev/zero of=/data/server/app/more bs=1M count=8") in *"No space"*) echo "ok   the card is full for the server" ;; *) fail "the server can write on" ;; esac
 want "room for an update" "" "$(as fliks 'fallocate -l 838860800 /data/fliks/fill')"
 rm -f /data/server/app/fill /data/server/app/more /data/fliks/fill
 
