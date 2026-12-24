@@ -44,6 +44,7 @@ export global GridData {
     in property <bool> can-shuffle;
     in property <bool> shuffle-focused;
     in property <bool> shuffling;
+    in property <bool> surprise;
     // Holds one id: a new one is another part, which rises once the old one has left.
     in property <[int]> turn;
     in property <bool> leaving;
@@ -228,7 +229,7 @@ export component GridPage inherits Rectangle {
                 icon: @image-url("../icons/shuffle.svg");
                 focused: GridData.shuffle-focused;
                 busy: GridData.shuffling;
-                text: @tr("Shuffle");
+                text: GridData.surprise ? @tr("Surprise me") : @tr("Shuffle");
             }
             if GridData.can-sort: Button {
                 private property <string> order: TitleText.of(GridData.sort, "");
