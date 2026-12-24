@@ -318,7 +318,8 @@ fn follows_a_redirect_and_resumes_through_it() {
 #[test]
 fn never_keeps_a_wrong_bundle() {
     // The release signs the bundle's size.
-    let cases: [(&str, fn(Vec<u8>) -> Vec<u8>, &str); 3] = [
+    type Change = fn(Vec<u8>) -> Vec<u8>;
+    let cases: [(&str, Change, &str); 3] = [
         (
             "truncated",
             |mut b| {
@@ -355,6 +356,14 @@ fn never_keeps_a_wrong_bundle() {
         assert_eq!(b.file("bundle.tar"), None);
         if name != "truncated" {
             assert_eq!(b.file("bundle.part"), None, "{name}");
+            b.later(60);
+            assert_eq!(b.asked("/bundle"), 1, "{name}: fetched again at once");
+        } else {
+            // What grew is resumed at once, what did not waits an hour.
+            b.later(60);
+            let requests = b.asked("/bundle");
+            b.later(60);
+            assert_eq!(b.asked("/bundle"), requests);
         }
     }
 }
@@ -395,6 +404,17 @@ fn checks_again_after_six_to_seven_hours() {
     assert_eq!(b.asked("/v1/pi4/stable/manifest"), 1);
     b.later(3601);
     assert_eq!(b.asked("/v1/pi4/stable/manifest"), 2);
+}
+
+#[test]
+fn an_app_that_gave_up_is_repaired_with_automatic_updates_off() {
+    let mut b = Bench::new("crashed-off");
+    b.publish(&GOOD);
+    fs::remove_file(b.cfg.app_run.join("idle")).unwrap();
+    b.flag("off");
+    b.app_failed = true;
+    b.step();
+    assert!(b.file("bundle.tar").is_some());
 }
 
 #[test]
@@ -452,7 +472,7 @@ fn falls_back_to_the_server_without_internet() {
 }
 
 #[test]
-fn waits_for_an_old_server() {
+fn waits_for_an_old_server_but_not_for_one_that_is_off() {
     let mut b = Bench::new("min-server");
     b.publish(&Release { extra: "min_server=9.0.0\\n", ..GOOD });
     let url = b.cfg.url.clone();
@@ -462,6 +482,10 @@ fn waits_for_an_old_server() {
     server.lock().unwrap().routes.insert("/api/system/version".into(), version("8.9.0"));
     b.step();
     assert_eq!((b.status(), b.asked("/bundle")), ("state=idle\nversion=1.1.0\nreason=server_old\n".into(), 0));
+    server.lock().unwrap().routes.insert("/api/system/version".into(), Answer::Redirect("http://127.0.0.1:1".into()));
+    b.flag("check");
+    b.later(60);
+    assert_eq!(b.status(), "state=idle\nversion=1.1.0\nreason=server_away\n");
     server.lock().unwrap().routes.insert("/api/system/version".into(), version("9.0.0"));
     b.flag("check");
     b.later(60);

@@ -5,4 +5,6 @@ Description=The app keeps crashing
 Type=oneshot
 # An update on trial goes back at once.
 ExecStart=/usr/bin/fliks-update check-trial
-ExecStart=/bin/sh -c 'printf "\033c\n\n\n   Something went wrong.\n\n   Unplug the box, then plug it in again.\n" > /dev/tty1'
+# Wakes the fetcher: a newer version may hold the fix.
+ExecStart=-/bin/touch /data/fliks/update/check
+ExecStart=/bin/sh -c 'printf "\033c\n\n\n   Something went wrong.\n\n   Repairing, leave the box plugged in.\n" > /dev/tty1'

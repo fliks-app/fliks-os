@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use fliks_core::api::Client;
+use fliks_core::api::{Client, Error};
 use ureq::tls::TlsConfig;
 
 const EVERY: u64 = 6 * 3600;
@@ -18,7 +18,10 @@ const TRIES: u32 = 3;
 const UNPACK: u64 = 150 << 20;
 /// A manifest is a few hundred bytes.
 const SMALL: u64 = 64 << 10;
-const WHOLE_DOWNLOAD: Duration = Duration::from_secs(2 * 3600);
+/// Also how long a stalled line holds a step: the next one resumes.
+const WHOLE_DOWNLOAD: Duration = Duration::from_secs(15 * 60);
+/// After a download that got nowhere.
+const HOLD: u64 = 3600;
 
 pub struct Config {
     pub etc: PathBuf,
@@ -94,7 +97,7 @@ impl<'a> Device<'a> {
         let channel = if read(cfg.data.join("update/channel")).trim() == "beta" { "beta" } else { "stable" };
         let session = cfg.data.join("config/fliks-tv/session.json");
         // `open` creates a missing session: not ours to do.
-        let server = session.exists().then(|| Client::with_timeout(session, WHOLE_DOWNLOAD).ok()).flatten();
+        let server = session.exists().then(|| Client::open(session).ok()).flatten();
         Self { cfg, model, channel, server: server.filter(Client::signed_in) }
     }
 
@@ -121,7 +124,7 @@ impl<'a> Device<'a> {
     }
 
     fn server_get(&self, file: &str, from: u64) -> Option<ureq::http::Response<ureq::Body>> {
-        self.server.as_ref()?.download(&format!("/api/box/update/{}", self.path(file)), from).ok()
+        self.server.as_ref()?.download(&format!("/api/box/update/{}", self.path(file)), from, WHOLE_DOWNLOAD).ok()
     }
 
     /// The signed manifest of one source: `None` if it does not answer.
@@ -196,7 +199,7 @@ impl<'a> Device<'a> {
     }
 
     /// Why this version is not for the box now.
-    fn unwanted(&self, m: &Manifest) -> Option<Reason> {
+    fn unwanted(&self, m: &Manifest, app_failed: bool) -> Option<Reason> {
         let release = read(self.cfg.etc.join("fliks/release"));
         let running = values(&release).get("VERSION").and_then(|v| number(v));
         if running.is_none_or(|running| number(&m.version).is_none_or(|v| v <= running)) {
@@ -212,13 +215,15 @@ impl<'a> Device<'a> {
                 return Some("failed");
             }
         }
-        let min = m.min_server.as_deref().and_then(number)?;
+        // A box whose app gave up takes the fix first.
+        let min = m.min_server.as_deref().and_then(number).filter(|_| !app_failed)?;
         // Without a server there is nothing to break.
         let server = self.server.as_ref()?;
         match server.get::<HashMap<String, String>>("/api/system/version") {
             // A `-dev` server has every feature.
             Ok(a) if a.get("version").is_some_and(|v| v.ends_with("-dev") || number(v).is_some_and(|v| v >= min)) => None,
-            _ => Some("server_old"),
+            Ok(_) | Err(Error::Status(404)) => Some("server_old"),
+            Err(_) => Some("server_away"),
         }
     }
 }
@@ -237,6 +242,7 @@ struct Memory {
     idle: (u64, u64),
     now: bool,
     verified: bool,
+    held_until: u64,
 }
 
 impl Memory {
@@ -244,12 +250,21 @@ impl Memory {
         let text = read(cfg.run.join("memory"));
         let v = values(&text);
         let get = |k| v.get(k).and_then(|n| n.parse().ok()).unwrap_or(0);
-        Self { next_check: get("next_check"), idle: (get("mtime"), get("seen")), now: get("now") == 1, verified: get("verified") == 1 }
+        Self {
+            next_check: get("next_check"),
+            idle: (get("mtime"), get("seen")),
+            now: get("now") == 1,
+            verified: get("verified") == 1,
+            held_until: get("held"),
+        }
     }
 
     fn save(&self, cfg: &Config) -> io::Result<()> {
-        let Self { next_check, idle: (mtime, seen), now, verified } = self;
-        let text = format!("next_check={next_check}\nmtime={mtime}\nseen={seen}\nnow={}\nverified={}\n", *now as u8, *verified as u8);
+        let Self { next_check, idle: (mtime, seen), now, verified, held_until } = self;
+        let text = format!(
+            "next_check={next_check}\nmtime={mtime}\nseen={seen}\nnow={}\nverified={}\nheld={held_until}\n",
+            *now as u8, *verified as u8
+        );
         fs::write(cfg.run.join("memory"), text)
     }
 }
@@ -324,7 +339,9 @@ fn advance(cfg: &Config, now: &Now, mem: &mut Memory, asked: bool) -> io::Result
         fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
         mem.next_check = now.uptime + EVERY + u64::from_ne_bytes(random) % JITTER;
         match b.latest() {
-            Ok((m, sig)) => match b.unwanted(&m) {
+            Ok((m, sig)) => match b.unwanted(&m, now.app_failed) {
+                // The part and the offer wait for the server to come back.
+                Some("server_away") => status(cfg, "idle", &m.version, "reason=server_away\n")?,
                 Some(reason) => {
                     forget();
                     mem.now = false;
@@ -361,19 +378,27 @@ fn advance(cfg: &Config, now: &Now, mem: &mut Memory, asked: bool) -> io::Result
         return Ok(());
     };
 
-    let automatic = !update.join("off").exists();
+    // Nobody can press "Update now" on a box whose app gave up.
+    let automatic = !update.join("off").exists() || now.app_failed;
     let idle = idle_file(cfg).is_some() || now.app_failed;
     let have = fs::metadata(&part).map(|f| f.len()).ok();
     if !mem.verified || have != Some(m.size) {
         mem.verified = false;
-        if !idle || !(automatic || mem.now) {
+        if !idle || !(automatic || mem.now) || now.uptime < mem.held_until && !asked {
             return Ok(());
         }
+        let before = have.unwrap_or(0);
         if let Err(reason) = fetch(&b, &m, &part, now.app_failed) {
             if reason == "playing" {
                 return status(cfg, "idle", &m.version, "");
             }
             eprintln!("<4>fliks-fetch: {} {reason}", m.version);
+            // A wrong bundle waits for the next check: anyone on the path can send one.
+            if matches!(reason, "corrupted" | "oversized") {
+                forget();
+            } else if reason == "download" && fs::metadata(&part).map_or(0, |f| f.len()) <= before {
+                mem.held_until = now.uptime + HOLD;
+            }
             // "Update now" does not retry every minute what cannot work.
             mem.now &= reason == "download";
             return status(cfg, "error", &m.version, &format!("reason={reason}\n"));
@@ -428,7 +453,6 @@ fn fetch(b: &Device, m: &Manifest, part: &Path, app_failed: bool) -> Result<(), 
     if have() != m.size {
         return Err("download");
     }
-    // ponytail: a published bundle that never checks out is fetched again every 6 h.
     if !intact(m, part) {
         take(part);
         return Err("corrupted");
