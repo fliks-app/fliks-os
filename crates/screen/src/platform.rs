@@ -202,7 +202,8 @@ impl Loop {
                 let ui = self.shared.ui_visible.get() && (self.adapter.redraw.replace(false) | self.adapter.window.has_active_animations());
                 let moves = video || self.moving;
                 if ui || self.shared.dirty.get() || moves {
-                    let frame = if ui || self.shared.dirty.get() || !self.planes_alone(video) {
+                    let owed = video && self.shared.video.borrow().as_ref().is_some_and(|v| v.surface.redraws());
+                    let frame = if ui || owed || self.shared.dirty.get() || !self.planes_alone(video) {
                         self.shared.dirty.set(false);
                         self.render()?
                     } else {
@@ -301,6 +302,7 @@ impl Loop {
             }
         }
         self.place_backdrop(&request)?;
+        self.shared.egl.set_signal(self.output.signal().map(|s| s.transfer));
         // mpv adds its video plane to this request while the frame is drawn.
         self.shared.request.set(request.as_ptr().cast());
         let planned = request.len();
@@ -407,13 +409,13 @@ impl Loop {
                 match self.probe() {
                     // The screen just left.
                     Ok(true) => {}
+                    // HDR is given up before a mode is.
+                    Ok(false) if self.output.setting_mode() && self.output.drop_signal() => {
+                        self.end_trial();
+                        self.redraw();
+                    }
                     Ok(false) if self.output.refuse() => {
-                        let mut asked = self.shared.asked.get();
-                        // A refused mode is never kept.
-                        if asked.revert() {
-                            self.shared.asked.set(asked);
-                            self.shared.reconsider.set(true);
-                        }
+                        self.end_trial();
                         self.changed_mode()?;
                     }
                     Ok(false) => self.retry_at = Some(Instant::now() + RETRY),
@@ -424,6 +426,15 @@ impl Loop {
                 }
                 Ok(())
             }
+        }
+    }
+
+    /// What the display refused is never kept.
+    fn end_trial(&self) {
+        let mut asked = self.shared.asked.get();
+        if asked.revert() {
+            self.shared.asked.set(asked);
+            self.shared.reconsider.set(true);
         }
     }
 
@@ -448,6 +459,8 @@ impl Loop {
         self.shared.plugged.set(self.output.plugged());
         self.shared.connector.set(self.output.connector());
         self.shared.hdmi.set(self.output.hdmi());
+        self.shared.hdr10.set(self.output.offers_hdr());
+        self.shared.described.set(self.output.described());
         if !self.output.plugged() {
             eprintln!("screen: unplugged");
             self.next = None;
@@ -464,7 +477,7 @@ impl Loop {
         let mut asked = self.shared.asked.get();
         let due = asked.tick(Instant::now());
         self.shared.asked.set(asked);
-        if (self.shared.reconsider.replace(false) || due) && self.output.ask(asked.wanted) {
+        if (self.shared.reconsider.replace(false) || due) && self.output.ask(asked.wanted, asked.shown_signal()) {
             self.changed_mode()?;
         }
         Ok(())

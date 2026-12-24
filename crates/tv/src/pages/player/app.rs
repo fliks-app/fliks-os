@@ -61,9 +61,8 @@ impl App {
         self.video.set_zoom(false);
         self.playing = Some(session);
         self.describe(id, target.media);
-        let caps = self.caps();
         let start = move |a: &mut App| {
-            let (status, prefs) = (a.status(), a.tracks());
+            let (status, prefs, caps) = (a.status(), a.tracks(), a.caps());
             a.level_for_new_file();
             if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
                 p.start(a.cx.client.clone(), caps, prefs, &a.cx.prefs.settings.playback, &a.memory, status, load);
@@ -85,12 +84,22 @@ impl App {
         }
     }
 
+    /// A film the server prepared for another kind of TV is asked for again.
+    pub fn follow_hdr(&mut self) {
+        if !self.cx.screen.as_ref().is_some_and(fliks_screen::Screen::described) {
+            return;
+        }
+        let caps = self.caps();
+        if let Some(playback) = self.playing.as_ref().filter(|p| p.runs()).and_then(|p| p.playback.as_ref()) {
+            playback.set_caps(&self.video, caps);
+        }
+    }
+
     pub fn caps(&self) -> DeviceCaps {
-        // ponytail: no HDR until the screen says what the TV takes.
         let able = self.cx.sys.abilities();
         DeviceCaps {
             name: self.cx.prefs.name().into(),
-            hdr10: false,
+            hdr10: self.cx.screen.as_ref().is_some_and(fliks_screen::Screen::hdr10),
             h264_4k: able.h264_4k,
             hevc: able.hevc,
             max_bitrate: able.max_bitrate,
@@ -198,9 +207,8 @@ impl App {
         if !known {
             self.describe(id, target.media);
         }
-        let caps = self.caps();
         let start = move |a: &mut App| {
-            let (status, prefs) = (a.status(), a.tracks());
+            let (status, prefs, caps) = (a.status(), a.tracks(), a.caps());
             a.level_for_new_file();
             if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
                 p.start(a.cx.client.clone(), caps, prefs, &a.cx.prefs.settings.playback, &a.memory, status, load);

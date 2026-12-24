@@ -60,6 +60,14 @@ pub(crate) struct Wanted {
     pub chosen: Option<Choice>,
     /// Images per second of the film on screen, when its rate is to be followed.
     pub film: Option<f64>,
+    /// The screen HDR was turned on for.
+    pub hdr: Option<u64>,
+}
+
+impl Wanted {
+    pub fn hdr_on(&self, tv: Option<u64>) -> bool {
+        self.hdr.is_some() && self.hdr == tv
+    }
 }
 
 /// The mode to set on the screen `tv`, as its place in `offered`.
@@ -196,7 +204,7 @@ mod tests {
 
     #[test]
     fn a_choice_holds_only_on_its_screen_and_among_its_modes() {
-        let choice = |tv, key| Wanted { chosen: Some((tv, key)), film: None };
+        let choice = |tv, key| Wanted { chosen: Some((tv, key)), film: None, ..Wanted::default() };
         assert_eq!(chosen(&tv(), choice(7, (3840, 2160, 6000))), (3840, 2160, 6000));
         assert_eq!(chosen(&tv(), choice(8, (3840, 2160, 6000))), (1920, 1080, 6000));
         assert_eq!(chosen(&tv(), choice(7, (2560, 1440, 6000))), (1920, 1080, 6000));
@@ -204,7 +212,7 @@ mod tests {
 
     #[test]
     fn a_film_gets_its_own_rate_at_the_same_size() {
-        let film = |rate| chosen(&tv(), Wanted { chosen: None, film: Some(rate) });
+        let film = |rate| chosen(&tv(), Wanted { chosen: None, film: Some(rate), ..Wanted::default() });
         assert_eq!(film(23.976), (1920, 1080, 2398));
         assert_eq!(film(24.0), (1920, 1080, 2400));
         assert_eq!(film(25.0), (1920, 1080, 5000));
@@ -213,7 +221,7 @@ mod tests {
         assert_eq!(film(59.94), (1920, 1080, 5994));
         // Only 24 Hz for a 23.976 film, and nothing at all for one the screen cannot pace.
         let no_ntsc = list(&[(1920, 1080, 60.0), (1920, 1080, 24.0)]);
-        assert_eq!(chosen(&no_ntsc, Wanted { chosen: None, film: Some(23.976) }), (1920, 1080, 2400));
-        assert_eq!(chosen(&no_ntsc, Wanted { chosen: None, film: Some(25.0) }), (1920, 1080, 6000));
+        assert_eq!(chosen(&no_ntsc, Wanted { chosen: None, film: Some(23.976), ..Wanted::default() }), (1920, 1080, 2400));
+        assert_eq!(chosen(&no_ntsc, Wanted { chosen: None, film: Some(25.0), ..Wanted::default() }), (1920, 1080, 6000));
     }
 }

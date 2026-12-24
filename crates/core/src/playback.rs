@@ -365,6 +365,11 @@ enum Command {
     Audio(usize),
     Subtitle(Option<usize>),
     Quality(Option<String>),
+    Caps {
+        caps: DeviceCaps,
+        /// Where the player is, once it plays this load.
+        position: Option<Position>,
+    },
     Status(Status),
     Rate(f64),
     TakenOver(String),
@@ -661,6 +666,12 @@ impl Playback {
     /// `None` lets the server decide.
     pub fn select_quality(&mut self, quality: Option<String>) {
         self.send(Command::Quality(quality));
+    }
+
+    /// The device can take something else: the session is opened again, as the viewer had it.
+    pub fn set_caps(&self, player: &dyn Player, caps: DeviceCaps) {
+        let position = self.ready.then(|| player.position());
+        self.send(Command::Caps { caps, position });
     }
 
     /// Told to the server at once.
@@ -1150,6 +1161,14 @@ impl Machine {
                         Ok(source) => self.update(Update::Subtitle(source, index)),
                         Err(e) => self.fail(e),
                     }
+                }
+            }
+            Command::Caps { caps, position } => {
+                let other = caps.hdr10 != self.caps.hdr10;
+                self.caps = caps;
+                if other {
+                    self.position = position.unwrap_or(self.position);
+                    self.reopen(now);
                 }
             }
             Command::Quality(quality) => {

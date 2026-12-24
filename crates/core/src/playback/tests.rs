@@ -221,6 +221,28 @@ fn a_lost_session_is_reopened_at_the_position_a_bounded_number_of_times() {
 }
 
 #[test]
+fn another_tv_opens_the_film_again_as_the_viewer_had_it() {
+    let (server, client) = server("caps");
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    let t = Instant::now();
+    m.handle(Command::Quality(Some("720p".into())), t);
+    opened(&updates);
+    let asked = server.count("POST /api/stream/");
+    m.handle(Command::Caps { caps: caps(), position: None }, t);
+    assert_eq!(server.count("POST /api/stream/"), asked, "the same TV");
+
+    let position = Some(Position { seconds: 420.0, duration: 600.0, paused: true });
+    m.handle(Command::Caps { caps: DeviceCaps { hdr10: false, ..caps() }, position }, t);
+    let load = opened(&updates).load;
+    assert!(load.start == 420.0 && load.paused);
+    let (path, body) = server.last("POST /api/stream/9/playback-info");
+    assert!(path.contains("&startAt=420&") && path.contains("&startQuality=720p"), "{path}");
+    assert!(body.contains("\"supportsHdr\":false"), "{body}");
+    cleanup(&client);
+}
+
+#[test]
 fn a_passing_failure_waits_before_the_next_try() {
     let (server, client) = server("backoff");
     let (mut m, updates) = machine(&client, film());
