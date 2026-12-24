@@ -106,6 +106,39 @@ pub enum Cmd {
     Watch(Account),
 }
 
+/// The music being looked up; whatever else is asked to play makes its answer late.
+#[derive(Default)]
+pub struct Sought {
+    number: u64,
+    page: Option<u64>,
+}
+
+impl Sought {
+    pub fn begin(&mut self, page: u64) -> u64 {
+        self.forget();
+        self.page = Some(page);
+        self.number
+    }
+
+    pub fn forget(&mut self) {
+        self.number += 1;
+        self.page = None;
+    }
+
+    /// False when the answer comes too late.
+    pub fn end(&mut self, number: u64) -> bool {
+        let awaited = self.number == number;
+        if awaited {
+            self.forget();
+        }
+        awaited
+    }
+
+    pub fn by(&self, page: u64) -> bool {
+        self.page == Some(page)
+    }
+}
+
 /// What a page works with.
 pub struct Cx {
     /// The page being served.
@@ -122,6 +155,7 @@ pub struct Cx {
     pub cmds: Vec<Cmd>,
     /// The music that plays; a page changes it with `Cmd::Music`.
     pub music: Option<music::Playing>,
+    pub sought: Sought,
     pub sys: Arc<dyn System>,
     pub prefs: Prefs,
     /// This device's name, for the thread that registers it.
@@ -139,9 +173,11 @@ impl Cx {
         self.music.as_ref().map(|m| m.music.song())
     }
 
-    /// Starts the music `work` finds.
-    pub fn listen<P: Page>(&self, shuffle: bool, work: impl FnOnce(&Client) -> Result<Vec<Song>> + Send + 'static) {
+    /// Starts the music `work` finds, unless something else was asked to play by then.
+    pub fn listen<P: Page>(&mut self, shuffle: bool, work: impl FnOnce(&Client) -> Result<Vec<Song>> + Send + 'static) {
+        let number = self.sought.begin(self.id);
         self.spawn(work, move |_: &mut P, cx, songs| match songs {
+            _ if !cx.sought.end(number) => {}
             Ok(songs) => cx.cmds.push(Cmd::Listen(if shuffle { Queue::mixed(songs) } else { Queue::new(songs, 0) })),
             Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
             Err(_) => cx.cmds.push(Cmd::ActionFailed),
@@ -379,5 +415,21 @@ impl App {
                 self.retry_later(id);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_last_look_up_starts_and_not_after_another_play() {
+        let mut sought = Sought::default();
+        let (first, second) = (sought.begin(4), sought.begin(5));
+        assert!(!sought.end(first) && sought.by(5));
+        assert!(sought.end(second) && !sought.by(5));
+        let late = sought.begin(4);
+        sought.forget();
+        assert!(!sought.end(late) && !sought.by(4));
     }
 }

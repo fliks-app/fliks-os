@@ -316,6 +316,8 @@ pub struct Playback {
     info: Info,
     subtitle: Option<SubtitleSource>,
     ready: bool,
+    /// Asked for while nothing was open.
+    paused: Option<bool>,
     number: u64,
     /// Between a release and the next load: the player still plays the old one.
     stale: bool,
@@ -343,7 +345,18 @@ impl Playback {
             }
             work(machine, inbox);
         });
-        Self { commands, updates, worker, info: Info::default(), subtitle: None, ready: false, number: 0, stale: false, sent: None }
+        Self {
+            commands,
+            updates,
+            worker,
+            info: Info::default(),
+            subtitle: None,
+            ready: false,
+            paused: None,
+            number: 0,
+            stale: false,
+            sent: None,
+        }
     }
 
     pub fn info(&self) -> &Info {
@@ -363,6 +376,12 @@ impl Playback {
     /// The file of the current load is open.
     pub fn ready(&self) -> bool {
         self.ready
+    }
+
+    /// Also holds for the file on its way.
+    pub fn set_paused(&mut self, player: &mut dyn Player, paused: bool) {
+        self.paused = (!self.ready).then_some(paused);
+        player.set_paused(paused);
     }
 
     /// Chains what this session opened to what plays, for a session that waits its turn.
@@ -414,7 +433,8 @@ impl Playback {
                     self.ready = false;
                     self.stale = true;
                 }
-                Update::Open(opened) => {
+                Update::Open(mut opened) => {
+                    opened.load.paused = self.paused.unwrap_or(opened.load.paused);
                     self.ready = false;
                     self.stale = false;
                     self.number = opened.number;
@@ -454,6 +474,9 @@ impl Playback {
             match event {
                 PlayerEvent::Ready => {
                     self.ready = true;
+                    if let Some(paused) = self.paused.take() {
+                        player.set_paused(paused);
+                    }
                     if let Some(index) = self.info.audio_index {
                         player.set_audio(index);
                     }

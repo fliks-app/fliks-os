@@ -54,6 +54,7 @@ fn button(key: Key, typing: bool, paused: bool, page_plays: bool) -> Option<Do> 
 impl App {
     /// Plays the queue and shows it.
     pub fn listen(&mut self, queue: Option<Queue>) {
+        self.cx.sought.forget();
         let Some(queue) = queue else { return self.show_toast(2) };
         self.close_player();
         if let Some(playing) = &mut self.cx.music {
@@ -81,6 +82,7 @@ impl App {
     /// Silence now; the caller has the sessions released.
     pub fn take_music(&mut self) -> Option<Music> {
         let playing = self.cx.music.take()?;
+        self.changed = true;
         self.video.stop();
         self.popup = false;
         // The bar loses its sign.
@@ -92,6 +94,7 @@ impl App {
     }
 
     pub fn end_music(&mut self) {
+        self.cx.sought.forget();
         if let Some(music) = self.take_music() {
             self.closing.push(std::thread::spawn(move || music.shutdown()));
         }
@@ -99,7 +102,11 @@ impl App {
 
     pub fn music_tick(&mut self) {
         let Some(playing) = &mut self.cx.music else { return };
-        match playing.music.tick(&mut self.video) {
+        let waiting = playing.music.waiting();
+        let news = playing.music.tick(&mut self.video);
+        // Home lists what was heard.
+        self.changed |= waiting && !playing.music.waiting() || news == Some(News::Song);
+        match news {
             None | Some(News::Song) => {}
             Some(News::Superseded) => self.end_music(),
             Some(News::Failed(PlaybackError::SignedOut)) => self.go_code(),

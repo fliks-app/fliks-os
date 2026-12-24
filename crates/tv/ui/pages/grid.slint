@@ -38,6 +38,7 @@ export global GridData {
     in property <length> views-height;
     in property <bool> can-shuffle;
     in property <bool> shuffle-focused;
+    in property <bool> shuffling;
     // Holds one id: a new one is another part, which rises once the old one has left.
     in property <[int]> turn;
     in property <bool> leaving;
@@ -192,6 +193,7 @@ export component GridPage inherits Rectangle {
                 quiet: true;
                 icon: @image-url("../icons/shuffle.svg");
                 focused: GridData.shuffle-focused;
+                busy: GridData.shuffling;
                 text: @tr("Shuffle");
             }
             if GridData.can-sort: Button {

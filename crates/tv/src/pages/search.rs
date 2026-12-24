@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use fliks_core::api::{Client, Result, encode};
+use fliks_core::api::{Client, Result, VIDEOS, encode};
 use fliks_core::focus::{Focus, Key, Vertical};
 use fliks_core::keyboard::{Event, Keyboard};
 use fliks_core::models::{Kind, Media, Page as Paged};
@@ -46,10 +46,10 @@ impl Results {
 }
 
 fn find(c: &Client, text: &str, with_music: bool) -> Result<Results> {
-    let videos = c.get::<Paged<Media>>(&format!("/api/media?q={}&page=1&limit=20", encode(text)))?.data;
+    let videos = c.get_of::<Paged<Media>>(VIDEOS, &format!("/api/media?q={}&page=1&limit=20", encode(text)))?.data;
     let found = if with_music { music::search(c, text)? } else { music::Found::default() };
     Ok(Results {
-        titles: videos.into_iter().filter(|m| m.kind.supported() && m.kind != Kind::Album).collect(),
+        titles: videos,
         artists: found.artists,
         albums: found.albums,
         songs: found.tracks.iter().filter_map(Track::song).collect(),

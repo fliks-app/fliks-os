@@ -28,7 +28,7 @@ use volume::Volume;
 use crate::images::{Images, Loaded, Spec};
 use crate::nav::Nav;
 use crate::pages::{
-    Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, SearchPage, Section, SettingsPage, WhoPage, player, remote_key,
+    Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, SearchPage, Section, SettingsPage, Sought, WhoPage, player, remote_key,
 };
 use crate::prefs::Prefs;
 use crate::system::System;
@@ -107,6 +107,7 @@ pub fn start(
         libraries: Vec::new(),
         cmds: Vec::new(),
         music: None,
+        sought: Sought::default(),
         sys,
         prefs,
         name,

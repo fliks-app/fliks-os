@@ -16,6 +16,8 @@ use ureq::http::{Request, Response, Uri};
 
 const CLIENT: &str = concat!("fliks-tv/", env!("CARGO_PKG_VERSION"));
 const KINDS: &str = "movie,series,album";
+pub const VIDEOS: &str = "movie,series";
+pub const MUSIC: &str = "album";
 
 #[derive(Debug)]
 pub enum Error {
@@ -390,9 +392,9 @@ impl Client {
         read(&mut self.authed(self.turn(), "GET", path, None)?)
     }
 
-    /// `get` for what may also hold films: only its music is counted.
-    pub fn get_music<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
-        read(&mut self.authed_for("album", self.turn(), "GET", path, None)?)
+    /// `get` as an app that only knows these `kinds`: the server's limits and counts are then about them alone.
+    pub fn get_of<T: DeserializeOwned>(&self, kinds: &str, path: &str) -> Result<T> {
+        read(&mut self.authed_for(kinds, self.turn(), "GET", path, None)?)
     }
 
     pub fn call(&self, method: &str, path: &str, body: &Value) -> Result<()> {

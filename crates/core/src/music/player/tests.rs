@@ -265,3 +265,19 @@ fn an_account_with_one_stream_opens_the_next_track_in_its_turn() {
     assert_eq!(s.until(|s| s.music.position().paused), [News::Failed(PlaybackError::FileMissing)]);
     s.done();
 }
+
+#[test]
+fn a_pause_or_a_play_pressed_while_a_track_opens_is_kept() {
+    let mut s = Stage::new("early", 0);
+    for (item, presses) in [(2, vec![true]), (3, vec![true, false])] {
+        s.music.next(&mut s.deck);
+        assert!(s.music.waiting());
+        presses.iter().for_each(|&paused| s.music.set_paused(&mut s.deck, paused));
+        let paused = presses.last() == Some(&true);
+        s.until(|s| s.server.beats().iter().any(|b| b["itemId"] == item));
+        assert_eq!((s.music.position().paused, s.deck.position.paused), (paused, paused));
+        let first = s.server.beats().into_iter().find(|b| b["itemId"] == item).unwrap();
+        assert_eq!(first["state"], if paused { "paused" } else { "playing" });
+    }
+    s.done();
+}

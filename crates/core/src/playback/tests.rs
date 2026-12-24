@@ -445,7 +445,8 @@ fn detached() -> (Playback, Receiver<Command>, Sender<Update>) {
     let (out, updates) = channel();
     let worker = std::thread::spawn(|| {});
     let info = Info::default();
-    let playback = Playback { commands, updates, worker, info, subtitle: None, ready: false, number: 0, stale: false, sent: None };
+    let playback =
+        Playback { commands, updates, worker, info, subtitle: None, ready: false, paused: None, number: 0, stale: false, sent: None };
     (playback, inbox, out)
 }
 

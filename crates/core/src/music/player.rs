@@ -208,14 +208,14 @@ impl Music {
     }
 
     pub fn set_paused(&mut self, player: &mut dyn Player, paused: bool) {
-        if self.current.is_none() {
+        let Some(playback) = self.current.as_mut() else {
             if !paused {
                 self.open(None);
             }
             return;
-        }
+        };
+        playback.set_paused(player, paused);
         self.position.paused = paused;
-        player.set_paused(paused);
     }
 
     pub fn seek(&mut self, player: &mut dyn Player, to: f64) {

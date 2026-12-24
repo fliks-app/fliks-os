@@ -165,7 +165,11 @@ impl PlayingPage {
                 Zone::Tabs
             }
             (Zone::Tabs, Key::Down) if self.shows_words() && untimed => Zone::Words,
-            (Zone::Tabs, Key::Down) if !self.shows_words() && waiting > 0 => Zone::Next,
+            (Zone::Tabs, Key::Down) if !self.shows_words() && waiting > 0 => {
+                // The list stays when the next song has words.
+                self.words = false;
+                Zone::Next
+            }
             (Zone::Words, Key::Up) if self.line == 0 => Zone::Tabs,
             (Zone::Next, Key::Up) if self.at == 0 => Zone::Tabs,
             (Zone::Words, Key::Up | Key::Down) => {
@@ -278,5 +282,19 @@ impl Page for PlayingPage {
         self.next.draw(&mut cx.images, waiting, line, &[], (self.at, self.zone == Zone::Next && cx.focused), ROOM, true, None);
         data.set_next(self.next.songs.clone().into());
         data.set_scroll(self.next.scroll);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_comes_next_keeps_the_focus_when_the_next_song_has_words() {
+        let mut page = PlayingPage::new(None);
+        page.zone = Zone::Tabs;
+        page.move_to(Key::Down, 3);
+        page.lyrics = Some(Lyrics::default());
+        assert!(page.zone == Zone::Next && !page.shows_words());
     }
 }

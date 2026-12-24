@@ -27,6 +27,8 @@ pub struct ArtistPage {
     groups: Vec<(ArtistGroup, Vec<Entry>)>,
     /// Row 0: the buttons.
     focus: Focus,
+    /// The last button that asked for music.
+    asked: usize,
     loaded: bool,
     shelves: Vec<CoverShelf>,
     rows: Rc<VecModel<ArtistRow>>,
@@ -41,6 +43,7 @@ impl ArtistPage {
             popular: Vec::new(),
             groups: Vec::new(),
             focus: Focus::new(&[2], Vertical::Remember),
+            asked: 0,
             loaded: false,
             shelves: Vec::new(),
             rows: Rc::default(),
@@ -74,10 +77,11 @@ impl ArtistPage {
         self.groups.get(row).map(|g| &g.1)
     }
 
-    fn ok(&self, cx: &mut Cx) {
+    fn ok(&mut self, cx: &mut Cx) {
         let col = self.focus.col();
         if self.focus.row() == 0 {
             let id = self.artist.id;
+            self.asked = col;
             return cx.listen::<Self>(col == 1, move |c| music::songs_of(c, id));
         }
         let Some(albums) = self.group() else { return cx.cmds.push(Cmd::Listen(Queue::new(self.popular.clone(), col))) };
@@ -130,6 +134,7 @@ impl Page for ArtistPage {
             ..Meta::default()
         });
         data.set_albums(self.albums as i32);
+        data.set_busy(if cx.sought.by(cx.id) { self.asked as i32 } else { -1 });
         data.set_button(if focus == 0 && cx.focused { self.focus.col() as i32 } else { -1 });
         let songs = usize::from(!self.popular.is_empty());
         self.shelves.resize_with(songs + self.groups.len(), CoverShelf::default);

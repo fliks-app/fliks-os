@@ -17,6 +17,12 @@ use crate::app::volume::Level;
 /// An end of file this far before the end is a stream that broke off.
 const CUT_SHORT: f64 = 30.0;
 
+/// Whether a file broke off at `last`. Music that already stopped there is over: its length was wrong.
+fn broke_off(last: Position, music: bool, before: Option<f64>) -> bool {
+    let again = music && before.is_some_and(|at| (last.seconds - at).abs() < 1.0);
+    last.duration - last.seconds > CUT_SHORT && !again
+}
+
 /// The desktop client's: a transcode not ready yet answers 503. `%7%` carries the comma.
 const RECONNECT: &str =
     "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_on_http_error=%7%4xx,5xx,reconnect_delay_max=5";
@@ -49,6 +55,8 @@ pub struct Video {
     entry: i64,
     /// The entry chained behind it.
     chained: Option<i64>,
+    /// Where the file last broke off.
+    broke: Option<f64>,
     current: bool,
     ready: bool,
     last: Position,
@@ -113,7 +121,19 @@ impl Video {
             None => underlay::attach(window, mpv.clone())?,
         };
         let (hide, watching) = (Timer::default(), Cell::new(false));
-        Ok(Self { mpv, surface, screen, hide, watching, entry: -1, chained: None, current: false, ready: false, last: Position::default() })
+        Ok(Self {
+            mpv,
+            surface,
+            screen,
+            hide,
+            watching,
+            entry: -1,
+            chained: None,
+            broke: None,
+            current: false,
+            ready: false,
+            last: Position::default(),
+        })
     }
 
     pub fn set_volume(&self, level: Level) {
@@ -242,7 +262,7 @@ impl Player for Video {
     }
 
     fn stop(&mut self) {
-        (self.entry, self.chained, self.current, self.ready) = (-1, None, false, false);
+        (self.entry, self.chained, self.current, self.ready, self.broke) = (-1, None, false, false, None);
         self.surface.active.set(false);
         self.mpv.command(&["stop"]);
     }
@@ -285,7 +305,8 @@ impl Player for Video {
                     return Some(PlayerEvent::Ready);
                 }
                 Happened::Finished { entry, failed } if entry == self.entry => {
-                    let cut = self.last.duration - self.last.seconds > CUT_SHORT;
+                    let cut = broke_off(self.last, !self.surface.active.get(), self.broke);
+                    self.broke = cut.then_some(self.last.seconds);
                     (self.current, self.ready) = (false, false);
                     let next = self.chained.take();
                     if failed || cut {
@@ -310,5 +331,19 @@ impl Drop for Video {
         if let Some(screen) = &self.screen {
             screen.close_video();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_song_with_a_wrong_length_ends_where_it_stops_twice() {
+        let at = |seconds| Position { seconds, duration: 130.0, paused: false };
+        assert!(broke_off(at(40.0), true, None) && !broke_off(at(40.1), true, Some(40.0)));
+        assert!(broke_off(at(60.0), true, Some(40.0)), "it went on");
+        assert!(broke_off(at(40.1), false, Some(40.0)), "a film");
+        assert!(!broke_off(at(125.0), true, None));
     }
 }

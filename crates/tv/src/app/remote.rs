@@ -67,6 +67,7 @@ impl App {
                 }
                 // First what it changed, so that the answer comes with it.
                 self.player_tick();
+                self.music_tick();
                 self.settle(id, done.err());
             }
         }

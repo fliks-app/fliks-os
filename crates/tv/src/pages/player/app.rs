@@ -35,6 +35,7 @@ impl App {
 
     /// `asked` is the command of another app, which may come over a playback.
     pub fn launch(&mut self, target: Target, asked: Option<String>, load: Load) {
+        self.cx.sought.forget();
         if self.playing.is_some() {
             return self.replace(target, asked, load);
         }

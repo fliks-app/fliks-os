@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use fliks_core::api::{Client, Result, encode};
+use fliks_core::api::{Client, MUSIC, Result, encode};
 use fliks_core::focus::{Focus, Key};
 use fliks_core::models::{Genre, Kind, Library, List, Media, Page as Paged};
 use fliks_core::music::queue::Queue;
@@ -436,7 +436,7 @@ fn ask(c: &Client, view: View, path: &str) -> Result<(Vec<Item>, Option<usize>)>
         View::Artists => unknown(c.get::<List<Artist>>(path)?.0.into_iter().map(Item::Artist).collect()),
         View::Songs => unknown(c.get::<List<Track>>(path)?.0.into_iter().map(|t| Item::Song(Box::new(t))).collect()),
         View::Playlists => {
-            let lists = c.get_music::<List<Playlist>>(path)?.0.into_iter().filter(|l| l.item_count > 0);
+            let lists = c.get_of::<List<Playlist>>(MUSIC, path)?.0.into_iter().filter(|l| l.item_count > 0);
             (lists.map(Item::Playlist).collect(), None)
         }
         _ => {
@@ -538,6 +538,7 @@ impl Page for GridPage {
         data.set_can_shuffle(controls.contains(&Zone::Shuffle));
         data.set_can_sort(controls.contains(&Zone::Filter));
         data.set_view_focused(on(Zone::View));
+        data.set_shuffling(cx.sought.by(cx.id));
         data.set_shuffle_focused(on(Zone::Shuffle));
         data.set_filter_focused(on(Zone::Filter));
         data.set_view_picking(self.picking && zone == Zone::View);

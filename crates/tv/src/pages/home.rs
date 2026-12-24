@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use fliks_core::api::{Client, Error, Result};
+use fliks_core::api::{Client, Error, MUSIC, Result, VIDEOS};
 use fliks_core::focus::{Focus, Key, Vertical};
 use fliks_core::models::{ContinueItem, Kind, Library, List, Media};
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -306,8 +306,8 @@ fn load(c: &Client) -> Result<Loaded> {
     let row = |kind, name: &str, items| Row { kind, name: name.into(), items };
     let plain =
         |list: Vec<Media>| list.into_iter().filter(|m| m.kind.supported()).map(|media| Item { media, resume: None }).collect::<Vec<_>>();
-    // The albums, and the films and shows.
-    let split = |list| plain(list).into_iter().partition::<Vec<_>, _>(|i| i.media.kind == Kind::Album);
+    // Each asked apart: twenty new albums would leave no room for the films.
+    let recent = |kinds, of: &str| Ok(plain(c.get_of::<List<Media>>(kinds, &format!("{RECENT}{of}"))?.0));
     let started = c.get::<List<ContinueItem>>("/api/playback/continue-watching")?.0;
     let started = started.into_iter().filter(|i| i.media_type.supported()).map(|i| {
         let media = Media {
@@ -327,15 +327,17 @@ fn load(c: &Client) -> Result<Loaded> {
         };
         Item { media, resume: Some(resume) }
     });
-    let mut rows = vec![row(0, "", started.collect()), row(1, "", split(c.get::<List<Media>>(RECENT)?.0).1)];
+    let mut rows = vec![row(0, "", started.collect()), row(1, "", recent(VIDEOS, "")?)];
     let mut libraries = c.get::<List<Library>>("/api/libraries/mine")?.0;
     libraries.retain(|l| l.media_types.iter().any(|k| k.supported()));
     if libraries.iter().any(|l| l.media_types.contains(&Kind::Album)) {
         rows.push(row(3, "", plain(c.get::<List<Media>>("/api/playback/recently-played?limit=20")?.0)));
     }
     for library in &libraries {
-        let items = c.get::<List<Media>>(&format!("{RECENT}&libraryId={}", library.id))?.0;
-        let (albums, videos) = split(items);
+        let of = format!("&libraryId={}", library.id);
+        let has = |kinds: &[Kind]| library.media_types.iter().any(|k| kinds.contains(k));
+        let videos = if has(&[Kind::Movie, Kind::Series]) { recent(VIDEOS, &of)? } else { Vec::new() };
+        let albums = if has(&[Kind::Album]) { recent(MUSIC, &of)? } else { Vec::new() };
         let kind = if videos.is_empty() { 2 } else { 4 };
         rows.push(row(2, &library.name, videos));
         rows.push(row(kind, &library.name, albums));
@@ -347,6 +349,7 @@ fn load(c: &Client) -> Result<Loaded> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader, Write};
 
     #[test]
     fn a_show_not_started_has_no_play_button() {
@@ -356,5 +359,39 @@ mod tests {
         assert_eq!(page.first_button(), 1);
         page.rows[0].items[0].media.kind = Kind::Movie;
         assert_eq!(page.first_button(), 0);
+    }
+
+    /// A server with one film older than twenty albums, in one library.
+    fn server() -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let head: Vec<String> = BufReader::new(&stream).lines().map_while(|l| l.ok().filter(|l| !l.is_empty())).collect();
+                let knows = |kind: &str| head.iter().any(|l| l.to_ascii_lowercase().starts_with("x-fliks-kinds") && l.contains(kind));
+                let albums = (2..22).map(|id| serde_json::json!({"id": id, "title": "Album", "type": "album"})).filter(|_| knows("album"));
+                let film = knows("movie").then(|| serde_json::json!({"id": 1, "title": "Film", "type": "movie"}));
+                let body = match head[0].split([' ', '?']).nth(1).unwrap() {
+                    "/api/media/recently-added" => albums.chain(film).take(20).collect(),
+                    "/api/libraries/mine" => serde_json::json!([{"id": 3, "name": "Mixed", "mediaTypes": ["movie", "album"]}]),
+                    _ => serde_json::json!([]),
+                }
+                .to_string();
+                write!(stream, "HTTP/1.1 200 X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        base
+    }
+
+    #[test]
+    fn new_albums_do_not_hide_the_films() {
+        let dir = std::env::temp_dir().join(format!("fliks-tv-{}-home", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let session = serde_json::json!({"server": server(), "tokens": {"accessToken": "a", "refreshToken": "r"}});
+        std::fs::write(dir.join("session.json"), session.to_string()).unwrap();
+        let found = load(&Client::open(dir.join("session.json")).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+        let rows: Vec<_> = found.ok().unwrap().rows.iter().map(|r| (r.kind, r.items.len(), r.items[0].media.id)).collect();
+        assert_eq!(rows, [(1, 1, 1), (2, 1, 1), (4, 20, 2)]);
     }
 }
