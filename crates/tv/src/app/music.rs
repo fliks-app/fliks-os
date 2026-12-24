@@ -78,6 +78,8 @@ impl App {
             let music = Music::start(self.cx.client.clone(), self.caps(), queue, start, status);
             self.cx.music = Some(Playing { music, asked, _timer: timer });
         }
+        // Whatever played has stopped, and the new file is not loaded yet.
+        self.level_for_new_file();
         self.show_playing();
     }
 

@@ -61,6 +61,7 @@ impl App {
         let caps = self.caps();
         let start = move |a: &mut App| {
             let (status, prefs) = (a.status(), a.tracks());
+            a.level_for_new_file();
             if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
                 p.start(a.cx.client.clone(), caps, prefs, &a.cx.prefs.settings.playback, &a.memory, status, load);
             }
@@ -199,6 +200,7 @@ impl App {
         let caps = self.caps();
         let start = move |a: &mut App| {
             let (status, prefs) = (a.status(), a.tracks());
+            a.level_for_new_file();
             if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
                 p.start(a.cx.client.clone(), caps, prefs, &a.cx.prefs.settings.playback, &a.memory, status, load);
             }

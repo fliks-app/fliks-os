@@ -30,26 +30,26 @@ impl Level {
     }
 }
 
-/// What the box plays at: a level of its own under the TV's would be out of reach.
-fn played(level: Level, tv_has_it: bool) -> Level {
-    if tv_has_it { Level { value: 100, muted: false } } else { level }
-}
-
 pub struct Volume {
     level: Level,
     pub shown: bool,
-    /// The TV has the level: the box plays in full.
-    pub taken: bool,
+    /// The file that plays was loaded for a TV that has the level.
+    full: bool,
     timer: Timer,
 }
 
 impl Volume {
     pub fn new() -> Self {
-        Self { level: Level { value: 50, muted: false }, shown: false, taken: false, timer: Timer::default() }
+        Self { level: Level { value: 50, muted: false }, shown: false, full: false, timer: Timer::default() }
     }
 
     pub fn level(&self) -> Level {
         self.level
+    }
+
+    /// What mpv plays at: in full under a TV that has the level, ours would be out of reach there.
+    fn played(&self, on_tv: bool) -> Level {
+        if self.full && on_tv { Level { value: 100, muted: false } } else { self.level }
     }
 
     pub fn render(&self, ui: &Ui) {
@@ -81,7 +81,7 @@ impl App {
     }
 
     pub fn set_level(&mut self, level: Level) {
-        (self.volume.level, self.volume.shown, self.volume.taken) = (level, true, false);
+        (self.volume.level, self.volume.shown, self.volume.full) = (level, true, false);
         self.cx.sound.set_volume(level.value, &mut self.cx.prefs.settings.sound);
         self.video.set_volume(level);
         self.volume.timer.start(TimerMode::SingleShot, SHOWN, || with(App::hide_volume));
@@ -93,9 +93,23 @@ impl App {
         self.cx.sound.adopt_volume(&mut settings.volume, &mut settings.sound);
         self.volume.level.value = self.cx.sound.volume(&settings.sound);
         // A headset or a USB card has its own level.
-        let tv = self.volume.taken && settings.power.tv_volume;
-        let tv = tv && self.heard_on_tv();
-        self.video.set_volume(played(self.volume.level, tv));
+        let on_tv = settings.power.tv_volume && self.heard_on_tv();
+        self.video.set_volume(self.volume.played(on_tv));
+    }
+
+    /// A file is about to load: the only time the level may jump to full.
+    pub fn level_for_new_file(&mut self) {
+        self.volume.full = self.cx.prefs.settings.tv_takes_volume && self.heard_on_tv();
+        self.load_volume();
+    }
+
+    /// Kept for the files to come: what plays keeps its level.
+    pub(super) fn keep_tv_takes_volume(&mut self, takes: bool) {
+        if std::mem::replace(&mut self.cx.prefs.settings.tv_takes_volume, takes) != takes
+            && let Err(e) = self.cx.prefs.save()
+        {
+            eprintln!("volume not saved: {e}");
+        }
     }
 
     /// Saved here rather than at each press, to spare the card.
@@ -112,10 +126,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_box_plays_in_full_when_the_tv_has_the_level() {
-        let kept = Level { value: 30, muted: true };
-        assert_eq!(played(kept, true), Level { value: 100, muted: false });
-        assert_eq!(played(kept, false), kept);
+    fn a_tv_that_takes_the_volume_changes_nothing_until_the_next_file() {
+        let (mut volume, full) = (Volume::new(), Level { value: 100, muted: false });
+        let kept = volume.level;
+        // Its answer only writes the setting, which what plays never reads.
+        assert_eq!(volume.played(true), kept);
+        volume.full = true;
+        assert_eq!(volume.played(true), full);
+        assert_eq!(volume.played(false), kept, "a headset has its own level");
     }
 
     #[test]

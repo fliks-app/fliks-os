@@ -28,6 +28,8 @@ pub struct Settings {
     /// The level of before `sound.volumes`, until the TV output takes it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub volume: Option<u8>,
+    /// The TV has answered to the volume buttons.
+    pub tv_takes_volume: bool,
     /// What the web client keeps in the browser; the server stores none of it.
     #[serde(default)]
     pub playback: Playback,
