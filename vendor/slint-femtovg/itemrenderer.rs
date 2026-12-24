@@ -763,7 +763,8 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
         }
 
         if !clip_radius.is_zero() {
-            if let Some((layer_origin, layer_image)) = self.whole_layer(item_rc)
+            if let Some((layer_origin, layer_image)) =
+                i_slint_core::item_rendering::render_layer(self, item_rc)
                 && let Some(layer_image_size) = layer_image.size()
             {
                 let layer_image_width = layer_image_size.width as f32;
