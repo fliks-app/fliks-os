@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, Timer, TimerMode};
 
 use super::{APP, App, with};
-use crate::StandbyData;
 use crate::system::System;
+use crate::{Screen, StandbyData};
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(default)]
@@ -149,7 +149,7 @@ impl App {
     /// Never over the setup, a sign-in code or a failure: without a paired remote, nothing would
     /// bring the picture back.
     fn may_cover(&mut self) -> bool {
-        self.signed_in() && self.nav.top_mut().is_some_and(|e| e.failure == 0)
+        self.signed_in() && self.nav.top_mut().is_some_and(|e| e.failure == 0 && e.page.screen() != Screen::Welcome)
     }
 
     /// At start: the TV may be on another input.

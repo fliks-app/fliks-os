@@ -106,6 +106,8 @@ pub enum Cmd {
     Next(Step),
     /// A server was chosen: pair with it.
     Pair,
+    /// Setup from a phone, asked for again.
+    PhoneSetup,
     /// What the entry page on top typed, for the page below.
     Entered(String),
     /// What the choice page on top picked, for the page below.
@@ -215,6 +217,8 @@ pub struct Cx {
     pub sound: audio::Sound,
     /// The sleep timer: the minutes chosen and when they end.
     pub sleep: Option<(u32, std::time::Instant)>,
+    /// Started by the first phone page.
+    pub phone: Option<phone::Worker>,
 }
 
 impl Cx {
@@ -463,7 +467,8 @@ impl App {
                 }
                 // The network comes a few seconds after the app: the boot logo waits for it.
                 if shown {
-                    entry.failure = 1;
+                    let first = std::mem::replace(&mut entry.failure, 1) == 0;
+                    self.check_network(id, first);
                 }
                 self.retry_later(id);
             }

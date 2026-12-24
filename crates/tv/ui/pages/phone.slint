@@ -72,16 +72,23 @@ export component PhonePage inherits Rectangle {
     Image { x: Theme.page-margin; y: 84px; width: 74px; height: 81px; source: @image-url("../fliks.png"); }
     if PhoneData.view == PhoneView.waiting: Rectangle {
         Label { x: 96px; y: 236px; width: 1040px; height: 190px; vertical-alignment: bottom; wrap: word-wrap; font-size: Theme.title; font-weight: 700; text: @tr("Set up your {}", PhoneData.product); }
-        Label { x: 96px; y: 474px; height: 56px; font-size: Theme.code-text; text: @tr("Open Fliks on your phone."); }
-        Label { x: 96px; y: 544px; height: 56px; font-size: Theme.code-text; text: @tr("In Settings, tap “Add a Fliks device”."); }
+        Label { x: 96px; y: 452px; height: 88px; font-size: Theme.code-text; text: @tr("Open Fliks on your phone."); }
+        Label { x: 96px; y: 552px; height: 88px; font-size: Theme.code-text; text: @tr("In Settings, tap “Add a Fliks device”."); }
         if PhoneData.name != "": Icon { x: 96px; y: 650px; source: @image-url("../icons/bluetooth.svg"); colorize: Theme.mu; }
         Label { x: 160px; y: 646px; height: 48px; font-size: Theme.lead; text: PhoneData.name; }
-        Button { x: 96px; y: 750px; text: @tr("Continue with the remote"); focused: true; }
-        if PhoneData.pair-hint: Label { x: 96px; y: 880px; height: 40px; color: Theme.mu; text: @tr("To pair the remote, hold its Home button."); }
+        Remote { x: 96px; y: 750px; }
+        if PhoneData.pair-hint: Label {
+            x: 96px; y: 868px; height: 88px; color: Theme.mu;
+            text: @tr("Remote: hold Home (or its pairing button)");
+        }
         Image { x: 1080px; y: 274px; width: 760px; height: 532px; source: @image-url("../device.png"); }
     }
     if PhoneData.view == PhoneView.code: Rectangle {
-        Title { y: 270px; text: @tr("Enter this code on your phone"); }
+        Title {
+            y: 230px;
+            height: 160px;
+            text: @tr("Enter this code on your phone");
+        }
         for digit[i] in PhoneData.digits: Rectangle {
             x: 501px + i * 150px + (i >= 3 ? 34px : 0px);
             y: 410px;
@@ -95,14 +102,18 @@ export component PhonePage inherits Rectangle {
         Remote { y: 740px; }
     }
     if PhoneData.view == PhoneView.connected: Rectangle {
-        Title { y: 270px; text: @tr("Type this number in the app"); }
+        Title {
+            y: 230px;
+            height: 160px;
+            text: @tr("Enter this number on the phone");
+        }
         // One bare number, unlike the six boxes of the pairing code.
         Label { x: 0; y: 390px; width: 1920px; height: 240px; horizontal-alignment: center; text: PhoneData.check; font-size: 2 * Theme.digit; font-weight: 700; letter-spacing: 32px; }
         if PhoneData.error != PhoneFault.none: Centred { y: 650px; color: Theme.error; text: PhoneData.reason(PhoneData.error); }
         Remote { y: 740px; }
     }
     if PhoneData.view == PhoneView.progress: Rectangle {
-        Title { y: 160px; text: @tr("Setting up “{}”", PhoneData.name); }
+        Title { y: 119px; height: 160px; text: @tr("Setting up “{}”", PhoneData.name); }
         for line[i] in PhoneData.lines: row := Rectangle {
             property <bool> bad: line.fault != PhoneFault.none;
             property <bool> reached: line.done || line.running || self.bad;
@@ -148,12 +159,12 @@ export component PhonePage inherits Rectangle {
     }
     if PhoneData.view == PhoneView.done: Rectangle {
         Icon { x: (1920px - self.width) / 2; y: 360px; size: 128px; colorize: Theme.ok; source: @image-url("../icons/circle-check.svg"); }
-        Title { y: 540px; text: @tr("“{}” is ready", PhoneData.name); }
+        Title { y: 499px; height: 160px; text: @tr("“{}” is ready", PhoneData.name); }
     }
     if PhoneData.view == PhoneView.stopped: Rectangle {
-        Title { y: 340px; text: PhoneData.restart ? @tr("Phone setup stopped") : @tr("Set up with the remote"); }
-        Centred { y: 460px; text: PhoneData.reason(PhoneData.error); }
-        if PhoneData.pair-hint: Centred { y: 760px; color: Theme.mu; text: @tr("To pair the remote, hold its Home button."); }
+        Title { y: 299px; height: 160px; text: PhoneData.restart ? @tr("Phone setup stopped") : @tr("Set up with the remote"); }
+        Centred { y: 460px; height: 100px; text: PhoneData.reason(PhoneData.error); }
+        if PhoneData.pair-hint: Centred { y: 734px; height: 100px; color: Theme.mu; text: @tr("Remote: hold Home (or its pairing button)"); }
         HorizontalLayout {
             x: (1920px - self.preferred-width) / 2;
             y: 600px;

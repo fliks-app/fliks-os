@@ -32,7 +32,7 @@ use volume::Volume;
 use crate::images::{Images, Spec};
 use crate::nav::Nav;
 use crate::pages::{
-    Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, SearchPage, Section, SettingsPage, Sought, WhoPage, player, remote_key,
+    Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, PhonePage, SearchPage, Section, SettingsPage, Sought, WhoPage, player, remote_key,
 };
 use crate::prefs::Prefs;
 use crate::system::System;
@@ -124,6 +124,7 @@ pub fn start(
         heard: Vec::new(),
         sound: Default::default(),
         sleep: None,
+        phone: None,
     };
     let volume = Volume::new();
     let standby = standby::Standby::start(cx.sys.as_ref());
@@ -160,6 +161,7 @@ pub fn start(
         standby,
         battery: Default::default(),
         zone: String::new(),
+        no_network: false,
     };
     app.video.set_volume(app.volume.level());
     app.watch_sound();
@@ -188,6 +190,9 @@ pub fn start(
         app.confirm = Some(Question { ask: Ask::Replace, account: None, yes: false });
     }
     app.take_input();
+    if app.cx.client.server().is_some() && !app.cx.prefs.settings.tv_remote {
+        app.watch_remote();
+    }
     app.update();
     APP.set(Some(app));
     Ok(())
@@ -267,12 +272,16 @@ pub struct App {
     battery: battery::Battery,
     /// The time zone last applied.
     zone: String,
+    /// As last looked, when a page could not be reached.
+    pub no_network: bool,
 }
 
 /// Keys closer than this come from a held arrow: the kernel repeats a TV remote's every 125 ms.
 const HELD: Duration = Duration::from_millis(200);
 /// Between two tries of a page whose server cannot be reached.
 const RETRY: Duration = Duration::from_secs(2);
+/// Then this long again before the Wi-Fi list opens by itself.
+const ROUTER_WAIT: Duration = Duration::from_secs(60);
 /// How long the boot logo waits for the network before the failure shows.
 const NETWORK_WAIT: Duration = Duration::from_secs(20);
 
@@ -546,6 +555,38 @@ impl App {
         });
     }
 
+    /// With no network at all, the Wi-Fi list is offered once, after a router's time to start.
+    pub fn check_network(&mut self, id: u64, first: bool) {
+        let sys = self.cx.sys.clone();
+        std::thread::spawn(move || {
+            let none = sys.network().is_ok_and(|n| n.active.is_none());
+            let _ = slint::invoke_from_event_loop(move || {
+                with(|a| a.no_network = none);
+                if none && first {
+                    Timer::single_shot(ROUTER_WAIT, move || with(|a| a.offer_wifi(id)));
+                }
+            });
+        });
+    }
+
+    /// Opens the list when no network that was joined before is around.
+    fn offer_wifi(&mut self, id: u64) {
+        let sys = self.cx.sys.clone();
+        std::thread::spawn(move || {
+            let offline = sys.network().is_ok_and(|n| n.active.is_none());
+            if !offline || sys.nearby().is_ok_and(|all| all.iter().any(|n| n.known)) {
+                return;
+            }
+            let _ = slint::invoke_from_event_loop(move || {
+                with(|a| {
+                    if a.playing.is_none() && a.nav.top().is_some_and(|e| e.id == id) {
+                        a.open(Box::new(NetworkStep::lost()), Transition::Forward);
+                    }
+                });
+            });
+        });
+    }
+
     fn show_toast(&mut self, toast: i32) {
         self.toast = (toast, true);
         self.toast_timer.start(TimerMode::SingleShot, Duration::from_millis(2500), || with(|a| a.toast.1 = false));
@@ -578,6 +619,10 @@ impl App {
                             self.go_sign_in();
                         }
                         self.open(Box::new(CodePage::default()), Transition::Forward);
+                    }
+                    Cmd::PhoneSetup => {
+                        let page = PhonePage::new(&mut self.cx).again();
+                        self.open(Box::new(page), Transition::Forward);
                     }
                     Cmd::Entered(text) => {
                         self.back();
@@ -663,6 +708,7 @@ impl App {
         }
         if !self.cx.heard.contains(&device) {
             self.cx.heard.push(device);
+            self.note_tv_remote(device);
         }
         if action == Action::Press {
             self.cx.last = key.map_or(RemoteKey::None, remote_key);
@@ -769,7 +815,6 @@ impl App {
             Key::Right => entry.failure_focus = (entry.failure_focus + 1).min(2),
             Key::Back => self.back(),
             Key::Ok if entry.failure_focus == 0 => self.try_again(),
-            Key::Ok if entry.failure_focus == 1 && signed_in => self.section(Section::Settings),
             Key::Ok if entry.failure_focus == 1 => self.open(Box::new(NetworkStep::new(false)), Transition::Forward),
             Key::Ok => self.change_server(),
             _ => {}
@@ -847,6 +892,7 @@ impl App {
         entry.page.render(window, &mut self.cx);
         ui.set_screen(entry.page.screen());
         ui.set_failure(entry.failure);
+        ui.set_no_network(entry.failure == 1 && self.no_network);
         ui.set_failure_focus(entry.failure_focus as i32);
         let ready = entry.failure != 0 || entry.page.ready();
         self.show_bar(&ui);

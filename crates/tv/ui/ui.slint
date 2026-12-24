@@ -10,6 +10,8 @@ export global Ui {
     in property <[int]> visit;
     // 0 none, 1 server unreachable, 2 other failure
     in property <int> failure;
+    // The failure is that no network is up.
+    in property <bool> no-network;
     in property <int> failure-focus;
     // -1 none, 0 cancel, 1 sign out or remove
     in property <int> confirm: -1;

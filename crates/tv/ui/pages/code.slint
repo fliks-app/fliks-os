@@ -5,8 +5,10 @@ import { Reveal } from "../components/reveal.slint";
 
 export global CodeData {
     in property <[string]> digits;
-    in property <int> minutes;
     in property <string> name;
+    // Whether a phone can set the box up, and then which button has focus.
+    in property <bool> phone;
+    in property <int> at;
 }
 
 export component CodePage inherits Rectangle {
@@ -18,7 +20,7 @@ export component CodePage inherits Rectangle {
         height: 78px;
         horizontal-alignment: center;
         font-size: Theme.title;
-        text: @tr("Quick sign-in");
+        text: @tr("Link your account");
     }
     Label {
         x: 400px;
@@ -28,7 +30,7 @@ export component CodePage inherits Rectangle {
         wrap: word-wrap;
         horizontal-alignment: center;
         font-size: Theme.code-text;
-        text: @tr("Open Fliks on a signed-in phone or computer and enter this code on the “Sign-in requests” page.");
+        text: @tr("On a phone signed in to Fliks: Sign-in requests, then this code");
     }
     for digit[i] in CodeData.digits: Reveal {
         x: 501px + i * 150px + (i >= 3 ? 34px : 0px);
@@ -56,12 +58,24 @@ export component CodePage inherits Rectangle {
         height: 36px;
         horizontal-alignment: center;
         color: Theme.mu;
-        text: CodeData.minutes > 0 ? @tr("This device: {} · Expires in {} min", CodeData.name, CodeData.minutes) : "";
+        text: CodeData.name;
     }
-    Button {
-        x: (parent.width - self.width) / 2;
-        y: 782px;
-        text: @tr("Change server");
-        focused: true;
+    Label {
+        x: 0;
+        y: 732px;
+        width: parent.width;
+        height: 36px;
+        horizontal-alignment: center;
+        color: Theme.mu;
+        text: @tr("Or ask a relative to approve this code from your account");
+    }
+    HorizontalLayout {
+        x: (parent.width - self.preferred-width) / 2;
+        y: 798px;
+        width: self.preferred-width;
+        height: 76px;
+        spacing: 24px;
+        if CodeData.phone: Button { text: @tr("Set up with a phone"); focused: CodeData.at == 0; }
+        Button { text: @tr("Change server"); focused: !CodeData.phone || CodeData.at == 1; }
     }
 }
