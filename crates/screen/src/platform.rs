@@ -24,9 +24,11 @@ type Task = Box<dyn FnOnce() + Send>;
 const SETTLE: Duration = Duration::from_millis(500);
 /// How often the loop turns at most while there is no screen to draw on.
 const UNPLUGGED: Duration = Duration::from_millis(100);
-/// How long after a frame the display refused the next one is tried.
 /// A page flip that has not come by then is not coming.
 const FLIP: Duration = Duration::from_secs(2);
+/// As many in a row, and only a restart is left to try.
+const LOSSES: u8 = 3;
+/// How long after a frame the display refused the next one is tried.
 const RETRY: Duration = Duration::from_secs(1);
 /// How long, and how many times, a screen is given to say what it takes.
 const DESCRIBE: Duration = Duration::from_secs(2);
@@ -132,6 +134,8 @@ struct Loop {
     proxy: Proxy,
     flip_pending: bool,
     flip_due: Instant,
+    /// Page flips that never came, in a row.
+    losses: u8,
     /// Drawn while the previous frame waits for its flip, so that the GPU has a whole period per frame.
     next: Option<drm::Frame>,
 }
@@ -170,13 +174,6 @@ impl Loop {
                     self.output.wake();
                     self.redraw();
                 }
-            }
-            if self.flip_pending && Instant::now() >= self.flip_due {
-                eprintln!("screen: no page flip, setting the mode again");
-                (self.flip_pending, self.next) = (false, None);
-                self.output.landed();
-                self.output.wake();
-                self.redraw();
             }
             if !self.output.has_surface() {
                 return Err(error("no buffers to draw the UI in"));
@@ -242,13 +239,25 @@ impl Loop {
             (self.changed, self.looks) = (true, 0);
         }
         if fds[1].revents != 0 && self.output.flipped()? {
-            self.flip_pending = false;
+            (self.flip_pending, self.losses) = (false, 0);
             if let Some(render) = self.shared.video.borrow().as_ref().and_then(|v| v.render.as_ref()) {
                 render.report_swap();
             }
             if let Some(frame) = self.next.take().filter(|_| !self.shared.off.get()) {
                 self.commit(frame)?;
             }
+        }
+        // Judged after the events were read: a loop held up is not a lost frame.
+        if self.flip_pending && Instant::now() >= self.flip_due {
+            self.losses += 1;
+            if self.losses >= LOSSES {
+                return Err(error("the display takes no frame any more"));
+            }
+            eprintln!("screen: no page flip, setting the mode again");
+            (self.flip_pending, self.next) = (false, None);
+            self.output.landed();
+            self.output.wake();
+            self.redraw();
         }
         Ok(false)
     }
@@ -443,6 +452,7 @@ pub fn install(shared: Rc<Shared>, output: drm::Output, signals: OwnedFd, hotplu
         proxy: proxy.clone(),
         flip_pending: false,
         flip_due: Instant::now(),
+        losses: 0,
         next: None,
     };
     state.look_again();
