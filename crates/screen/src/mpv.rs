@@ -146,15 +146,17 @@ fn check(code: c_int, what: &str) -> Result<(), String> {
     Err(format!("mpv {what}: {reason}"))
 }
 
-/// Stream URLs carry their token in the query.
+/// The log goes into the problem report: no token, session number nor server address.
 fn redact(text: &str) -> String {
+    const HIDDEN: [(&str, &str); 4] = [("token=", "&"), ("sid=", "&"), ("://", "/?"), ("resolve hostname ", ":")];
     let mut out = String::new();
     let mut rest = text;
-    while let Some(at) = rest.find("token=") {
-        out.push_str(&rest[..at + 6]);
+    while let Some((at, key, ends)) = HIDDEN.iter().filter_map(|&(k, e)| Some((rest.find(k)?, k, e))).min_by_key(|h| h.0) {
+        out.push_str(&rest[..at + key.len()]);
         out.push('…');
-        let tail = &rest[at + 6..];
-        rest = &tail[tail.find(|c: char| c == '&' || c == '\'' || c == '"' || c.is_whitespace()).unwrap_or(tail.len())..];
+        let tail = &rest[at + key.len()..];
+        let end = tail.find(|c: char| ends.contains(c) || c == '\'' || c == '"' || c.is_whitespace());
+        rest = &tail[end.unwrap_or(tail.len())..];
     }
     out + rest
 }
@@ -554,8 +556,10 @@ mod tests {
     }
 
     #[test]
-    fn a_token_never_reaches_the_log() {
-        let line = super::redact("Failed to open http://a/b?token=abc.def&sid=1 and 'x?token=zz'.");
-        assert_eq!(line, "Failed to open http://a/b?token=…&sid=1 and 'x?token=…'.");
+    fn a_token_or_the_server_never_reaches_the_log() {
+        let line = super::redact("Failed to open http://192.168.1.5:3000/b?token=abc.def&sid=1 and 'x?token=zz'.");
+        assert_eq!(line, "Failed to open http://…/b?token=…&sid=… and 'x?token=…'.");
+        let line = super::redact("Failed to resolve hostname nas.local: unknown, tcp://[fe80::1]:80?a");
+        assert_eq!(line, "Failed to resolve hostname …: unknown, tcp://…?a");
     }
 }

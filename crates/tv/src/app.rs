@@ -41,7 +41,7 @@ use crate::pages::{
 use crate::prefs::Prefs;
 use crate::system::System;
 use crate::video::Video;
-use crate::{AppWindow, Motion, RemoteKey, Screen, StageState, Transition, Ui};
+use crate::{AppWindow, RemoteKey, Screen, StageState, Transition, Ui};
 
 thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
 
@@ -97,7 +97,6 @@ pub fn start(
 ) -> Result<(), String> {
     let able = sys.abilities();
     i_slint_renderer_femtovg::set_spare_textures(able.spare_texture_bytes);
-    window.global::<Motion>().set_calm(able.calm);
     let images = Images::new(client.clone(), &able, || with(|a| a.cx.images.deliver()));
     let maps = Arc::new(RwLock::new(prefs.maps()));
     let (events, drives_keys) = sys.input(maps.clone());
@@ -158,6 +157,7 @@ pub fn start(
         sleep: None,
         phone: None,
     };
+    cx.apply_motion();
     let volume = Volume::new();
     let standby = standby::Standby::start(cx.sys.as_ref());
     let mut app = App {

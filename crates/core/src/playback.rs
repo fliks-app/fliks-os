@@ -47,6 +47,8 @@ pub struct Load {
     pub audio_language: Option<String>,
     /// Music: no picture, and this many decibels added.
     pub music: Option<f64>,
+    /// The file as it is: what it names is not followed.
+    pub direct: bool,
 }
 
 /// No `Debug`: the URL carries a token.
@@ -1053,6 +1055,7 @@ impl Machine {
             paused: self.wanted_paused.unwrap_or(self.position.paused),
             audio_language: self.info.audio_index.and_then(|i| tracks::language(self.info.audio[i].language.as_deref())),
             music: self.request.track.map(|t| t.level),
+            direct: self.info.direct_play,
         };
         let subtitle = self.subtitle_source()?;
         eprintln!("player: answer");
@@ -1129,6 +1132,12 @@ impl Machine {
             Command::Audio(index) => {
                 self.info.audio_index = Some(index);
                 self.due = true;
+                // The language habits follow the sound; a subtitle picked by hand stays.
+                let shown = self.info.subtitle_index;
+                self.choose_subtitle(self.info.direct_play);
+                if shown != self.info.subtitle_index && self.sid.is_some() {
+                    self.show_subtitle(now);
+                }
             }
             Command::Rate(rate) => {
                 self.due |= rate != self.rate;
@@ -1152,16 +1161,7 @@ impl Machine {
                 self.info.subtitle_index = index;
                 self.request.subtitle = Some(self.subtitle().map(Subtitle::key));
                 self.due = true;
-                let direct = self.info.direct_play;
-                let burn = self.subtitle().filter(|s| s.needs_burn_in(direct)).map(|s| s.id);
-                if burn != self.burned {
-                    self.reopen(now);
-                } else {
-                    match self.subtitle_source() {
-                        Ok(source) => self.update(Update::Subtitle(source, index)),
-                        Err(e) => self.fail(e),
-                    }
-                }
+                self.show_subtitle(now);
             }
             Command::Caps { caps, position } => {
                 let other = caps.hdr10 != self.caps.hdr10;
@@ -1177,6 +1177,19 @@ impl Machine {
                     self.reopen(now);
                 }
             }
+        }
+    }
+
+    /// Has the player show the chosen subtitle: a burn-in needs a new session.
+    fn show_subtitle(&mut self, now: Instant) {
+        let direct = self.info.direct_play;
+        let burn = self.subtitle().filter(|s| s.needs_burn_in(direct)).map(|s| s.id);
+        if burn != self.burned {
+            return self.reopen(now);
+        }
+        match self.subtitle_source() {
+            Ok(source) => self.update(Update::Subtitle(source, self.info.subtitle_index)),
+            Err(e) => self.fail(e),
         }
     }
 

@@ -160,8 +160,6 @@ pub struct Options {
     pub card: Option<PathBuf>,
     /// The most lines the UI is drawn with; 1080 when absent.
     pub ui_lines: Option<u32>,
-    /// The backdrop changes at once, with no zoom nor fade.
-    pub calm: bool,
 }
 
 /// What the app and the event loop share.
@@ -300,7 +298,6 @@ impl Screen {
             hdr10: Cell::new(output.offers_hdr()),
             described: Cell::new(output.described()),
         });
-        shared.backdrop.calm.set(options.calm);
         platform::install(shared.clone(), output, signals, hotplug)?;
         Ok(Self(shared))
     }
@@ -353,6 +350,11 @@ impl Screen {
         self.0.reconsider.set(true);
         // Wakes the loop.
         let _ = slint::invoke_from_event_loop(|| {});
+    }
+
+    /// The backdrop changes at once, with no zoom nor fade.
+    pub fn set_calm(&self, calm: bool) {
+        self.0.backdrop.calm.set(calm);
     }
 
     /// The user's standing choice: a mode as [`Mode::key`], none for automatic, and the screen HDR is on for.

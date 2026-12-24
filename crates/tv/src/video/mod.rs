@@ -87,6 +87,13 @@ fn ending(film: bool, failed: bool, opened: bool, unshown: bool, cut: bool, left
 const RECONNECT: &str =
     "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_on_http_error=%7%4xx,5xx,reconnect_delay_max=30";
 
+/// All a file may have the player open: no udp, rtp, proxy nor local file.
+const PROTOCOLS: &str = "protocol_whitelist=%30%http,https,tcp,tls,crypto,data";
+
+fn net_options() -> String {
+    format!("{RECONNECT},{PROTOCOLS}")
+}
+
 /// Observation groups: what the player follows, and what the statistics panel shows.
 const PLAYBACK: u64 = 1;
 const HEALTH: u64 = 2;
@@ -178,6 +185,7 @@ pub struct Health {
 impl Video {
     /// `notify` runs on mpv's threads when there is something to `drain`.
     pub fn new(window: &AppWindow, screen: Option<Screen>, demuxer: (&str, &str), notify: fn()) -> Result<Self, String> {
+        let net = net_options();
         let mut options = vec![
             ("vo", "libmpv"),
             // Without it the picture stays black on some runs of GLES.
@@ -193,8 +201,8 @@ impl Video {
             ("prefetch-playlist", "yes"),
             // Off by default, and the address carries a token.
             ("tls-verify", "yes"),
-            ("demuxer-lavf-o", RECONNECT),
-            ("stream-lavf-o", RECONNECT),
+            ("demuxer-lavf-o", &net),
+            ("stream-lavf-o", &net),
         ];
         if screen.is_some() {
             options.extend([
@@ -319,6 +327,11 @@ impl Video {
     pub fn set_volume(&self, level: Level) {
         self.mpv.command(&["set", "volume", &level.value.to_string()]);
         self.mpv.command(&["set", "mute", if level.muted { "yes" } else { "no" }]);
+    }
+
+    /// Whether the sound goes to the amplifier as it is, which no level here changes. Asks the player.
+    pub fn sends_sound_raw(&self) -> bool {
+        raw(self.mpv.ask("audio-out-params/format").as_deref())
     }
 
     /// Where the sound goes and how: a film goes on while it moves.
@@ -499,9 +512,18 @@ impl Video {
     }
 }
 
+/// mpv names a bitstream format `spdif-ac3`, `spdif-dtshd`…
+fn raw(format: Option<&str>) -> bool {
+    format.is_some_and(|f| f.starts_with("spdif"))
+}
+
 /// mpv's options for one file.
 fn options(load: &Load) -> String {
     let mut options = format!("sid=no,pause={}", if load.paused { "yes" } else { "no" });
+    // A file made to look like a playlist opens nothing; the server's own playlists are followed.
+    if load.direct {
+        options += ",access-references=no";
+    }
     // Even to 0 it is a seek, which drops the end of the track a chained one follows.
     if load.start > 0.0 {
         // No demuxer offset: it asks for a segment before the transcode's start, where opening stalls.
@@ -726,6 +748,65 @@ fn sub_pos(plain: bool, margin: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_bitstream_is_beyond_the_level() {
+        assert!(raw(Some("spdif-ac3")) && raw(Some("spdif-dtshd")));
+        assert!(!raw(Some("s16")) && !raw(None));
+    }
+
+    /// The paths mpv asked of a server while opening `file`, whose playlists name a segment and a UDP address.
+    fn asked(direct: bool, file: &'static str) -> Vec<String> {
+        use std::io::{BufRead, BufReader, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = server.local_addr().unwrap();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for mut stream in server.incoming().flatten() {
+                let mut line = String::new();
+                let _ = BufReader::new(&stream).read_line(&mut line);
+                let path = line.split(' ').nth(1).unwrap_or_default().to_string();
+                let body = match path.as_str() {
+                    "/film" => file.replace("HOST", &at.to_string()),
+                    _ => String::new(),
+                };
+                log.lock().unwrap().push(path);
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        let net = net_options();
+        let mpv = Mpv::new(&[
+            ("config", "no"),
+            ("load-scripts", "no"),
+            ("ytdl", "no"),
+            ("vo", "null"),
+            ("ao", "null"),
+            ("demuxer-lavf-o", &net),
+            ("stream-lavf-o", &net),
+        ])
+        .unwrap();
+        let url = format!("http://{at}/film");
+        let load = Load { url, start: 0.0, paused: false, audio_language: None, music: None, direct };
+        mpv.command_now(&["loadfile", &load.url, "replace", "-1", &options(&load)]);
+        // Drained as the app does: mpv holds each file open until then.
+        for _ in 0..40 {
+            mpv.drain();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        drop(mpv);
+        seen.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn a_file_posing_as_a_playlist_opens_nothing_and_the_server_playlists_still_play() {
+        let hls = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nhttp://HOST/segment.ts\n#EXT-X-ENDLIST\n";
+        let list = "#EXTM3U\nhttp://HOST/other\n";
+        for (file, named) in [(hls, "/segment.ts"), (list, "/other")] {
+            assert!(!asked(true, file).iter().any(|p| p == named), "{named} followed");
+            assert!(asked(false, file).iter().any(|p| p == named), "{named} not followed");
+        }
+    }
 
     #[test]
     fn only_a_subtitle_that_may_move_is_drawn_at_each_frame() {
