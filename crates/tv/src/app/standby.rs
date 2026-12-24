@@ -242,17 +242,21 @@ impl App {
         if !standby.asleep && !standby.saver {
             return false;
         }
-        let was_asleep = std::mem::take(&mut standby.asleep);
         standby.saver = false;
-        if was_asleep {
-            standby.cec.set_asleep(false);
-            standby.refused = false;
+        if standby.asleep {
+            self.leave_standby();
             if self.cx.prefs.settings.power.wake_tv {
-                standby.cec.wake();
+                self.standby.cec.wake();
             }
-            self.switch_output(true);
         }
         true
+    }
+
+    /// The one way out of standby, whoever ends it.
+    fn leave_standby(&mut self) {
+        (self.standby.asleep, self.standby.refused) = (false, false);
+        self.standby.cec.set_asleep(false);
+        self.switch_output(true);
     }
 
     /// Takes the buttons that only wake the box.
@@ -294,10 +298,8 @@ impl App {
             Event::Selected => drop(self.wake()),
             // Ends the standby the TV began, and leaves the input alone.
             Event::Asked if self.standby.asleep && self.standby.by_tv => {
-                self.standby.asleep = false;
-                self.standby.cec.set_asleep(false);
+                self.leave_standby();
                 self.standby.cec.answer();
-                self.switch_output(true);
                 self.used();
             }
             Event::Asked => {}
