@@ -462,6 +462,7 @@ export component PlayerPage inherits Rectangle {
                     : PlayerData.trouble == 6 ? @tr("Playback unavailable for now")
                     : PlayerData.trouble == 7 ? @tr("Playback stopped unexpectedly")
                     : PlayerData.trouble == 8 ? @tr("Playing on another device")
+                    : PlayerData.trouble == 10 ? @tr("This file is incomplete")
                     : @tr("Cannot play now. Try again later");
             }
             if PlayerData.trouble == 4 && PlayerData.busy-device != "": Label {

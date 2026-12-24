@@ -34,7 +34,7 @@ export enum Title {
     time-zone, check-now, update-now, try-again, automatic-updates, channel, box-restarts,
     up-to-date, update-available, update-checking, update-ready, update-refused, update-no-source,
     update-install-failed, update-server-old, update-server-away, update-no-space, update-download-failed,
-    update-damaged, update-installing, app-version, about, licences, report, reset, system-version, temperature, weak-power,
+    update-damaged, update-installing, update-after-playback, app-version, about, licences, report, reset, system-version, temperature, weak-power,
 }
 
 export struct Row {
@@ -175,6 +175,7 @@ export global TitleText {
             : title == Title.update-download-failed ? @tr("Download failed")
             : title == Title.update-damaged ? @tr("Damaged download")
             : title == Title.update-installing ? @tr("Installing, the box restarts")
+            : title == Title.update-after-playback ? @tr("Restarts after playback")
             : title == Title.app-version ? @tr("App version")
             : title == Title.about ? @tr("About")
             : title == Title.licences ? @tr("Licences")

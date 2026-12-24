@@ -82,6 +82,11 @@ fn fault(fault: Option<Fault>) -> PhoneFault {
     }
 }
 
+/// "Done" is read for a while, and never left before the sign-in it announces.
+fn may_leave(done_for: Duration, signing_in: bool) -> bool {
+    done_for >= Duration::from_secs(3) && !signing_in
+}
+
 /// Starting and stopping wait on Bluetooth: one thread does both, so the old setup is off the air before the next.
 fn worker(sys: Arc<dyn System>, client: Arc<Client>) -> (Orders, Receiver<Started>) {
     let (orders, inbox) = channel();
@@ -191,6 +196,10 @@ impl PhonePage {
 
     /// The setup ends with this page: the next one may need the radio.
     fn leave(&mut self, cx: &mut Cx) {
+        // The next step asks who is signed in: the timer leaves once that is known.
+        if cx.signing_in {
+            return;
+        }
         if self.status.step != Step::Done {
             self.order(false);
         }
@@ -236,7 +245,7 @@ impl PhonePage {
                 self.remote.poll::<Self>(cx);
             }
         }
-        if self.done.is_some_and(|at| at.elapsed() >= Duration::from_secs(3)) {
+        if self.done.is_some_and(|at| may_leave(at.elapsed(), cx.signing_in)) {
             self.leave(cx);
         }
     }
@@ -315,5 +324,18 @@ impl Page for PhonePage {
         data.set_restart(self.can_restart());
         data.set_pair_hint(self.remote.wanted);
         data.set_at(self.at as i32);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_last_screen_waits_for_the_sign_in() {
+        let long = Duration::from_secs(60);
+        assert!(!may_leave(long, true));
+        assert!(may_leave(long, false));
+        assert!(!may_leave(Duration::from_secs(1), false));
     }
 }

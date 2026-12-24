@@ -42,8 +42,6 @@ pub struct Standby {
     pub(super) asleep: bool,
     /// Asleep because the TV went off: the TV coming back ends it.
     by_tv: bool,
-    /// Something plays: the idle file is then absent.
-    plays: bool,
     saver: bool,
     /// The last button, command or second of playback.
     busy: Instant,
@@ -74,8 +72,8 @@ impl Standby {
         let idle_file = run.join("idle");
         // Kept from before: an app that crashes in a loop must still look idle.
         let _ = OpenOptions::new().write(true).create_new(true).open(&idle_file);
-        let (asleep, by_tv, plays, saver, waking, refused, place) = (false, false, false, false, None, false, 0);
-        Self { cec, asleep, by_tv, plays, saver, busy: now, told: now, idle_file, waking, refused, place, moved: now, _timer: timer }
+        let (asleep, by_tv, saver, waking, refused, place) = (false, false, false, None, false, 0);
+        Self { cec, asleep, by_tv, saver, busy: now, told: now, idle_file, waking, refused, place, moved: now, _timer: timer }
     }
 }
 
@@ -138,8 +136,8 @@ impl App {
         if film {
             standby.busy = now;
         }
-        if plays != standby.plays || standby.busy > standby.told {
-            (standby.plays, standby.told) = (plays, standby.busy);
+        if plays != self.cx.plays || standby.busy > standby.told {
+            (self.cx.plays, standby.told) = (plays, standby.busy);
             say_idle(&standby.idle_file, plays);
         }
         if self.cx.sleep.is_some_and(|(_, end)| now >= end) {

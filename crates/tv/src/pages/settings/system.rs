@@ -57,7 +57,7 @@ fn items(update: &Update) -> Vec<Item> {
 }
 
 /// The state of the updates, as the words on the right of "Check now".
-fn said(update: &Update) -> (Title, String) {
+fn said(update: &Update, plays: bool) -> (Title, String) {
     let title = match update.state {
         State::Unknown if update.returned => Title::UpdateInstallFailed,
         State::Unknown => Title::None,
@@ -67,6 +67,8 @@ fn said(update: &Update) -> (Title, String) {
         State::Checking => Title::UpdateChecking,
         State::Downloading(percent) => return (Title::None, format!("{percent} %")),
         State::Ready => Title::UpdateReady,
+        // `fliks-update` does not restart the box over what plays.
+        State::Installing if plays => Title::UpdateAfterPlayback,
         State::Installing => Title::UpdateInstalling,
         State::Failed(reason) => match reason {
             Reason::Refused => Title::UpdateRefused,
@@ -102,7 +104,7 @@ impl System {
             Item::Zone => Row { title: Title::TimeZone, value_text: cx.prefs.time_zone().replace('_', " ").into(), chevron: true, ..row() },
             Item::Name => Row { icon: RowIcon::Name, title: Title::DeviceName, detail: cx.prefs.name().into(), chevron: true, ..row() },
             Item::CheckNow => {
-                let (value, text) = said(&self.update);
+                let (value, text) = said(&self.update, cx.plays);
                 Row { value, value_text: text.into(), ..plain(Title::CheckNow) }
             }
             Item::UpdateNow => Row { value: Title::BoxRestarts, ..plain(Title::UpdateNow) },
@@ -233,5 +235,17 @@ impl Pane for System {
             }
             Choosing::Nothing => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_update_held_by_what_plays_says_so() {
+        let installing = Update { state: State::Installing, ..Update::default() };
+        assert!(said(&installing, true).0 == Title::UpdateAfterPlayback);
+        assert!(said(&installing, false).0 == Title::UpdateInstalling);
     }
 }

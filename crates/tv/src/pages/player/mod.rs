@@ -15,7 +15,7 @@ use fliks_core::api::Client;
 use fliks_core::focus::Key;
 use fliks_core::memory::{self, Memory, Picks};
 use fliks_core::models::Media;
-use fliks_core::playback::{Notice, Playback, PlaybackError, Player, Position, Request, Status};
+use fliks_core::playback::{Marker, Notice, Playback, PlaybackError, Player, Position, Request, Status};
 use fliks_core::profile::DeviceCaps;
 use fliks_core::remote::{self, Asked, Load};
 use fliks_core::tracks::{remembered_audio, remembered_subtitle};
@@ -325,7 +325,9 @@ impl Session {
         self.position = video.position();
         let cx = self.context();
         let markers = self.playback.as_ref().map(|p| p.info().markers).unwrap_or_default();
-        if self.habits.skip_intro && cx.skip && !self.skipped_intro && !self.controls.skip_dismissed() {
+        // A place only asked for is not reached: no marker acts on it.
+        let reached = (!video.seeking()).then_some(cx.position);
+        if self.habits.skip_intro && reached.is_some() && cx.skip && !self.skipped_intro && !self.controls.skip_dismissed() {
             self.skipped_intro = true;
             if let Some(intro) = markers.intro {
                 self.seek(video, intro.end_seconds);
@@ -334,7 +336,7 @@ impl Session {
         let outro = markers.outro;
         if self.habits.skip_credits
             && !self.skipped_credits
-            && let Some(outro) = outro.filter(|m| cx.position >= m.start_seconds && cx.position < m.end_seconds)
+            && let Some(outro) = within(outro, reached)
         {
             self.skipped_credits = true;
             if cx.duration - outro.end_seconds > SCENE {
@@ -348,7 +350,9 @@ impl Session {
         let auto = self.chains();
         // The count waits while a list is open or a button has the focus.
         let held = self.position.paused || self.controls.menu.is_some() || self.controls.button.is_some();
-        if self.controls.countdown.tick(near_end, auto, held, elapsed)
+        // Not ticked while seeking: a count cancelled stays so.
+        if reached.is_some()
+            && self.controls.countdown.tick(near_end, auto, held, elapsed)
             && let Some(next) = self.next()
         {
             return Some(self.chain(next));
@@ -578,6 +582,24 @@ impl Session {
     }
 }
 
+/// The marker the film is in; `at` is none while the place is only asked for.
+fn within(marker: Option<Marker>, at: Option<f64>) -> Option<Marker> {
+    marker.filter(|m| at.is_some_and(|at| at >= m.start_seconds && at < m.end_seconds))
+}
+
 fn key(client: &Client, media: i64) -> String {
     memory::key(&client.server().unwrap_or_default(), client.user().map(|u| u.id), media)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_marker_acts_only_where_the_film_is() {
+        let outro = Some(Marker { start_seconds: 280.0, end_seconds: 300.0 });
+        assert_eq!(within(outro, Some(290.0)), outro);
+        assert_eq!(within(outro, None), None, "only asked for");
+        assert_eq!(within(outro, Some(200.0)), None);
+    }
 }

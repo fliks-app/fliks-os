@@ -21,7 +21,7 @@ struct Server {
     transcode: AtomicBool,
     refuse: Mutex<Option<(u16, &'static str)>>,
     signed_out: AtomicBool,
-    /// The state route answers as a server that is away.
+    /// The state and token routes answer as a server that is away.
     away: AtomicBool,
 }
 
@@ -58,6 +58,7 @@ fn server(name: &str) -> (Arc<Server>, Arc<Client>) {
         match path {
             "/api/media/5" => (200, MEDIA.into()),
             "/api/media/5/subtitles" => (200, SUBS.into()),
+            "/api/auth/stream-token" if state.away.load(Ordering::SeqCst) => (502, "{}".into()),
             "/api/auth/stream-token" => (201, r#"{"streamToken":"st","expiresAt":1}"#.into()),
             "/api/playback/media/5/state" if state.away.load(Ordering::SeqCst) => (502, "{}".into()),
             "/api/playback/media/5/state" => {
@@ -321,6 +322,7 @@ struct FakePlayer {
     events: std::collections::VecDeque<PlayerEvent>,
     calls: Vec<String>,
     position: Position,
+    seeking: bool,
 }
 
 impl Player for FakePlayer {
@@ -347,6 +349,9 @@ impl Player for FakePlayer {
     }
     fn position(&self) -> Position {
         self.position
+    }
+    fn seeking(&self) -> bool {
+        self.seeking
     }
     fn poll(&mut self) -> Option<PlayerEvent> {
         self.events.pop_front()
@@ -692,5 +697,172 @@ fn a_position_the_server_missed_is_sent_once_it_is_back() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(server.beat()["positionSeconds"], 200.0);
+    cleanup(&client);
+}
+
+#[test]
+fn a_reopening_goes_to_what_was_asked_and_tells_what_was_shown() {
+    let (server, client) = server("asked");
+    let t = Instant::now();
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    report(&mut m, 200.0, false, t);
+    m.handle(Command::Seek(400.0), t);
+    m.handle(Command::Pause(true), t);
+    player_failed(&mut m, t);
+    let load = opened(&updates).load;
+    assert_eq!((load.start, load.paused), (400.0, true));
+    m.finish();
+    assert_eq!(server.beat()["positionSeconds"], 200.0, "the last position shown");
+    cleanup(&client);
+}
+
+fn unreached(m: &mut Machine, read: Option<bool>, data_to: Option<f64>) {
+    m.handle(Command::Unreached { load: m.load, read, data_to }, Instant::now());
+}
+
+fn over(updates: &Receiver<Update>) -> bool {
+    std::iter::from_fn(|| updates.try_recv().ok()).any(|u| matches!(u, Update::Ended))
+}
+
+#[test]
+fn a_film_shorter_than_its_stated_length_ends_as_watched() {
+    let (server, client) = server("overstated");
+    let t = Instant::now();
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    report(&mut m, 200.0, false, t);
+    m.handle(Command::Seek(599.0), t);
+    unreached(&mut m, Some(true), Some(588.0));
+    assert!(over(&updates));
+    assert_eq!(server.beat()["positionSeconds"], 600.0);
+    m.finish();
+    cleanup(&client);
+}
+
+#[test]
+fn data_that_stops_far_from_the_end_is_an_incomplete_file_at_once() {
+    let (server, client) = server("truncated");
+    let t = Instant::now();
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    report(&mut m, 200.0, false, t);
+    m.handle(Command::Seek(400.0), t);
+    unreached(&mut m, Some(true), Some(199.0));
+    assert_eq!(failure(&updates), PlaybackError::Truncated);
+    m.finish();
+    assert_eq!(server.beat()["positionSeconds"], 200.0, "nothing past the data");
+    cleanup(&client);
+}
+
+#[test]
+fn a_stream_not_read_to_its_end_gets_a_new_session() {
+    let (_server, client) = server("broken");
+    let t = Instant::now();
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    report(&mut m, 200.0, false, t);
+    m.handle(Command::Seek(599.0), t);
+    unreached(&mut m, None, None);
+    assert_eq!(opened(&updates).load.start, 599.0);
+    unreached(&mut m, None, None);
+    assert_eq!(opened(&updates).load.start, 599.0, "never the file's fault");
+    m.finish();
+    cleanup(&client);
+}
+
+#[test]
+fn a_known_size_not_read_is_the_file_the_second_time() {
+    let (_server, client) = server("cut-mp4");
+    let t = Instant::now();
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    report(&mut m, 200.0, false, t);
+    m.handle(Command::Seek(400.0), t);
+    unreached(&mut m, Some(false), None);
+    assert_eq!(opened(&updates).load.start, 400.0);
+    unreached(&mut m, Some(false), None);
+    assert_eq!(failure(&updates), PlaybackError::Truncated);
+    m.finish();
+    cleanup(&client);
+}
+
+#[test]
+fn data_near_the_end_is_the_end_whatever_was_read() {
+    for (name, transcode, read) in [("big-index", false, Some(false)), ("converted", true, Some(true))] {
+        let (server, client) = server(name);
+        server.transcode.store(transcode, Ordering::SeqCst);
+        let t = Instant::now();
+        let (mut m, updates) = machine(&client, film());
+        opened(&updates);
+        report(&mut m, 200.0, false, t);
+        m.handle(Command::Seek(599.0), t);
+        unreached(&mut m, read, Some(590.0));
+        assert!(over(&updates), "{name}");
+        m.finish();
+        cleanup(&client);
+    }
+}
+
+#[test]
+fn a_converted_film_is_never_called_incomplete() {
+    let (server, client) = server("converted-broken");
+    server.transcode.store(true, Ordering::SeqCst);
+    let t = Instant::now();
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    report(&mut m, 200.0, false, t);
+    m.handle(Command::Seek(599.0), t);
+    unreached(&mut m, Some(true), None);
+    assert_eq!(opened(&updates).load.start, 599.0);
+    unreached(&mut m, Some(true), None);
+    assert_eq!(opened(&updates).load.start, 599.0, "no data known near the end either");
+    m.finish();
+    cleanup(&client);
+}
+
+#[test]
+fn a_cut_file_that_shows_its_last_picture_is_still_incomplete() {
+    let (_server, client) = server("last-picture");
+    let t = Instant::now();
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    report(&mut m, 179.9, false, t);
+    unreached(&mut m, Some(false), Some(180.0));
+    opened(&updates);
+    report(&mut m, 179.9, false, t);
+    unreached(&mut m, Some(false), Some(180.0));
+    assert_eq!(failure(&updates), PlaybackError::Truncated);
+    m.finish();
+    cleanup(&client);
+}
+
+#[test]
+fn two_breaks_with_play_between_are_not_the_file_s() {
+    let (_server, client) = server("two-breaks");
+    let t = Instant::now();
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    report(&mut m, 100.0, false, t);
+    unreached(&mut m, Some(false), Some(130.0));
+    opened(&updates);
+    report(&mut m, 300.0, false, t);
+    unreached(&mut m, Some(false), Some(330.0));
+    assert_eq!(opened(&updates).load.start, 300.0);
+    m.finish();
+    cleanup(&client);
+}
+
+#[test]
+fn a_position_not_yet_shown_is_not_told() {
+    let (server, client) = server("unshown");
+    let mut player = FakePlayer::default();
+    let mut playback = Playback::start(client.clone(), caps(), film());
+    drive(&mut playback, &mut player, |_| server.beats() == 1);
+    player.seeking = true;
+    player.position.seconds = 590.0;
+    playback.sync(&mut player);
+    drop(playback.leave().join());
+    assert_eq!(server.beat()["positionSeconds"], 125.4);
     cleanup(&client);
 }
