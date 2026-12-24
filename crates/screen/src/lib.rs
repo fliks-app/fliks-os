@@ -341,7 +341,9 @@ impl Screen {
     }
 
     pub fn revert(&self) {
-        self.ask(|a| drop(a.revert()));
+        self.ask(|a| {
+            a.revert();
+        });
     }
 
     /// A film of `rate` images per second is on screen; true when the screen is about to change for it.
