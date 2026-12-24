@@ -54,7 +54,7 @@ enum Item {
     Spoilers,
 }
 
-const ITEMS: [Item; 15] = [
+const ITEMS: [Item; 16] = [
     Item::Quality,
     Item::AudioMode,
     Item::AudioLanguage,
