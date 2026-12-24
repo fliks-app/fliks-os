@@ -305,6 +305,10 @@ fn every_refusal_has_its_error() {
     server.signed_out.store(true, Ordering::SeqCst);
     let (_, updates) = machine(&client, film());
     assert_eq!(failure(&updates), PlaybackError::SignedOut);
+    // Nobody joins the thread asking the resume place, and on a 401 it locks a file beside the session.
+    while Arc::strong_count(&client) > 1 {
+        std::thread::sleep(Duration::from_millis(1));
+    }
     cleanup(&client);
 
     let away = Arc::new(crate::api::tests::client("offline", "http://127.0.0.1:1", Some(("a", "r"))));
