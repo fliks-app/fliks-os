@@ -156,6 +156,7 @@ is in the image, and nothing runs while `/data/server/on` is absent.
 |---|---|
 | `run-hosting.mount` | the file, read-only, on `/run/hosting`; stopping it stops the two others |
 | `fliks-db.service` | runs `/box/db` as `fliks-db`; its `/data` is `/data/server/db` |
+| `fliks-db-cut.service` | when the box turns off, cuts a database that needs more than 20 s to close: nothing is lost |
 | `fliks-server.service` | runs `/box/server` as `fliks-server`; its `/data` is `/data/server/app`, and it sees `/media` |
 | `fliks-server-watch.service` | starts it again after three minutes without an answer: out of memory, it only waits |
 | `hosting.slice` | half of the memory at most, and the processor after the app |
