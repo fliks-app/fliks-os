@@ -233,10 +233,12 @@ impl Music {
     }
 
     pub fn seek(&mut self, player: &mut dyn Player, to: f64) {
-        if self.current.as_ref().is_some_and(Playback::ready) {
-            self.position.seconds = to.clamp(0.0, self.position.duration);
+        let Some(playback) = self.current.as_mut() else { return };
+        self.position.seconds = to.clamp(0.0, self.position.duration);
+        if playback.ready() {
             player.seek(self.position.seconds);
         }
+        playback.seeked(self.position.seconds);
     }
 
     pub fn report(&mut self, status: Status) {
