@@ -1,0 +1,44 @@
+import { Theme } from "../theme.slint";
+import { Ui } from "../ui.slint";
+import { Label } from "basics.slint";
+
+export global StandbyData {
+    // Black, and the display off on the box.
+    in property <bool> asleep;
+    // The screen saver: dimmed art and a clock, elsewhere every so often.
+    in property <bool> saver;
+    in property <int> place;
+    in property <image> art;
+}
+
+export component StandbyCover inherits Rectangle {
+    visible: StandbyData.asleep || StandbyData.saver;
+    background: black;
+    clip: true;
+    if StandbyData.saver: Image {
+        property <bool> right: StandbyData.place == 1 || StandbyData.place == 2;
+        property <bool> low: StandbyData.place >= 2;
+        x: right ? -parent.width / 10 : 0px;
+        y: low ? -parent.height / 10 : 0px;
+        width: parent.width * 1.1;
+        height: parent.height * 1.1;
+        source: StandbyData.art;
+        image-fit: cover;
+        opacity: 0.3;
+        animate x, y { duration: 3s; easing: ease-in-out; }
+    }
+    if StandbyData.saver: Label {
+        property <bool> right: StandbyData.place == 1 || StandbyData.place == 2;
+        property <bool> low: StandbyData.place >= 2;
+        x: right ? parent.width - self.width - Theme.page-margin : Theme.page-margin;
+        y: low ? parent.height - self.height - 160px : 160px;
+        width: 420px;
+        height: 130px;
+        horizontal-alignment: center;
+        text: Ui.clock;
+        font-size: 110px;
+        font-weight: 700;
+        opacity: 0.6;
+        animate x, y { duration: 3s; easing: ease-in-out; }
+    }
+}

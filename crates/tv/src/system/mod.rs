@@ -12,6 +12,7 @@ use fliks_core::api::Client;
 use fliks_setup::{Fault, Setup, Status};
 use fliks_system::audio;
 use fliks_system::bluetooth::{self as bt, Step};
+use fliks_system::cec;
 use fliks_system::device;
 use fliks_system::input;
 use fliks_system::network::{self as net, Address, Link, Nearby, Security};
@@ -54,6 +55,15 @@ pub trait System: Send + Sync {
     /// Puts the box on the air for a phone. Waits on Bluetooth.
     fn phone_setup(&self, _client: Arc<Client>) -> Result<(Setup, Receiver<Status>), Fault> {
         Err(Fault::Unavailable)
+    }
+
+    /// The HDMI-CEC bus to the TV.
+    fn cec(&self) -> Arc<dyn cec::Adapter>;
+    /// Restarts the box; false when it could not be asked.
+    fn restart(&self) -> bool;
+    /// The box was just powered on, or restarted on request.
+    fn powered_on(&self) -> bool {
+        false
     }
 
     fn inputs(&self) -> Vec<input::Device>;

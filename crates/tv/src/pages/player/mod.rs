@@ -2,6 +2,7 @@
 
 mod app;
 mod controls;
+mod hold;
 mod preview;
 mod stats;
 mod view;
@@ -75,6 +76,8 @@ pub struct Session {
     pub picture_since: Option<Instant>,
     /// The pages' pictures are dropped.
     pub released: bool,
+    /// Standby came while loading.
+    held: bool,
     rows: Rc<VecModel<PlayerChoice>>,
     /// When the statistics were last read; `None` while they are hidden.
     pub stats: Option<Instant>,
@@ -103,6 +106,7 @@ impl Session {
             timer: Timer::default(),
             picture_since: None,
             released: false,
+            held: false,
             rows: Rc::default(),
             stats: None,
             stat_lines: Rc::default(),
@@ -204,6 +208,10 @@ impl Session {
         }
         if !video.has_picture() || self.trouble.is_some() {
             return None;
+        }
+        // The load that was under way at standby starts paused.
+        if std::mem::take(&mut self.held) {
+            video.set_paused(true);
         }
         self.picture_since.get_or_insert(now);
         self.asked = None;

@@ -31,6 +31,11 @@ impl App {
             }
             Event::Reachable => return self.cx.images.retry_failed(),
         };
+        self.used();
+        // Only what puts something on screen brings the box out of standby.
+        if matches!(action, Action::Load(_) | Action::Browse { .. } | Action::Play | Action::Toggle | Action::Next) {
+            self.wake();
+        }
         match action {
             // The account is changing.
             Action::Load(_) | Action::Listen(_) if self.nav.top().is_some_and(|e| e.page.screen() == Screen::Loading) => {
