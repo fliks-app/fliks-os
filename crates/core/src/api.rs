@@ -33,10 +33,10 @@ pub enum Error {
 }
 
 impl Error {
-    /// The server is away, starting or busy: asking again later may work.
+    /// The server is away, starting, busy or without its database: asking again later may work.
     pub fn passes(&self) -> bool {
         // 520 to 530: a proxy in front of a server that is off.
-        matches!(self, Self::Offline(_) | Self::SignInPage | Self::Status(429 | 502..=504 | 520..=530))
+        matches!(self, Self::Offline(_) | Self::SignInPage | Self::Status(429 | 500 | 502..=504 | 520..=530))
     }
 }
 
@@ -977,8 +977,8 @@ pub(crate) mod tests {
     #[test]
     fn a_server_that_is_away_is_asked_again() {
         assert!(Error::Offline(String::new()).passes() && Error::SignInPage.passes());
-        assert!([429, 502, 503, 504, 520, 530].into_iter().all(|s| Error::Status(s).passes()));
-        assert!(![400, 401, 404, 500, 531].into_iter().any(|s| Error::Status(s).passes()));
+        assert!([429, 500, 502, 503, 504, 520, 530].into_iter().all(|s| Error::Status(s).passes()));
+        assert!(![400, 401, 404, 501, 531].into_iter().any(|s| Error::Status(s).passes()));
     }
 
     #[test]

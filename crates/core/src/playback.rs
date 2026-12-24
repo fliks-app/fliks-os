@@ -241,7 +241,8 @@ impl PlaybackError {
     fn outage(&self) -> bool {
         match self {
             Self::Offline | Self::Unavailable => true,
-            Self::Server(status) => Error::Status(*status).passes(),
+            // A 500 on a stream is as often that file's: it gets the few tries of any failure.
+            Self::Server(status) => *status != 500 && Error::Status(*status).passes(),
             _ => false,
         }
     }

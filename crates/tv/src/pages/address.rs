@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use fliks_core::api::{Client, Result};
+use fliks_core::api::{self, Client, Result};
 use fliks_core::focus::Key;
 use fliks_core::keyboard::{Event, Keyboard};
 use slint::{ComponentHandle, SharedString, VecModel};
@@ -21,8 +21,16 @@ pub struct AddressPage {
 }
 
 impl AddressPage {
-    pub fn new(typed: &str) -> Self {
-        Self { keyboard: Keyboard::new(typed, 2, true), state: 0, attempt: 0, chars: Rc::default(), on_phone: false, phone: false }
+    /// `server`: the address in use, shown as it can be typed again, or nothing.
+    pub fn new(server: &str) -> Self {
+        Self {
+            keyboard: Keyboard::new(api::as_typed(server), 2, true),
+            state: 0,
+            attempt: 0,
+            chars: Rc::default(),
+            on_phone: false,
+            phone: false,
+        }
     }
 
     fn connect(&mut self, cx: &mut Cx) {
@@ -113,6 +121,12 @@ impl Page for AddressPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_left_as_shown_keeps_its_meaning() {
+        assert_eq!(AddressPage::new("http://fliks.example.org").keyboard.text, "http://fliks.example.org");
+        assert_eq!(AddressPage::new("http://192.168.1.10:3000").keyboard.text, "192.168.1.10:3000");
+    }
 
     #[test]
     fn a_cancelled_search_stores_nothing() {

@@ -26,6 +26,18 @@ pub fn key(server: &str, user: Option<i64>, media: i64) -> String {
     }
 }
 
+/// Moves what is kept by account or title under `old` to the server's address `new`; true if anything was.
+pub fn rekey<T>(kept: &mut BTreeMap<String, T>, old: &str, new: &str) -> bool {
+    let prefix = format!("{old}#");
+    let keys: Vec<_> = kept.keys().filter(|k| k.starts_with(&prefix)).cloned().collect();
+    for key in &keys {
+        if let Some(value) = kept.remove(key) {
+            kept.insert(format!("{new}{}", &key[old.len()..]), value);
+        }
+    }
+    !keys.is_empty()
+}
+
 pub struct Memory {
     file: PathBuf,
     titles: BTreeMap<String, Picks>,
@@ -49,17 +61,7 @@ impl Memory {
 
     /// Keeps the picks of a server whose address changed.
     pub fn moved(&mut self, old: &str, new: &str) -> io::Result<()> {
-        let prefix = format!("{old}#");
-        let keys: Vec<_> = self.titles.keys().filter(|k| k.starts_with(&prefix)).cloned().collect();
-        if keys.is_empty() {
-            return Ok(());
-        }
-        for key in keys {
-            if let Some(picks) = self.titles.remove(&key) {
-                self.titles.insert(format!("{new}{}", &key[old.len()..]), picks);
-            }
-        }
-        self.save()
+        if rekey(&mut self.titles, old, new) { self.save() } else { Ok(()) }
     }
 
     /// The picks kept without an account become those of `user`.

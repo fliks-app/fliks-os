@@ -512,14 +512,21 @@ impl App {
                 };
                 // The network comes a few seconds after the app: the boot logo waits for it.
                 if shown {
-                    let kind = if matches!(e, Error::SignInPage) { 3 } else { 1 };
+                    let page = matches!(e, Error::SignInPage);
+                    // What the last check said stands until this one answers.
+                    let kind = notice(page && entry.failure == 3);
                     let first = std::mem::replace(&mut entry.failure, kind) == 0;
-                    self.check_network(id, first);
+                    self.check_network(id, first, page);
                 }
                 self.retry_later(id, delay);
             }
         }
     }
+}
+
+/// The notice for a server that cannot be had: the Wi-Fi is blamed only for a sign-in page it really has.
+pub fn notice(sign_in_page: bool) -> i32 {
+    if sign_in_page { 3 } else { 1 }
 }
 
 #[cfg(test)]

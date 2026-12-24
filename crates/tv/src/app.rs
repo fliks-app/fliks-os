@@ -31,6 +31,7 @@ use volume::Volume;
 
 use crate::images::{Images, Spec};
 use crate::nav::Nav;
+use crate::pages;
 use crate::pages::{
     Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, PhonePage, SearchPage, Section, SettingsPage, Sought, WhoPage, player,
     remote_key,
@@ -121,6 +122,8 @@ pub fn start(
                         if let Err(e) = a.memory.moved(&old, &new) {
                             eprintln!("cannot keep the choices: {e}");
                         }
+                        a.cx.prefs.moved(&old, &new);
+                        a.cx.save_prefs();
                     });
                 });
             }
@@ -643,12 +646,18 @@ impl App {
     }
 
     /// With no network at all, the Wi-Fi list is offered once, after a router's time to start.
-    pub fn check_network(&mut self, id: u64, first: bool) {
+    pub fn check_network(&mut self, id: u64, first: bool, page: bool) {
         let sys = self.cx.sys.clone();
         std::thread::spawn(move || {
             let none = sys.network().is_ok_and(|n| n.active.is_none());
+            let walled = blames_wifi(page, || sys.sign_in_page());
             let _ = slint::invoke_from_event_loop(move || {
-                with(|a| a.no_network = none);
+                with(|a| {
+                    a.no_network = none;
+                    if let Some(entry) = a.nav.get_mut(id).filter(|e| matches!(e.failure, 1 | 3)) {
+                        entry.failure = pages::notice(walled);
+                    }
+                });
                 if none && first {
                     Timer::single_shot(ROUTER_WAIT, move || with(|a| a.offer_wifi(id)));
                 }
@@ -1048,6 +1057,11 @@ impl App {
     }
 }
 
+/// A page or a redirect where an answer was due can be the server's: only the portal check blames the Wi-Fi.
+fn blames_wifi(page_in_the_way: bool, portal: impl FnOnce() -> bool) -> bool {
+    page_in_the_way && portal()
+}
+
 /// Runs `work` on a thread of its own, once what played is released.
 fn after_release(closing: Vec<JoinHandle<()>>, work: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
@@ -1093,6 +1107,13 @@ mod tests {
     #[test]
     fn only_two_accounts_or_more_are_asked_who_watches() {
         assert!(!asks_who(0) && !asks_who(1) && asks_who(2));
+    }
+
+    #[test]
+    fn a_redirect_with_no_portal_does_not_blame_the_wifi() {
+        assert_eq!(pages::notice(blames_wifi(true, || false)), 1);
+        assert_eq!(pages::notice(blames_wifi(true, || true)), 3);
+        assert_eq!(pages::notice(blames_wifi(false, || unreachable!("not asked"))), 1);
     }
 
     #[test]

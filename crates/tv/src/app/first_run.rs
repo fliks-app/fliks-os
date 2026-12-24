@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use fliks_core::api;
 use fliks_system::bluetooth as bt;
 use fliks_system::remotes::DeviceId;
 use slint::Timer;
@@ -114,7 +113,7 @@ impl App {
     /// The server in use stays until another one is found.
     pub(super) fn change_server(&mut self) {
         let old = self.cx.client.server().unwrap_or_default();
-        self.open(Box::new(AddressPage::new(api::as_typed(&old))), Transition::Forward);
+        self.open(Box::new(AddressPage::new(&old)), Transition::Forward);
     }
 
     /// Dev script only: the fake backend's levers and the phone screens.
