@@ -3,6 +3,7 @@
 
 mod bar;
 mod first_run;
+mod music;
 mod remote;
 pub mod volume;
 
@@ -52,6 +53,7 @@ fn woken() {
             && app.video.drain()
         {
             app.player_tick();
+            app.music_tick();
             app.update();
         }
     });
@@ -128,6 +130,7 @@ pub fn start(
         video: Video::new(window, screen, || drop(slint::invoke_from_event_loop(woken)))?,
         memory: Memory::open(crate::config_dir().join("choices.json")),
         playing: None,
+        music: None,
         players: 0,
         closing: Vec::new(),
         approval: None,
@@ -202,6 +205,7 @@ pub struct App {
     pub screen: Option<fliks_screen::Screen>,
     pub memory: Memory,
     pub playing: Option<player::Session>,
+    pub music: Option<music::Playing>,
     /// Numbers the players, so a late answer finds only its own.
     pub players: u64,
     /// Sessions being released.
@@ -261,6 +265,7 @@ impl App {
         self.confirm = None;
         self.changed = false;
         self.close_player();
+        self.end_music();
         self.nav.reset(page);
         self.load();
     }
@@ -613,6 +618,9 @@ impl App {
         }
         if self.playing.is_some() {
             return self.player_key(key);
+        }
+        if self.music_key(key) {
+            return;
         }
         if let Some(question) = &mut self.confirm {
             match key {

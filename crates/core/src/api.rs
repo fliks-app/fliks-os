@@ -15,7 +15,7 @@ use ureq::ResponseExt;
 use ureq::http::{Request, Response, Uri};
 
 const CLIENT: &str = concat!("fliks-tv/", env!("CARGO_PKG_VERSION"));
-const KINDS: &str = "movie,series";
+const KINDS: &str = "movie,series,album";
 
 #[derive(Debug)]
 pub enum Error {

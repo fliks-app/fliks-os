@@ -47,6 +47,8 @@ pub struct Video {
     watching: Cell<bool>,
     /// mpv's playlist entry of the last `load`; events of any other are dropped.
     entry: i64,
+    /// The entry chained behind it.
+    chained: Option<i64>,
     current: bool,
     ready: bool,
     last: Position,
@@ -80,6 +82,8 @@ impl Video {
             ("input-default-bindings", "no"),
             ("input-vo-keyboard", "no"),
             ("audio-fallback-to-null", "yes"),
+            // Opens a chained file before the current one ends.
+            ("prefetch-playlist", "yes"),
             // Off by default, and the address carries a token.
             ("tls-verify", "yes"),
             ("demuxer-lavf-o", RECONNECT),
@@ -109,7 +113,7 @@ impl Video {
             None => underlay::attach(window, mpv.clone())?,
         };
         let (hide, watching) = (Timer::default(), Cell::new(false));
-        Ok(Self { mpv, surface, screen, hide, watching, entry: -1, current: false, ready: false, last: Position::default() })
+        Ok(Self { mpv, surface, screen, hide, watching, entry: -1, chained: None, current: false, ready: false, last: Position::default() })
     }
 
     pub fn set_volume(&self, level: Level) {
@@ -186,19 +190,43 @@ impl Video {
     }
 }
 
+/// mpv's options for one file.
+fn options(load: &Load) -> String {
+    let mut options = format!("sid=no,pause={}", if load.paused { "yes" } else { "no" });
+    // Even to 0 it is a seek, which drops the end of the track a chained one follows.
+    if load.start > 0.0 {
+        // No demuxer offset: it asks for a segment before the transcode's start, where opening stalls.
+        options += &format!(",start={:.3}", load.start);
+    }
+    // Keeps the matching audio rendition across reconfigurations.
+    if let Some(language) = load.audio_language.as_deref().filter(|l| l.bytes().all(|b| b.is_ascii_lowercase())) {
+        options += &format!(",alang={language}");
+    }
+    if let Some(level) = load.music {
+        // A cover inside the file would open as a picture.
+        options += &format!(",vid=no,volume-gain={level:.2}");
+    }
+    options
+}
+
 impl Player for Video {
     fn load(&mut self, load: &Load) {
-        // No demuxer offset: it asks for a segment before the transcode's start, where opening stalls.
-        let mut options = format!("sid=no,pause={},start={:.3}", if load.paused { "yes" } else { "no" }, load.start);
-        // Keeps the matching audio rendition across reconfigurations.
-        if let Some(language) = load.audio_language.as_deref().filter(|l| l.bytes().all(|b| b.is_ascii_lowercase())) {
-            options += &format!(",alang={language}");
-        }
-        self.mpv.command_now(&["loadfile", &load.url, "replace", "-1", &options]);
+        self.mpv.command_now(&["loadfile", &load.url, "replace", "-1", &options(load)]);
+        self.chained = None;
         self.entry = self.mpv.ask("playlist/0/id").and_then(|id| id.parse().ok()).unwrap_or(-1);
         (self.current, self.ready) = (false, false);
         self.last = Position { seconds: load.start, duration: 0.0, paused: load.paused };
-        self.surface.active.set(true);
+        self.surface.active.set(load.music.is_none());
+    }
+
+    fn line_up(&mut self, load: Option<&Load>) {
+        // Keeps the current file only.
+        self.mpv.command_now(&["playlist-clear"]);
+        self.chained = load.and_then(|load| {
+            self.mpv.command_now(&["loadfile", &load.url, "append-play", "-1", &options(load)]);
+            let count: usize = self.mpv.ask("playlist-count")?.parse().ok()?;
+            self.mpv.ask(&format!("playlist/{}/id", count.checked_sub(1)?))?.parse().ok()
+        });
     }
 
     fn set_paused(&mut self, paused: bool) {
@@ -214,7 +242,7 @@ impl Player for Video {
     }
 
     fn stop(&mut self) {
-        (self.entry, self.current, self.ready) = (-1, false, false);
+        (self.entry, self.chained, self.current, self.ready) = (-1, None, false, false);
         self.surface.active.set(false);
         self.mpv.command(&["stop"]);
     }
@@ -259,7 +287,16 @@ impl Player for Video {
                 Happened::Finished { entry, failed } if entry == self.entry => {
                     let cut = self.last.duration - self.last.seconds > CUT_SHORT;
                     (self.current, self.ready) = (false, false);
-                    return Some(if failed || cut { PlayerEvent::Failed } else { PlayerEvent::Ended });
+                    let next = self.chained.take();
+                    if failed || cut {
+                        // The session opens this file again: the chained one must not start.
+                        next.inspect(|_| self.mpv.command_now(&["stop"]));
+                        return Some(PlayerEvent::Failed);
+                    }
+                    if let Some(next) = next {
+                        (self.entry, self.last) = (next, Position::default());
+                    }
+                    return Some(PlayerEvent::Ended);
                 }
                 _ => {}
             }

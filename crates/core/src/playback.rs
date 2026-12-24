@@ -36,6 +36,8 @@ pub struct Load {
     pub paused: bool,
     /// mpv's `alang`.
     pub audio_language: Option<String>,
+    /// Music: no picture, and this many decibels added.
+    pub music: Option<f64>,
 }
 
 /// No `Debug`: the URL carries a token.
@@ -72,6 +74,8 @@ pub enum PlayerEvent {
 pub trait Player {
     /// Opens a file with no subtitle showing. No event of the previous file may be reported afterwards.
     fn load(&mut self, load: &Load);
+    /// Chains a file to the one playing, whose `Ended` then comes just before the `Ready` of this one. `None` unchains it.
+    fn line_up(&mut self, load: Option<&Load>);
     fn set_paused(&mut self, paused: bool);
     fn seek(&mut self, seconds: f64);
     fn stop(&mut self);
@@ -224,9 +228,18 @@ pub enum Notice {
     Superseded,
 }
 
+/// A track of the album `media_id`.
+#[derive(Clone, Copy)]
+pub struct Track {
+    pub item_id: i64,
+    /// Decibels to add.
+    pub level: f64,
+}
+
 #[derive(Clone, Default)]
 pub struct Request {
     pub media_id: i64,
+    pub track: Option<Track>,
     pub episode_id: Option<i64>,
     /// `None` resumes where the server says, `Some(0.0)` starts over.
     pub start_at: Option<f64>,
@@ -258,14 +271,25 @@ pub struct Status {
 
 /// What the player says names the load it is about, so a replaced one is ignored.
 enum Command {
-    Position { load: u64, position: Position, at: Instant },
-    Ended { load: u64 },
-    PlayerFailed { load: u64 },
+    Position {
+        load: u64,
+        position: Position,
+        at: Instant,
+    },
+    Ended {
+        load: u64,
+    },
+    PlayerFailed {
+        load: u64,
+    },
     Audio(usize),
     Subtitle(Option<usize>),
     Quality(Option<String>),
     Status(Status),
     TakenOver(String),
+    Queue(Value),
+    /// The worker of the track before: this session speaks once that one is over.
+    After(JoinHandle<()>),
 }
 
 struct Opened {
@@ -300,11 +324,25 @@ pub struct Playback {
 
 impl Playback {
     pub fn start(client: Arc<Client>, caps: DeviceCaps, request: Request) -> Self {
+        Self::spawn(client, caps, request, None)
+    }
+
+    /// Opens its session once `old` has released its own.
+    pub fn after(old: Self, client: Arc<Client>, caps: DeviceCaps, request: Request) -> Self {
+        Self::spawn(client, caps, request, Some(old.leave()))
+    }
+
+    fn spawn(client: Arc<Client>, caps: DeviceCaps, request: Request, old: Option<JoinHandle<()>>) -> Self {
         let (commands, inbox) = channel();
         let (out, updates) = channel();
         // Made here: it plays for the account in use now.
         let machine = Machine::new(client, caps, request, out);
-        let worker = std::thread::spawn(move || work(machine, inbox));
+        let worker = std::thread::spawn(move || {
+            if let Some(old) = old {
+                let _ = old.join();
+            }
+            work(machine, inbox);
+        });
         Self { commands, updates, worker, info: Info::default(), subtitle: None, ready: false, number: 0, stale: false, sent: None }
     }
 
@@ -314,8 +352,43 @@ impl Playback {
 
     /// Ends the session and waits for the server to hear of it: for when the app exits.
     pub fn shutdown(self) {
-        drop(self.commands);
-        let _ = self.worker.join();
+        let _ = self.leave().join();
+    }
+
+    /// Ends the session without waiting.
+    pub fn leave(self) -> JoinHandle<()> {
+        self.worker
+    }
+
+    /// The file of the current load is open.
+    pub fn ready(&self) -> bool {
+        self.ready
+    }
+
+    /// Chains what this session opened to what plays, for a session that waits its turn.
+    pub fn line_up(&mut self, player: &mut dyn Player) -> Result<(), PlaybackError> {
+        while let Ok(update) = self.updates.try_recv() {
+            match update {
+                Update::Open(opened) => {
+                    self.number = opened.number;
+                    self.info = opened.info;
+                    player.line_up(Some(&opened.load));
+                }
+                Update::Failed(e) => return Err(e),
+                Update::Reopening | Update::Subtitle(..) | Update::Superseded => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Its turn has come: it reports once `old` is over.
+    pub fn follow(&self, old: Self) {
+        self.send(Command::After(old.leave()));
+    }
+
+    /// What the heartbeat says of the queue.
+    pub fn tell_queue(&self, queue: Value) {
+        self.send(Command::Queue(queue));
     }
 
     fn send(&self, command: Command) {
@@ -327,7 +400,14 @@ impl Playback {
     pub fn sync(&mut self, player: &mut dyn Player) -> Vec<Notice> {
         let mut notices = Vec::new();
         // Read before any new load is applied: these are about the file playing now.
-        let mut events: Vec<PlayerEvent> = std::iter::from_fn(|| player.poll()).collect();
+        let mut events = Vec::new();
+        while let Some(event) = player.poll() {
+            events.push(event);
+            // What comes next is about the file chained to this one.
+            if event == PlayerEvent::Ended {
+                break;
+            }
+        }
         while let Ok(update) = self.updates.try_recv() {
             match update {
                 Update::Reopening => {
@@ -486,6 +566,7 @@ struct Answer {
     session_id: String,
     play_method: String,
     play_url: String,
+    media_file_id: Option<i64>,
     start_at_seconds: Option<f64>,
     duration_seconds: Option<f64>,
     markers: Option<Markers>,
@@ -561,6 +642,8 @@ struct Machine {
     token: String,
     sid: Option<String>,
     info: Info,
+    queue: Value,
+    queue_told: bool,
     /// The row the live session burns into the picture.
     burned: Option<i64>,
     position: Position,
@@ -589,6 +672,8 @@ impl Machine {
             token: String::new(),
             sid: None,
             info: Info::default(),
+            queue: Value::Null,
+            queue_told: true,
             burned: None,
             position,
             seen: None,
@@ -609,6 +694,9 @@ impl Machine {
 
     /// The file and its tracks: read once, kept across reopenings.
     fn prepare(&mut self) -> Result<(), PlaybackError> {
+        if self.request.track.is_some() {
+            return Ok(());
+        }
         let media = self.request.media_id;
         let title: Title = request(&self.client, self.turn, "GET", &format!("/api/media/{media}"), None)?;
         let mut files = title.files.0.iter().filter(|f| f.episode_id == self.request.episode_id);
@@ -641,8 +729,7 @@ impl Machine {
         self.info.subtitle_index.and_then(|i| self.info.subtitles.get(i))
     }
 
-    /// Opens a server session and hands the player its URL.
-    fn open(&mut self, start_at: Option<f64>) -> Result<(), PlaybackError> {
+    fn authorize(&mut self) -> Result<(), PlaybackError> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Token {
@@ -651,7 +738,22 @@ impl Machine {
         let body = json!({"mediaFileId": self.file_id});
         let token: Token = request(&self.client, self.turn, "POST", "/api/auth/stream-token", Some(&body))?;
         self.token = encode(&token.stream_token);
+        Ok(())
+    }
 
+    /// A track has its own route, and its file is known from the answer only.
+    fn open_track(&mut self, item: i64, start_at: Option<f64>) -> Result<Answer, PlaybackError> {
+        let path = format!("/api/items/{item}/playback-info?startAt={}", start_at.unwrap_or(0.0) as u64);
+        let answer: Answer = request(&self.client, self.turn, "POST", &path, Some(&device_profile(&self.caps)))?;
+        self.sid = Some(answer.session_id.clone());
+        self.file_id = answer.media_file_id.ok_or(PlaybackError::FileMissing)?;
+        self.info.file_id = self.file_id;
+        self.authorize()?;
+        Ok(answer)
+    }
+
+    fn open_title(&mut self, start_at: Option<f64>) -> Result<Answer, PlaybackError> {
+        self.authorize()?;
         let mut burn = self.subtitle().filter(|s| s.needs_burn_in(true)).map(|s| s.id);
         let answer = loop {
             let mut path = format!("/api/stream/{}/playback-info?token={}", self.file_id, self.token);
@@ -687,6 +789,16 @@ impl Machine {
             }
         }
         self.burned = burn;
+        Ok(answer)
+    }
+
+    /// Opens a server session and hands the player its URL.
+    fn open(&mut self, start_at: Option<f64>) -> Result<(), PlaybackError> {
+        let answer = match self.request.track {
+            Some(track) => self.open_track(track.item_id, start_at)?,
+            None => self.open_title(start_at)?,
+        };
+        self.queue_told = self.queue.is_null();
 
         let start = start_at.or(answer.start_at_seconds).unwrap_or(0.0);
         self.info.direct_play = answer.play_method == "DirectPlay";
@@ -706,6 +818,7 @@ impl Machine {
             start,
             paused: self.position.paused,
             audio_language: self.info.audio_index.and_then(|i| tracks::language(self.info.audio[i].language.as_deref())),
+            music: self.request.track.map(|t| t.level),
         };
         let subtitle = self.subtitle_source()?;
         self.update(Update::Open(Box::new(Opened { number: self.load, info: self.info.clone(), load, subtitle })));
@@ -721,7 +834,7 @@ impl Machine {
         let (path, query) = play_url.split_once('?').unwrap_or((play_url, ""));
         let sid = encode(self.sid.as_deref().unwrap_or_default());
         let mut url = format!("{}{path}?token={}&sid={sid}", self.server()?, self.token);
-        if !self.info.direct_play {
+        if !self.info.direct_play && self.request.track.is_none() {
             if query.split('&').any(|p| p == "remux=1") {
                 url += "&remux=1";
             } else if let Some(quality) = &self.request.quality {
@@ -782,6 +895,13 @@ impl Machine {
             }
             Command::TakenOver(sid) if self.sid.as_ref() == Some(&sid) => self.superseded(),
             Command::TakenOver(_) => {}
+            Command::Queue(queue) => {
+                (self.queue, self.queue_told) = (queue, false);
+                if self.seen.is_some() {
+                    self.beat(now);
+                }
+            }
+            Command::After(old) => drop(old.join()),
             Command::Subtitle(index) => {
                 let index = index.filter(|&i| i < self.info.subtitles.len());
                 self.info.subtitle_index = index;
@@ -841,6 +961,7 @@ impl Machine {
         match self.send_beat(&sid) {
             Ok(answer) if answer["superseded"] == true => self.superseded(),
             Ok(answer) if answer["sessionLost"] == true => self.recover(now),
+            Ok(_) => self.queue_told = true,
             Err(PlaybackError::SignedOut) => self.fail(PlaybackError::SignedOut),
             // A missed beat costs nothing: the next one carries the newer position.
             _ => {}
@@ -858,7 +979,9 @@ impl Machine {
         let rung = |q: &Quality| json!({"id": q.id, "label": q.label, "lowBandwidth": q.low_bandwidth == Some(true)});
         let automatic = json!({"id": "auto", "label": "Auto"});
         let qualities: Vec<Value> = std::iter::once(automatic).chain(self.info.qualities.iter().map(rung)).collect();
-        let body = json!({
+        let after = self.queue["itemIds"].as_array().map_or(0, Vec::len) as u64;
+        let queued = self.queue["repeat"] == "all" || self.queue["index"].as_u64().is_some_and(|i| i + 1 < after);
+        let mut body = json!({
             "positionSeconds": self.position.seconds,
             "durationSeconds": self.position.duration,
             "mediaFileId": self.file_id,
@@ -869,13 +992,19 @@ impl Machine {
             "audioTrackIndex": self.info.audio_index,
             "subtitleId": self.subtitle().map(Subtitle::key),
             "qualities": qualities,
-            "hasNext": self.info.next.is_some(),
+            "hasNext": self.info.next.is_some() || queued,
             "supportsVolume": true,
             "volume": f64::from(*volume) / 100.0,
             "muted": muted,
             "lastCmdId": answer.as_ref().map(|a| &a.id),
             "lastCmdRefused": answer.as_ref().and_then(|a| a.refused),
         });
+        if let Some(track) = self.request.track {
+            body["itemId"] = track.item_id.into();
+        }
+        if !self.queue_told {
+            body["queue"] = self.queue.clone();
+        }
         let path = format!("/api/playback/media/{}/state", self.request.media_id);
         let (status, bytes) = self.client.exchange(self.turn, "PUT", &path, Some(&body))?;
         if status >= 300 {

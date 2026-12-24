@@ -1,0 +1,265 @@
+//! The music that plays: a queue, one server session per track, the next one opened ahead so that nothing is cut.
+
+use std::sync::Arc;
+use std::thread::JoinHandle;
+
+use super::queue::{Queue, Song};
+use crate::api::Client;
+use crate::playback::{Notice, Playback, PlaybackError, Player, Position, Request, Status, Track};
+use crate::profile::DeviceCaps;
+
+/// Seconds before the end at which the next track is opened.
+const AHEAD: f64 = 20.0;
+/// Past this many seconds, "previous" starts the track again.
+const RESTART: f64 = 3.0;
+
+#[derive(Debug, PartialEq)]
+pub enum News {
+    /// Another track plays, or the last one ended.
+    Song,
+    Failed(PlaybackError),
+    /// Another device took the music over.
+    Superseded,
+}
+
+pub struct Music {
+    client: Arc<Client>,
+    caps: DeviceCaps,
+    queue: Queue,
+    /// `None` once the music has ended or failed: playing starts the track again.
+    current: Option<Playback>,
+    /// The track that follows, opened ahead, by its place in the queue.
+    next: Option<(usize, Playback)>,
+    /// The next track could not be opened ahead: it is opened in its turn.
+    refused: bool,
+    position: Position,
+    status: Status,
+    /// Sessions being released.
+    leaving: Vec<JoinHandle<()>>,
+}
+
+impl Music {
+    pub fn start(client: Arc<Client>, caps: DeviceCaps, queue: Queue, status: Status) -> Self {
+        let position = Position::default();
+        let mut music = Self { client, caps, queue, current: None, next: None, refused: false, position, status, leaving: Vec::new() };
+        music.open(None);
+        music
+    }
+
+    /// Plays something else; the choice to repeat stays.
+    pub fn replace(&mut self, player: &mut dyn Player, queue: Queue) {
+        self.unchain(player);
+        player.stop();
+        self.queue = Queue { repeat: self.queue.repeat, ..queue };
+        let old = self.current.take();
+        self.open(old);
+    }
+
+    pub fn queue(&self) -> &Queue {
+        &self.queue
+    }
+
+    pub fn song(&self) -> &Song {
+        self.queue.song()
+    }
+
+    pub fn position(&self) -> Position {
+        self.position
+    }
+
+    /// Asked to play and nothing heard yet.
+    pub fn waiting(&self) -> bool {
+        self.current.as_ref().is_some_and(|p| !p.ready())
+    }
+
+    fn session(&self, at: usize, before: Option<Playback>) -> Playback {
+        let song = self.queue.songs().nth(at).unwrap_or(self.queue.song());
+        let track = Some(Track { item_id: song.item, level: song.level() });
+        let request = Request { media_id: song.album, track, start_at: Some(0.0), status: self.status.clone(), ..Request::default() };
+        let (client, caps) = (self.client.clone(), self.caps.clone());
+        match before {
+            Some(old) => Playback::after(old, client, caps, request),
+            None => Playback::start(client, caps, request),
+        }
+    }
+
+    fn open(&mut self, before: Option<Playback>) {
+        let playback = self.session(self.queue.at(), before);
+        playback.tell_queue(self.queue.told());
+        self.current = Some(playback);
+        self.rewind(false);
+    }
+
+    fn rewind(&mut self, paused: bool) {
+        self.refused = false;
+        self.position = Position { seconds: 0.0, duration: self.song().seconds, paused };
+    }
+
+    fn part(&mut self, playback: Playback) {
+        self.leaving.retain(|h| !h.is_finished());
+        self.leaving.push(playback.leave());
+    }
+
+    /// Forgets what was opened ahead.
+    fn unchain(&mut self, player: &mut dyn Player) {
+        self.refused = false;
+        if let Some((_, next)) = self.next.take() {
+            player.line_up(None);
+            self.part(next);
+        }
+    }
+
+    /// Call on every turn of the UI loop.
+    pub fn tick(&mut self, player: &mut dyn Player) -> Option<News> {
+        let playback = self.current.as_mut()?;
+        let mut loaded = false;
+        for notice in playback.sync(player) {
+            match notice {
+                Notice::Loading => loaded = true,
+                Notice::Ended => {
+                    self.advance(player);
+                    return Some(News::Song);
+                }
+                Notice::Failed(e) => {
+                    self.close(player);
+                    return Some(News::Failed(e));
+                }
+                Notice::Superseded => return Some(News::Superseded),
+            }
+        }
+        let ready = playback.ready();
+        if loaded {
+            // A session opened again: the player lost what was chained to the old file.
+            self.unchain(player);
+        }
+        if !ready {
+            return None;
+        }
+        let now = player.position();
+        let duration = if now.duration > 0.0 { now.duration } else { self.position.duration };
+        self.position = Position { duration, ..now };
+        self.look_ahead(player);
+        None
+    }
+
+    fn look_ahead(&mut self, player: &mut dyn Player) {
+        let Position { seconds, duration, .. } = self.position;
+        if self.next.is_none() && !self.refused && duration > 0.0 && duration - seconds <= AHEAD {
+            self.next = self.queue.follows().map(|at| (at, self.session(at, None)));
+        }
+        // An account at its limit of streams cannot open two: the gap is then heard.
+        if let Some((_, next)) = self.next.as_mut()
+            && next.line_up(player).is_err()
+        {
+            self.unchain(player);
+            self.refused = true;
+        }
+    }
+
+    /// A track played to its end.
+    fn advance(&mut self, player: &mut dyn Player) {
+        let Some(at) = self.queue.follows() else { return self.close(player) };
+        self.queue.go(at);
+        match (self.next.take(), self.current.take()) {
+            (Some((_, next)), Some(old)) => {
+                next.tell_queue(self.queue.told());
+                next.follow(old);
+                self.current = Some(next);
+                self.rewind(false);
+            }
+            (_, old) => self.open(old),
+        }
+    }
+
+    /// Nothing plays any more; the queue stays, on the start of its track.
+    fn close(&mut self, player: &mut dyn Player) {
+        self.unchain(player);
+        player.stop();
+        if let Some(old) = self.current.take() {
+            self.part(old);
+        }
+        self.rewind(true);
+    }
+
+    pub fn go(&mut self, player: &mut dyn Player, to: usize) {
+        self.unchain(player);
+        player.stop();
+        self.queue.go(to);
+        let old = self.current.take();
+        self.open(old);
+    }
+
+    /// False when there is none.
+    pub fn next(&mut self, player: &mut dyn Player) -> bool {
+        let next = self.queue.next();
+        next.into_iter().for_each(|at| self.go(player, at));
+        next.is_some()
+    }
+
+    pub fn previous(&mut self, player: &mut dyn Player) {
+        match self.queue.previous().filter(|_| self.position.seconds <= RESTART) {
+            Some(at) => self.go(player, at),
+            None => self.seek(player, 0.0),
+        }
+    }
+
+    pub fn toggle(&mut self, player: &mut dyn Player) {
+        self.set_paused(player, !self.position.paused);
+    }
+
+    pub fn set_paused(&mut self, player: &mut dyn Player, paused: bool) {
+        if self.current.is_none() {
+            if !paused {
+                self.open(None);
+            }
+            return;
+        }
+        self.position.paused = paused;
+        player.set_paused(paused);
+    }
+
+    pub fn seek(&mut self, player: &mut dyn Player, to: f64) {
+        if self.current.as_ref().is_some_and(Playback::ready) {
+            self.position.seconds = to.clamp(0.0, self.position.duration);
+            player.seek(self.position.seconds);
+        }
+    }
+
+    pub fn report(&mut self, status: Status) {
+        for playback in self.current.iter().chain(self.next.as_ref().map(|(_, p)| p)) {
+            playback.report(status.clone());
+        }
+        self.status = status;
+    }
+
+    /// See [`Playback::taken_over`].
+    pub fn taken_over(&self, sid: &str) {
+        self.current.iter().for_each(|p| p.taken_over(sid.into()));
+    }
+
+    pub fn shuffle(&mut self, player: &mut dyn Player) {
+        self.queue.shuffle(!self.queue.shuffled());
+        self.edited(player);
+    }
+
+    pub fn cycle_repeat(&mut self, player: &mut dyn Player) {
+        self.queue.cycle_repeat();
+        self.edited(player);
+    }
+
+    fn edited(&mut self, player: &mut dyn Player) {
+        self.unchain(player);
+        self.current.iter().for_each(|p| p.tell_queue(self.queue.told()));
+    }
+
+    /// Ends the music and waits for the server to hear of it; the player is the caller's to stop.
+    pub fn shutdown(mut self) {
+        for playback in self.next.take().map(|(_, p)| p).into_iter().chain(self.current.take()) {
+            playback.shutdown();
+        }
+        self.leaving.drain(..).for_each(|h| drop(h.join()));
+    }
+}
+
+#[cfg(test)]
+mod tests;

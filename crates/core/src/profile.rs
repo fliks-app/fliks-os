@@ -14,9 +14,12 @@ pub struct DeviceCaps {
 /// The decoders are mpv's, so every one of these can at least be mixed down to PCM.
 const AUDIO: [&str; 14] =
     ["aac", "ac3", "eac3", "opus", "flac", "alac", "mp3", "dts", "truehd", "vorbis", "mp2", "pcm_s16le", "pcm_s24le", "pcm_bluray"];
+/// Files with sound only, which mpv reads whole.
+const SOUND_FILES: [&str; 9] = ["mp3", "aac", "m4a", "mp4", "flac", "ogg", "opus", "wav", "aiff"];
+const SOUND: [&str; 10] = ["mp3", "aac", "alac", "flac", "vorbis", "opus", "pcm_s16le", "pcm_s24le", "pcm_s16be", "pcm_s24be"];
 const CONTAINERS: [&str; 14] = ["mp4", "mov", "m4v", "mkv", "webm", "ts", "m2ts", "mts", "avi", "flv", "mpg", "mpeg", "wmv", "ogm"];
 
-/// Body of `playback-info`.
+/// Body of `playback-info`, the same for a film and a track: the server keeps one profile per device.
 pub fn device_profile(caps: &DeviceCaps) -> Value {
     let (width, height) = if caps.h264_4k { (4096, 2160) } else { (1920, 1080) };
     json!({
@@ -24,6 +27,10 @@ pub fn device_profile(caps: &DeviceCaps) -> Value {
             "containers": CONTAINERS,
             "videoCodecs": ["h264", "avc1", "hevc", "h265", "hvc1", "hev1"],
             "audioCodecs": AUDIO,
+        }, {
+            "containers": SOUND_FILES,
+            "videoCodecs": [],
+            "audioCodecs": SOUND,
         }],
         "codecConditions": [
             {"codec": "h264", "profiles": ["baseline", "constrained baseline", "main", "high"],
