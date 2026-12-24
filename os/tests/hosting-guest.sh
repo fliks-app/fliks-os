@@ -96,6 +96,23 @@ case $(browse "$stick") in *Films*) fail "an unplugged stick is still there" ;; 
 echo 1 > "$port/authorized"; until_ok 20 "[ -e '$stick/Films' ]"
 case $(browse "$stick") in *Films*) echo "ok   plugged in again, server not restarted" ;; *) fail "the stick did not come back" ;; esac
 
+echo "=== a film played as it is"
+# The server's own ffmpeg: the box has no encoder.
+chroot /run/hosting /usr/lib/jellyfin-ffmpeg/ffmpeg -v error -f lavfi -i testsrc2=size=320x180:rate=10:duration=20 \
+	-c:v libx264 -preset ultrafast -pix_fmt yuv420p -f matroska - > "$stick/Films/Test Clip (2020).mkv" || fail "no film made"
+send() { wget -q -O - $json --header="Authorization: Bearer $token" --post-data "$2" "$server/$1"; }
+send libraries "{\"name\":\"Films\",\"mediaTypes\":[\"movie\"],\"path\":\"$stick/Films\"}" >/dev/null || fail "no library"
+film=$(send imports/library/orphans/relink "{\"libraryId\":1,\"type\":\"movie\",\"title\":\"Test Clip\",\"folderName\":\"\",\"scanRoot\":\"$stick/Films\",\"files\":[{\"filePath\":\"$stick/Films/Test Clip (2020).mkv\"}]}")
+case $film in *'"linked":1'*) ;; *) fail "the film is not in the library: $film" ;; esac
+play='{"directPlayProfiles":[{"containers":["mkv","matroska"],"videoCodecs":["h264"],"audioCodecs":["aac"]}],"supportsDirectPlay":true}'
+until_ok 60 "send stream/1/playback-info '$play' > /run/play" || fail "the film does not open"
+want "not converted" DirectPlay "$(sed -n 's/.*"playMethod":"\([^"]*\)".*/\1/p' /run/play)"
+sid=$(sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p' /run/play)
+wget -q -O /dev/null --header="Authorization: Bearer $token" "$server/stream/1?sid=$sid" || fail "the film cannot be read"
+/usr/libexec/fliks-fetch ask watched && echo "ok   it is watched" || fail "nobody watches a film played as it is"
+wget -q -O /dev/null $json --header="Authorization: Bearer $(cat /data/server/app/conf/.engine-token)" --post-data '{"action":"stop"}' "http://127.0.0.1:4850/v1/sessions/$sid/command"
+! /usr/libexec/fliks-fetch ask watched && echo "ok   and no more once closed" || fail "still watched once closed"
+
 echo "=== limits"
 want "slice" "20 hosting.slice hosting.slice" "$(systemctl show -P CPUWeight hosting.slice) $(systemctl show -P Slice fliks-server) $(systemctl show -P Slice fliks-db)"
 total=$(awk '/^MemTotal/ { print $2 * 1024 }' /proc/meminfo) max=$(cat /sys/fs/cgroup/hosting.slice/memory.max)
@@ -158,6 +175,21 @@ until_ok 60 '[ ! -e /data/fliks/server/now ]' && want "no update while off" "" "
 start=$(up); want "turned on again" "" "$(call SetServer b true)"
 ready 300 && echo "later start: $(($(up) - start)) s" || { fail "not back"; logs 30; }
 case $(wget -q -O - $json --post-data '{"username":"admin","password":"for-this-test-1"}' $server/auth/login) in *oken*) echo "ok   the library is still there" ;; *) fail "the account is gone" ;; esac
+
+echo "=== off, then on while the database still closes"
+# Stopped, its last writer makes it close for as long as wanted.
+writer=$(grep -l 'postgres: [c]heckpointer' /proc/[0-9]*/cmdline 2>/dev/null | cut -d/ -f3)
+d=$(pid fliks-db); kill -STOP "$writer" || fail "no writer: $writer"
+want "turned off" "" "$(call SetServer b false)"
+until_ok 60 '[ "$(systemctl is-active fliks-server fliks-db | tr "\n" " ")" = "inactive deactivating " ]' || fail "not closing: $(systemctl is-active fliks-server fliks-db)"
+case $(call Server) in *'"on" b false'*) echo "ok   says it is off" ;; *) fail "$(call Server)" ;; esac
+start=$(up); want "turned on again" "" "$(call SetServer b true)"
+[ $(($(up) - start)) -lt 5 ] || fail "the TV waits for the database"
+sleep 5; want "it waits" "inactive deactivating " "$(systemctl is-active fliks-server fliks-db | tr '\n' ' ')"
+# What the TV shows as "Starting…".
+case $(call Server) in *'"on" b true'*'"running" b false'*) echo "ok   says it is on, not running yet" ;; *) fail "$(call Server)" ;; esac
+kill -CONT "$writer"
+ready 300 && [ "$(pid fliks-db)" != "$d" ] && echo "ok   it came at the end" || { fail "turned on, not back"; logs 30; }
 
 echo "=== updates"
 account() { wget -q -O - $json --post-data '{"username":"admin","password":"for-this-test-1"}' $server/auth/login; }
