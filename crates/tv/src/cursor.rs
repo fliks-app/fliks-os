@@ -26,6 +26,14 @@ impl<T: PartialEq + Clone> Cursor<T> {
         self.at = kept.unwrap_or(self.at).min(self.items.len().saturating_sub(1));
     }
 
+    /// A list whose focused item is gone hands the focus to the one before, not to its successor.
+    pub fn set_back(&mut self, list: Vec<T>) {
+        if self.current().is_some_and(|c| !list.contains(c)) {
+            self.at = self.at.saturating_sub(1);
+        }
+        self.set(list, Vec::new());
+    }
+
     pub fn current(&self) -> Option<&T> {
         self.items.get(self.at)
     }
@@ -57,6 +65,15 @@ impl<T: PartialEq + Clone> Cursor<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_vanished_item_leaves_the_focus_before_it() {
+        let mut c = Cursor::default();
+        c.set_back(vec![1, 2, 3]);
+        c.focus(&2);
+        c.set_back(vec![1, 3]);
+        assert_eq!(c.current(), Some(&1));
+    }
 
     #[test]
     fn focus_stays_on_its_item_and_reaches_the_buttons() {

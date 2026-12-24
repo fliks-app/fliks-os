@@ -14,7 +14,7 @@ export component Dialog inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         width: 800px;
-        height: Ui.ask == 0 ? 300px : 360px;
+        height: Ui.ask == 0 || Ui.ask == 5 ? 300px : 360px;
         border-radius: Theme.radius-field;
         background: Theme.s1;
         transform-scale: root.open ? 1 : 1 - Motion.depth;
@@ -29,24 +29,26 @@ export component Dialog inherits Rectangle {
             font-weight: 700;
             overflow: elide;
             text: Ui.ask == 1 ? @tr("Reset the box?") : Ui.ask == 2 ? @tr("Storage damaged") : Ui.ask == 3 ? @tr("Replace the card")
+                : Ui.ask == 4 ? @tr("Reset not finished") : Ui.ask == 5 ? @tr("Restart the box?")
                 : !Ui.confirm-remove ? @tr("Sign out?") : Ui.confirm-name != "" ? @tr("Remove {}?", Ui.confirm-name) : @tr("Remove this account?");
         }
-        if Ui.confirm-remove || Ui.ask != 0: Label {
+        if Ui.confirm-remove || (Ui.ask != 0 && Ui.ask != 5): Label {
             x: 40px;
             y: Ui.ask == 0 ? 100px : 130px;
             width: parent.width - 80px;
             height: 40px;
             horizontal-alignment: center;
             color: Theme.mu;
-            text: Ui.ask == 0 ? @tr("You will need to sign in again to come back.")
-                : Ui.ask == 3 ? @tr("The memory card is damaged") : @tr("Erases the account, Wi-Fi and remote");
+            text: Ui.ask == 0 ? @tr("You will need to sign in again to come back.") : Ui.ask == 3 ? @tr("The memory card is damaged")
+                : Ui.ask == 4 ? @tr("Some data could not be erased") : @tr("Erases the account, Wi-Fi and remote");
         }
         ButtonRow {
             x: (parent.width - self.width) / 2;
             y: parent.height - (Ui.confirm-remove ? 122px : 130px);
             Button { text: @tr("Cancel"); focused: Ui.confirm == 0; }
             Button {
-                text: Ui.confirm-remove ? @tr("Remove") : Ui.ask == 0 ? @tr("Sign out") : Ui.ask == 1 ? @tr("Reset") : Ui.ask == 2 ? @tr("Erase") : @tr("OK");
+                text: Ui.confirm-remove ? @tr("Remove") : Ui.ask == 0 ? @tr("Sign out") : Ui.ask == 1 ? @tr("Reset") : Ui.ask == 2 ? @tr("Erase")
+                    : Ui.ask == 3 ? @tr("OK") : Ui.ask == 4 ? @tr("Try again") : @tr("Restart");
                 focused: Ui.confirm == 1;
             }
         }
