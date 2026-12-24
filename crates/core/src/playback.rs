@@ -173,6 +173,8 @@ pub struct Info {
     pub qualities: Vec<Quality>,
     /// The rung the server settled on.
     pub quality: Option<String>,
+    /// The quality asked for could not be served: the file plays as it is.
+    pub quality_refused: bool,
     pub delivery: Delivery,
 }
 
@@ -792,6 +794,8 @@ struct Machine {
     queue_told: bool,
     /// The row the live session burns into the picture.
     burned: Option<i64>,
+    /// A picture has shown at the asked quality, so its conversion works.
+    shown: bool,
     /// The last place shown; `target` and `wanted_paused` are what was asked since.
     position: Position,
     target: Option<f64>,
@@ -830,6 +834,7 @@ impl Machine {
             queue: Value::Null,
             queue_told: true,
             burned: None,
+            shown: false,
             position,
             target: None,
             wanted_paused: None,
@@ -892,13 +897,27 @@ impl Machine {
             tracks::pick_audio(&info.audio, &prefs.audio, title.original_language.as_deref(), self.request.saved_audio.as_deref());
         info.audio_index = self.request.audio.filter(|&i| i < info.audio.len()).or(info.audio_index);
         info.subtitles = tracks::subtitles(&rows, file.id, &streams.subtitles);
-        let spoken = info.audio_index.and_then(|i| info.audio[i].language.as_deref());
-        info.subtitle_index = tracks::pick_subtitle(&info.subtitles, prefs, spoken, self.request.saved_subtitle.as_deref());
-        if let Some(asked) = &self.request.subtitle {
-            info.subtitle_index = asked.as_ref().and_then(|key| info.subtitles.iter().position(|s| s.key() == *key));
-        }
         info.next = self.request.episode_id.and_then(|e| next_episode(&title, e));
+        self.choose_subtitle(true);
         Ok(())
+    }
+
+    /// The one asked for by hand, else the default for how the file is delivered.
+    fn choose_subtitle(&mut self, direct: bool) {
+        let info = &self.info;
+        let spoken = info.audio_index.and_then(|i| info.audio.get(i)?.language.as_deref());
+        let saved = self.request.saved_subtitle.as_deref();
+        self.info.subtitle_index = match &self.request.subtitle {
+            Some(asked) => asked.as_ref().and_then(|key| info.subtitles.iter().position(|s| s.key() == *key)),
+            None => tracks::pick_subtitle(&info.subtitles, &self.request.prefs, spoken, saved, direct),
+        };
+    }
+
+    /// Gives up the quality asked for; true when there was one.
+    fn drop_quality(&mut self) -> bool {
+        let had = self.request.quality.take().is_some();
+        self.info.quality_refused |= had;
+        had
     }
 
     fn subtitle(&self) -> Option<&Subtitle> {
@@ -945,9 +964,14 @@ impl Machine {
             if let Some(id) = burn {
                 path += &format!("&burnInSubtitleId={id}");
             }
-            let answer: Answer = request(&self.client, self.turn, "POST", &path, Some(&device_profile(&self.caps)))?;
+            let answer: Answer = match request(&self.client, self.turn, "POST", &path, Some(&device_profile(&self.caps))) {
+                // It cannot convert to that quality now: the file may still play as it is.
+                Err(e) if !e.outage() && self.drop_quality() => continue,
+                answer => answer?,
+            };
             self.sid = Some(answer.session_id.clone());
             let direct = answer.play_method == "DirectPlay";
+            self.choose_subtitle(direct);
             match self.subtitle().filter(|s| s.needs_burn_in(direct)) {
                 // Only the answer tells whether the player gets the file itself.
                 Some(sub) if burn.is_none() && answer.burn_in_dropped.is_none() => {
@@ -1094,6 +1118,7 @@ impl Machine {
             Command::Subtitle(index) => {
                 let index = index.filter(|&i| i < self.info.subtitles.len());
                 self.info.subtitle_index = index;
+                self.request.subtitle = Some(self.subtitle().map(Subtitle::key));
                 self.due = true;
                 let direct = self.info.direct_play;
                 let burn = self.subtitle().filter(|s| s.needs_burn_in(direct)).map(|s| s.id);
@@ -1108,7 +1133,7 @@ impl Machine {
             }
             Command::Quality(quality) => {
                 if quality != self.request.quality {
-                    self.request.quality = quality;
+                    (self.request.quality, self.info.quality_refused, self.shown) = (quality, false, false);
                     self.reopen(now);
                 }
             }
@@ -1122,6 +1147,7 @@ impl Machine {
             None => true,
             Some(last) => next.paused != self.position.paused || jumped(self.position, next, at - last),
         };
+        self.shown = true;
         if next.seconds - self.loaded_at >= HEALTHY {
             (self.attempts, self.ran_out) = (0, false);
         }
@@ -1239,7 +1265,10 @@ impl Machine {
     }
 
     fn recover(&mut self, now: Instant) {
-        if self.attempts >= ATTEMPTS {
+        // A conversion that never showed a picture gives way to the file on its second failure.
+        if !self.shown && self.attempts > 0 && self.drop_quality() {
+            self.attempts = 0;
+        } else if self.attempts >= ATTEMPTS {
             return self.fail(PlaybackError::Lost);
         }
         self.attempts += 1;
