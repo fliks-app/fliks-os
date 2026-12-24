@@ -1,7 +1,9 @@
 //! Drives the write paths by hand, on the box only.
 //! A network change is undone after 60 s unless `--keep` is given.
 
+use std::fs::File;
 use std::io::{Write, stdin, stdout};
+use std::os::fd::AsRawFd;
 use std::process::{Command, ExitCode};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, RwLock};
@@ -26,7 +28,30 @@ macro_rules! say {
 
 unsafe extern "C" {
     fn signal(number: i32, handler: usize) -> usize;
+    fn ioctl(fd: i32, request: std::ffi::c_ulong, ...) -> i32;
 }
+
+const UI_SET_EVBIT: std::ffi::c_ulong = 0x4004_5564;
+const UI_SET_KEYBIT: std::ffi::c_ulong = 0x4004_5565;
+const UI_DEV_SETUP: std::ffi::c_ulong = 0x405c_5503;
+const UI_DEV_CREATE: std::ffi::c_ulong = 0x5501;
+/// The Fire TV remote's buttons, by the names of the dev script.
+const BUTTONS: [(&str, u16); 14] = [
+    ("up", 103),
+    ("down", 108),
+    ("left", 105),
+    ("right", 106),
+    ("ok", 96),
+    ("back", 158),
+    ("home", 172),
+    ("menu", 139),
+    ("playpause", 164),
+    ("rew", 403),
+    ("ff", 402),
+    ("volup", 115),
+    ("voldown", 114),
+    ("mute", 113),
+];
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -128,12 +153,66 @@ fn run(args: &[&str], keep: bool, hidden: bool) -> Result {
                 say!("{event:?}");
             }
         }
+        ["press", ref keys @ ..] if !keys.is_empty() => press(keys)?,
         _ => {
             return Err("scan | join <ssid> [--hidden] | forget-net <ssid> | address <wifi|ethernet> auto|<ip/prefix> <gateway> <dns> \
-                         | discover <seconds> | setup <mac> | forget-bt <mac> | power on|off | keys; network changes take --keep"
+                         | discover <seconds> | setup <mac> | forget-bt <mac> | power on|off | keys | press <button|code>...; network changes take --keep"
                 .into());
         }
     }
+    Ok(())
+}
+
+/// A button's name or evdev code; never the ones that switch the box off.
+fn code(key: &str) -> Result<u16> {
+    let code = match BUTTONS.iter().find(|(name, _)| *name == key) {
+        Some((_, code)) => *code,
+        None => key.parse().map_err(|_| format!("no button {key}"))?,
+    };
+    match code {
+        // Power, sleep, suspend: logind acts on them.
+        116 | 142 | 205 => Err("refused: a power button".into()),
+        _ => Ok(code),
+    }
+}
+
+/// A virtual remote with the Fire TV's ids, so keys take the real path through evdev and the maps.
+fn press(keys: &[&str]) -> Result {
+    let codes = keys.iter().map(|k| code(k)).collect::<Result<Vec<_>>>()?;
+    let mut remote = File::options().write(true).open("/dev/uinput")?;
+    let fd = remote.as_raw_fd();
+    let check = |done: i32| if done < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) };
+    // `struct uinput_setup`: bus, vendor, product, version, a name of 80 bytes, force feedback count.
+    let mut setup = [0u8; 92];
+    for (at, value) in [(0, 0x06u16), (2, 0x0171), (4, 0x043e)] {
+        setup[at..at + 2].copy_from_slice(&value.to_ne_bytes());
+    }
+    setup[8..20].copy_from_slice(b"Fliks ctl tv");
+    // SAFETY: a uinput descriptor, each request with the argument it expects.
+    unsafe {
+        check(ioctl(fd, UI_SET_EVBIT, 1u64))?;
+        for code in BUTTONS.iter().map(|b| b.1).chain(codes.iter().copied()) {
+            check(ioctl(fd, UI_SET_KEYBIT, u64::from(code)))?;
+        }
+        check(ioctl(fd, UI_DEV_SETUP, setup.as_ptr()))?;
+        check(ioctl(fd, UI_DEV_CREATE))?;
+    }
+    // Time for udev to set the rights and for the app to open it.
+    thread::sleep(Duration::from_secs(1));
+    // `struct input_event`: the time (ignored), type, code, value.
+    let mut send = |kind: u16, code: u16, value: i32| {
+        let mut event = vec![0u8; 2 * size_of::<usize>()];
+        event.extend(kind.to_ne_bytes().into_iter().chain(code.to_ne_bytes()).chain(value.to_ne_bytes()));
+        remote.write_all(&event)
+    };
+    for code in codes {
+        for value in [1, 0] {
+            send(1, code, value)?;
+            send(0, 0, 0)?;
+            thread::sleep(Duration::from_millis(if value == 1 { 50 } else { 250 }));
+        }
+    }
+    // Dropping the descriptor removes the remote.
     Ok(())
 }
 
@@ -201,6 +280,12 @@ fn guarded(keep: bool, change: impl FnOnce() -> std::result::Result<(), String>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn buttons() {
+        assert_eq!((code("ok").unwrap(), code("403").unwrap()), (96, 403));
+        assert!(code("116").is_err() && code("nope").is_err());
+    }
 
     #[test]
     fn addresses() {

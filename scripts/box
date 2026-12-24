@@ -12,6 +12,7 @@ dir=/run/boxdev
 # Sorts after everyone else's drop-ins, which are never touched.
 dropin=/run/systemd/system/fliks-app.service.d/zzzz-box-tool.conf
 control=/run/fliks/control
+fast='-C link-arg=-fuse-ld=lld'
 settings=/run/fliks/boxcfg
 tunnel=$HOME/.cache/fliks-box.tunnel
 
@@ -30,6 +31,8 @@ box shot [--video] <file.png>   the UI, or the video picture
 box frames <seconds> <capture.png> [keys]
                         UI frame timings and what was on screen; keys as "down;wait 500;right"
 box drops               mpv counters
+box press <button>...   a virtual Fire TV remote: up down left right ok back home menu
+                        playpause rew ff volup voldown mute, or an evdev code
 box sh <command>        a command on the box
 box take <why> <minutes>, box release
 HELP
@@ -100,8 +103,30 @@ restore() {
     echo "back to $now"
 }
 
+# The box's own target directory, profile box.
+built() { echo "${CROSS_CACHE:-$HOME/.cache/fliks-os/cross}/target/aarch64-unknown-linux-gnu/$1"; }
+
+build() {
+    local profile=$1 flags=$2
+    shift 2
+    PROFILE=$profile RUSTFLAGS=$flags $(command -v fliks-heavy || true) "$repo/scripts/build-pi.sh" "$@"
+}
+
+press() {
+    [ $# -gt 0 ] || die "press <button>..."
+    local key
+    for key in "$@"; do
+        [[ $key =~ ^[a-z0-9]+$ ]] || die "no button $key"
+    done
+    build box "$fast" -p fliks-system --example ctl
+    hold
+    free
+    r "mkdir -p $dir && cat > $dir/ctl.next && chmod 755 $dir/ctl.next && mv $dir/ctl.next $dir/ctl" <"$(built box)/examples/ctl"
+    r "$dir/ctl press $*"
+}
+
 run() {
-    local profile=box flags="-C link-arg=-fuse-ld=lld" heavy server='' test_config='' env=''
+    local profile=box flags=$fast server='' test_config='' env=''
     while [ $# -gt 0 ]; do
         case $1 in
         --release) profile=measure flags='' ;;
@@ -115,9 +140,9 @@ run() {
     # A test server never goes with the saved session.
     [ -z "$server$test_config" ] || env="XDG_CONFIG_HOME=$settings"
     free
-    heavy=$(command -v fliks-heavy || true)
-    PROFILE=$profile RUSTFLAGS=$flags $heavy "$repo/scripts/build-pi.sh" -p fliks-tv --features dev
-    local bin=${CROSS_CACHE:-$HOME/.cache/fliks-os/cross}/target/aarch64-unknown-linux-gnu/$profile/fliks-tv
+    build "$profile" "$flags" -p fliks-tv --features dev
+    local bin
+    bin=$(built "$profile")/fliks-tv
     hold
     free
     # What `restore` must bring back: the app running before the first run.
@@ -232,6 +257,7 @@ frames)
     shot "$2"
     ;;
 drops) hold; free; ask mpv mpv: 10 ;;
+press) press "$@" ;;
 sh) hold; free; on_box "$@" ;;
 take)
     [ $# -eq 2 ] && [[ $2 =~ ^[0-9]+$ ]] || die "take <why> <minutes>"
