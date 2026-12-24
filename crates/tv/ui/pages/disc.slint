@@ -61,7 +61,7 @@ export component DiscPage inherits Rectangle {
             x: Theme.page-margin;
             y: 864px;
             spacing: 14px;
-            Button { has-icon: true; icon: @image-url("../icons/play.svg"); text: @tr("Play"); focused: DiscData.button == 0; }
+            Button { has-icon: true; icon: @image-url("../icons/play.svg"); text: @tr("Listen"); focused: DiscData.button == 0; }
             Button { has-icon: true; icon: @image-url("../icons/shuffle.svg"); text: @tr("Shuffle"); focused: DiscData.button == 1; }
             if root.album: LikeButton { liked: DiscData.liked; focused: DiscData.button == 2; }
         }

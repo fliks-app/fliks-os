@@ -1,7 +1,8 @@
 //! The page stack, and which of its pages is on screen while one replaces another.
 
+use fliks_core::focus::Key;
 use slint::Timer;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::Transition;
 
@@ -19,6 +20,31 @@ pub struct Entry<P> {
     visited: bool,
     /// When the page last read its data on coming back; `None` when it is due again.
     pub read: Option<Instant>,
+}
+
+/// Two OK this close are one double press.
+const DOUBLE: Duration = Duration::from_millis(500);
+
+/// The last key, when it was an OK: when, and the screen it was pressed on.
+pub struct LastOk<S>(Option<(Instant, S)>);
+
+impl<S> Default for LastOk<S> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<S: PartialEq> LastOk<S> {
+    /// An OK to drop: the second of a double press whose first changed the screen.
+    pub fn doubles(&mut self, key: Key, screen: S, now: Instant) -> bool {
+        let last = self.0.take();
+        if key != Key::Ok {
+            return false;
+        }
+        let double = last.as_ref().is_some_and(|(at, on)| now.saturating_duration_since(*at) < DOUBLE && *on != screen);
+        self.0 = if double { last } else { Some((now, screen)) };
+        double
+    }
 }
 
 /// State changes at once; drawing follows: the drawn page leaves, then the top one enters.
@@ -180,6 +206,27 @@ mod tests {
         assert!(nav.show_top());
         assert!(nav.back(Transition::Back));
         assert!(nav.leaving() && !nav.back(Transition::Back));
+    }
+
+    #[test]
+    fn only_a_double_ok_that_changed_the_screen_is_dropped() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        // The screen: the page on top, and whether a film covers it.
+        let (list, film, playing) = ((1, false), (2, false), (2, true));
+        let drops = |keys: &[(Key, (u64, bool), u64)]| {
+            let mut last = LastOk::default();
+            keys.iter().map(|&(key, screen, ms)| last.doubles(key, screen, at(ms))).collect::<Vec<_>>()
+        };
+        // OK OK, and a third one: all of a double press.
+        assert_eq!(drops(&[(Key::Ok, list, 0), (Key::Ok, film, 200), (Key::Ok, film, 400)]), [false, true, true]);
+        // OK Down OK in a list.
+        assert_eq!(drops(&[(Key::Ok, list, 0), (Key::Down, film, 100), (Key::Ok, film, 200)]), [false; 3]);
+        assert_eq!(drops(&[(Key::Back, film, 0), (Key::Ok, list, 100)]), [false; 2]);
+        // The player's Stop: the second OK would start the film again.
+        assert_eq!(drops(&[(Key::Ok, playing, 0), (Key::Ok, film, 200)]), [false, true]);
+        assert_eq!(drops(&[(Key::Ok, list, 0), (Key::Ok, film, 500)]), [false; 2], "after the delay");
+        assert_eq!(drops(&[(Key::Ok, list, 0), (Key::Ok, list, 100)]), [false; 2], "nothing changed");
     }
 
     #[test]

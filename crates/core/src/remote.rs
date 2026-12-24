@@ -174,8 +174,11 @@ pub fn listen(client: &Client, name: &RwLock<String>, each: impl Fn(Event)) {
 
 fn turn(client: &Client, name: &RwLock<String>, registered: &mut String, lost: &mut bool, each: &impl Fn(Event)) {
     let name = name.read().map(|n| n.clone()).unwrap_or_default();
-    if (client.target().is_none() || *registered != name) && register(client, &name).is_ok() {
-        *registered = name;
+    if client.target().is_none() || *registered != name {
+        match register(client, &name) {
+            Ok(()) => *registered = name,
+            Err(_) => *lost = true,
+        }
     }
     let Some(target) = client.target() else { return };
     let account = client.turn();
@@ -252,6 +255,27 @@ mod tests {
         assert_eq!(read(json!({"mediaId": 7})), Ok(Action::Listen(Listen { album: 7, ..Listen::default() })));
         assert_eq!(read(json!({"mediaId": 7, "queue": {"itemIds": ["x"], "index": 0}})), Err("bad_args"));
         assert_eq!(read(json!({"itemId": 2})), Err("bad_args"));
+    }
+
+    #[test]
+    fn a_server_that_comes_after_the_box_is_told_at_once() {
+        let away = Arc::new(Mutex::new(true));
+        let off = away.clone();
+        let base = serve(move |target, _, _| match target {
+            _ if *off.lock().unwrap() => (502, "{}".into()),
+            "POST /api/remote/register" => (201, r#"{"targetId":"box"}"#.into()),
+            _ => (200, "[]".into()),
+        });
+        let c = client("late-server", &base, Some(("a", "r")));
+        let (name, mut registered, mut lost) = (RwLock::new("Salon".to_string()), String::new(), false);
+        let events = Mutex::new(Vec::new());
+        let each = |e| events.lock().unwrap().push(e);
+        turn(&c, &name, &mut registered, &mut lost, &each);
+        *away.lock().unwrap() = false;
+        turn(&c, &name, &mut registered, &mut lost, &each);
+        turn(&c, &name, &mut registered, &mut lost, &each);
+        assert_eq!(*events.lock().unwrap(), [Event::Reachable]);
+        cleanup(&c);
     }
 
     #[test]

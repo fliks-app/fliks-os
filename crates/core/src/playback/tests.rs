@@ -306,6 +306,12 @@ fn every_refusal_has_its_error() {
     server.signed_out.store(true, Ordering::SeqCst);
     let (_, updates) = machine(&client, film());
     assert_eq!(failure(&updates), PlaybackError::SignedOut);
+    // Nobody joins the thread asking the resume place, and on a 401 it locks a file beside the session.
+    let until = Instant::now() + Duration::from_secs(30);
+    while Arc::strong_count(&client) > 1 {
+        assert!(Instant::now() < until, "a thread keeps the client");
+        std::thread::sleep(Duration::from_millis(1));
+    }
     cleanup(&client);
 
     let away = Arc::new(crate::api::tests::client("offline", "http://127.0.0.1:1", Some(("a", "r"))));
@@ -757,6 +763,43 @@ fn a_server_that_stops_answering_is_told_until_it_answers_again() {
     server.away.store(false, Ordering::SeqCst);
     machine.tick(t + BEAT * 3);
     assert_eq!(told(), [false]);
+}
+
+#[test]
+fn a_film_paused_for_days_outlives_the_restarts_of_the_server() {
+    let (server, client) = server("paused-days");
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    let t = Instant::now();
+    report(&mut m, 125.4, true, t);
+    for night in 1..=ATTEMPTS + 1 {
+        server.lost.store(true, Ordering::SeqCst);
+        m.tick(t + BEAT * 2 * night);
+        opened(&updates);
+        report(&mut m, 125.4, true, t + BEAT * 2 * night);
+    }
+    assert!(!m.done);
+    cleanup(&client);
+}
+
+#[test]
+fn an_outage_over_is_forgotten_after_a_change_of_quality() {
+    let (server, client) = server("forgotten");
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    let t = Instant::now();
+    report(&mut m, 300.0, false, t);
+    *server.refuse.lock().unwrap() = Some((502, "{}"));
+    player_failed(&mut m, t);
+    *server.refuse.lock().unwrap() = None;
+    m.handle(Command::Quality(Some("720p".into())), t);
+    opened(&updates);
+    report(&mut m, 300.0, false, t);
+    *server.refuse.lock().unwrap() = Some((502, "{}"));
+    player_failed(&mut m, t + OUTAGE * 2);
+    assert!(!m.done, "a new outage is waited out");
+    assert!(updates.try_iter().any(|u| matches!(u, Update::Reconnecting)));
+    cleanup(&client);
 }
 
 #[test]

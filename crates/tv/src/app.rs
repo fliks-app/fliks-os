@@ -32,7 +32,7 @@ use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
 use volume::Volume;
 
 use crate::images::{Images, Spec};
-use crate::nav::Nav;
+use crate::nav::{LastOk, Nav};
 use crate::pages;
 use crate::pages::{
     Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, PhonePage, SearchPage, Section, SettingsPage, Sought, WhoPage, player,
@@ -168,6 +168,7 @@ pub fn start(
         clock: Timer::default(),
         freshener: Timer::default(),
         pressed: Instant::now(),
+        last_ok: Default::default(),
         confirm: None,
         toast: (0, false),
         toast_timer: Timer::default(),
@@ -338,6 +339,7 @@ pub struct App {
     freshener: Timer,
     /// When the last key came.
     pressed: Instant,
+    last_ok: LastOk<(Option<u64>, bool)>,
     confirm: Option<Question>,
     /// Which message, and whether it is up.
     pub toast: (i32, bool),
@@ -447,8 +449,16 @@ impl App {
     }
 
     fn open(&mut self, page: Box<dyn Page>, kind: Transition) {
-        self.nav.push(page, kind);
+        push_over(&mut self.nav, &mut self.bar, page, kind);
         self.load();
+    }
+
+    /// Runs `then` once the server has released what was closed, at once without anything.
+    pub fn after_closing(&mut self, then: impl FnOnce(&mut App) + Send + 'static) {
+        let later = |then| drop(slint::invoke_from_event_loop(move || with(then)));
+        if let Some(then) = unless_closing(&mut self.closing, then, later) {
+            then(self);
+        }
     }
 
     /// Tells the page now on top that it is back.
@@ -890,7 +900,7 @@ impl App {
         // A keyboard's Backspace deletes while typing.
         let back = key == Some(Key::Back) && !(code == 14 && self.typing());
         self.hold_back((device, code), back, action);
-        if self.stirs(device, code, action) {
+        if self.stirs(device, code, key, action) {
             return;
         }
         if !self.cx.heard.contains(&device) {
@@ -942,11 +952,18 @@ impl App {
     pub fn key(&mut self, key: Key) {
         self.cx.running = self.pressed.elapsed() < HELD;
         self.pressed = Instant::now();
+        // Before `wake`, which would spend it on the screen saver or the sleep notice.
+        if key == Key::Power && !self.asleep() {
+            self.used();
+            return self.sleep_by_choice();
+        }
         if self.wake() {
             return;
         }
-        if key == Key::Power {
-            return self.sleep_by_choice();
+        // A double press would start the film of a page not seen yet, or the one just stopped.
+        let screen = (self.nav.top().map(|e| e.id), self.playing.is_some());
+        if self.last_ok.doubles(key, screen, Instant::now()) {
+            return;
         }
         if self.volume_key(key) || self.separate_key(key) {
             return;
@@ -1151,14 +1168,31 @@ fn blames_wifi(page_in_the_way: bool, portal: impl FnOnce() -> bool) -> bool {
 const RELEASE_WAIT: Duration = Duration::from_secs(5);
 
 /// Runs `work` on a thread of its own, once what played is released.
-fn after_release(closing: Vec<JoinHandle<()>>, work: impl FnOnce() + Send + 'static) {
+fn after_release(closing: Vec<JoinHandle<()>>, work: impl FnOnce() + Send + 'static) -> JoinHandle<()> {
     std::thread::spawn(move || {
         let asked = Instant::now();
         while asked.elapsed() < RELEASE_WAIT && !closing.iter().all(JoinHandle::is_finished) {
             std::thread::sleep(Duration::from_millis(20));
         }
         work();
-    });
+    })
+}
+
+/// Hands `work` back when nothing is still being released, else gives it to `later` once that is done.
+fn unless_closing<W: Send + 'static>(closing: &mut Vec<JoinHandle<()>>, work: W, later: impl FnOnce(W) + Send + 'static) -> Option<W> {
+    closing.retain(|h| !h.is_finished());
+    if closing.is_empty() {
+        return Some(work);
+    }
+    let held = std::mem::take(closing);
+    closing.push(after_release(held, move || later(work)));
+    None
+}
+
+/// The new page has the keys: a bar left open would take them.
+fn push_over<P>(nav: &mut Nav<P>, bar: &mut Option<Section>, page: P, kind: Transition) {
+    *bar = None;
+    nav.push(page, kind);
 }
 
 /// The key to act on; `paused` is the player's state, `None` without one.
@@ -1216,6 +1250,25 @@ mod tests {
         assert_eq!(film.name(), "Sintel");
         let account = fliks_core::api::Account { server: "s".into(), user: None, current: false };
         assert_eq!(Question { account: Some(account), ..Question::new(Ask::SignOut) }.name(), "");
+    }
+
+    #[test]
+    fn a_page_opened_takes_the_keys_from_the_bar() {
+        let (mut nav, mut bar) = (Nav::default(), Some(Section::Home));
+        push_over(&mut nav, &mut bar, (), Transition::Forward);
+        assert!(bar.is_none() && nav.top().is_some());
+    }
+
+    #[test]
+    fn nothing_starts_before_what_was_closed_is_released() {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let (done, started) = std::sync::mpsc::channel();
+        let mut closing = vec![std::thread::spawn(move || held.recv().unwrap())];
+        assert!(unless_closing(&mut closing, (), move |()| done.send(()).unwrap()).is_none());
+        assert!(started.recv_timeout(Duration::from_millis(50)).is_err());
+        release.send(()).unwrap();
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(unless_closing(&mut Vec::new(), 1, |_| unreachable!()), Some(1), "at once with nothing left");
     }
 
     #[test]

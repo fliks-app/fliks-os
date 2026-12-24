@@ -74,8 +74,13 @@ impl App {
         if let Some(playing) = &self.cx.music {
             queue.repeat = playing.music.queue().repeat;
         }
-        self.close_player();
-        self.start_music(queue, Start::default(), None);
+        // Whatever is asked to play meanwhile wins.
+        let asked = self.cx.sought.mark();
+        self.close_player_then(move |a| {
+            if a.cx.sought.awaits(asked) {
+                a.start_music(queue, Start::default(), None);
+            }
+        });
     }
 
     /// `asked` is the command of another app this answers.
@@ -98,7 +103,6 @@ impl App {
     pub fn show_playing(&mut self) {
         let Some(song) = self.cx.song().filter(|_| !self.on_playing()) else { return };
         let page = Box::new(PlayingPage::new(song.cover.clone()));
-        self.bar = None;
         self.open(page, Transition::Fade);
     }
 

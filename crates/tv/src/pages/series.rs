@@ -403,9 +403,7 @@ impl SeriesPage {
             }
             Some(TitleButton::Cast) => self.cast.open(cx),
             Some(TitleButton::Like) if self.loaded => {
-                let method = if self.liked { "DELETE" } else { "POST" };
-                let body = serde_json::json!({"mediaId": self.media.id});
-                cx.act(method, "/api/likes".into(), body, |page: &mut Self, _| page.liked = !page.liked);
+                cx.like(self.media.id, !self.liked, |page: &mut Self| &mut page.liked);
             }
             _ => {}
         }

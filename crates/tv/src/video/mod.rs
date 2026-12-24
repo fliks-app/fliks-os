@@ -147,6 +147,14 @@ impl Entry {
     }
 }
 
+/// Hands mpv's answer to the entry that waits for it; true when the file that should play was refused.
+fn answer(entry: &mut Entry, chained: &mut Option<Entry>, request: u64, id: i64) -> bool {
+    let waited = *entry == Entry::Asked(request);
+    entry.answer(request, id);
+    chained.iter_mut().for_each(|c| c.answer(request, id));
+    waited && id < 0
+}
+
 pub struct Video {
     mpv: Rc<Mpv>,
     surface: Rc<Surface>,
@@ -179,6 +187,8 @@ pub struct Video {
     entry: Entry,
     /// The entry chained behind it.
     chained: Option<Entry>,
+    /// The entry whose turn came was refused.
+    refused: bool,
     /// Where the file last broke off.
     broke: Option<f64>,
     current: bool,
@@ -277,6 +287,7 @@ impl Video {
             jumps: Jumps::default(),
             entry: Entry::NONE,
             chained: None,
+            refused: false,
             broke: None,
             current: false,
             ready: false,
@@ -318,6 +329,7 @@ impl Video {
 
     fn forget(&mut self) {
         (self.entry, self.chained, self.current, self.ready, self.broke) = (Entry::NONE, None, false, false, None);
+        self.refused = false;
         self.loaded = None;
         self.jumps.cancel();
         self.away.stop();
@@ -630,7 +642,7 @@ impl Player for Video {
         let paused = self.away.load(load.music.is_none(), load.paused);
         let options = options(&Load { paused, ..load.clone() });
         self.entry = Entry::Asked(self.mpv.load(&["loadfile", &load.url, "replace", "-1", &options]));
-        self.chained = None;
+        (self.chained, self.refused) = (None, false);
         (self.current, self.ready, self.sought) = (false, false, true);
         self.jumps = Jumps::default();
         self.last = Position { seconds: load.start, duration: 0.0, paused };
@@ -721,11 +733,16 @@ impl Player for Video {
         if self.ready {
             self.last = self.position();
         }
+        if std::mem::take(&mut self.refused) {
+            return Some(PlayerEvent::Failed);
+        }
         while let Some(happened) = self.mpv.next() {
             match happened {
                 Happened::Loaded { request, entry } => {
-                    self.entry.answer(request, entry);
-                    self.chained.iter_mut().for_each(|c| c.answer(request, entry));
+                    if answer(&mut self.entry, &mut self.chained, request, entry) {
+                        (self.current, self.ready, self.sought) = (false, false, false);
+                        return Some(PlayerEvent::Failed);
+                    }
                 }
                 Happened::Started(entry) => self.current = self.entry == Entry::Id(entry),
                 Happened::Restarted if self.current => {
@@ -777,6 +794,8 @@ impl Player for Video {
                     }
                     if let Some(next) = next {
                         (self.entry, self.last) = (next, Position::default());
+                        // mpv refused it: nothing will start.
+                        self.refused = next == Entry::NONE;
                     }
                     return Some(PlayerEvent::Ended);
                 }
@@ -834,6 +853,15 @@ fn sub_pos(plain: bool, margin: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_load_is_a_failure_and_not_a_wait() {
+        let (mut entry, mut chained) = (Entry::Asked(1), Some(Entry::Asked(2)));
+        assert!(!answer(&mut entry, &mut chained, 2, -1), "the chained one waits for its turn");
+        assert_eq!((entry, chained), (Entry::Asked(1), Some(Entry::NONE)));
+        assert!(answer(&mut entry, &mut chained, 1, -1));
+        assert!(!answer(&mut Entry::Asked(3), &mut None, 3, 7));
+    }
 
     #[test]
     fn only_a_bitstream_is_beyond_the_level() {
