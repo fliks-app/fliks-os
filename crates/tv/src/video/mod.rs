@@ -27,6 +27,15 @@ fn broke_off(last: Position, music: bool, before: Option<f64>) -> bool {
     last.duration - last.seconds > CUT_SHORT && !again
 }
 
+/// mpv's values over the last known ones: it drops the length before it says the file closed.
+fn told(last: Position, seconds: Option<f64>, duration: Option<f64>, paused: Option<bool>) -> Position {
+    Position {
+        seconds: seconds.unwrap_or(last.seconds),
+        duration: duration.unwrap_or(last.duration),
+        paused: paused.unwrap_or(last.paused),
+    }
+}
+
 /// A restart: a picture shows once mpv is done seeking, at a place the file's data reaches.
 /// `last` takes mpv's own place, which may not be the one asked for.
 fn restarted(last: &mut Position, sought: &mut bool, seeking: Option<&str>, at: Option<f64>, data_to: Option<f64>) -> Option<f64> {
@@ -501,11 +510,8 @@ impl Player for Video {
         if !self.ready {
             return self.last;
         }
-        Position {
-            seconds: self.mpv.number("time-pos").unwrap_or(self.last.seconds),
-            duration: self.mpv.number("duration").unwrap_or(0.0),
-            paused: self.mpv.get("pause").map_or(self.last.paused, |p| p == "yes"),
-        }
+        let paused = self.mpv.get("pause").map(|p| p == "yes");
+        told(self.last, self.mpv.number("time-pos"), self.mpv.number("duration"), paused)
     }
 
     fn seeking(&self) -> bool {
@@ -639,6 +645,13 @@ mod tests {
         let cut = broke_off(last, false, None);
         let end = ending(true, false, true, sought, cut, left);
         assert_eq!(end, PlayerEvent::Unreached { read: Some(true), data_to: Some(180.0) });
+    }
+
+    #[test]
+    fn a_file_closing_with_no_length_left_is_judged_on_the_last_one() {
+        let closing = told(at(178.8), Some(178.8), None, None);
+        assert_eq!(closing.duration, 300.0);
+        assert!(broke_off(closing, false, None), "not the end of the film");
     }
 
     #[test]
