@@ -32,7 +32,7 @@ as() { su -s /bin/sh fliks -c "$1" 2>&1; }
 may() { pkcheck --action-id "$1" --process "$(systemctl show -P MainPID fliks-app)" >/dev/null 2>&1 && echo yes || echo no; }
 for a in network-control settings.modify.system wifi.scan; do want "$a" yes "$(may org.freedesktop.NetworkManager.$a)"; done
 for a in enable-disable-wifi settings.modify.hostname; do want "$a" no "$(may org.freedesktop.NetworkManager.$a)"; done
-want reboot no "$(may org.freedesktop.login1.reboot)"
+want reboot yes "$(may org.freedesktop.login1.reboot)"
 ls -ld /data/fliks /data/nm /etc/NetworkManager/system-connections
 echo "=== power key"; want "power key" 's "ignore"' "$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager HandlePowerKey)"
 echo "=== tools"; cec-ctl --version; mpv --version | head -2; mpv --hwdec=help | grep -E 'drm|v4l2' | head; ffmpeg -version 2>/dev/null | head -1; bluealsa --version; printf '1.10\n1.9\n' | sort -V | tr '\n' ' '; echo; grep --version | head -1
@@ -65,9 +65,21 @@ echo "$protocols"
 for p in hls https; do case $protocols in *" $p "*) ;; *) fail "ffmpeg lacks $p" ;; esac; done
 for p in udp ftp rtmp; do case $protocols in *" $p "*) fail "ffmpeg still has $p" ;; esac; done
 pid=$(systemctl show -P MainPID fliks-app)
+# The options of a mount as the app sees it.
+seen() { awk -v m="$1" '$2 == m { o = $4 } END { print o }' "/proc/$pid/mounts"; }
 for m in /proc/sys /sys/fs/cgroup; do
-	case $(awk -v m="$m" '$2 == m { o = $4 } END { print o }' "/proc/$pid/mounts") in ro,*) ;; *) fail "the app can write $m" ;; esac
+	case $(seen "$m") in ro,*) ;; *) fail "the app can write $m" ;; esac
 done
+for m in /data /tmp /run; do
+	case $(seen "$m") in *noexec*) ;; *) fail "the app can run programs from $m" ;; esac
+done
+case $(seen /proc) in *hidepid=invisible*) ;; *) fail "the app sees other processes" ;; esac
+echo "=== listening"
+command -v netstat >/dev/null || fail "no netstat"
+netstat -lntup
+# DHCP clients only: the box serves nothing.
+open=$(netstat -lntup | awk '/^(tcp|udp)/ { n = $4; sub(/.*:/, "", n); if (!($1 ~ /^udp/ && (n == 68 || n == 546))) print $1 ":" n }' | tr '\n' ' ')
+want "listening ports" "" "$open"
 echo "=== frozen app"
 pid=$(systemctl show -P MainPID fliks-app)
 kill -STOP "$pid"; sleep 80

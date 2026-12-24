@@ -38,6 +38,27 @@ done
 found=$(find "$root/etc/systemd" "$root/usr/lib/systemd" -path '*.wants/*' \( -name 'debug-shell*' -o -name 'console-getty*' \))
 [ -z "$found" ] || fail "console enabled: $found"
 
+# What a release starts by itself: a new unit is added here on purpose.
+known='NetworkManager.service bluealsa.service bluetooth.service clonesetup.target dbus.service dbus.socket
+dev-hugepages.mount dev-mqueue.mount fliks-app.service fliks-confirm.path fliks-data.service fliks-erase.path
+fliks-fetch.path fliks-fetch.timer fliks-reset.service fliks-splash.service fliks-trial.timer fliks-update.path
+getty.target kmod-static-nodes.service polkit.service remote-fs.target sys-fs-fuse-connections.mount
+sys-kernel-config.mount sys-kernel-debug.mount sys-kernel-tracing.mount systemd-ask-password-console.path
+systemd-ask-password-wall.path systemd-ask-password.socket systemd-creds.socket
+systemd-factory-reset-request.service systemd-factory-reset.socket systemd-journal-flush.service
+systemd-journalctl-metrics.socket systemd-journalctl.socket systemd-journald-dev-log.socket
+systemd-journald.service systemd-journald.socket systemd-logind-varlink.socket systemd-logind.service
+systemd-machine-id-commit.service systemd-modules-load.service systemd-mute-console.socket
+systemd-repart.service systemd-repart.socket systemd-storage-block.socket systemd-storage-fs.socket
+systemd-sysctl.service systemd-timesyncd.service systemd-tmpfiles-clean.timer
+systemd-tmpfiles-setup-dev-early.service systemd-tmpfiles-setup-dev.service systemd-tmpfiles-setup.service
+systemd-udev-load-credentials.service systemd-udev-trigger.service systemd-udevd-kernel.socket
+systemd-udevd-varlink.socket systemd-udevd.service systemd-update-done.service tmp.mount wpa_supplicant.service'
+known=" $(echo $known) "
+unknown=$(cd "$root" && find etc/systemd/system usr/lib/systemd/system -path '*.wants/*' -o -path '*.requires/*' |
+	sed 's|.*/||' | sort -u | while read -r u; do case $known in *" $u "*) ;; *) printf '%s ' "$u" ;; esac; done)
+[ -z "$unknown" ] || fail "units not in the list: $unknown"
+
 grep -qx VARIANT=release "$root/etc/fliks/release" || fail "VARIANT is not release"
 cmp -s "$key" "$root/etc/fliks/update.pub" || fail "update key is not the release one"
 cmp -s "$spare" "$root/etc/fliks/update-spare.pub" || fail "spare key is not the release one"
