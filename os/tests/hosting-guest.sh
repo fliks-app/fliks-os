@@ -188,9 +188,9 @@ t=/run/both; mkdir -p $t/etc/fliks $t/dt $t/work
 	tar -cf b.tar manifest manifest.sig boot-a.vfat.gz boot-b.vfat.gz root.squashfs
 )
 # The restart notes where the server stands when it is asked for.
-printf '#!/bin/sh\n{ cat /data/server/update/state; ls /data/server/update/trial /run/fliks-server.installing; } >/run/at-restart 2>/dev/null\n' > $t/reboot
+printf '#!/bin/sh\n{ cat /data/server/update/state; ls /data/server/update/trial /run/fliks-server.installing; } >/run/at-restart 2>/dev/null\ntrue\n' > $t/reboot
 chmod 755 $t/reboot
-dt() { printf '\000\000\000\00%s' "$1" > $t/dt/partition; printf '\000\000\000\00%s' "$2" > $t/dt/tryboot; }
+dt() { printf "\000\000\000\00$1" > $t/dt/partition; printf "\000\000\000\00$2" > $t/dt/tryboot; }
 system() { FLIKS_ETC=$t/etc FLIKS_DT=$t/dt FLIKS_WORK=$t/work FLIKS_REBOOT=$t/reboot "$@"; }
 dt 2 0; give again.tar
 until_ok 120 '[ -e /run/fliks-server.installing ]' || fail "the server update did not start"
