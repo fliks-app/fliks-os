@@ -21,6 +21,8 @@ pub struct ServerState {
     on: bool,
     /// Its process is there. Whether it is ready is for the server to say, `/api/system/health`.
     running: bool,
+    /// Asked of whoever creates its first account; drawn by the server at each start.
+    code: String,
 }
 
 fn installed(server: &Path) -> bool {
@@ -32,7 +34,10 @@ pub fn state(server: &Path) -> Result<ServerState, Error> {
     let unit: OwnedObjectPath = systemd(&bus)?.call("LoadUnit", &SERVICE)?;
     let unit = zbus::blocking::Proxy::new(&bus, "org.freedesktop.systemd1", unit, "org.freedesktop.systemd1.Unit")?;
     let running = unit.get_property::<String>("ActiveState")? == "active";
-    Ok(ServerState { installed: installed(server), on: server.join("on").exists(), running })
+    // The server's own file: six digits, or nothing.
+    let code = fliks_files::read_inside(&server.join("app"), "conf/.setup-code", 6).unwrap_or_default();
+    let code = if code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()) { code } else { String::new() };
+    Ok(ServerState { installed: installed(server), on: server.join("on").exists(), running, code })
 }
 
 /// Off keeps everything: the library is there when it is turned on again.

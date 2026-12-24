@@ -18,6 +18,8 @@ export enum Title {
     buttons, every-genre, unwatched, by-added, by-title, by-year, by-artist, by-album, by-plays, by-played,
     movies, shows, albums, artists, songs, playlists,
     all-titles, collections, video-playlists, favourites, history, cast,
+    // the box's own server
+    place, place-existing, place-here, host-unavailable, host-box-old, host-no-internet, host-not-starting,
     // One block per settings section: add under its own comment.
     // picture
     resolution, automatic, match-rate, hdr, reduce-motion, keep-picture, manual,
@@ -75,6 +77,13 @@ export global TitleText {
             : title == Title.mode ? @tr("Addressing")
             : title == Title.addressing ? @tr("Advanced")
             : title == Title.choose-language ? "Langue · Language"
+            : title == Title.place ? @tr("Your Fliks server")
+            : title == Title.place-existing ? @tr("I already have one")
+            : title == Title.place-here ? @tr("Install it on this box")
+            : title == Title.host-unavailable ? @tr("Not possible on this box")
+            : title == Title.host-box-old ? @tr("Update the box first")
+            : title == Title.host-no-internet ? @tr("No Internet, or no server for this box")
+            : title == Title.host-not-starting ? @tr("It does not start")
             : title == Title.add-device ? @tr("Add a device")
             : title == Title.buttons ? @tr("Set up buttons")
             : title == Title.rename ? @tr("Rename")

@@ -75,6 +75,17 @@ pub struct State {
     pub active: Option<Link>,
 }
 
+impl State {
+    /// Where the other devices of the home find the box.
+    pub fn address(&self) -> Option<Ipv4Addr> {
+        let ip = match self.active? {
+            Link::Ethernet => &self.ethernet.as_ref()?.ip,
+            Link::Wifi => &self.wifi.as_ref()?.ip,
+        };
+        Some(ip.addresses.first()?.0)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Security {
     Open,

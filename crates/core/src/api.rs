@@ -400,6 +400,12 @@ impl Client {
 
     // ---- sign-in ----
 
+    /// Whether this server has no account yet; an error while it starts.
+    pub fn awaits_admin(&self, server: &str) -> Result<bool> {
+        let answer: Value = read(&mut self.send("GET", &format!("{server}/api/auth/setup"), &[], None)?)?;
+        answer["required"].as_bool().ok_or_else(|| Error::Decode("no setup state".into()))
+    }
+
     pub fn pairing_request(&self, device_name: &str) -> Result<Pairing> {
         self.pairing_request_on(&self.server().ok_or(Error::SignedOut)?, device_name)
     }

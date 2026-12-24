@@ -76,6 +76,7 @@ fn said(update: &Update, plays: bool) -> (Title, String) {
             Reason::Install => Title::UpdateInstallFailed,
             Reason::ServerOld => Title::UpdateServerOld,
             Reason::ServerAway => Title::UpdateServerAway,
+            Reason::SystemOld => Title::HostBoxOld,
             Reason::Space => Title::UpdateNoSpace,
             Reason::Download => Title::UpdateDownloadFailed,
             Reason::Damaged => Title::UpdateDamaged,

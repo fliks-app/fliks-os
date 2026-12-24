@@ -12,7 +12,7 @@ use fliks_system::power;
 use fliks_system::remotes::UserMaps;
 use fliks_system::storage::Storage;
 use fliks_system::updates::Updates;
-use fliks_system::{cec, clock, device, health};
+use fliks_system::{cec, clock, device, health, hosting};
 
 use super::{Abilities, System};
 
@@ -142,6 +142,14 @@ impl System for Real {
 
     fn updates(&self) -> Updates {
         Updates::default()
+    }
+
+    fn own_server(&self) -> Option<hosting::Own> {
+        hosting::state().inspect_err(|e| eprintln!("own server: {}", fliks_system::bus::error_name(e))).ok()
+    }
+
+    fn host(&self, on: bool) -> bool {
+        hosting::turn(on).inspect_err(|e| eprintln!("own server not set: {}", fliks_system::bus::error_name(e))).is_ok()
     }
 
     fn set_time_zone(&self, zone: &str) {

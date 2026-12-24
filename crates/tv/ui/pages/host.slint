@@ -1,0 +1,79 @@
+// This box becomes a server: the wait, then how to create its first account.
+import { Theme } from "../theme.slint";
+import { Heading, Label } from "../components/basics.slint";
+import { Button } from "../components/button.slint";
+import { Spinner } from "../components/spinner.slint";
+import { Title, TitleText } from "../components/sheet.slint";
+
+export enum HostView { downloading, installing, starting, ready, failed }
+
+export global HostData {
+    in property <HostView> view;
+    in property <int> percent;
+    in property <Title> reason;
+    in property <string> address;
+    in property <string> code;
+    in property <image> picture;
+}
+
+component Middle inherits Heading {
+    x: 0;
+    y: 330px;
+    width: 1920px;
+    height: 78px;
+    horizontal-alignment: center;
+    font-size: Theme.title;
+}
+
+component Note inherits Label {
+    x: 0;
+    y: 424px;
+    width: 1920px;
+    height: 48px;
+    horizontal-alignment: center;
+    color: Theme.mu;
+}
+
+export component HostPage inherits Rectangle {
+    private property <bool> waiting: HostData.view == HostView.downloading || HostData.view == HostView.installing || HostData.view == HostView.starting;
+    Image { x: Theme.page-margin; y: 84px; width: 74px; height: 81px; source: @image-url("../fliks.png"); }
+    if root.waiting: Middle {
+        text: HostData.view == HostView.downloading ? @tr("Downloading your server")
+            : HostData.view == HostView.installing ? @tr("Installing your server") : @tr("Starting your server");
+    }
+    if root.waiting: Note {
+        text: HostData.view == HostView.downloading ? (HostData.percent > 0 ? @tr("{} %", HostData.percent) : "") : @tr("A few minutes");
+    }
+    if HostData.view == HostView.downloading && HostData.percent > 0: Rectangle {
+        x: 560px;
+        y: 540px;
+        width: 800px;
+        height: 12px;
+        border-radius: 6px;
+        background: Theme.s2;
+        Rectangle { x: 0; width: parent.width * HostData.percent / 100; height: parent.height; border-radius: 6px; background: Theme.pr; }
+    }
+    if root.waiting && !(HostData.view == HostView.downloading && HostData.percent > 0): Spinner { x: (parent.width - self.width) / 2; y: 530px; }
+    if HostData.view == HostView.failed: Rectangle {
+        Middle { text: @tr("Your server is not ready"); }
+        Note { color: Theme.error; text: TitleText.of(HostData.reason, ""); }
+        Button { x: (parent.width - self.width) / 2; y: 540px; text: @tr("Try again"); focused: true; }
+    }
+    if HostData.view == HostView.ready: Rectangle {
+        Heading { x: 96px; y: 236px; width: 1040px; height: 78px; font-size: Theme.title; text: @tr("Create your account"); }
+        Label { x: 96px; y: 372px; width: 1040px; height: 48px; font-size: Theme.code-text; text: @tr("Scan with your phone, or open in a browser:"); }
+        Label { x: 96px; y: 432px; width: 1040px; height: 64px; font-size: Theme.subtitle; font-weight: 700; text: HostData.address; }
+        Label { x: 96px; y: 566px; width: 1040px; height: 48px; font-size: Theme.code-text; text: @tr("Then enter this code:"); }
+        Label { x: 96px; y: 626px; width: 1040px; height: 130px; font-size: Theme.digit; font-weight: 700; letter-spacing: 16px; text: HostData.code; }
+        Label { x: 96px; y: 800px; width: 1040px; height: 48px; color: Theme.mu; text: @tr("On the same network as the box"); }
+        Rectangle {
+            x: 1224px;
+            y: 236px;
+            width: 600px;
+            height: 600px;
+            border-radius: Theme.radius-panel;
+            background: white;
+            Image { x: 60px; y: 60px; width: 480px; height: 480px; source: HostData.picture; image-rendering: pixelated; }
+        }
+    }
+}

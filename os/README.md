@@ -127,7 +127,7 @@ Only root and `fliks` may call it, on the system bus: `media.fliks.Storage`, obj
 | `SetWritable(name, bool)` | |
 | `AddShare(name, kind, host, path, user, password, writable)` | `kind` is `smb` or `nfs`; kept only if it works, else `Error.Denied`, `NotFound`, `Unreachable`, `Unsupported` |
 | `RemoveShare(name)` | |
-| `Server()` | `installed`, `on`, `running`; whether it is ready is for `/api/system/health` to say |
+| `Server()` | `installed`, `on`, `running`, `code` for the first account; whether it is ready is for `/api/system/health` to say |
 | `SetServer(bool)` | the box's own server, on or off; off keeps its data. `Error.NotFound` without its file |
 
 ```sh
@@ -150,7 +150,9 @@ is in the image, and nothing runs while `/data/server/on` is absent.
 What the file and the box agree on: those two commands, the folders above, the pid in
 `data/postmaster.pid` and the password in `.db-password` of the database's folder, given to the
 server as the credential `db-password`; for updates, the engine's sessions on `127.0.0.1:4850` with the
-token of `conf/.engine-token`, and the saves in `data/backups/pre-migration`. The rest is the file's own business.
+token of `conf/.engine-token`, the first account's code in `conf/.setup-code`, and the saves in
+`data/backups/pre-migration`. The rest is the file's own business. Root reads those two files through
+`crates/files`: whoever broke into the server could leave a link in their place.
 
 Neither sees the box's files, its bus or the app's folder. Port 4848 is the only one open to the
 home. They are killed before the app when memory runs out, and start again by themselves.

@@ -27,6 +27,19 @@ impl Default for Updates {
     }
 }
 
+impl Updates {
+    /// Those of the box's own server; its choices are the system's.
+    pub fn server() -> Self {
+        Self {
+            flags: "/data/fliks/server".into(),
+            status: "/run/fliks-fetch/server/status".into(),
+            result: "/data/server/update/state".into(),
+            installing: "/run/fliks-server.installing".into(),
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum State {
     /// Nothing heard from the fetcher.
@@ -49,6 +62,8 @@ pub enum Reason {
     Install,
     ServerOld,
     ServerAway,
+    /// The box's own server needs a newer system.
+    SystemOld,
     Space,
     Download,
     Damaged,
@@ -75,6 +90,7 @@ fn state(status: &str) -> State {
         "failed" => Reason::Install,
         "server_old" => Reason::ServerOld,
         "server_away" => Reason::ServerAway,
+        "system_old" => Reason::SystemOld,
         "space" => Reason::Space,
         "oversized" | "corrupted" => Reason::Damaged,
         _ => Reason::Download,
