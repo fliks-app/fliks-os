@@ -124,6 +124,21 @@ impl DiscPage {
         self.tracks.iter().filter_map(|t| t.song.clone()).collect()
     }
 
+    fn move_to(&mut self, key: Key) {
+        let last = if self.playlist { 1 } else { 2 };
+        match key {
+            Key::Up if self.on_songs && self.at == 0 => self.on_songs = false,
+            Key::Up if self.on_songs => self.at -= 1,
+            Key::Down if self.on_songs => self.at = (self.at + 1).min(self.tracks.len() - 1),
+            Key::Down => (self.on_songs, self.at) = (true, 0),
+            Key::Left if self.on_songs => self.on_songs = false,
+            Key::Left => self.button = self.button.saturating_sub(1),
+            Key::Right if self.button < last && !self.on_songs => self.button += 1,
+            Key::Right => self.on_songs = true,
+            _ => {}
+        }
+    }
+
     fn button(&mut self, cx: &mut Cx) {
         match self.button {
             0 => cx.cmds.push(Cmd::Listen(Queue::new(self.songs(), 0))),
@@ -171,22 +186,19 @@ impl Page for DiscPage {
         );
     }
 
+    fn plays(&self) -> bool {
+        !self.tracks.is_empty()
+    }
+
     fn key(&mut self, key: Key, cx: &mut Cx) {
-        let last = if self.playlist { 1 } else { 2 };
         match key {
             Key::Back => cx.cmds.push(Cmd::Back),
             _ if self.tracks.is_empty() => {}
             Key::PlayPause if self.on_songs => self.play(cx),
             Key::PlayPause => cx.cmds.push(Cmd::Listen(Queue::new(self.songs(), 0))),
-            Key::Up if self.on_songs => self.at = self.at.saturating_sub(1),
-            Key::Down if self.on_songs => self.at = (self.at + 1).min(self.tracks.len() - 1),
-            Key::Left if self.on_songs => self.on_songs = false,
             Key::Ok if self.on_songs => self.play(cx),
-            Key::Left => self.button = self.button.saturating_sub(1),
-            Key::Right if self.button < last && !self.on_songs => self.button += 1,
-            Key::Right => self.on_songs = true,
             Key::Ok => self.button(cx),
-            _ => {}
+            _ => self.move_to(key),
         }
     }
 
@@ -241,5 +253,17 @@ mod tests {
         let on = |disc| Row { disc, ..Row::of_playlist(Song::default()) };
         assert_eq!(discs(&[on(1), on(1), on(2), on(2), on(3)]), [0, 2, 4]);
         assert!(discs(&[on(1), on(1)]).is_empty() && discs(&[]).is_empty());
+    }
+
+    #[test]
+    fn down_reaches_the_songs_and_up_the_buttons() {
+        let mut page = DiscPage::new(0, true, String::new(), String::new(), None);
+        page.set(vec![Row::of_playlist(Song::default()), Row::of_playlist(Song::default())]);
+        let mut press = |key| {
+            page.move_to(key);
+            (page.on_songs, page.at)
+        };
+        assert_eq!([Key::Down, Key::Down, Key::Down].map(&mut press), [(true, 0), (true, 1), (true, 1)]);
+        assert_eq!([Key::Up, Key::Up, Key::Up].map(&mut press), [(true, 0), (false, 0), (false, 0)]);
     }
 }

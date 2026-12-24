@@ -99,6 +99,10 @@ impl Page for ArtistPage {
         cx.fetch(move |c| c.get(&path), |page: &mut Self, _, found| page.set(found));
     }
 
+    fn plays(&self) -> bool {
+        self.loaded
+    }
+
     fn key(&mut self, key: Key, cx: &mut Cx) {
         match key {
             Key::Back => cx.cmds.push(Cmd::Back),

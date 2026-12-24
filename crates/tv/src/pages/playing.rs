@@ -46,6 +46,8 @@ pub struct PlayingPage {
     words: bool,
     at: usize,
     resting: bool,
+    /// Asks whether to stop the music, in place of the buttons.
+    stopping: bool,
     rest: Timer,
     next: SongList,
     lines: Rc<VecModel<SharedString>>,
@@ -65,6 +67,7 @@ impl PlayingPage {
             words: true,
             at: 0,
             resting: false,
+            stopping: false,
             rest: Timer::default(),
             next: SongList::default(),
             lines: Rc::default(),
@@ -80,7 +83,7 @@ impl PlayingPage {
         self.resting = false;
         cx.after(&self.rest, TimerMode::SingleShot, REST, |page: &mut Self, cx| {
             let paused = cx.music.as_ref().is_some_and(|m| m.music.position().paused);
-            page.resting = !paused && matches!(page.zone, Zone::Controls | Zone::Bar | Zone::Tabs);
+            page.resting = !paused && !page.stopping && matches!(page.zone, Zone::Controls | Zone::Bar | Zone::Tabs);
         });
     }
 
@@ -197,7 +200,15 @@ impl Page for PlayingPage {
         let Some(playing) = &cx.music else { return cx.cmds.push(Cmd::Back) };
         let (queue, now) = (playing.music.queue(), playing.music.position());
         let waiting = queue.songs().len() - 1 - queue.at();
+        if key == Key::Menu {
+            self.stopping = !self.stopping;
+            return;
+        }
+        // Any other button takes the question away; the arrows and Back do only that.
+        let asked = std::mem::take(&mut self.stopping);
         let act = match key {
+            Key::Ok if asked => Do::Stop,
+            Key::Back | Key::Up | Key::Down | Key::Left | Key::Right if asked => return,
             Key::Back => return cx.cmds.push(Cmd::Back),
             Key::PlayPause => Do::Toggle,
             Key::Rewind => Do::Previous,
@@ -248,7 +259,7 @@ impl Page for PlayingPage {
         });
         data.set_liked(self.liked);
         let words = self.shows_words();
-        let has = |zone| cx.focused && !self.resting && self.zone == zone;
+        let has = |zone| cx.focused && !self.resting && !self.stopping && self.zone == zone;
         data.set_button(if has(Zone::Controls) { self.button as i32 } else { -1 });
         data.set_bar_focused(has(Zone::Bar));
         data.set_tab_focus(if has(Zone::Tabs) { i32::from(!words) } else { -1 });
@@ -261,6 +272,7 @@ impl Page for PlayingPage {
         data.set_lyrics(self.lines.clone().into());
         data.set_next_count(waiting as i32);
         data.set_resting(self.resting);
+        data.set_stopping(self.stopping);
         let first = queue.at() + 1;
         let line = |i: usize| queue.songs().nth(first + i).map_or_else(Line::default, Line::from);
         self.next.draw(&mut cx.images, waiting, line, &[], (self.at, self.zone == Zone::Next && cx.focused), ROOM, true, None);

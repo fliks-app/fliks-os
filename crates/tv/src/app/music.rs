@@ -24,7 +24,7 @@ pub struct Playing {
 }
 
 /// What a page asks of the music.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Do {
     Toggle,
     Next,
@@ -34,6 +34,21 @@ pub enum Do {
     Seek(f64),
     Shuffle,
     Repeat,
+    /// Ends the music and forgets its queue.
+    Stop,
+}
+
+/// What a playback button does to the music away from its page; `None` leaves the button to the page.
+fn button(key: Key, typing: bool, paused: bool, page_plays: bool) -> Option<Do> {
+    match key {
+        // A keyboard has its own use for all three.
+        _ if typing => None,
+        Key::PlayPause if paused && page_plays => None,
+        Key::PlayPause => Some(Do::Toggle),
+        Key::Rewind => Some(Do::Previous),
+        Key::Forward => Some(Do::Next),
+        _ => None,
+    }
 }
 
 impl App {
@@ -106,6 +121,7 @@ impl App {
             Do::Seek(to) => music.seek(player, to),
             Do::Shuffle => music.shuffle(player),
             Do::Repeat => music.cycle_repeat(player),
+            Do::Stop => return self.end_music(),
         }
         self.music_tick();
     }
@@ -126,17 +142,12 @@ impl App {
 
     /// Acts on a playback button while music is there; false for any other, and on the page of the music.
     pub fn music_key(&mut self, key: Key) -> bool {
-        let act = match key {
-            Key::PlayPause => Do::Toggle,
-            // On a keyboard page rewind and forward delete and add a space.
-            Key::Rewind | Key::Forward if self.typing() => return false,
-            Key::Rewind => Do::Previous,
-            Key::Forward => Do::Next,
-            _ => return false,
-        };
-        if self.cx.music.is_none() || self.on_playing() {
+        let Some(paused) = self.cx.music.as_ref().map(|m| m.music.position().paused) else { return false };
+        if self.on_playing() {
             return false;
         }
+        let page_plays = self.bar.is_none() && self.confirm.is_none() && self.nav.top().is_some_and(|e| e.failure == 0 && e.page.plays());
+        let Some(act) = button(key, self.typing(), paused, page_plays) else { return false };
         self.act(act);
         self.popup = true;
         self.popup_timer.start(TimerMode::SingleShot, POPUP, || with(|a| a.popup = false));
@@ -158,5 +169,27 @@ impl App {
         data.set_cover(cover);
         data.set_loaded(loaded);
         data.set_paused(music.position().paused);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn play_pauses_the_music_before_it_serves_the_page() {
+        let play = |paused, page_plays| button(Key::PlayPause, false, paused, page_plays);
+        assert_eq!(play(false, true), Some(Do::Toggle));
+        assert_eq!(play(true, true), None, "the page has a use for it");
+        assert_eq!(play(true, false), Some(Do::Toggle));
+    }
+
+    #[test]
+    fn a_keyboard_keeps_the_playback_buttons() {
+        for key in [Key::PlayPause, Key::Rewind, Key::Forward] {
+            assert_eq!(button(key, true, false, false), None);
+            assert!(button(key, false, true, false).is_some());
+        }
+        assert_eq!(button(Key::Ok, false, false, false), None);
     }
 }

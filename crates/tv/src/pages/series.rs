@@ -169,6 +169,10 @@ impl Page for SeriesPage {
         }
     }
 
+    fn plays(&self) -> bool {
+        self.next_episode().is_some()
+    }
+
     fn key(&mut self, key: Key, cx: &mut Cx) {
         match key {
             Key::Back => cx.cmds.push(Cmd::Back),

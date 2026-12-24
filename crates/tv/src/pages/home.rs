@@ -201,6 +201,10 @@ impl Page for HomePage {
         }
     }
 
+    fn plays(&self) -> bool {
+        self.item(self.at()).is_some_and(Self::playable)
+    }
+
     fn key(&mut self, key: Key, cx: &mut Cx) {
         if self.on_top {
             return self.top_key(key, cx);

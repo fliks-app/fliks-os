@@ -4,6 +4,7 @@ import { Icon, Label } from "../components/basics.slint";
 import { Card, Tile } from "../components/tile.slint";
 import { TabStrip } from "../components/topbar.slint";
 import { NowData, Song, Songs } from "../components/music.slint";
+import { Button } from "../components/button.slint";
 import { Spinner } from "../components/spinner.slint";
 
 export global PlayingData {
@@ -21,6 +22,7 @@ export global PlayingData {
     // Which button has focus; the progress bar has its own.
     in property <int> button: -1;
     in property <bool> bar-focused;
+    in property <bool> stopping;
     in property <int> tab-focus: -1;
     // What the right half shows: 0 the words, 1 what comes next.
     in property <int> view;
@@ -150,7 +152,9 @@ export component PlayingPage inherits Rectangle {
         y: 926px;
         width: 580px;
         height: 72px;
-        opacity: root.awake;
+        private property <float> there: PlayingData.stopping ? 0 : 1;
+        animate there { duration: Motion.quick; easing: Motion.enter; }
+        opacity: root.awake * there;
         visible: self.opacity > 0;
         HorizontalLayout {
             alignment: space-between;
@@ -169,11 +173,37 @@ export component PlayingPage inherits Rectangle {
                 focused: PlayingData.button == 4;
             }
             Control {
-                icon: @image-url("../icons/heart.svg");
+                icon: PlayingData.liked ? @image-url("../icons/heart-filled.svg") : @image-url("../icons/heart.svg");
                 focused: PlayingData.button == 5;
                 ink: PlayingData.liked ? Theme.pr : self.focused ? Theme.bg : Theme.tx;
             }
         }
+        // Under its button, within the width of the cover.
+        Label {
+            private property <length> middle: 36px + PlayingData.button * (parent.width - 72px) / 5;
+            x: clamp(middle - self.width / 2, 0px, parent.width - self.width);
+            y: 80px;
+            height: 32px;
+            font-size: Theme.caption;
+            font-weight: 600;
+            text: PlayingData.button == 0 ? @tr("Shuffle")
+                : PlayingData.button == 1 ? @tr("Previous")
+                : PlayingData.button == 2 ? (NowData.paused ? @tr("Play") : @tr("Pause"))
+                : PlayingData.button == 3 ? @tr("Next")
+                : PlayingData.button == 4 ? (PlayingData.repeat == 2 ? @tr("Repeat this song") : PlayingData.repeat == 1 ? @tr("Repeat all") : @tr("Repeat"))
+                : PlayingData.button == 5 ? (PlayingData.liked ? @tr("Liked") : @tr("Like"))
+                : "";
+        }
+    }
+    Rectangle {
+        x: Theme.page-margin;
+        y: 924px;
+        width: 580px;
+        height: 76px;
+        opacity: PlayingData.stopping ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: Motion.quick; easing: Motion.enter; }
+        Button { x: (parent.width - self.width) / 2; focused: true; has-icon: true; icon: @image-url("../icons/x.svg"); text: @tr("Stop the music"); }
     }
     Rectangle {
         // The first name lines up with the words: the strip leaves room for it to grow.

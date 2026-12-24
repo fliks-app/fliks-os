@@ -825,3 +825,24 @@ msgid "{n} album"
 msgid_plural "{n} albums"
 msgstr[0] "{n} album"
 msgstr[1] "{n} albums"
+
+msgid "Previous"
+msgstr "Précédent"
+
+msgid "Pause"
+msgstr "Pause"
+
+msgid "Next"
+msgstr "Suivant"
+
+msgid "Repeat"
+msgstr "Répéter"
+
+msgid "Repeat all"
+msgstr "Tout répéter"
+
+msgid "Repeat this song"
+msgstr "Répéter ce titre"
+
+msgid "Stop the music"
+msgstr "Arrêter la musique"

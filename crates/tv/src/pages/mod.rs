@@ -192,6 +192,11 @@ pub trait Page: Any {
 
     fn key(&mut self, key: Key, cx: &mut Cx);
 
+    /// Whether the play button starts something here: it does so before it resumes a paused music.
+    fn plays(&self) -> bool {
+        false
+    }
+
     /// Whether nothing is scrolled under the top bar.
     fn at_top(&self) -> bool {
         true

@@ -105,7 +105,7 @@ export component TopBar inherits Rectangle {
             font-weight: 600;
             overflow: elide;
             text: NowData.title;
-            opacity: NowData.sign-focused ? 1 : 0;
+            opacity: NowData.sign-focused && !NowData.popup ? 1 : 0;
             animate opacity { duration: Motion.quick; easing: Motion.enter; }
         }
     }
@@ -134,7 +134,7 @@ export component TopBar inherits Rectangle {
                 font-size: Theme.caption;
                 font-weight: 600;
                 text: tool.name;
-                opacity: Ui.tool-focus == i ? 1 : 0;
+                opacity: Ui.tool-focus == i && !NowData.popup ? 1 : 0;
                 animate opacity { duration: Motion.quick; easing: Motion.enter; }
             }
         }
