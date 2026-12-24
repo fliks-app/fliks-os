@@ -277,6 +277,11 @@ impl Mpv {
         }
     }
 
+    /// The time of the last data read, of whichever stream goes furthest.
+    pub fn data_to(&self) -> Option<f64> {
+        last_data(&self.ask("demuxer-cache-state")?)
+    }
+
     /// Takes in what mpv has to say, without waiting; true when `next` has something.
     pub fn drain(&self) -> bool {
         loop {
@@ -304,11 +309,7 @@ impl Mpv {
                     25 => {
                         // The player waits for us here, so these answer at once.
                         let number = |name| self.ask(name).and_then(|v| v.parse().ok());
-                        self.left.set(Left {
-                            stream_pos: number("stream-pos"),
-                            file_size: number("file-size"),
-                            data_to: self.ask("demuxer-cache-time").and_then(|v| v.parse().ok()),
-                        });
+                        self.left.set(Left { stream_pos: number("stream-pos"), file_size: number("file-size"), data_to: self.data_to() });
                         mpv_hook_continue(self.raw, (*event.data.cast::<Hook>()).id);
                         continue;
                     }
@@ -512,8 +513,22 @@ impl Drop for Render {
     }
 }
 
+/// The largest `cache-end` of the state: `demuxer-cache-time` is that of the stream with the least.
+fn last_data(state: &str) -> Option<f64> {
+    let ends = state.split("\"cache-end\":").skip(1);
+    ends.filter_map(|end| end.split([',', '}']).next()?.parse().ok()).reduce(f64::max)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_last_data_is_the_furthest_of_the_streams() {
+        let state =
+            r#"{"cache-end":180.000000,"ts-per-stream":[{"type":"video","cache-end":299.900000},{"type":"audio","cache-end":180.000000}]}"#;
+        assert_eq!(super::last_data(state), Some(299.9));
+        assert_eq!(super::last_data(r#"{"eof":true,"ts-per-stream":[]}"#), None);
+    }
+
     #[test]
     fn a_token_never_reaches_the_log() {
         let line = super::redact("Failed to open http://a/b?token=abc.def&sid=1 and 'x?token=zz'.");
