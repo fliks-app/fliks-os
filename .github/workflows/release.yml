@@ -1,0 +1,89 @@
+# Builds, signs and publishes a release tag to the beta channel. release-please.yml starts it on the tag.
+name: Release
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/image.yml
+    with:
+      tag: ${{ github.ref_name }}
+
+  # The only job that sees the key. It runs the packaging script and nothing from the image it signs.
+  sign:
+    needs: image
+    runs-on: ubuntu-24.04
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            os/scripts
+            os/keys
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: images
+          path: images
+      - name: Sign the update bundle
+        env:
+          KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          FLIKS_KEY_PASS: ${{ secrets.UPDATE_SIGNING_KEY_PASS }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          [ -n "$KEY" ] || { echo "::error::no UPDATE_SIGNING_KEY in the release environment"; exit 1; }
+          (umask 077; printf '%s\n' "$KEY" > "$RUNNER_TEMP/update.key")
+          mkdir signed
+          name=fliks-os-pi4-$TAG.tar
+          os/scripts/make-update.sh images "${TAG#v}" "$RUNNER_TEMP/update.key" "signed/$name" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$name"
+          rm "$RUNNER_TEMP/update.key"
+          tar -C signed -xf "signed/$name" manifest manifest.sig
+          # A wrong secret must fail here, not on every box.
+          openssl dgst -sha256 -verify os/keys/update.pub -signature signed/manifest.sig signed/manifest
+          mv signed/manifest signed/pi4.manifest
+          mv signed/manifest.sig signed/pi4.manifest.sig
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed
+          retention-days: 7
+          compression-level: 0
+          path: signed/
+
+  publish:
+    needs: sign
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pages: write
+    concurrency:
+      group: pages
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '{signed,downloads}'
+          path: assets
+          merge-multiple: true
+      # A draft until every file is on it, so it can be made immutable. A re-run skips to the pointer.
+      - name: Publish the release
+        run: |
+          [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ] || exit 0
+          gh release upload "$TAG" assets/* --clobber
+          gh release edit "$TAG" --draft=false
+      - name: Point beta at it
+        run: .github/scripts/pointer.sh beta "$TAG"

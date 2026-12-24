@@ -1,0 +1,46 @@
+#!/bin/sh
+# Fails on any development access in a finished image: release.sh IMAGES_DIR UPDATE_PUB SPARE_PUB
+# Needs unsquashfs and mtools.
+set -eu
+images=$1 key=$2 spare=$3
+t=$(mktemp -d)
+trap 'chmod -R u+rwX "$t"; rm -rf "$t"' EXIT
+# Device nodes cannot be made without root, and none of them matters here.
+unsquashfs -q -n -no-exit-code -d "$t/root" "$images/rootfs.squashfs" >/dev/null
+root=$t/root
+
+fails=0
+fail() { echo "FAIL $1"; fails=$((fails + 1)); }
+
+found=$(cd "$root" && find . \( -name dropbear -o -name dropbearmulti -o -name sshd -o -name 'authorized_keys*' \
+	-o -name gdb -o -name gdbserver -o -name ctl \) ! -type d)
+[ -z "$found" ] || fail "development files: $(echo "$found" | tr '\n' ' ')"
+
+app=$root/usr/bin/fliks-tv
+# A script or a missing app would pass the string checks below.
+[ "$(head -c 4 "$app" | tail -c 3)" = ELF ] || fail "no app"
+for s in FLIKS_TV_SCRIPT SLINT_MCP_PORT; do
+	! grep -aqF "$s" "$app" || fail "$s in the app"
+done
+
+open=$(awk -F: '$2 !~ /^[*!]/ { print $1 }' "$root/etc/shadow" | tr '\n' ' ')
+[ -z "$open" ] || fail "accounts with a password or none: $open"
+for u in getty@ serial-getty@ autovt@; do
+	[ "$(readlink "$root/etc/systemd/system/$u.service")" = /dev/null ] || fail "$u.service is not masked"
+done
+found=$(find "$root/etc/systemd" "$root/usr/lib/systemd" -path '*.wants/*' \( -name 'debug-shell*' -o -name 'console-getty*' \))
+[ -z "$found" ] || fail "console enabled: $found"
+
+grep -qx VARIANT=release "$root/etc/fliks/release" || fail "VARIANT is not release"
+cmp -s "$key" "$root/etc/fliks/update.pub" || fail "update key is not the release one"
+cmp -s "$spare" "$root/etc/fliks/update-spare.pub" || fail "spare key is not the release one"
+
+for slot in a b; do
+	mkdir "$t/$slot"
+	mcopy -s -n -i "$images/boot-$slot.vfat" '::*' "$t/$slot/"
+	grep -Eq 'console=(serial|ttyS|ttyAMA)|debug_shell' "$t/$slot/cmdline.txt" && fail "serial console or shell, boot $slot"
+	grep -Eqs '^enable_uart=1|^dtoverlay=dwc2' "$t/$slot/config.txt" && fail "serial port or USB gadget, boot $slot"
+	grep -Eq 'modules-load=[^ ]*(g_|libcomposite)' "$t/$slot/cmdline.txt" && fail "USB gadget, boot $slot"
+done
+
+[ $fails = 0 ] && echo "release image: ok" || { echo "$fails failed"; exit 1; }

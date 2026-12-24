@@ -1,0 +1,119 @@
+# Every pull request check. `ci-ok` is the one required check: it passes when every job passed or was skipped.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch: # the release PR: what GITHUB_TOKEN pushes triggers nothing by itself
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  RUSTUP_TOOLCHAIN: '1.100' # the version of scripts/pi.Dockerfile
+
+jobs:
+  commitlint:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: wagoid/commitlint-github-action@b948419dd99f3fd78a6548d48f94e3df7f6bf3ed # v6
+
+  # commitlint is lenient about the body; release-please is not, and drops what it can't parse without failing.
+  release-parser:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm install --no-save @conventional-commits/parser@0.4.1
+      - name: Check messages against release-please's parser
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ -n "$BASE_REF" ]; then range="origin/$BASE_REF..$HEAD"; else range="$HEAD~1..$HEAD"; fi
+          node .github/scripts/check-commit-parse.mjs "$range"
+
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -c clippy,rustfmt
+      - run: cargo fmt --check
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libmpv-dev libdrm-dev libgbm-dev libegl-dev libfontconfig-dev
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+
+  arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/fliks-os/cross
+          key: cross-${{ hashFiles('Cargo.lock', 'scripts/pi.Dockerfile') }}
+          restore-keys: cross-
+      - run: scripts/build-pi.sh
+
+  os:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Also the only check of the workflows a pull request cannot run.
+      - run: docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+      - name: shellcheck
+        run: |
+          files=$(git ls-files ':!vendor' ':!os/tests' | while read -r f; do
+            if head -n 1 "$f" | grep -qE '^#!.*\b(sh|bash)\b'; then echo "$f"; fi
+          done)
+          # shellcheck disable=SC2086
+          shellcheck -S warning $files
+          # Variables read through eval (tests) or by the caller (a sourced file) look unused.
+          shellcheck -S warning -e SC2034 os/tests/*.sh
+          shellcheck -S warning -e SC2034 -s sh scripts/mpv-source.sh
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends squashfs-tools mtools dosfstools
+      - run: os/tests/update.sh
+      - run: os/tests/release-test.sh
+      - run: .github/scripts/pointer.test.sh
+
+  ci-ok:
+    if: always()
+    needs: [commitlint, release-parser, rust, arm64, os]
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS"
