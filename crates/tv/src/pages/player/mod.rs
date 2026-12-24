@@ -122,7 +122,7 @@ pub struct Session {
     stat_lines: Rc<VecModel<StatLine>>,
     /// Where the chapters start on the bar.
     marks: Rc<VecModel<f32>>,
-    /// Tenths of a second the subtitles are moved by.
+    /// The delay the player was last told, in tenths of a second; [`Memory`] keeps it.
     delay: i32,
     /// Milliseconds the output in use holds the sound back.
     pub sound_delay: i32,
@@ -200,7 +200,7 @@ impl Session {
         status: Status,
         load: Load,
     ) {
-        let Picks { audio, subtitle } = memory.get(&key(&client, self.target.media));
+        let Picks { audio, subtitle, .. } = memory.get(&key(&client, self.target.media));
         self.start_at = load.at;
         self.quality = habits.quality.clone();
         let request = Request {
@@ -480,7 +480,7 @@ impl Session {
                 return Some(Leave::Version(file));
             }
             Action::Choose(menu, row) if self.is_delay(menu, row) => {
-                self.shift_subtitles(video, -self.delay);
+                self.shift_subtitles(client, memory, video, -self.delay);
                 self.controls.menu = Some((menu, row));
             }
             Action::Choose(menu, row) if self.is_sound_delay(menu, row) => {
@@ -494,7 +494,7 @@ impl Session {
                 }
                 return self.choose(menu, row, client, memory, video);
             }
-            Action::Adjust(menu, row, way) if self.is_delay(menu, row) => self.shift_subtitles(video, way),
+            Action::Adjust(menu, row, way) if self.is_delay(menu, row) => self.shift_subtitles(client, memory, video, way),
             Action::Adjust(menu, row, way) if self.is_sound_delay(menu, row) => return Some(Leave::SoundDelay(way)),
             Action::Adjust(menu, row, way) => return comfort(self.playback.as_ref()?.info(), self.size, menu, row, Some(way)),
         }
@@ -518,9 +518,23 @@ impl Session {
     }
 
     /// `by` in tenths of a second.
-    fn shift_subtitles(&mut self, video: &Video, by: i32) {
-        self.delay = (self.delay + by).clamp(-600, 600);
-        video.set_subtitle_delay(f64::from(self.delay) / 10.0);
+    fn shift_subtitles(&mut self, client: &Client, memory: &mut Memory, video: &Video, by: i32) {
+        let Some(track) = self.playback.as_ref().and_then(|p| track(p.info())) else { return };
+        let delay = (self.delay + by).clamp(-600, 600);
+        if let Err(e) = memory.change(&key(client, self.target.media), |p| p.set_delay(track, delay)) {
+            eprintln!("cannot remember the delay: {e}");
+        }
+        self.follow_delay(client, memory, video);
+    }
+
+    /// Gives the player the delay kept for the track on screen.
+    pub fn follow_delay(&mut self, client: &Client, memory: &Memory, video: &Video) {
+        let Some(info) = self.playback.as_ref().map(Playback::info) else { return };
+        let delay = kept_delay(info, &memory.get(&key(client, self.target.media)));
+        if delay != self.delay {
+            self.delay = delay;
+            video.set_subtitle_delay(f64::from(delay) / 10.0);
+        }
     }
 
     /// What the More menu holds for this file.
@@ -626,6 +640,16 @@ fn within(marker: Option<Marker>, at: Option<f64>) -> Option<Marker> {
     marker.filter(|m| at.is_some_and(|at| at >= m.start_seconds && at < m.end_seconds))
 }
 
+/// What a delay is kept under: the kind of track and which one, as sidecar files differ by episode.
+fn track(info: &Info) -> Option<String> {
+    let sub = info.subtitles.get(info.subtitle_index?)?;
+    Some(format!("{}/{}", remembered_subtitle(Some(sub)), sub.key()))
+}
+
+fn kept_delay(info: &Info, picks: &Picks) -> i32 {
+    track(info).and_then(|t| picks.delays.get(&t).copied()).unwrap_or(0)
+}
+
 /// The night mode row, under the sound delay.
 fn night_row(info: &Info) -> usize {
     info.audio.len() + 1
@@ -686,6 +710,15 @@ mod tests {
         assert_eq!((resized(&text, 4, Some(1)), resized(&text, 4, Some(-1))), (Some(5), Some(3)));
         assert_eq!((resized(&text, 6, Some(1)), resized(&text, 6, None)), (None, Some(0)), "arrows stop, OK goes round");
         assert_eq!(size_row(&with(Subtitle { image: true, ..Subtitle::default() })), None, "a picture has its own size");
+    }
+
+    #[test]
+    fn a_delay_belongs_to_its_track() {
+        let sidecar = |id| with(Subtitle { id, language: Some("fre".into()), ..Subtitle::default() });
+        let mut picks = Picks::default();
+        picks.set_delay(track(&sidecar(4)).unwrap(), 7);
+        assert_eq!((kept_delay(&sidecar(4), &picks), kept_delay(&sidecar(5), &picks)), (7, 0));
+        assert_eq!(kept_delay(&Info::default(), &picks), 0, "subtitles off");
     }
 
     #[test]

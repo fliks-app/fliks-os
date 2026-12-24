@@ -179,12 +179,7 @@ impl App {
         session.asked = asked;
         session.released = old.released;
         let known = old.target.media == target.media;
-        // The delay is the title's: the next episode and a retry keep it.
-        if known {
-            session.delay = old.delay;
-        } else {
-            self.video.set_subtitle_delay(0.0);
-        }
+        self.video.set_subtitle_delay(0.0);
         session.title = old.title.take().filter(|_| known);
         session.continues(old);
         if session.asked.is_some() {
@@ -253,6 +248,7 @@ impl App {
         session.size = self.cx.prefs.settings.playback.subtitles.size;
         session.night = self.cx.prefs.settings.sound.night;
         let leave = session.tick(&mut self.video, &mut sheet);
+        session.follow_delay(&self.cx.client, &self.memory, &self.video);
         let failed = session.unanswered();
         let (id, due) = (session.id, !session.released && session.picture_since.is_some_and(|at| at.elapsed() >= RELEASE));
         if let Some(file) = sheet.filter(|_| self.cx.sys.abilities().seek_pictures) {

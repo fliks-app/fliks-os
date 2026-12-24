@@ -1,4 +1,4 @@
-//! The audio and subtitle picks remembered per account and title.
+//! The audio and subtitle picks remembered per account and title, and the subtitle delay.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -11,6 +11,19 @@ use serde::{Deserialize, Serialize};
 pub struct Picks {
     pub audio: Option<String>,
     pub subtitle: Option<String>,
+    /// Tenths of a second the subtitles are moved by, by track.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub delays: BTreeMap<String, i32>,
+}
+
+impl Picks {
+    pub fn set_delay(&mut self, track: String, tenths: i32) {
+        if tenths == 0 {
+            self.delays.remove(&track);
+        } else {
+            self.delays.insert(track, tenths);
+        }
+    }
 }
 
 /// Names an account for what is kept about it.
@@ -100,6 +113,18 @@ mod tests {
         let mut memory = memory;
         memory.moved("s", "t").unwrap();
         assert_eq!((memory.get("t#1").audio.as_deref(), memory.get("s#1")), (Some("fr:main:6"), Picks::default()));
+        fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn a_delay_is_found_again_and_zero_forgets_it() {
+        let file = std::env::temp_dir().join(format!("fliks-memory-delay-{}.json", std::process::id()));
+        fs::write(&file, r#"{"s#1":{"audio":"fr","subtitle":null}}"#).unwrap();
+        Memory::open(file.clone()).change("s#1", |p| p.set_delay("fr/ext-4".into(), -5)).unwrap();
+        let mut memory = Memory::open(file.clone());
+        assert_eq!((memory.get("s#1").delays.get("fr/ext-4"), memory.get("s#1").audio.as_deref()), (Some(&-5), Some("fr")));
+        memory.change("s#1", |p| p.set_delay("fr/ext-4".into(), 0)).unwrap();
+        assert!(Memory::open(file.clone()).get("s#1").delays.is_empty());
         fs::remove_file(file).unwrap();
     }
 
