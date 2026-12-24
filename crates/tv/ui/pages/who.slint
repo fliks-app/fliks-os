@@ -6,7 +6,7 @@ import { Button } from "../components/button.slint";
 import { Reveal } from "../components/reveal.slint";
 
 // `color` is a place in `Theme.faces`.
-export struct Face { name: string, initial: string, color: int, picture: image, loaded: bool }
+export struct Face { name: string, detail: string, initial: string, color: int, picture: image, loaded: bool }
 
 export global WhoData {
     in property <[Face]> faces;
@@ -19,6 +19,7 @@ export global WhoData {
 
 component Person inherits Rectangle {
     in property <string> name;
+    in property <string> detail;
     in property <bool> here;
     in property <color> face;
     out property <length> round: 172px;
@@ -44,6 +45,17 @@ component Person inherits Rectangle {
         color: root.here ? Theme.bg : Theme.tx;
         animate color { duration: Motion.quick; easing: Motion.enter; }
         text: root.name;
+    }
+    Label {
+        x: Theme.gap-s;
+        y: 274px;
+        width: parent.width - 2 * Theme.gap-s;
+        height: 30px;
+        horizontal-alignment: center;
+        overflow: elide;
+        font-size: Theme.caption;
+        color: root.here ? Theme.bg : Theme.mu;
+        text: root.detail;
     }
 }
 
@@ -84,6 +96,7 @@ export component WhoPage inherits Rectangle {
             index: i;
             person := Person {
                 name: face.name != "" ? face.name : @tr("Account");
+                detail: face.detail;
                 here: root.above && WhoData.at == i;
                 face: face.loaded ? transparent : Theme.faces[face.color];
                 if !face.loaded && face.initial != "": Label {

@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::io::{self, Write};
+use std::net::IpAddr;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -27,6 +28,16 @@ pub enum Error {
     SignedOut,
     Status(u16),
     Decode(String),
+    /// The network answered in the server's place.
+    SignInPage,
+}
+
+impl Error {
+    /// The server is away, starting or busy: asking again later may work.
+    pub fn passes(&self) -> bool {
+        // 520 to 530: a proxy in front of a server that is off.
+        matches!(self, Self::Offline(_) | Self::SignInPage | Self::Status(429 | 502..=504 | 520..=530))
+    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -84,6 +95,14 @@ impl Session {
         let user = self.user.take();
         if let (Some(server), Some(tokens)) = (self.server.clone(), self.tokens.take()) {
             self.others.push(Other { server, tokens, user });
+        }
+    }
+
+    /// The same server at another address: its accounts follow, and nothing else changes.
+    fn moved(&mut self, old: &str, new: &str) {
+        let others = self.others.iter_mut().map(|o| &mut o.server);
+        for server in self.server.iter_mut().chain(others).filter(|s| *s == old) {
+            *server = new.into();
         }
     }
 
@@ -254,19 +273,27 @@ impl Client {
         if branding.get("seasonal").is_none() {
             return Err(Error::Decode("not a Fliks server".into()));
         }
+        if base.to_ascii_lowercase().starts_with("https:") && landed.scheme_str() == Some("http") {
+            return Err(Error::Decode("sent back to http".into()));
+        }
         Ok(origin(&landed, PATH).unwrap_or_else(|| base.into()))
+    }
+
+    /// Moves a public server saved over http to https, once Fliks answers there; never back.
+    /// Gives the old and the new address.
+    pub fn secure(&self) -> Option<(String, String)> {
+        let old = self.server()?;
+        let new = https_for(&old)?;
+        if self.probe(&new).ok()? != new {
+            return None;
+        }
+        self.update(|s| s.moved(&old, &new)).ok()?;
+        Some((old, new))
     }
 
     /// Whether the stored server answers now.
     pub fn reachable(&self) -> bool {
         self.server().is_some_and(|server| self.probe(&server).is_ok())
-    }
-
-    pub fn forget_server(&self) -> Result<()> {
-        self.update(|s| {
-            s.park();
-            s.server = None;
-        })
     }
 
     // ---- accounts ----
@@ -419,6 +446,8 @@ impl Client {
         if tokens.access_token != used {
             return Ok(());
         }
+        // Whatever took the server's place gets no refresh token, and cannot end the session.
+        self.probe(&server).map_err(|e| if e.passes() { e } else { Error::Offline("not a Fliks server".into()) })?;
         let body = json!({"refreshToken": tokens.refresh_token});
         let answer = read::<Tokens>(&mut self.send("POST", &format!("{server}/api/auth/refresh"), &[], Some(&body))?);
         let next = match answer {
@@ -533,6 +562,9 @@ impl Client {
             headers.extend(connection.as_deref().map(|c| ("X-Fliks-Sse-Connection", c)));
             headers.extend_from_slice(extra);
             let res = send_within(&self.agent, whole, method, &url, &headers, body)?;
+            if Uri::try_from(url.as_str()).is_ok_and(|asked| asked.host() != res.get_uri().host()) {
+                return Err(Error::SignInPage);
+            }
             if res.status() != 401 || replayed {
                 drop(self.during(turn)?);
                 return Ok(res);
@@ -594,7 +626,11 @@ fn send_within(
 }
 
 fn check(res: &Response<ureq::Body>) -> Result<()> {
-    if res.status().is_success() { Ok(()) } else { Err(Error::Status(res.status().as_u16())) }
+    match res.status().as_u16() {
+        200..300 => Ok(()),
+        511 => Err(Error::SignInPage),
+        status => Err(Error::Status(status)),
+    }
 }
 
 fn read<T: DeserializeOwned>(res: &mut Response<ureq::Body>) -> Result<T> {
@@ -602,7 +638,11 @@ fn read<T: DeserializeOwned>(res: &mut Response<ureq::Body>) -> Result<T> {
     let bytes = res.body_mut().read_to_vec().map_err(|e| Error::Offline(e.to_string()))?;
     // Nest sends no body at all for `null`.
     let bytes = if bytes.is_empty() { &b"null"[..] } else { &bytes };
-    serde_json::from_slice(bytes).map_err(|e| Error::Decode(e.to_string()))
+    serde_json::from_slice(bytes).map_err(|e| match bytes.trim_ascii_start().first() {
+        // A page where JSON was due.
+        Some(b'<') => Error::SignInPage,
+        _ => Error::Decode(e.to_string()),
+    })
 }
 
 /// Written aside then renamed, so a power cut leaves the old session or the new one.
@@ -617,7 +657,37 @@ fn save(file: &Path, session: &Session) -> io::Result<()> {
     fs::rename(tmp, file)
 }
 
-/// What a typed address can mean: without a scheme, a home server first, then https.
+/// A name or an address that only means something on a home network.
+fn at_home(typed: &str) -> bool {
+    let authority = typed.split('/').next().unwrap_or_default();
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None if authority.matches(':').count() > 1 => authority,
+        None => authority.split(':').next().unwrap_or_default(),
+    };
+    match host.parse() {
+        // 100.64.0.0/10: a private network between homes, or a provider's.
+        Ok(IpAddr::V4(ip)) => ip.is_private() || ip.is_loopback() || ip.is_link_local() || matches!(ip.octets(), [100, 64..128, ..]),
+        Ok(IpAddr::V6(ip)) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+        Err(_) => {
+            !host.contains('.')
+                || [".local", ".lan", ".home", ".home.arpa", ".internal", ".fritz.box"].iter().any(|end| host.ends_with(end))
+        }
+    }
+}
+
+/// The https address a saved public http one should become.
+fn https_for(server: &str) -> Option<String> {
+    let rest = server.strip_prefix("http://")?;
+    (!at_home(&rest.to_ascii_lowercase())).then(|| format!("https://{rest}"))
+}
+
+/// A saved address as it can be typed again and mean the same.
+pub fn as_typed(server: &str) -> &str {
+    server.strip_prefix("http://").filter(|rest| candidates(rest).first().is_some_and(|c| c == server)).unwrap_or(server)
+}
+
+/// What a typed address can mean. Plain http to a public name has to be typed: nothing falls back to it.
 fn candidates(typed: &str) -> Vec<String> {
     let typed = typed.trim().trim_end_matches('/');
     let lower = typed.to_ascii_lowercase();
@@ -626,7 +696,8 @@ fn candidates(typed: &str) -> Vec<String> {
     } else if lower.starts_with("http://") || lower.starts_with("https://") {
         vec![typed.into()]
     } else {
-        vec![format!("http://{typed}"), format!("https://{typed}")]
+        let https = format!("https://{typed}");
+        if at_home(&lower) { vec![format!("http://{typed}"), https] } else { vec![https] }
     }
 }
 
@@ -651,6 +722,8 @@ pub(crate) mod tests {
     use std::net::TcpListener;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+
+    pub(crate) const BRANDING: &str = r#"{"seasonal":[]}"#;
 
     /// A tiny server: `answer(method and path, authorization, body)` gives the status and the JSON.
     pub(crate) fn serve(answer: impl Fn(&str, &str, &str) -> (u16, String) + Send + Sync + 'static) -> String {
@@ -786,8 +859,8 @@ pub(crate) mod tests {
     fn a_refresh_in_flight_never_makes_a_change_wait() {
         let client = client("locked", "http://localhost", None);
         let _refresh = client.lock_file("refresh").unwrap();
-        client.forget_server().unwrap();
-        assert_eq!(client.server(), None);
+        client.use_server("http://other".into()).unwrap();
+        assert_eq!(client.server().as_deref(), Some("http://other"));
         cleanup(&client);
     }
 
@@ -797,6 +870,7 @@ pub(crate) mod tests {
         let refused = Arc::new(std::sync::Barrier::new(2));
         let count = refreshes.clone();
         let base = serve(move |target, auth, body| match (target, auth) {
+            ("GET /api/auth/branding", _) => (200, BRANDING.into()),
             ("POST /api/auth/refresh", _) => {
                 assert!(body.contains("r1"));
                 count.fetch_add(1, Ordering::SeqCst);
@@ -825,6 +899,7 @@ pub(crate) mod tests {
         let status = Arc::new(AtomicUsize::new(503));
         let answer = status.clone();
         let base = serve(move |target, _, _| match target {
+            "GET /api/auth/branding" => (200, BRANDING.into()),
             "POST /api/auth/refresh" => (answer.load(Ordering::SeqCst) as u16, "{}".into()),
             _ => (401, "{}".into()),
         });
@@ -871,6 +946,87 @@ pub(crate) mod tests {
         c.use_server(found).unwrap();
         assert_eq!(c.server().as_deref(), Some(base.as_str()));
         assert!(!c.signed_in());
+        cleanup(&c);
+    }
+
+    #[test]
+    fn a_public_name_never_falls_back_to_http() {
+        for home in ["192.168.1.10:3000", "10.0.0.2", "100.90.1.2", "[fd00::1]:3000", "nas:3000", "Fliks.local", "tv.fritz.box/x"] {
+            assert!(candidates(home)[0].starts_with("http://"), "{home}");
+        }
+        for public in ["fliks.example.org", "example.org:3000/fliks", "203.0.113.7", "100.200.0.1"] {
+            assert_eq!(candidates(public), [format!("https://{public}")]);
+        }
+        assert_eq!(candidates("http://example.org"), ["http://example.org"]);
+    }
+
+    #[test]
+    fn only_a_public_http_server_moves_to_https() {
+        assert_eq!(https_for("http://fliks.example.org/x").as_deref(), Some("https://fliks.example.org/x"));
+        for kept in ["https://fliks.example.org", "http://192.168.1.10:3000", "http://nas.local"] {
+            assert_eq!(https_for(kept), None, "{kept}");
+        }
+        assert_eq!(as_typed("http://192.168.1.10:3000"), "192.168.1.10:3000");
+        assert_eq!(as_typed("http://fliks.example.org"), "http://fliks.example.org");
+        let c = client("secure", "http://a.test", Some(("a", "r")));
+        c.update(|s| s.moved("http://a.test", "https://a.test")).unwrap();
+        assert!(c.signed_in() && c.server().as_deref() == Some("https://a.test"));
+        cleanup(&c);
+    }
+
+    #[test]
+    fn a_server_that_is_away_is_asked_again() {
+        assert!(Error::Offline(String::new()).passes() && Error::SignInPage.passes());
+        assert!([429, 502, 503, 504, 520, 530].into_iter().all(|s| Error::Status(s).passes()));
+        assert!(![400, 401, 404, 500, 531].into_iter().any(|s| Error::Status(s).passes()));
+    }
+
+    #[test]
+    fn what_took_the_servers_place_gets_no_refresh_token() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let seen = log.clone();
+        // A router's admin page.
+        let base = serve(move |target, _, body| {
+            seen.lock().unwrap().push(format!("{target} {body}"));
+            (401, "<html>".into())
+        });
+        let c = client("router", &base, Some(("a1", "r1")));
+        assert!(matches!(c.get::<Value>("/api/x"), Err(Error::Offline(_))));
+        assert!(c.signed_in() && log.lock().unwrap().iter().all(|l| !l.contains("r1")));
+        cleanup(&c);
+    }
+
+    #[test]
+    fn a_page_instead_of_an_answer_is_a_sign_in_page() {
+        let base = serve(|target, _, _| match target {
+            "GET /api/wall" => (511, String::new()),
+            _ => (200, " <!doctype html>".into()),
+        });
+        let c = client("wall", &base, Some(("a", "r")));
+        assert!(matches!(c.get::<Value>("/api/x"), Err(Error::SignInPage)));
+        assert!(matches!(c.get::<Value>("/api/wall"), Err(Error::SignInPage)));
+        cleanup(&c);
+    }
+
+    #[test]
+    fn a_new_address_never_receives_the_sign_in() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let seen = log.clone();
+        let base = serve(move |target, auth, body| {
+            seen.lock().unwrap().push(format!("{target} {auth} {body}"));
+            match target {
+                "GET /api/auth/branding" => (200, r#"{"seasonal":[]}"#.into()),
+                _ => (401, "{}".into()),
+            }
+        });
+        let c = client("moved", "http://old.test", Some(("secret-a", "secret-r")));
+        c.use_server(c.find(&base).unwrap()).unwrap();
+        assert!(!c.signed_in());
+        assert!(matches!(c.get::<Value>("/api/x"), Err(Error::SignedOut)));
+        let _ = c.pairing_request("Box");
+        assert!(log.lock().unwrap().iter().all(|l| !l.contains("secret")));
+        // Kept, for the address it was made at.
+        assert_eq!(c.accounts()[0].server, "http://old.test");
         cleanup(&c);
     }
 
@@ -924,6 +1080,7 @@ pub(crate) mod tests {
         let (asked, changed) = (Arc::new(std::sync::Barrier::new(2)), Arc::new(std::sync::Barrier::new(2)));
         let (ask, change) = (asked.clone(), changed.clone());
         let base = serve(move |target, auth, _| match (target, auth) {
+            ("GET /api/auth/branding", _) => (200, BRANDING.into()),
             ("POST /api/auth/refresh", _) => {
                 ask.wait();
                 change.wait();
@@ -976,7 +1133,7 @@ pub(crate) mod tests {
     fn what_a_newer_version_wrote_is_kept() {
         let c = client("newer", "http://a", None);
         fs::write(&c.file, r#"{"device_id":"d","server":"http://a","tokens":null,"later":[1]}"#).unwrap();
-        c.forget_server().unwrap();
+        c.use_server("http://b".into()).unwrap();
         assert!(fs::read_to_string(&c.file).unwrap().contains(r#""later":[1]"#));
         cleanup(&c);
     }

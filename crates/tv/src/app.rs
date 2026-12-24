@@ -38,7 +38,7 @@ use crate::pages::{
 use crate::prefs::Prefs;
 use crate::system::System;
 use crate::video::Video;
-use crate::{AppWindow, Motion, RemoteKey, StageState, Transition, Ui};
+use crate::{AppWindow, Motion, RemoteKey, Screen, StageState, Transition, Ui};
 
 thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
 
@@ -110,6 +110,22 @@ pub fn start(
             let _ = slint::invoke_from_event_loop(move || with(|a| a.remote(event)));
         });
     });
+    let saved = client.clone();
+    std::thread::spawn(move || {
+        // The network comes after the app, and a server may get https later.
+        for wait in [10, 30, 60].into_iter().chain(std::iter::repeat(600)) {
+            std::thread::sleep(Duration::from_secs(wait));
+            if let Some((old, new)) = saved.secure() {
+                let _ = slint::invoke_from_event_loop(move || {
+                    with(|a| {
+                        if let Err(e) = a.memory.moved(&old, &new) {
+                            eprintln!("cannot keep the choices: {e}");
+                        }
+                    });
+                });
+            }
+        }
+    });
     let cx = Cx {
         id: 0,
         client,
@@ -164,7 +180,6 @@ pub fn start(
         greeted: HashSet::new(),
         advancing: false,
         started: Instant::now(),
-        retry: Timer::default(),
         booting: false,
         standby,
         battery: Default::default(),
@@ -306,7 +321,6 @@ pub struct App {
     /// The next step of the first start is being looked for.
     advancing: bool,
     started: Instant,
-    retry: Timer,
     /// The first real page is ready: the boot logo is on its way out.
     booting: bool,
     standby: standby::Standby,
@@ -323,7 +337,7 @@ const HELD: Duration = Duration::from_millis(200);
 const STALE: Duration = Duration::from_secs(10 * 60);
 const RESTING: Duration = Duration::from_secs(60);
 /// Between two tries of a page whose server cannot be reached.
-const RETRY: Duration = Duration::from_secs(2);
+pub const RETRY: Duration = Duration::from_secs(2);
 /// Then this long again before the Wi-Fi list opens by itself.
 const ROUTER_WAIT: Duration = Duration::from_secs(60);
 /// How long the boot logo waits for the network before the failure shows.
@@ -338,7 +352,7 @@ impl App {
 
     /// Gives the top page its turn to load.
     fn load(&mut self) {
-        let Some(entry) = self.nav.top_mut() else { return };
+        let Some(entry) = self.nav.top_to_load() else { return };
         self.cx.id = entry.id;
         self.cx.top = entry.id;
         entry.page.load(&mut self.cx);
@@ -614,14 +628,13 @@ impl App {
     }
 
     /// An unreachable page loads again by itself once it is the one on screen.
-    pub fn retry_later(&mut self, id: u64) {
-        self.retry.start(TimerMode::SingleShot, RETRY, move || {
+    pub fn retry_later(&mut self, id: u64, delay: Duration) {
+        let Some(entry) = self.nav.get_mut(id) else { return };
+        entry.retry.start(TimerMode::SingleShot, delay, move || {
             with(|a| {
-                if a.nav.get_mut(id).is_none() {
-                    return;
-                }
-                if a.playing.is_some() || a.nav.top().is_none_or(|e| e.id != id) {
-                    return a.retry_later(id);
+                // Nothing is asked in standby.
+                if a.standby.asleep || a.playing.is_some() || a.nav.top().is_none_or(|e| e.id != id) {
+                    return a.retry_later(id, delay);
                 }
                 a.cx.images.retry_failed();
                 a.load();
@@ -701,6 +714,10 @@ impl App {
                         // Above the accounts, so that Back leads to them.
                         if !self.cx.client.accounts().is_empty() {
                             self.go_sign_in();
+                        } else if self.nav.root().is_some_and(|e| e.page.screen() == Screen::Code) {
+                            // That one asked the old server.
+                            self.reset(Box::new(CodePage::default()));
+                            continue;
                         }
                         self.open(Box::new(CodePage::default()), Transition::Forward);
                     }

@@ -6,7 +6,7 @@ use fliks_core::focus::Key;
 use slint::{Timer, TimerMode};
 
 use super::list::{Head, ListView};
-use super::network::{self, Item, NetworkPane, Snapshot};
+use super::network::{self, Item, Joined, NetworkPane, Snapshot};
 use super::{Cmd, Cx, Page};
 use crate::cursor::Cursor;
 use crate::first_start::Step;
@@ -58,6 +58,8 @@ pub struct NetworkStep {
     first: bool,
     pane: NetworkPane,
     was_online: Option<bool>,
+    /// The network last looked at for a sign-in page.
+    checked: Option<Joined>,
     timer: Timer,
     busy: bool,
     ticks: u32,
@@ -70,6 +72,7 @@ impl NetworkStep {
             first,
             pane: NetworkPane::default(),
             was_online: None,
+            checked: None,
             timer: Timer::default(),
             busy: false,
             ticks: 0,
@@ -110,21 +113,32 @@ impl NetworkStep {
         self.busy = true;
         self.ticks += 1;
         let (sys, scan) = (cx.sys.clone(), self.ticks % 5 == 1);
+        // The third party is only asked while no server is known.
+        let (check, last) = (cx.client.server().is_none(), self.checked.clone());
         cx.run(
             move || {
                 if scan {
                     sys.scan();
                 }
-                network::snapshot(sys.as_ref())
+                let snapshot = network::snapshot(sys.as_ref());
+                let network = snapshot.network();
+                let found = (check && network.is_some() && network != last).then(|| sys.sign_in_page());
+                (snapshot, network, found)
             },
-            |page: &mut Self, cx, snapshot| {
+            |page: &mut Self, cx, (snapshot, network, found)| {
                 page.busy = false;
+                if network != page.checked {
+                    page.pane.sign_in_page = false;
+                }
+                page.pane.sign_in_page = found.unwrap_or(page.pane.sign_in_page);
+                page.checked = network;
                 page.show(snapshot);
                 let online = page.pane.online();
                 // Only a change moves on: coming back here must not bounce forward.
                 let joined = page.was_online == Some(false) && online == Some(true);
                 page.was_online = online;
-                if joined && cx.id == cx.top {
+                // Stays for the note to be read; "Continue" still goes on.
+                if joined && !page.pane.sign_in_page && cx.id == cx.top {
                     page.advance(cx);
                 }
             },
@@ -174,6 +188,15 @@ mod tests {
     use fliks_system::network as net;
 
     use super::*;
+
+    #[test]
+    fn a_sign_in_page_does_not_stop_the_setup() {
+        let mut page = NetworkStep::new(true);
+        page.pane.sign_in_page = true;
+        let state = net::State { ethernet: None, wifi: None, active: Some(net::Link::Ethernet) };
+        page.show(Snapshot { state: Ok(state), nearby: Vec::new() });
+        assert!(page.buttons().iter().any(|b| b.0 == Item::Continue));
+    }
 
     #[test]
     fn the_cursor_never_reaches_a_button_that_is_not_drawn() {

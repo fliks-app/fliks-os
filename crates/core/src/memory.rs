@@ -47,6 +47,21 @@ impl Memory {
         self.save()
     }
 
+    /// Keeps the picks of a server whose address changed.
+    pub fn moved(&mut self, old: &str, new: &str) -> io::Result<()> {
+        let prefix = format!("{old}#");
+        let keys: Vec<_> = self.titles.keys().filter(|k| k.starts_with(&prefix)).cloned().collect();
+        if keys.is_empty() {
+            return Ok(());
+        }
+        for key in keys {
+            if let Some(picks) = self.titles.remove(&key) {
+                self.titles.insert(format!("{new}{}", &key[old.len()..]), picks);
+            }
+        }
+        self.save()
+    }
+
     /// The picks kept without an account become those of `user`.
     pub fn adopt(&mut self, server: &str, user: i64) -> io::Result<()> {
         let media = |key: &str| key.strip_prefix(server)?.strip_prefix('#')?.parse::<i64>().ok();
@@ -80,6 +95,9 @@ mod tests {
         let memory = Memory::open(file.clone());
         assert_eq!(memory.get("s#1").audio.as_deref(), Some("fr:main:6"));
         assert_eq!(memory.get("s#2"), Picks::default());
+        let mut memory = memory;
+        memory.moved("s", "t").unwrap();
+        assert_eq!((memory.get("t#1").audio.as_deref(), memory.get("s#1")), (Some("fr:main:6"), Picks::default()));
         fs::remove_file(file).unwrap();
     }
 

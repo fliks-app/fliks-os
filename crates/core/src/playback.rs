@@ -239,7 +239,11 @@ pub enum PlaybackError {
 impl PlaybackError {
     /// The server is away or starting: worth waiting for.
     fn outage(&self) -> bool {
-        matches!(self, Self::Offline | Self::Unavailable | Self::Server(502..=504))
+        match self {
+            Self::Offline | Self::Unavailable => true,
+            Self::Server(status) => Error::Status(*status).passes(),
+            _ => false,
+        }
     }
 
     fn may_pass(&self) -> bool {
@@ -250,7 +254,7 @@ impl PlaybackError {
 impl From<Error> for PlaybackError {
     fn from(e: Error) -> Self {
         match e {
-            Error::Offline(_) => Self::Offline,
+            Error::Offline(_) | Error::SignInPage => Self::Offline,
             Error::SignedOut => Self::SignedOut,
             Error::Status(s) => Self::Server(s),
             Error::Decode(_) => Self::Server(200),

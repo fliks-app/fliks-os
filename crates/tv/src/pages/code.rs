@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use fliks_core::api::{Pairing, PairingStatus};
+use fliks_core::api::{Client, Pairing, PairingStatus, Result};
 use fliks_core::focus::Key;
 use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
 
@@ -12,7 +12,8 @@ use crate::{AppWindow, CodeData, Screen};
 /// Quick sign-in: a code to approve on another device.
 #[derive(Default)]
 pub struct CodePage {
-    pairing: Option<(Pairing, Instant)>,
+    /// The code, its end, and the server it comes from: no other one hears of it.
+    pairing: Option<(Pairing, Instant, String)>,
     busy: bool,
     poll: Timer,
     digits: Rc<VecModel<SharedString>>,
@@ -26,15 +27,22 @@ impl CodePage {
     fn ask(&mut self, cx: &mut Cx) {
         self.busy = true;
         self.pairing = None;
-        let name = cx.prefs.name().to_string();
+        let (name, server) = (cx.prefs.name().to_string(), cx.client.server().unwrap_or_default());
         cx.fetch(
-            move |c| c.pairing_request(&name),
-            |page: &mut Self, _, pairing: Pairing| {
+            move |c| Ok((c.pairing_request_on(&server, &name)?, server)),
+            |page: &mut Self, _, (pairing, server): (Pairing, String)| {
                 let end = Instant::now() + Duration::from_secs(pairing.expires_in);
-                page.pairing = Some((pairing, end));
+                page.pairing = Some((pairing, end, server));
                 page.busy = false;
             },
         );
+    }
+
+    /// Asks about the pending code on its own server, even when another one is in use by now.
+    fn status(&self) -> Option<impl FnOnce(&Client) -> Result<PairingStatus> + Send + use<>> {
+        let (pairing, _, server) = self.pairing.as_ref()?;
+        let (pairing, server) = (pairing.pairing_id.clone(), server.clone());
+        Some(move |c: &Client| c.pairing_status_on(&server, &pairing))
     }
 
     /// Under the phone setup the server may change: nothing is asked meanwhile.
@@ -45,23 +53,20 @@ impl CodePage {
     }
 
     fn poll(&mut self, cx: &mut Cx) {
-        let (false, Some((pairing, end))) = (self.busy, &self.pairing) else { return };
+        let (false, Some((_, end, _))) = (self.busy, &self.pairing) else { return };
         if Instant::now() >= *end {
             return self.ask(cx);
         }
-        let pairing = pairing.pairing_id.clone();
+        let Some(status) = self.status() else { return };
         self.busy = true;
-        cx.fetch(
-            move |c| c.pairing_status(&pairing),
-            |page: &mut Self, cx, status| {
-                match status {
-                    // Still busy: nothing is left to ask.
-                    PairingStatus::Approved(approval) => cx.cmds.push(Cmd::Approved(approval)),
-                    PairingStatus::Over => page.ask(cx),
-                    PairingStatus::Pending => page.busy = false,
-                }
-            },
-        );
+        cx.fetch(status, |page: &mut Self, cx, status| {
+            match status {
+                // Still busy: nothing is left to ask.
+                PairingStatus::Approved(approval) => cx.cmds.push(Cmd::Approved(approval)),
+                PairingStatus::Over => page.ask(cx),
+                PairingStatus::Pending => page.busy = false,
+            }
+        });
     }
 }
 
@@ -108,6 +113,34 @@ impl Page for CodePage {
     }
 
     fn code(&self) -> Option<&str> {
-        self.pairing.as_ref().map(|(p, _)| p.code.as_str())
+        self.pairing.as_ref().map(|(p, ..)| p.code.as_str())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader, Write};
+
+    use super::*;
+
+    #[test]
+    fn a_code_page_never_asks_another_server() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let asked = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            BufReader::new(&stream).lines().map_while(|l| l.ok().filter(|l| !l.is_empty())).for_each(drop);
+            write!(stream, "HTTP/1.1 404 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        });
+        // The server in use answers nothing: asking it would fail.
+        let dir = std::env::temp_dir().join(format!("fliks-tv-{}-code", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("session.json"), r#"{"server":"http://127.0.0.1:1"}"#).unwrap();
+        let client = Client::open(dir.join("session.json")).unwrap();
+        let pairing = Pairing { pairing_id: "p".into(), code: "1234".into(), expires_in: 60 };
+        let page = CodePage { pairing: Some((pairing, Instant::now(), asked)), ..CodePage::default() };
+        let answer = page.status().unwrap()(&client);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(matches!(answer, Ok(PairingStatus::Over)));
     }
 }
