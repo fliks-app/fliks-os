@@ -13,6 +13,7 @@ export global WelcomeData {
     in property <string> device;
     in property <int> step;
     in property <int> steps;
+    in property <bool> optional;
     // A remote is paired already and may only be asleep.
     in property <bool> paired;
     // Left of a search that was asked for; 0 hides it.
@@ -70,7 +71,7 @@ export component WelcomePage inherits Rectangle {
         y: 552px;
         height: 40px;
         color: Theme.mu;
-        text: @tr("No such button? Wait");
+        text: WelcomeData.optional ? @tr("No such button? Press OK") : @tr("No such button? Wait");
     }
     if WelcomeData.learning: Label {
         x: Theme.page-margin;

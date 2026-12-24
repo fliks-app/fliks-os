@@ -10,8 +10,25 @@ use slint::{ComponentHandle, Timer, TimerMode};
 use super::{Cmd, Cx, Page, remote_key};
 use crate::{AppWindow, Note, Screen, WelcomeData};
 
-const KEYS: [Key; 11] =
-    [Key::Up, Key::Down, Key::Left, Key::Right, Key::Ok, Key::Back, Key::Home, Key::Menu, Key::PlayPause, Key::Rewind, Key::Forward];
+const KEYS: [Key; 15] = [
+    Key::Up,
+    Key::Down,
+    Key::Left,
+    Key::Right,
+    Key::Ok,
+    Key::Back,
+    Key::Home,
+    Key::Menu,
+    Key::PlayPause,
+    Key::Rewind,
+    Key::Forward,
+    Key::VolumeUp,
+    Key::VolumeDown,
+    Key::Mute,
+    Key::Power,
+];
+/// From here many remotes lack the button: OK skips it.
+const OPTIONAL: usize = 11;
 /// Without a press for this long, the key is skipped.
 const IDLE: Duration = Duration::from_secs(20);
 /// A button held this long means "cancel".
@@ -47,6 +64,11 @@ pub fn teach_unknown(event: &Event, cx: &mut Cx) -> bool {
 }
 
 impl LearnPage {
+    fn skips(&self, maps: &UserMaps, device: DeviceId, code: u16) -> bool {
+        let learnt = self.learnt.iter().find(|l| l.0 == code).map(|l| l.1);
+        self.at >= OPTIONAL && learnt.or_else(|| maps.key(device, code)) == Some(Key::Ok)
+    }
+
     fn wait(&mut self, cx: &mut Cx) {
         cx.after(&self.timer, TimerMode::SingleShot, IDLE, Self::skip);
     }
@@ -135,7 +157,13 @@ impl Page for LearnPage {
             }
             Action::Release => {
                 // A release without its press is the button that opened this page.
-                if self.pressed.take().is_some_and(|(down, _)| down == code) && !self.learnt.iter().any(|l| l.0 == code) {
+                if self.pressed.take().is_none_or(|(down, _)| down != code) {
+                    return true;
+                }
+                let skips = self.skips(&cx.maps.read().unwrap_or_else(|e| e.into_inner()), device, code);
+                if skips {
+                    self.advance(cx);
+                } else if !self.learnt.iter().any(|l| l.0 == code) {
                     self.device = Some(device);
                     self.learnt.push((code, KEYS[self.at]));
                     self.advance(cx);
@@ -153,6 +181,7 @@ impl Page for LearnPage {
         data.set_note(self.note);
         data.set_step(at as i32 + 1);
         data.set_steps(KEYS.len() as i32);
+        data.set_optional(at >= OPTIONAL);
     }
 }
 
@@ -166,6 +195,22 @@ mod tests {
         assert!(unknown(&press(400, None, Action::Press)));
         assert!(!unknown(&press(POWER_ON, None, Action::Press)), "a TV coming on");
         assert!(!unknown(&press(103, Some(Key::Up), Action::Press)) && !unknown(&press(400, None, Action::Release)));
+    }
+
+    #[test]
+    fn ok_skips_only_the_buttons_a_remote_may_lack() {
+        let id = DeviceId { vendor: 1, product: 2 };
+        let maps = UserMaps::default();
+        let mut page = LearnPage { at: OPTIONAL - 1, learnt: vec![(400, Key::Ok)], ..LearnPage::default() };
+        assert!(!page.skips(&maps, id, 400));
+        for at in OPTIONAL..KEYS.len() {
+            page.at = at;
+            assert!(page.skips(&maps, id, 400), "the OK just taught");
+            assert!(page.skips(&maps, id, 96), "an OK already known");
+            assert!(!page.skips(&maps, id, 115));
+        }
+        let learnt = learnt_maps(&maps, id, &[(401, Key::VolumeUp), (402, Key::Power)]).unwrap();
+        assert_eq!([learnt.key(id, 401), learnt.key(id, 402)], [Some(Key::VolumeUp), Some(Key::Power)]);
     }
 
     #[test]
