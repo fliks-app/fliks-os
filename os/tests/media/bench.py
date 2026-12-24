@@ -400,7 +400,7 @@ def verdict(row, link):
 
 
 ORDER = ["fails", "drops frames", "slow", "network", "works"]
-COLUMNS = ["verdict", "library", "file", "mbps", "method", "reasons", "decoder", "width", "fps", "start_s", "total_s",
+COLUMNS = ["verdict", "library", "file", "build", "mbps", "method", "reasons", "decoder", "width", "fps", "start_s", "total_s",
            "seek_mid_s", "seek_end_s", "speed", "frames_pct", "flips", "flips_paused", "dropped", "dec_dropped", "late", "sound", "avsync_s",
            "audio_out", "audio_switch", "sub_switch", "cpu_pct", "rss_mb", "temp_c", "error"]
 
@@ -462,7 +462,7 @@ def hold_box(api, lock, queue, args, out, link, rows):
             pid = box(lock, "sh", "systemctl show -P MainPID fliks-app")
             while queue and time.monotonic() - started < HOLD - 150 and (not args.max or len(rows) < args.max):
                 title = queue.pop(0)
-                row = {"library": title[0], "file": title[1], "mbps": title[4]}
+                row = {"library": title[0], "file": title[1], "mbps": title[4], "build": args.build}
                 lost = False
                 try:
                     row |= play_one(api, mpv, lock, target["targetId"], title, args.seconds, len(rows) < args.check)
@@ -564,6 +564,8 @@ def main():
     one.add_argument("--max", type=int, help="stop once the report holds this many titles")
     one.add_argument("--check", type=int, default=0, help="on the first N titles, check that a paused picture reads as still")
     one.add_argument("--first", action="append", help="titles to play first; repeatable")
+    one.add_argument("--build", default=subprocess.run(["git", "-C", str(BOX.parent), "rev-parse", "--short", "HEAD"],
+                                                        capture_output=True, text=True).stdout.strip(), help="the app built, for the table")
     one.add_argument("--shots", help="a folder for a picture of each title that does not work")
     one.add_argument("--only", action="append", help="titles whose library/file holds this text; repeatable")
     commands.add_parser("list")

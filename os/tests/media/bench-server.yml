@@ -36,7 +36,8 @@ services:
 
   fliks:
     image: ${FLIKS_IMAGE:?}
-    cpus: 3 # the PC has other work
+    devices: [/dev/dri] # a server that cannot convert 4K would fail films the box can play
+    group_add: ['${RENDER_GID:?}']
     depends_on:
       db-role:
         condition: service_completed_successfully

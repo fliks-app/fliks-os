@@ -7,6 +7,8 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 bench=${BENCH_DIR:-$HOME/.cache/fliks-os/media/bench}
 state=$bench/server
+RENDER_GID=$(stat -c %g /dev/dri/renderD128)
+export RENDER_GID
 export BENCH_PORT="${BENCH_PORT:-4870}" FLIKS_IMAGE="${FLIKS_IMAGE:-ghcr.io/fliks-app/fliks:7.8.0}"
 
 compose() { docker compose --env-file "$state/env" -f "$here/bench-server.yml" -f "$state/libraries.yml" "$@"; }
