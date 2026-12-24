@@ -40,6 +40,7 @@ pub fn hidden(window: &AppWindow) {
     data.set_next_in(-1);
     data.set_next_waits(0);
     data.set_loading(false);
+    data.set_reconnecting(false);
 }
 
 impl Session {
@@ -140,7 +141,8 @@ impl Session {
         let data = window.global::<PlayerData>();
         let trouble = self.trouble.as_ref();
         data.set_loading(trouble.is_none() && !self.ended && (self.reopening || self.reconnecting || video.waiting()));
-        data.set_reconnecting(trouble.is_none() && self.reconnecting);
+        let starved = video.waiting() && self.playback.as_ref().is_some_and(|p| p.unanswered());
+        data.set_reconnecting(trouble.is_none() && !self.ended && (self.reconnecting || starved));
         data.set_trouble(match trouble {
             None => 0,
             Some(Trouble::Superseded) => 8,

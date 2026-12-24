@@ -384,6 +384,8 @@ enum Update {
     Reopening,
     Open(Box<Opened>),
     Reconnecting,
+    /// The heartbeats stopped, or started again, being answered.
+    Unanswered(bool),
     Subtitle(Option<SubtitleSource>, Option<usize>),
     /// What ran out was the end of the film.
     Ended,
@@ -404,6 +406,7 @@ pub struct Playback {
     number: u64,
     /// Between a release and the next load: the player still plays the old one.
     stale: bool,
+    unanswered: bool,
     sent: Option<(Position, Instant)>,
     seek_to: Option<f64>,
 }
@@ -439,9 +442,15 @@ impl Playback {
             paused: None,
             number: 0,
             stale: false,
+            unanswered: false,
             sent: None,
             seek_to: None,
         }
+    }
+
+    /// The server misses the heartbeats: what the player still has plays on, then it waits for it.
+    pub fn unanswered(&self) -> bool {
+        self.unanswered
     }
 
     pub fn info(&self) -> &Info {
@@ -480,7 +489,12 @@ impl Playback {
                     player.line_up(Some(&opened.load));
                 }
                 Update::Failed(e) => return Err(e),
-                Update::Reopening | Update::Reconnecting | Update::Subtitle(..) | Update::Ended | Update::Superseded => {}
+                Update::Reopening
+                | Update::Reconnecting
+                | Update::Unanswered(_)
+                | Update::Subtitle(..)
+                | Update::Ended
+                | Update::Superseded => {}
             }
         }
         Ok(())
@@ -523,6 +537,7 @@ impl Playback {
                     opened.load.paused = self.paused.unwrap_or(opened.load.paused);
                     self.ready = false;
                     self.stale = false;
+                    self.unanswered = false;
                     self.number = opened.number;
                     self.sent = None;
                     events.clear();
@@ -537,6 +552,7 @@ impl Playback {
                     player.set_paused(true);
                     notices.push(Notice::Reconnecting);
                 }
+                Update::Unanswered(unanswered) => self.unanswered = unanswered,
                 Update::Subtitle(source, index) => {
                     self.info.subtitle_index = index;
                     self.subtitle = source;
@@ -808,6 +824,8 @@ struct Machine {
     beaten: Option<Instant>,
     /// Something the apps that drive this device wait for.
     due: bool,
+    /// The last heartbeat found no server.
+    unanswered: bool,
     attempts: u32,
     rate: f64,
     loaded_at: f64,
@@ -843,6 +861,7 @@ impl Machine {
             seen: None,
             beaten: None,
             due: false,
+            unanswered: false,
             attempts: 0,
             down: None,
             waits: 0,
@@ -1175,7 +1194,13 @@ impl Machine {
         let Some(sid) = self.sid.clone() else { return };
         self.beaten = Some(now);
         self.due = false;
-        match self.send_beat(Some(&sid)) {
+        let answer = self.send_beat(Some(&sid));
+        let unanswered = answer.as_ref().is_err_and(PlaybackError::outage);
+        if unanswered != self.unanswered {
+            self.unanswered = unanswered;
+            self.update(Update::Unanswered(unanswered));
+        }
+        match answer {
             Ok(answer) if answer["superseded"] == true => self.superseded(),
             Ok(answer) if answer["sessionLost"] == true => self.recover(now),
             Ok(_) => self.queue_told = true,
@@ -1250,6 +1275,7 @@ impl Machine {
     /// Ends the current load: what the player still says about it no longer counts.
     fn drop_load(&mut self) {
         self.load += 1;
+        self.unanswered = false;
         self.seen = None;
         self.update(Update::Reopening);
         self.release();
