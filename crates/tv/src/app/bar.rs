@@ -19,7 +19,13 @@ impl App {
     /// Everything the bar leads to, from left to right.
     pub(super) fn sections(&self) -> Vec<Section> {
         let libraries = self.cx.libraries.iter().map(|l| Section::Library(l.id));
-        std::iter::once(Section::Home).chain(libraries).chain(TOOLS).collect()
+        let playing = self.cx.music.iter().map(|_| Section::Playing);
+        std::iter::once(Section::Home).chain(libraries).chain(playing).chain(TOOLS).collect()
+    }
+
+    /// How many of them are names on the left.
+    fn tabs(&self) -> usize {
+        1 + self.cx.libraries.len()
     }
 
     fn position(&self, section: Section) -> Option<usize> {
@@ -37,8 +43,8 @@ impl App {
 
     pub(super) fn bar_key(&mut self, focus: Section, key: Key) {
         let sections = self.sections();
-        let (count, tabs) = (sections.len(), sections.len() - TOOLS.len());
-        // A library that is gone leaves the focus on Home.
+        let (count, tabs) = (sections.len(), self.tabs());
+        // A library or a music that is gone leaves the focus on Home.
         let at = self.position(focus).unwrap_or(0);
         match key {
             Key::Left | Key::Right => {
@@ -60,6 +66,7 @@ impl App {
                 self.tab_timer.stop();
                 self.section(sections[at]);
             }
+            Key::Ok if sections[at] == Section::Playing => self.show_playing(),
             Key::Ok => {
                 self.bar = None;
                 self.section(sections[at]);
@@ -75,7 +82,7 @@ impl App {
     }
 
     fn follow_tab(&mut self) {
-        if let Some(section) = self.bar.filter(|s| !TOOLS.contains(s)) {
+        if let Some(section) = self.bar.filter(|s| *s != Section::Playing && !TOOLS.contains(s)) {
             self.section(section);
         }
     }
@@ -92,9 +99,10 @@ impl App {
         if !slint::Model::iter(&ui.get_tabs()).eq(tabs.iter().cloned()) {
             ui.set_tabs(ModelRc::new(VecModel::from(tabs)));
         }
+        let playing = usize::from(self.cx.music.is_some());
         let split = |at: Option<usize>| {
             let tab = at.filter(|&at| at < count).map_or(-1, |at| at as i32);
-            let tool = at.and_then(|at| at.checked_sub(count)).map_or(-1, |at| at as i32);
+            let tool = at.and_then(|at| at.checked_sub(count + playing)).map_or(-1, |at| at as i32);
             (tab, tool)
         };
         let (tab, tool) = split(place);

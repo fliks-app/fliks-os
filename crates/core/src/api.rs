@@ -390,6 +390,11 @@ impl Client {
         read(&mut self.authed(self.turn(), "GET", path, None)?)
     }
 
+    /// `get` for what may also hold films: only its music is counted.
+    pub fn get_music<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+        read(&mut self.authed_for("album", self.turn(), "GET", path, None)?)
+    }
+
     pub fn call(&self, method: &str, path: &str, body: &Value) -> Result<()> {
         check(&self.authed(self.turn(), method, path, Some(body))?)
     }
@@ -435,6 +440,10 @@ impl Client {
 
     /// The answer is not status-checked: callers do it.
     fn authed(&self, turn: u64, method: &str, path: &str, body: Option<&Value>) -> Result<Response<ureq::Body>> {
+        self.authed_for(KINDS, turn, method, path, body)
+    }
+
+    fn authed_for(&self, kinds: &str, turn: u64, method: &str, path: &str, body: Option<&Value>) -> Result<Response<ureq::Body>> {
         // Ties a playback to this device, for the apps that drive it.
         let connection = self.target().map(|t| format!("polled:{t}"));
         let mut replayed = false;
@@ -445,7 +454,7 @@ impl Client {
                 (format!("{server}{path}"), tokens.access_token.clone())
             };
             let bearer = format!("Bearer {token}");
-            let mut headers = vec![("Authorization", bearer.as_str())];
+            let mut headers = vec![("Authorization", bearer.as_str()), ("X-Fliks-Kinds", kinds)];
             headers.extend(connection.as_deref().map(|c| ("X-Fliks-Sse-Connection", c)));
             let res = self.send(method, &url, &headers, body)?;
             if res.status() != 401 || replayed {
@@ -477,7 +486,7 @@ fn log_out(agent: &ureq::Agent, server: String, tokens: Tokens) {
 }
 
 fn send(agent: &ureq::Agent, method: &str, url: &str, headers: &[(&str, &str)], body: Option<&Value>) -> Result<Response<ureq::Body>> {
-    let mut req = Request::builder().method(method).uri(url).header("X-Fliks-Client", CLIENT).header("X-Fliks-Kinds", KINDS);
+    let mut req = Request::builder().method(method).uri(url).header("X-Fliks-Client", CLIENT);
     for (name, value) in headers {
         req = req.header(*name, *value);
     }

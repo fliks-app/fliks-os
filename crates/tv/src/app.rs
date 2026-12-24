@@ -3,7 +3,7 @@
 
 mod bar;
 mod first_run;
-mod music;
+pub mod music;
 mod remote;
 pub mod volume;
 
@@ -18,6 +18,7 @@ use fliks_core::api::{self, Account, Approval, Client};
 use fliks_core::focus::Key;
 use fliks_core::keyboard::Keyboard;
 use fliks_core::memory::Memory;
+use fliks_core::models::Library;
 use fliks_core::remote::Answer;
 use fliks_system::bluetooth as bt;
 use fliks_system::input::{self, Action};
@@ -105,6 +106,7 @@ pub fn start(
         running: false,
         libraries: Vec::new(),
         cmds: Vec::new(),
+        music: None,
         sys,
         prefs,
         name,
@@ -126,11 +128,12 @@ pub fn start(
         toast_timer: Timer::default(),
         volume,
         answer: None,
+        popup: false,
+        popup_timer: Timer::default(),
         screen: screen.clone(),
         video: Video::new(window, screen, || drop(slint::invoke_from_event_loop(woken)))?,
         memory: Memory::open(crate::config_dir().join("choices.json")),
         playing: None,
-        music: None,
         players: 0,
         closing: Vec::new(),
         approval: None,
@@ -198,6 +201,9 @@ pub struct App {
     pub toast: (i32, bool),
     toast_timer: Timer,
     pub volume: Volume,
+    /// What a playback button did to the music is on screen.
+    popup: bool,
+    popup_timer: Timer,
     /// To the last command of another app.
     pub answer: Option<Answer>,
     pub video: Video,
@@ -205,7 +211,6 @@ pub struct App {
     pub screen: Option<fliks_screen::Screen>,
     pub memory: Memory,
     pub playing: Option<player::Session>,
-    pub music: Option<music::Playing>,
     /// Numbers the players, so a late answer finds only its own.
     pub players: u64,
     /// Sessions being released.
@@ -338,11 +343,13 @@ impl App {
             kind,
             |page| page.section() == Some(section),
             || match section {
-                Section::Library(id) => Box::new(GridPage::new(id)),
+                Section::Library(id) => Box::new(GridPage::new(
+                    self.cx.libraries.iter().find(|l| l.id == id).cloned().unwrap_or(Library { id, ..Library::default() }),
+                )),
                 Section::Search => Box::new(SearchPage::new()),
                 Section::Settings => Box::new(SettingsPage::default()),
                 Section::Account => Box::new(WhoPage::new(true)),
-                Section::Home => Box::new(HomePage::new()),
+                Section::Home | Section::Playing => Box::new(HomePage::new()),
             },
         );
         if made {
@@ -488,6 +495,8 @@ impl App {
                     Cmd::ChangeServer => self.change_server(),
                     Cmd::Changed => self.changed = true,
                     Cmd::Play(target) => self.play(target),
+                    Cmd::Listen(queue) => self.listen(queue),
+                    Cmd::Music(act) => self.act(act),
                     Cmd::ActionFailed => self.show_toast(2),
                     Cmd::Next(step) => self.advance(Some(step)),
                     Cmd::Watch(account) => self.watch(account),
@@ -691,6 +700,7 @@ impl App {
         ui.set_toast(self.toast.0);
         ui.set_toast_shown(self.toast.1);
         self.volume.render(&ui);
+        self.render_music(&window);
         // The pages are neither drawn nor asked for pictures under the player.
         if self.render_player() {
             return;

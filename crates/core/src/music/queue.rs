@@ -48,7 +48,7 @@ pub struct Queue {
     pub repeat: Repeat,
 }
 
-fn random(below: usize) -> usize {
+pub(super) fn random(below: usize) -> usize {
     (RandomState::new().build_hasher().finish() % below as u64) as usize
 }
 

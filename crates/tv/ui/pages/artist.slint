@@ -1,0 +1,87 @@
+import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
+import { Heading, Label } from "../components/basics.slint";
+import { Button, ButtonRow } from "../components/button.slint";
+import { Cover, CoverKind, CoverRow } from "../components/covers.slint";
+import { Meta } from "../components/meta.slint";
+import { Hero } from "../components/hero.slint";
+import { Spinner } from "../components/spinner.slint";
+import { Reveal } from "../components/reveal.slint";
+
+export enum ArtistGroup { popular, albums, singles, compilations, others }
+export struct ArtistRow { group: ArtistGroup, covers: [Cover], scroll: length, y: length, dim: bool, gone: bool }
+
+export global ArtistData {
+    in property <bool> loaded;
+    in property <Meta> meta;
+    in property <int> albums;
+    in property <int> button: -1;
+    // Focus is in the rows: the page moves up by this much.
+    in property <length> raised;
+    in property <[ArtistRow]> rows;
+}
+
+// The name on the left, the picture on the right, what they made under both.
+export component ArtistPage inherits Rectangle {
+    if !ArtistData.loaded: Spinner { }
+    Rectangle {
+        y: -ArtistData.raised;
+        width: parent.width;
+        height: parent.height;
+        animate y { duration: Motion.slow; easing: Motion.enter; }
+        Rectangle {
+            x: Theme.page-margin;
+            y: 0;
+            width: 900px;
+            height: 620px;
+            opacity: ArtistData.raised > 0px ? 0 : 1;
+            visible: self.opacity > 0;
+            animate opacity { duration: Motion.base; easing: Motion.enter; }
+            Hero { x: 0; y: 0; lines: 4; meta: ArtistData.meta; }
+            if ArtistData.loaded: Reveal {
+                aside: Motion.aside;
+                index: 1;
+                Label { x: 0; y: 236px; height: 36px; color: Theme.mu; text: @tr("{n} album" | "{n} albums" % ArtistData.albums); }
+            }
+            if ArtistData.loaded && ArtistData.rows.length > 0: Reveal {
+                aside: Motion.aside;
+                index: 3;
+                ButtonRow {
+                x: 0;
+                y: 482px;
+                Button { has-icon: true; icon: @image-url("../icons/play.svg"); text: @tr("Play"); focused: ArtistData.button == 0; }
+                Button { has-icon: true; icon: @image-url("../icons/shuffle.svg"); text: @tr("Shuffle"); focused: ArtistData.button == 1; }
+                }
+            }
+        }
+        for row[r] in ArtistData.rows: Rectangle {
+            x: Theme.page-margin;
+            y: row.y;
+            width: root.width - Theme.page-margin;
+            height: 390px;
+            private property <float> strength: row.gone ? 0 : row.dim ? Theme.dim : 1;
+            visible: strength > 0;
+            animate strength { duration: Motion.base; easing: Motion.enter; }
+            Reveal {
+                index: r + 4;
+                rise: 90px;
+                Heading {
+                    x: 0;
+                    y: 0;
+                    height: 44px;
+                    opacity: strength;
+                    text: row.group == ArtistGroup.popular ? @tr("Popular songs") : row.group == ArtistGroup.albums ? @tr("Albums")
+                        : row.group == ArtistGroup.singles ? @tr("Singles and EPs") : row.group == ArtistGroup.compilations ? @tr("Compilations") : @tr("Others");
+                }
+                CoverRow {
+                    x: 0;
+                    y: row.group == ArtistGroup.popular ? 60px : 70px;
+                    kind: row.group == ArtistGroup.popular ? CoverKind.song : CoverKind.cover;
+                    covers: row.covers;
+                    scroll: row.scroll;
+                    strength: strength;
+                }
+            }
+        }
+    }
+}

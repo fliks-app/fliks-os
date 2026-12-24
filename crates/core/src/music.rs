@@ -198,6 +198,14 @@ pub struct Playlist {
     pub posters: Vec<String>,
 }
 
+impl Playlist {
+    /// Its own cover, else those of four albums, one address per line, else the first.
+    pub fn picture(&self) -> Option<String> {
+        let own = self.cover_image_url.clone();
+        own.or_else(|| self.posters.get(..4).map(|four| four.join("\n"))).or_else(|| self.posters.first().cloned())
+    }
+}
+
 /// A row of a playlist, which may also hold films. The row's own `itemId` is not the track's.
 #[derive(Clone, Debug, Deserialize)]
 pub struct PlaylistRow {
@@ -271,6 +279,35 @@ pub fn songs_of(client: &Client, artist: i64) -> Result<Vec<Song>> {
         }
     }
     Ok(songs)
+}
+
+/// Songs drawn from a whole library: all of a small one, a few places in a large one.
+pub fn any(client: &Client, library: i64) -> Result<Vec<Song>> {
+    const PAGE: usize = 100;
+    const PAGES: usize = 10;
+    let page = |page: usize, limit: usize| client.get::<List<Track>>(&format!("/api/tracks?libraryId={library}&page={page}&limit={limit}"));
+    let mut pages: Vec<usize> = (1..=last(|n| Ok(!page((n - 1) * PAGE + 1, 1)?.0.is_empty()))?).collect();
+    while pages.len() > PAGES {
+        pages.swap_remove(queue::random(pages.len()));
+    }
+    let mut songs = Vec::new();
+    for n in pages {
+        songs.extend(page(n, PAGE)?.0.iter().filter_map(Track::song));
+    }
+    Ok(songs)
+}
+
+/// The last page that has something, 0 for none: the server does not tell how many there are.
+fn last(has: impl Fn(usize) -> Result<bool>) -> Result<usize> {
+    let (mut low, mut high) = (0, 1);
+    while has(high)? {
+        (low, high) = (high, high * 2);
+    }
+    while high - low > 1 {
+        let middle = (low + high) / 2;
+        if has(middle)? { low = middle } else { high = middle }
+    }
+    Ok(low)
 }
 
 /// `episodeId` is the name this route gives the track; without it the album would be liked.

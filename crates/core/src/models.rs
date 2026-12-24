@@ -62,7 +62,7 @@ pub struct ContinueItem {
     pub duration_seconds: f64,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Library {
     pub id: i64,
@@ -199,6 +199,9 @@ pub struct Resume {
 pub struct Likes {
     #[serde(default)]
     pub media: bool,
+    /// The episodes, or the songs of an album.
+    #[serde(default, rename = "episodeIds")]
+    pub items: Vec<i64>,
 }
 
 #[cfg(test)]

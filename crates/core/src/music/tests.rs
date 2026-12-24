@@ -35,3 +35,23 @@ fn albums_are_sorted_like_in_the_other_apps() {
     assert_eq!(group(r#"{"title":"a","primaryType":"Album","secondaryTypes":["Live"]}"#), Group::Other);
     assert_eq!(group(r#"{"title":"a"}"#), Group::Other);
 }
+
+#[test]
+fn the_last_page_is_found_whatever_their_number() {
+    for pages in [0, 1, 2, 3, 7, 8, 9, 100] {
+        assert_eq!(last(|n| Ok(n <= pages)).unwrap(), pages);
+    }
+}
+
+#[test]
+fn a_playlist_shows_its_own_cover_or_those_of_four_albums() {
+    let list = |own: Option<&str>, count: usize| {
+        let posters: Vec<String> = (0..count).map(|i| format!("/{i}")).collect();
+        serde_json::from_value::<Playlist>(serde_json::json!({"id": 1, "name": "A", "coverImageUrl": own, "posters": posters}))
+            .unwrap()
+            .picture()
+    };
+    assert_eq!(list(Some("/own"), 4).as_deref(), Some("/own"));
+    assert_eq!(list(None, 4).as_deref(), Some("/0\n/1\n/2\n/3"));
+    assert_eq!((list(None, 2).as_deref(), list(None, 0)), (Some("/0"), None));
+}

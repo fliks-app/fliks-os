@@ -1,0 +1,270 @@
+use std::rc::Rc;
+use std::time::Duration;
+
+use fliks_core::focus::Key;
+use fliks_core::models::Likes;
+use fliks_core::music;
+use fliks_core::music::lyrics::{self, Lyrics};
+use fliks_core::music::queue::Repeat;
+use slint::{ComponentHandle, Model, SharedString, Timer, TimerMode, VecModel};
+
+use super::{Cmd, Cx, Page};
+use crate::app::music::Do;
+use crate::draw::{self, sync};
+use crate::images::Spec;
+use crate::songs::{Line, SongList};
+use crate::{AppWindow, Card, PlayingData, Screen};
+
+/// The height of what comes next.
+const ROOM: f32 = 828.0;
+/// The page keeps only the song and its words after this long without a button.
+const REST: Duration = Duration::from_secs(7);
+/// How far left and right go on the progress bar, in seconds.
+const STEP: f64 = 10.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Zone {
+    Controls,
+    Bar,
+    Tabs,
+    /// The words when they do not follow the song: they are scrolled by hand.
+    Words,
+    Next,
+}
+
+pub struct PlayingPage {
+    cover: Option<String>,
+    /// The song on screen, for which the words and the like were asked.
+    item: Option<i64>,
+    lyrics: Option<Lyrics>,
+    /// The line in the middle of words that do not follow the song.
+    line: usize,
+    liked: bool,
+    zone: Zone,
+    button: usize,
+    /// The words are preferred to what comes next, when there are some.
+    words: bool,
+    at: usize,
+    resting: bool,
+    rest: Timer,
+    next: SongList,
+    lines: Rc<VecModel<SharedString>>,
+    visit: Rc<VecModel<i32>>,
+}
+
+impl PlayingPage {
+    pub fn new(cover: Option<String>) -> Self {
+        Self {
+            cover,
+            item: None,
+            lyrics: None,
+            line: 0,
+            liked: false,
+            zone: Zone::Controls,
+            button: 2,
+            words: true,
+            at: 0,
+            resting: false,
+            rest: Timer::default(),
+            next: SongList::default(),
+            lines: Rc::default(),
+            visit: Rc::default(),
+        }
+    }
+
+    fn shows_words(&self) -> bool {
+        self.words && self.lyrics.is_some()
+    }
+
+    fn wake(&mut self, cx: &Cx) {
+        self.resting = false;
+        cx.after(&self.rest, TimerMode::SingleShot, REST, |page: &mut Self, cx| {
+            let paused = cx.music.as_ref().is_some_and(|m| m.music.position().paused);
+            page.resting = !paused && matches!(page.zone, Zone::Controls | Zone::Bar | Zone::Tabs);
+        });
+    }
+
+    fn control(&mut self, cx: &mut Cx) {
+        let act = match self.button {
+            0 => Do::Shuffle,
+            1 => Do::Previous,
+            2 => Do::Toggle,
+            3 => Do::Next,
+            4 => Do::Repeat,
+            _ => return self.like(cx),
+        };
+        cx.cmds.push(Cmd::Music(act));
+    }
+
+    fn like(&mut self, cx: &mut Cx) {
+        let Some(song) = cx.song().cloned() else { return };
+        let (item, on) = (song.item, !self.liked);
+        cx.spawn(
+            move |c| music::like(c, &song, on),
+            move |page: &mut Self, cx, done| match done {
+                Ok(()) if page.item == Some(item) => page.liked = on,
+                Ok(()) => {}
+                Err(_) => cx.cmds.push(Cmd::ActionFailed),
+            },
+        );
+    }
+
+    /// Another song plays: its words and whether it is liked.
+    fn changed(&mut self, cx: &Cx) {
+        let Some(song) = cx.song() else { return };
+        let (item, album) = (song.item, song.album);
+        self.item = Some(item);
+        self.cover.clone_from(&song.cover);
+        (self.lyrics, self.liked, self.line, self.at) = (None, false, 0, 0);
+        sync(&self.visit, Vec::new());
+        self.visit.set_vec(vec![item as i32]);
+        cx.spawn(
+            move |c| lyrics::of(c, item),
+            move |page: &mut Self, _, found| {
+                if page.item == Some(item) {
+                    page.lyrics = found.ok().flatten();
+                    page.lines.set_vec(page.lyrics.iter().flat_map(|l| l.lines.iter().map(SharedString::from)).collect::<Vec<_>>());
+                }
+            },
+        );
+        cx.spawn(
+            move |c| c.get::<Likes>(&format!("/api/likes/state/{album}")),
+            move |page: &mut Self, _, found| {
+                if page.item == Some(item) {
+                    page.liked = found.is_ok_and(|likes| likes.items.contains(&item));
+                }
+            },
+        );
+    }
+
+    fn move_to(&mut self, key: Key, waiting: usize) {
+        let untimed = self.lyrics.as_ref().is_some_and(|l| !l.timed());
+        let last = self.lines.row_count().saturating_sub(1);
+        self.zone = match (self.zone, key) {
+            (Zone::Controls, Key::Left) => {
+                self.button = self.button.saturating_sub(1);
+                Zone::Controls
+            }
+            (Zone::Controls, Key::Right) if self.button < 5 => {
+                self.button += 1;
+                Zone::Controls
+            }
+            (Zone::Controls, Key::Right) | (Zone::Bar, Key::Up) => Zone::Tabs,
+            (Zone::Controls, Key::Up) => Zone::Bar,
+            (Zone::Bar, Key::Down) | (Zone::Words | Zone::Next, Key::Left) => Zone::Controls,
+            (Zone::Tabs, Key::Left) if self.lyrics.is_some() && !self.words => {
+                self.words = true;
+                Zone::Tabs
+            }
+            (Zone::Tabs, Key::Left) => Zone::Controls,
+            (Zone::Tabs, Key::Right) if self.shows_words() => {
+                self.words = false;
+                Zone::Tabs
+            }
+            (Zone::Tabs, Key::Down) if self.shows_words() && untimed => Zone::Words,
+            (Zone::Tabs, Key::Down) if !self.shows_words() && waiting > 0 => Zone::Next,
+            (Zone::Words, Key::Up) if self.line == 0 => Zone::Tabs,
+            (Zone::Next, Key::Up) if self.at == 0 => Zone::Tabs,
+            (Zone::Words, Key::Up | Key::Down) => {
+                self.line = if key == Key::Up { self.line - 1 } else { (self.line + 1).min(last) };
+                Zone::Words
+            }
+            (Zone::Next, Key::Up | Key::Down) => {
+                self.at = if key == Key::Up { self.at - 1 } else { (self.at + 1).min(waiting.saturating_sub(1)) };
+                Zone::Next
+            }
+            (zone, _) => zone,
+        };
+    }
+}
+
+impl Page for PlayingPage {
+    fn screen(&self) -> Screen {
+        Screen::Playing
+    }
+
+    fn load(&mut self, cx: &mut Cx) {
+        self.wake(cx);
+    }
+
+    fn returned(&mut self, _changed: bool, cx: &mut Cx) {
+        self.wake(cx);
+    }
+
+    fn key(&mut self, key: Key, cx: &mut Cx) {
+        let rested = self.resting;
+        self.wake(cx);
+        let Some(playing) = &cx.music else { return cx.cmds.push(Cmd::Back) };
+        let (queue, now) = (playing.music.queue(), playing.music.position());
+        let waiting = queue.songs().len() - 1 - queue.at();
+        let act = match key {
+            Key::Back => return cx.cmds.push(Cmd::Back),
+            Key::PlayPause => Do::Toggle,
+            Key::Rewind => Do::Previous,
+            Key::Forward => Do::Next,
+            // What had focus was hidden: OK pauses, the first arrow only shows it again.
+            Key::Ok if rested => Do::Toggle,
+            _ if rested => return,
+            Key::Ok if self.zone == Zone::Next => Do::Go(queue.at() + 1 + self.at),
+            Key::Ok if self.zone == Zone::Controls => return self.control(cx),
+            Key::Ok if self.zone == Zone::Bar => Do::Toggle,
+            Key::Left if self.zone == Zone::Bar => Do::Seek(now.seconds - STEP),
+            Key::Right if self.zone == Zone::Bar => Do::Seek((now.seconds + STEP).min(now.duration - 1.0)),
+            _ => return self.move_to(key, waiting),
+        };
+        cx.cmds.push(Cmd::Music(act));
+    }
+
+    fn picture(&self, _size: (f32, f32)) -> Option<Spec> {
+        self.cover.as_deref().map(draw::glow)
+    }
+
+    fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
+        if cx.song().is_some_and(|s| Some(s.item) != self.item) {
+            self.changed(cx);
+        }
+        // The page is on its way out.
+        let Some(playing) = &cx.music else { return };
+        let (music, queue) = (&playing.music, playing.music.queue());
+        let (song, now) = (music.song(), music.position());
+        let waiting = queue.songs().len() - 1 - queue.at();
+        self.at = self.at.min(waiting.saturating_sub(1));
+        if self.zone == Zone::Next && waiting == 0 || self.zone == Zone::Words && self.lyrics.is_none() {
+            self.zone = Zone::Tabs;
+        }
+        let data = window.global::<PlayingData>();
+        let (image, loaded) = draw::ready(&mut cx.images, song.cover.as_deref().map(|url| draw::cover(url, 580, 18)));
+        data.set_cover(Card { title: song.album_title.as_str().into(), image, loaded, ..Card::default() });
+        data.set_visit(self.visit.clone().into());
+        data.set_waiting(music.waiting());
+        data.set_progress(if now.duration > 0.0 { (now.seconds / now.duration).clamp(0.0, 1.0) as f32 } else { 0.0 });
+        data.set_elapsed(draw::time(now.seconds).into());
+        data.set_left(format!("−{}", draw::time(now.duration - now.seconds.floor())).into());
+        data.set_shuffled(queue.shuffled());
+        data.set_repeat(match queue.repeat {
+            Repeat::Off => 0,
+            Repeat::All => 1,
+            Repeat::One => 2,
+        });
+        data.set_liked(self.liked);
+        let words = self.shows_words();
+        let has = |zone| cx.focused && !self.resting && self.zone == zone;
+        data.set_button(if has(Zone::Controls) { self.button as i32 } else { -1 });
+        data.set_bar_focused(has(Zone::Bar));
+        data.set_tab_focus(if has(Zone::Tabs) { i32::from(!words) } else { -1 });
+        data.set_view(i32::from(!words));
+        data.set_has_lyrics(self.lyrics.is_some());
+        let timed = self.lyrics.as_ref().is_some_and(Lyrics::timed);
+        let line = self.lyrics.as_ref().filter(|_| timed).map(|l| l.line(now.seconds).map_or(-1, |i| i as i32));
+        data.set_timed(timed);
+        data.set_line(line.unwrap_or(self.line as i32));
+        data.set_lyrics(self.lines.clone().into());
+        data.set_next_count(waiting as i32);
+        data.set_resting(self.resting);
+        let first = queue.at() + 1;
+        let line = |i: usize| queue.songs().nth(first + i).map_or_else(Line::default, Line::from);
+        self.next.draw(&mut cx.images, waiting, line, &[], (self.at, self.zone == Zone::Next && cx.focused), ROOM, true, None);
+        data.set_next(self.next.songs.clone().into());
+        data.set_scroll(self.next.scroll);
+    }
+}

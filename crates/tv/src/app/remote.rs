@@ -21,7 +21,7 @@ impl App {
         let (id, action) = match event {
             Event::Command { id, action } => (id, action),
             Event::Superseded(sid) => {
-                self.music.iter().for_each(|m| m.music.taken_over(&sid));
+                self.cx.music.iter().for_each(|m| m.music.taken_over(&sid));
                 return self.playing.iter().for_each(|p| p.taken_over(&sid));
             }
         };
@@ -45,7 +45,7 @@ impl App {
                 self.settle(id, None);
                 self.close_player();
             }
-            Action::Stop if self.music.is_some() => {
+            Action::Stop if self.cx.music.is_some() => {
                 self.end_music();
                 self.settle(id, None);
             }
@@ -91,7 +91,7 @@ impl App {
 
     pub fn report(&mut self) {
         let status = self.status();
-        self.music.iter_mut().for_each(|m| m.music.report(status.clone()));
+        self.cx.music.iter_mut().for_each(|m| m.music.report(status.clone()));
         self.playing.iter().for_each(|p| p.report(status.clone()));
     }
 }

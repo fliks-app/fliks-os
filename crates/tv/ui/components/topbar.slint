@@ -2,6 +2,7 @@ import { Theme } from "../theme.slint";
 import { Motion, StageState } from "../motion.slint";
 import { Ui } from "../ui.slint";
 import { Icon, Label } from "basics.slint";
+import { MusicSign, NowData } from "music.slint";
 
 // One of several choices, told apart by its strength and size alone.
 component Choice {
@@ -19,7 +20,7 @@ component Choice {
 }
 
 // Names side by side; a strip too long keeps the current one in the middle.
-component TabStrip inherits Rectangle {
+export component TabStrip inherits Rectangle {
     in property <[string]> tabs;
     in property <int> selected: -1;
     in property <int> current: -1;
@@ -79,10 +80,34 @@ export component TopBar inherits Rectangle {
     TabStrip {
         x: 176px;
         y: root.away + 38px;
-        width: tools.x - self.x - 40px;
+        width: tools.x - self.x - 40px - (NowData.there ? 76px : 0px);
         tabs: Ui.tabs;
         selected: Ui.tab;
         current: Ui.tab-focus;
+    }
+    Rectangle {
+        x: tools.x - 76px;
+        y: tools.y;
+        width: 64px;
+        height: 64px;
+        Choice {
+            focused: NowData.sign-focused;
+            selected: true;
+            passed-over: Ui.tool-focus >= 0;
+            MusicSign { }
+        }
+        Label {
+            x: (parent.width - self.width) / 2;
+            y: 72px;
+            width: min(self.preferred-width, 420px);
+            height: 34px;
+            font-size: Theme.caption;
+            font-weight: 600;
+            overflow: elide;
+            text: NowData.title;
+            opacity: NowData.sign-focused ? 1 : 0;
+            animate opacity { duration: Motion.quick; easing: Motion.enter; }
+        }
     }
     tools := Rectangle {
         x: parent.width - Theme.page-margin - 336px;
@@ -99,7 +124,7 @@ export component TopBar inherits Rectangle {
             Choice {
                 focused: Ui.tool-focus == i;
                 selected: Ui.tool == i;
-                passed-over: Ui.tool-focus >= 0;
+                passed-over: Ui.tool-focus >= 0 || NowData.sign-focused;
                 Icon { size: 34px; source: tool.icon; colorize: Theme.tx; }
             }
             Label {

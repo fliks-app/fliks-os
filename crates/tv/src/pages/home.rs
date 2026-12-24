@@ -8,10 +8,11 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::player::Target;
 use super::{Cmd, Cx, Page, Section, title};
+use crate::covers::{CoverShelf, Thing};
 use crate::draw::{self, sync};
 use crate::images::Spec;
 use crate::shelf::{Follow, Shelf, Shown};
-use crate::{AppWindow, HomeData, HomeRow, Screen};
+use crate::{AppWindow, CoverKind, HomeData, HomeRow, Screen};
 
 /// Where the rows start, under the title on top and once it has left.
 const LOW: f32 = 670.0;
@@ -37,10 +38,17 @@ struct Resumed {
 }
 
 struct Row {
-    /// 0: continue watching, 1: recently added, 2: a library.
+    /// 0: continue watching, 1: recently added, 2: a library, 3: recently listened, 4: the albums of a library that has more.
     kind: i32,
     name: String,
     items: Vec<Item>,
+}
+
+impl Row {
+    /// A row holds albums, or films and shows, never both.
+    fn albums(&self) -> bool {
+        self.items.first().is_some_and(|i| i.media.kind == Kind::Album)
+    }
 }
 
 struct Loaded {
@@ -61,6 +69,7 @@ pub struct HomePage {
     asked: HashSet<i64>,
     model: Rc<VecModel<HomeRow>>,
     shelves: Vec<Shelf>,
+    covers: Vec<CoverShelf>,
 }
 
 impl HomePage {
@@ -76,6 +85,7 @@ impl HomePage {
             asked: HashSet::new(),
             model: Rc::default(),
             shelves: Vec::new(),
+            covers: Vec::new(),
         }
     }
 
@@ -213,7 +223,8 @@ impl Page for HomePage {
     }
 
     fn picture(&self, size: (f32, f32)) -> Option<Spec> {
-        self.item((0, 0)).filter(|_| self.on_top).and_then(|i| draw::backdrop(&i.media, size))
+        let media = &self.item((0, 0)).filter(|_| self.on_top)?.media;
+        draw::backdrop(media, size).or_else(|| media.cover().filter(|_| media.kind == Kind::Album).map(|url| draw::glow(url)))
     }
 
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
@@ -235,23 +246,35 @@ impl Page for HomePage {
         shelves.resize_with(self.rows.len(), Shelf::default);
         let mut tops = Vec::with_capacity(self.rows.len());
         let mut y = 0.0;
+        self.covers.resize_with(self.rows.len(), CoverShelf::default);
         for (r, (line, shelf)) in self.rows.iter().zip(&mut shelves).enumerate() {
             let here = !self.on_top && r == row;
+            tops.push(y);
+            y += HEAD + POSTERS + SPACE + if here && !line.albums() { CAPTION } else { 0.0 };
+            let near = r <= row + 2 && r + 1 >= row;
+            if line.albums() {
+                let things = line.items.iter().map(|item| {
+                    let thing = Thing::from(&item.media);
+                    Thing { picture: thing.picture.filter(|_| near), ..thing }
+                });
+                self.covers[r].draw(images, CoverKind::Cover, things, self.focus.col_of(r), here && cx.focused, size.0);
+                continue;
+            }
+            sync(&self.covers[r].covers, Vec::new());
             let items = line.items.iter().map(|item| Shown {
                 media: self.media(item),
                 resume: item.resume.as_ref().map(|r| (r.label.as_str(), r.minutes, r.progress)),
             });
             let follow = (here && cx.focused).then_some(&self.follow);
-            shelf.draw(images, items, self.focus.col_of(r), follow, r <= row + 2 && r + 1 >= row, size);
-            tops.push(y);
-            y += HEAD + POSTERS + SPACE + if here { CAPTION } else { 0.0 };
+            shelf.draw(images, items, self.focus.col_of(r), follow, near, size);
         }
         let from = if self.on_top { LOW } else { HIGH - tops.get(row).copied().unwrap_or(0.0) };
-        let rows = self.rows.iter().zip(&shelves).enumerate().map(|(r, (line, shelf))| HomeRow {
+        let rows = self.rows.iter().zip(shelves.iter().zip(&self.covers)).enumerate().map(|(r, (line, (shelf, covers)))| HomeRow {
             kind: line.kind,
             name: line.name.as_str().into(),
             cards: ModelRc::from(shelf.cards.clone()),
-            scroll: shelf.scroll,
+            covers: covers.covers.clone().into(),
+            scroll: if line.albums() { covers.scroll } else { shelf.scroll },
             y: from + tops[r],
             shown: r >= row && r <= row + 2,
             dim: !self.on_top && r != row,
@@ -279,6 +302,8 @@ fn load(c: &Client) -> Result<Loaded> {
     let row = |kind, name: &str, items| Row { kind, name: name.into(), items };
     let plain =
         |list: Vec<Media>| list.into_iter().filter(|m| m.kind.supported()).map(|media| Item { media, resume: None }).collect::<Vec<_>>();
+    // The albums, and the films and shows.
+    let split = |list| plain(list).into_iter().partition::<Vec<_>, _>(|i| i.media.kind == Kind::Album);
     let started = c.get::<List<ContinueItem>>("/api/playback/continue-watching")?.0;
     let started = started.into_iter().filter(|i| i.media_type.supported()).map(|i| {
         let media = Media {
@@ -298,12 +323,18 @@ fn load(c: &Client) -> Result<Loaded> {
         };
         Item { media, resume: Some(resume) }
     });
-    let mut rows = vec![row(0, "", started.collect()), row(1, "", plain(c.get::<List<Media>>(RECENT)?.0))];
+    let mut rows = vec![row(0, "", started.collect()), row(1, "", split(c.get::<List<Media>>(RECENT)?.0).1)];
     let mut libraries = c.get::<List<Library>>("/api/libraries/mine")?.0;
     libraries.retain(|l| l.media_types.iter().any(|k| k.supported()));
+    if libraries.iter().any(|l| l.media_types.contains(&Kind::Album)) {
+        rows.push(row(3, "", plain(c.get::<List<Media>>("/api/playback/recently-played?limit=20")?.0)));
+    }
     for library in &libraries {
         let items = c.get::<List<Media>>(&format!("{RECENT}&libraryId={}", library.id))?.0;
-        rows.push(row(2, &library.name, plain(items)));
+        let (albums, videos) = split(items);
+        let kind = if videos.is_empty() { 2 } else { 4 };
+        rows.push(row(2, &library.name, videos));
+        rows.push(row(kind, &library.name, albums));
     }
     rows.retain(|r| !r.items.is_empty());
     Ok(Loaded { rows, libraries })

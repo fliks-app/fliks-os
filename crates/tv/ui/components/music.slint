@@ -1,0 +1,206 @@
+import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
+import { Ui } from "../ui.slint";
+import { Icon, Label } from "basics.slint";
+
+// `disc` is written above the first song of each; `by` and `album` when they are worth saying.
+export struct Song {
+    number: int, disc: int, title: string, by: string, album: string, time: string,
+    image: image, loaded: bool, now: bool, missing: bool, y: length, shown: bool, focused: bool,
+}
+
+// The song that plays, as the frame around the pages shows it.
+export global NowData {
+    in property <bool> there;
+    in property <bool> paused;
+    in property <string> title;
+    in property <string> by;
+    in property <image> cover;
+    in property <bool> loaded;
+    in property <bool> sign-focused;
+    in property <bool> popup;
+}
+
+// Three bars that move while the music plays.
+export component Bars inherits Rectangle {
+    in property <color> ink;
+    private property <float> beat: NowData.paused ? 0 : mod(animation-tick() / 1ms, 21600) / 1000;
+    width: 28px;
+    height: 26px;
+    for speed[i] in [400, 550, 350]: Rectangle {
+        private property <float> level: NowData.paused ? 0.3 : 0.62 + 0.38 * sin(root.beat * speed * 1deg);
+        x: i * 10.5px;
+        y: parent.height - self.height;
+        width: 7px;
+        height: parent.height * self.level;
+        border-radius: 3px;
+        background: root.ink;
+    }
+}
+
+component SongRow inherits Rectangle {
+    in property <Song> data;
+    // Each song shows the cover of its album instead of its number.
+    in property <bool> covers;
+    private property <color> ink: data.focused ? Theme.bg : data.now ? Theme.playing : data.missing ? Theme.track : Theme.tx;
+    private property <color> soft: data.focused ? Theme.s2 : data.missing ? Theme.track : Theme.mu;
+    private property <length> left: covers ? 104px : 92px;
+    opacity: data.shown ? 1 : 0;
+    visible: self.opacity > 0;
+    animate opacity { duration: Motion.quick; easing: Motion.enter; }
+    if data.disc > 0: Label {
+        x: 18px;
+        y: -52px;
+        height: 40px;
+        font-weight: 600;
+        color: Theme.mu;
+        text: @tr("Disc {}", data.disc);
+    }
+    Rectangle {
+        border-radius: Theme.radius-key;
+        background: Theme.tx;
+        opacity: root.data.focused ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: Motion.quick; easing: Motion.enter; }
+    }
+    if root.covers: Rectangle {
+        x: 18px;
+        width: 68px;
+        height: 68px;
+        border-radius: 10px;
+        background: Theme.s2;
+        if root.data.loaded: Image { width: 100%; height: 100%; source: root.data.image; }
+        if root.data.now: Rectangle {
+            border-radius: 10px;
+            background: #000000a0;
+            Bars { ink: Theme.tx; }
+        }
+    }
+    if !root.covers && !root.data.now: Label {
+        x: 18px;
+        width: 56px;
+        height: parent.height;
+        horizontal-alignment: center;
+        font-size: Theme.small;
+        color: root.soft;
+        text: root.data.number;
+    }
+    if !root.covers && root.data.now: Rectangle {
+        x: 18px;
+        width: 56px;
+        Bars { ink: root.ink; }
+    }
+    Rectangle {
+        private property <length> room: root.width - root.left - 28px - 100px;
+        private property <length> half: root.data.album == "" ? self.room : self.room * 0.55;
+        x: root.left;
+        width: self.room;
+        Label {
+            x: 0;
+            y: root.data.by == "" ? 0px : parent.height / 2 - 33px;
+            width: parent.half - 20px;
+            height: root.data.by == "" ? parent.height : 36px;
+            font-weight: 600;
+            color: root.ink;
+            overflow: elide;
+            text: root.data.title;
+        }
+        if root.data.by != "": Label {
+            x: 0;
+            y: parent.height / 2 + 2px;
+            width: parent.half - 20px;
+            height: 32px;
+            font-size: Theme.caption;
+            color: root.soft;
+            overflow: elide;
+            text: root.data.by;
+        }
+        if root.data.album != "": Label {
+            x: parent.half;
+            width: parent.room - parent.half;
+            height: parent.height;
+            font-size: Theme.small;
+            color: root.soft;
+            overflow: elide;
+            text: root.data.album;
+        }
+    }
+    Label {
+        x: parent.width - self.width - 28px;
+        width: 100px;
+        height: parent.height;
+        horizontal-alignment: right;
+        font-size: Theme.small;
+        color: root.ink;
+        text: root.data.time;
+    }
+}
+
+// Songs under each other; those the edge would cut fade out.
+export component Songs inherits Rectangle {
+    in property <[Song]> songs;
+    in property <length> scroll;
+    in property <bool> covers;
+    Rectangle {
+        x: 0;
+        y: -root.scroll;
+        width: root.width;
+        height: 0;
+        animate y { duration: Motion.base; easing: Motion.enter; }
+        for song in root.songs: SongRow {
+            x: 0;
+            y: song.y;
+            width: root.width;
+            height: root.covers ? 92px : 80px;
+            covers: root.covers;
+            data: song;
+        }
+    }
+}
+
+// In the top bar: music plays, and this leads to it.
+export component MusicSign inherits Rectangle {
+    width: 52px;
+    height: 52px;
+    opacity: NowData.there ? 1 : 0;
+    visible: self.opacity > 0;
+    animate opacity { duration: Motion.base; easing: Motion.enter; }
+    Rectangle {
+        border-radius: self.width / 2;
+        background: Theme.s2;
+        clip: true;
+        if NowData.loaded: Image { width: 100%; height: 100%; source: NowData.cover; }
+        Rectangle { background: #000000a0; }
+    }
+    Bars { ink: Theme.tx; }
+}
+
+// What a playback button did, on the pages that do not show the music.
+export component MusicPopup inherits Rectangle {
+    private property <bool> up: NowData.popup && !Ui.volume-shown;
+    Rectangle {
+        x: parent.width - self.width - Theme.page-margin;
+        y: root.up ? 18px : 18px - Motion.shift;
+        width: 560px;
+        height: 104px;
+        border-radius: self.height / 2;
+        background: Theme.s1;
+        opacity: root.up ? 1 : 0;
+        visible: self.opacity > 0;
+        animate y, opacity { duration: Motion.base; easing: Motion.enter; }
+        Rectangle {
+            x: 36px;
+            width: 72px;
+            height: 72px;
+            border-radius: Theme.radius-still;
+            background: Theme.s2;
+            if NowData.loaded: Image { width: 100%; height: 100%; source: NowData.cover; }
+        }
+        Label { x: 128px; y: 17px; width: 336px; height: 36px; font-weight: 600; overflow: elide; text: NowData.title; }
+        Label { x: 128px; y: 53px; width: 336px; height: 32px; font-size: Theme.caption; color: Theme.mu; overflow: elide; text: NowData.by; }
+        Icon {
+            x: parent.width - self.width - 40px;
+            source: NowData.paused ? @image-url("../icons/pause.svg") : @image-url("../icons/play.svg");
+        }
+    }
+}

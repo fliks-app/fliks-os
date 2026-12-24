@@ -37,6 +37,13 @@ pub fn slots(first: usize, total: usize, slots: usize) -> Vec<Option<usize>> {
     cells
 }
 
+/// 4:07, or 1:02:09.
+pub fn time(seconds: f64) -> String {
+    let s = seconds.max(0.0) as u64;
+    let (hours, minutes, seconds) = (s / 3600, s / 60 % 60, s % 60);
+    if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes}:{seconds:02}") }
+}
+
 pub fn minutes(seconds: f64) -> i32 {
     (seconds / 60.0).ceil().max(0.0) as i32
 }
@@ -51,6 +58,16 @@ pub fn ready(images: &mut Images, spec: Option<Spec>) -> (Image, bool) {
 /// The poster of a title; `None` when it has none.
 pub fn poster(media: &Media, width: u32) -> Option<Spec> {
     media.poster_url.as_deref().map(|u| Spec::new(u, width, width * 3 / 2, Fit::Cover(14)))
+}
+
+/// A square picture.
+pub fn cover(url: &str, width: u32, radius: u32) -> Spec {
+    Spec::new(url, width, width, Fit::Cover(radius))
+}
+
+/// The cover as light behind its page; the display stretches it.
+pub fn glow(url: &str) -> Spec {
+    Spec::new(url, 480, 270, Fit::Glow)
 }
 
 pub fn meta(images: &mut Images, media: &Media) -> Meta {

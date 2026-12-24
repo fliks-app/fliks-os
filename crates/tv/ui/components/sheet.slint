@@ -5,7 +5,7 @@ import { Icon, Label } from "basics.slint";
 import { Button } from "button.slint";
 
 export enum RowKind { card, item, header }
-export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, language, name, address, gateway, dns, mode, version }
+export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, language, name, address, gateway, dns, mode, version, film, show, disc, song, playlist }
 export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort }
 export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
@@ -14,7 +14,8 @@ export enum Sub {
 export enum Title {
     none, server, account, network, device-name, language, version, wired, wifi, address, gateway, dns, mode,
     addressing, choose-language, add-device, rename, network-name, password-of, forget,
-    every-genre, by-added, by-title, by-year,
+    every-genre, by-added, by-title, by-year, by-artist, by-album, by-plays, by-played,
+    movies, shows, albums, artists, songs, playlists,
 }
 
 export struct Row {
@@ -50,6 +51,16 @@ export global TitleText {
             : title == Title.by-added ? @tr("Recently added")
             : title == Title.by-title ? @tr("Title")
             : title == Title.by-year ? @tr("Year")
+            : title == Title.by-artist ? @tr("Artist")
+            : title == Title.by-album ? @tr("Album")
+            : title == Title.by-plays ? @tr("Most played")
+            : title == Title.by-played ? @tr("Recently played")
+            : title == Title.movies ? @tr("Movies")
+            : title == Title.shows ? @tr("Shows")
+            : title == Title.albums ? @tr("Albums")
+            : title == Title.artists ? @tr("Artists")
+            : title == Title.songs ? @tr("Songs")
+            : title == Title.playlists ? @tr("Playlists")
             : title == Title.password-of ? @tr("Password for “{}”", text)
             : title == Title.forget ? @tr("Forget “{}”?", text)
             : text;
@@ -120,6 +131,11 @@ export component RowView inherits Rectangle {
                 : data.icon == RowIcon.name ? @image-url("../icons/pencil.svg")
                 : data.icon == RowIcon.gateway ? @image-url("../icons/network.svg")
                 : data.icon == RowIcon.address || data.icon == RowIcon.dns ? @image-url("../icons/server.svg")
+                : data.icon == RowIcon.film ? @image-url("../icons/film.svg")
+                : data.icon == RowIcon.show ? @image-url("../icons/tv.svg")
+                : data.icon == RowIcon.disc ? @image-url("../icons/disc.svg")
+                : data.icon == RowIcon.song ? @image-url("../icons/eighth-notes.svg")
+                : data.icon == RowIcon.playlist ? @image-url("../icons/list-music.svg")
                 : data.icon == RowIcon.mode ? @image-url("../icons/sliders-horizontal.svg")
                 : @image-url("../icons/monitor.svg");
         }
