@@ -1014,9 +1014,6 @@ msgstr "Pile de la télécommande faible"
 msgid "Nothing to show"
 msgstr "Rien à afficher"
 
-msgid "TV"
-msgstr "TV"
-
 msgid "Fliks is not answering"
 msgstr "Fliks ne répond pas"
 
