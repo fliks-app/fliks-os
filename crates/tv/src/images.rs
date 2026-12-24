@@ -389,11 +389,7 @@ fn process(source: DynamicImage, spec: &Spec) -> Pixels {
         Fit::Backdrop => {
             let (across, down) = (w * 2 / 3, h * 2 / 3);
             let mut picture = source.resize_to_fill(across, down, FilterType::Triangle).into_rgba8();
-            darken(&mut picture, |x, y| {
-                let edges = 1.0 - smooth(ramp(x, 0.0, 0.52)) * (1.0 - smooth(ramp(y, 0.5, 1.0)));
-                // Under the top bar: its clock and icons stay readable over a white sky.
-                edges.max(0.75 * (1.0 - smooth(ramp(y, 0.15, 0.35))))
-            });
+            darken(&mut picture, |x, y| 1.0 - smooth(ramp(x, 0.0, 0.52)) * (1.0 - smooth(ramp(y, 0.5, 1.0))));
             let mut out = RgbaImage::from_pixel(w, h, image::Rgba([BG[0], BG[1], BG[2], 255]));
             image::imageops::replace(&mut out, &picture, i64::from(w - across), 0);
             rgba(&out)
@@ -463,15 +459,6 @@ mod tests {
         assert_eq!((cache.get(&"a"), cache.get(&"b"), cache.get(&"c"), cache.bytes), (Some(1), None, Some(3), 80));
         cache.put("c", 4, 10);
         assert_eq!(cache.bytes, 50);
-    }
-
-    #[test]
-    fn a_white_picture_is_dark_under_the_top_bar() {
-        let white = DynamicImage::ImageRgba8(RgbaImage::from_pixel(192, 108, image::Rgba([255; 4])));
-        let out = process(white, &Spec::new("", 1920, 1080, Fit::Backdrop));
-        let red = |x: usize, y: usize| out.as_bytes()[(y * 1920 + x) * 4];
-        assert!(red(1800, 70) < 90, "the clock");
-        assert_eq!(red(1800, 300), 255);
     }
 
     #[test]
