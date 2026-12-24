@@ -31,6 +31,9 @@ ProtectSystem=strict
 ProtectHome=yes
 ReadWritePaths=/data/fliks
 PrivateTmp=yes
+# Nothing runs from what can be written: a hostile file does not outlive a restart.
+NoExecPaths=/data /tmp /run
+ProtectProc=invisible
 # It reads hostile media: the kernel stays read-only to it.
 ProtectKernelTunables=yes
 ProtectKernelModules=yes

@@ -72,6 +72,7 @@ refused "root password" "accounts with a password" 'echo "root:\$6\$abc:::::::" 
 refused "empty password" "accounts with a password" 'echo root:::::::: > root/etc/shadow'
 refused "getty" "not masked" 'rm root/etc/systemd/system/getty@.service'
 refused "debug shell unit" "console enabled" 'mkdir root/etc/systemd/system/x.wants && touch root/etc/systemd/system/x.wants/debug-shell.service'
+refused "unknown unit" "units not in the list" 'mkdir root/etc/systemd/system/x.wants && touch root/etc/systemd/system/x.wants/smbd.service'
 refused "dev variant" "VARIANT" 'echo VARIANT=dev > root/etc/fliks/release'
 refused "dev update key" "update key" 'echo dev > root/etc/fliks/update.pub'
 refused "no spare key" "spare key" 'rm root/etc/fliks/update-spare.pub'
