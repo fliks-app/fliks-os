@@ -102,6 +102,6 @@ systemctl start fliks-failed; sleep 5
 [ ! -e /run/fliks-not-theirs ] || fail "root created the target of the app's link"
 as "rm /data/fliks/update/check"
 systemctl start fliks-failed; sleep 5
-want "the check, asked for as the app" fliks "$(stat -c %U /data/fliks/update/check)"
+want "the check, asked for as the app" fliks "$(ls -l /data/fliks/update/check | awk '{ print $3 }')"
 echo "=== journal"; journalctl --disk-usage; journalctl -b -p err --no-pager | tail -30
 echo "=== end: $failures failures"
