@@ -136,6 +136,7 @@ pub fn start(
         images,
         window: window.as_weak(),
         focused: true,
+        bar_open: false,
         draft: None,
         running: false,
         libraries: Vec::new(),
@@ -1058,6 +1059,7 @@ impl App {
         // The card asked about keeps its ring: it says which one.
         let about_a_card = |q: &Question| matches!(q.ask, Ask::Unresume | Ask::UnresumeShow);
         self.cx.focused = self.bar.is_none() && self.confirm.as_ref().is_none_or(about_a_card);
+        self.cx.bar_open = self.bar.is_some();
         entry.page.render(window, &mut self.cx);
         ui.set_screen(entry.page.screen());
         ui.set_failure(entry.failure);
