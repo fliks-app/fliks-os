@@ -10,7 +10,11 @@ const REST: Duration = Duration::from_millis(700);
 /// Presses closer than this are one held key.
 const HELD: Duration = Duration::from_millis(200);
 const COUNTDOWN: f64 = 10.0;
-pub const BUTTONS: usize = 5;
+/// The buttons every title has; `Next episode` (when there is one) and `More` follow.
+const FIXED: usize = 5;
+/// Episodes, or hours, that chain without a key before the player asks.
+const EPISODES: u32 = 3;
+const HOURS: Duration = Duration::from_secs(4 * 3600);
 
 pub fn seek_step(run: u32) -> f64 {
     match run {
@@ -26,6 +30,11 @@ pub enum Menu {
     Audio,
     Subtitles,
     Quality,
+    More,
+    /// The ones opened from `More`.
+    Speed,
+    Chapters,
+    Versions,
 }
 
 #[derive(Debug, PartialEq)]
@@ -48,6 +57,8 @@ pub struct Context {
     pub position: f64,
     pub duration: f64,
     pub skip: bool,
+    /// Another episode follows: the button for it is there.
+    pub next: bool,
 }
 
 #[derive(Default)]
@@ -55,6 +66,8 @@ enum Upcoming {
     #[default]
     Waiting,
     Counting(f64),
+    /// Shown, and waiting for a key.
+    Offered,
     Cancelled,
 }
 
@@ -70,6 +83,10 @@ impl Countdown {
         }
     }
 
+    pub fn offered(&self) -> bool {
+        matches!(self.0, Upcoming::Offered)
+    }
+
     pub fn cancelled(&self) -> bool {
         matches!(self.0, Upcoming::Cancelled)
     }
@@ -79,10 +96,11 @@ impl Countdown {
     }
 
     /// True once, when it is time to go on. Seeking back out of the credits arms it again.
-    pub fn tick(&mut self, near_end: bool, paused: bool, elapsed: Duration) -> bool {
+    /// Without `auto` the next episode is only offered.
+    pub fn tick(&mut self, near_end: bool, auto: bool, paused: bool, elapsed: Duration) -> bool {
         match &mut self.0 {
             _ if !near_end => self.0 = Upcoming::Waiting,
-            Upcoming::Waiting => self.0 = Upcoming::Counting(COUNTDOWN),
+            Upcoming::Waiting => self.0 = if auto { Upcoming::Counting(COUNTDOWN) } else { Upcoming::Offered },
             Upcoming::Counting(left) if !paused => {
                 *left -= elapsed.as_secs_f64();
                 if *left <= 0.0 {
@@ -93,6 +111,28 @@ impl Countdown {
             _ => {}
         }
         false
+    }
+}
+
+/// What has played since the last key, to ask whether anyone still watches.
+#[derive(Clone, Copy)]
+pub struct Watching {
+    episodes: u32,
+    since: Instant,
+}
+
+impl Watching {
+    pub fn new(now: Instant) -> Self {
+        Self { episodes: 0, since: now }
+    }
+
+    /// An episode ran into the next on its own.
+    pub fn chained(&mut self) {
+        self.episodes += 1;
+    }
+
+    pub fn asks(&self, now: Instant) -> bool {
+        self.episodes >= EPISODES || now.saturating_duration_since(self.since) >= HOURS
     }
 }
 
@@ -132,7 +172,11 @@ impl Controls {
             match key {
                 Key::Up => self.menu = Some((menu, row.saturating_sub(1))),
                 Key::Down => self.menu = Some((menu, (row + 1).min(rows.saturating_sub(1)))),
-                Key::Back => self.menu = None,
+                Key::Back => {
+                    let nested = matches!(menu, Menu::Speed | Menu::Chapters | Menu::Versions);
+                    self.menu = nested.then_some((Menu::More, 0));
+                    return nested.then_some(Action::Open(Menu::More));
+                }
                 Key::Ok => {
                     self.menu = None;
                     return Some(Action::Choose(menu, row));
@@ -143,7 +187,7 @@ impl Controls {
             }
             return None;
         }
-        let counting = self.countdown.seconds().is_some();
+        let counting = self.countdown.seconds().is_some() || self.countdown.offered();
         let skip = cx.skip && !self.skip_dismissed;
         if key == Key::Back {
             if counting {
@@ -160,7 +204,8 @@ impl Controls {
                 self.shown = true;
                 return Some(Action::Seek(target));
             }
-            if counting {
+            // A focused button, or a list, comes before the card.
+            if counting && self.button.is_none() {
                 self.countdown.cancel();
                 return Some(Action::Next);
             }
@@ -176,6 +221,8 @@ impl Controls {
                 Some(2) => return self.open(Menu::Subtitles),
                 Some(3) => return self.open(Menu::Quality),
                 Some(4) => return Some(Action::Stats),
+                Some(FIXED) if cx.next => return Some(Action::Next),
+                Some(b) if b == FIXED + usize::from(cx.next) => return self.open(Menu::More),
                 _ => return Some(Action::Toggle),
             },
             Key::PlayPause => {
@@ -195,7 +242,7 @@ impl Controls {
                 } else {
                     1
                 };
-                self.button = self.button.map(|b| b.saturating_add_signed(way).min(BUTTONS - 1));
+                self.button = self.button.map(|b| b.saturating_add_signed(way).min(FIXED + usize::from(cx.next)));
             }
             Key::Left | Key::Rewind => self.move_cursor(-1.0, at, cx),
             Key::Right | Key::Forward => self.move_cursor(1.0, at, cx),
@@ -204,7 +251,7 @@ impl Controls {
         None
     }
 
-    fn open(&mut self, menu: Menu) -> Option<Action> {
+    pub fn open(&mut self, menu: Menu) -> Option<Action> {
         self.menu = Some((menu, 0));
         Some(Action::Open(menu))
     }
@@ -238,7 +285,7 @@ impl Controls {
 mod tests {
     use super::*;
 
-    const CX: Context = Context { position: 100.0, duration: 4000.0, skip: false };
+    const CX: Context = Context { position: 100.0, duration: 4000.0, skip: false, next: false };
 
     fn ms(start: Instant, ms: u64) -> Instant {
         start + Duration::from_millis(ms)
@@ -299,6 +346,53 @@ mod tests {
     }
 
     #[test]
+    fn it_asks_after_three_chained_episodes_or_four_hours() {
+        let start = Instant::now();
+        let mut watching = Watching::new(start);
+        (0..2).for_each(|_| watching.chained());
+        assert!(!watching.asks(start));
+        watching.chained();
+        assert!(watching.asks(start));
+        assert!(Watching::new(start).asks(start + Duration::from_secs(4 * 3600)));
+
+        let (mut n, mut c) = (Countdown::default(), Controls::default());
+        assert!(!n.tick(true, false, false, Duration::from_secs(60)) && n.offered() && n.seconds().is_none());
+        c.countdown = n;
+        assert_eq!(c.key(Key::Ok, start, CX, 0), Some(Action::Next));
+    }
+
+    #[test]
+    fn a_focused_button_beats_the_card_and_next_is_there_only_with_an_episode() {
+        let (mut c, start) = (Controls::default(), Instant::now());
+        let cx = Context { next: true, ..CX };
+        c.countdown.tick(true, true, false, Duration::from_secs(1));
+        c.key(Key::Down, start, cx, 0);
+        c.key(Key::Right, start, cx, 0);
+        c.key(Key::Right, start, cx, 0);
+        assert_eq!(c.key(Key::Ok, start, cx, 0), Some(Action::Open(Menu::Subtitles)));
+        c.menu = None;
+        (0..9).for_each(|_| {
+            c.key(Key::Right, start, cx, 0);
+        });
+        assert_eq!((c.button, c.key(Key::Ok, start, cx, 0)), (Some(6), Some(Action::Open(Menu::More))));
+        (c.menu, c.button) = (None, Some(5));
+        assert_eq!(c.key(Key::Ok, start, cx, 0), Some(Action::Next));
+        (0..9).for_each(|_| {
+            c.key(Key::Right, start, CX, 0);
+        });
+        assert_eq!(c.button, Some(5), "no episode, no button");
+    }
+
+    #[test]
+    fn back_goes_from_a_nested_list_to_more() {
+        let (mut c, start) = (Controls::default(), Instant::now());
+        c.menu = Some((Menu::Chapters, 2));
+        assert_eq!(c.key(Key::Back, start, CX, 4), Some(Action::Open(Menu::More)));
+        assert_eq!(c.key(Key::Back, start, CX, 4), None);
+        assert!(c.menu.is_none());
+    }
+
+    #[test]
     fn back_hides_the_controls_before_it_leaves() {
         let (mut c, start) = (Controls::default(), Instant::now());
         assert_eq!(c.key(Key::Ok, start, CX, 0), Some(Action::Toggle));
@@ -312,20 +406,20 @@ mod tests {
     fn the_countdown_fires_once_waits_on_pause_and_stays_cancelled() {
         let second = Duration::from_secs(1);
         let mut n = Countdown::default();
-        assert!(!n.tick(true, false, second));
+        assert!(!n.tick(true, true, false, second));
         assert_eq!(n.seconds(), Some(10));
-        n.tick(true, true, second * 30);
+        n.tick(true, true, true, second * 30);
         assert_eq!(n.seconds(), Some(10));
-        assert!(!n.tick(true, false, second * 9));
-        assert!(n.tick(true, false, second));
-        assert!(!n.tick(true, false, second) && n.seconds().is_none());
+        assert!(!n.tick(true, true, false, second * 9));
+        assert!(n.tick(true, true, false, second));
+        assert!(!n.tick(true, true, false, second) && n.seconds().is_none());
 
         let (mut c, start) = (Controls::default(), Instant::now());
-        c.countdown.tick(true, false, second);
+        c.countdown.tick(true, true, false, second);
         assert_eq!(c.key(Key::Ok, start, CX, 0), Some(Action::Next));
-        c.countdown.tick(false, false, second);
-        c.countdown.tick(true, false, second);
+        c.countdown.tick(false, true, false, second);
+        c.countdown.tick(true, true, false, second);
         assert_eq!(c.key(Key::Back, start, CX, 0), None);
-        assert!(c.countdown.cancelled() && !c.countdown.tick(true, false, second * 60));
+        assert!(c.countdown.cancelled() && !c.countdown.tick(true, true, false, second * 60));
     }
 }

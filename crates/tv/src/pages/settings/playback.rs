@@ -4,7 +4,7 @@ use fliks_core::tracks::{AudioMode, HearingImpaired, Prefs, SubtitleMode, langua
 use super::Pane;
 use crate::cursor::Cursor;
 use crate::pages::{ChoicePage, Cmd, Cx, choice};
-use crate::prefs::{self, SubtitleStyle};
+use crate::prefs::{self, Playback as Settings, SubtitleStyle};
 use crate::sheet::{Sheet, row};
 use crate::{Head, Note, Row, Title};
 
@@ -22,7 +22,7 @@ const SUBTITLE_MODES: [(SubtitleMode, Title); 4] = [
 ];
 const HEARING: [(HearingImpaired, Title); 3] =
     [(HearingImpaired::Avoid, Title::Avoid), (HearingImpaired::Any, Title::Either), (HearingImpaired::Prefer, Title::Prefer)];
-const SIZES: [Title; 5] = [Title::VerySmall, Title::Small, Title::Medium, Title::Large, Title::VeryLarge];
+const SIZES: [Title; 7] = [Title::VerySmall, Title::Small, Title::Medium, Title::Large, Title::VeryLarge, Title::Huge, Title::Largest];
 const COLORS: [Title; 4] = [Title::White, Title::Yellow, Title::Green, Title::Cyan];
 const BACKGROUNDS: [Title; 3] = [Title::NoBackground, Title::Translucent, Title::Black];
 const VISIBLE: usize = 7;
@@ -38,9 +38,13 @@ enum Item {
     Color,
     Background,
     Height,
+    NextEpisode,
+    SkipIntro,
+    SkipCredits,
+    StillWatching,
 }
 
-const ITEMS: [Item; 9] = [
+const ITEMS: [Item; 13] = [
     Item::AudioMode,
     Item::AudioLanguage,
     Item::Mode,
@@ -50,6 +54,10 @@ const ITEMS: [Item; 9] = [
     Item::Color,
     Item::Background,
     Item::Height,
+    Item::NextEpisode,
+    Item::SkipIntro,
+    Item::SkipCredits,
+    Item::StillWatching,
 ];
 
 pub struct Playback {
@@ -64,6 +72,16 @@ impl Default for Playback {
         let mut cursor = Cursor::default();
         cursor.set(ITEMS.to_vec(), Vec::new());
         Self { cursor, open: Item::AudioMode, offset: 0.0 }
+    }
+}
+
+fn switched(item: Item, settings: &mut Settings) -> Option<(Title, &mut bool)> {
+    match item {
+        Item::NextEpisode => Some((Title::NextEpisode, &mut settings.next_episode)),
+        Item::SkipIntro => Some((Title::SkipIntro, &mut settings.skip_intro)),
+        Item::SkipCredits => Some((Title::SkipCredits, &mut settings.skip_credits)),
+        Item::StillWatching => Some((Title::StillWatching, &mut settings.still_watching)),
+        _ => None,
     }
 }
 
@@ -116,7 +134,7 @@ fn options(item: Item, tracks: &Prefs, style: &SubtitleStyle) -> (Title, Vec<Row
         Item::Size => (Title::SubSize, checked(&SIZES, style.size)),
         Item::Color => (Title::SubColor, checked(&COLORS, style.color)),
         Item::Background => (Title::SubBackground, checked(&BACKGROUNDS, style.background)),
-        Item::Height => (Title::SubHeight, Vec::new()),
+        _ => (Title::SubHeight, Vec::new()),
     }
 }
 
@@ -143,13 +161,8 @@ fn pick(item: Item, index: usize, tracks: &mut Prefs, style: &mut SubtitleStyle)
         Item::Size => style.size = index,
         Item::Color => style.color = index,
         Item::Background => style.background = index,
-        Item::Height => {}
+        _ => {}
     }
-}
-
-/// The signed-in person's.
-fn tracks(cx: &Cx) -> Prefs {
-    cx.prefs.settings.playback.languages.get(&cx.client.account()).cloned().unwrap_or_default()
 }
 
 impl Pane for Playback {
@@ -158,15 +171,25 @@ impl Pane for Playback {
         match key {
             Key::Left | Key::Right if item == Item::Height => {
                 let margin = &mut cx.prefs.settings.playback.subtitles.margin;
-                *margin = match key {
+                let next = match key {
                     Key::Left => margin.saturating_sub(5),
                     _ => (*margin + 5).min(prefs::MARGIN_MAX),
                 };
+                // Nothing to write at either end.
+                if std::mem::replace(margin, next) != next {
+                    cx.save_prefs();
+                }
+                true
+            }
+            Key::Ok if switched(item, &mut cx.prefs.settings.playback).is_some() => {
+                if let Some((_, on)) = switched(item, &mut cx.prefs.settings.playback) {
+                    *on = !*on;
+                }
                 cx.save_prefs();
                 true
             }
             Key::Ok if item != Item::Height => {
-                let (title, rows) = options(item, &tracks(cx), &cx.prefs.settings.playback.subtitles);
+                let (title, rows) = options(item, &cx.prefs.tracks(&cx.client.account()), &cx.prefs.settings.playback.subtitles);
                 self.open = item;
                 cx.cmds.push(Cmd::Open(Box::new(ChoicePage::new(title, rows))));
                 true
@@ -177,7 +200,9 @@ impl Pane for Playback {
     }
 
     fn draw(&mut self, sheet: &mut Sheet, focused: bool, cx: &mut Cx) -> Note {
-        let (tracks, style) = (tracks(cx), cx.prefs.settings.playback.subtitles);
+        let tracks = cx.prefs.tracks(&cx.client.account());
+        let mut settings = cx.prefs.settings.playback.clone();
+        let style = settings.subtitles;
         let current = self.cursor.current().filter(|_| focused);
         let mut rows = Vec::new();
         let mut focus = None;
@@ -185,11 +210,16 @@ impl Pane for Playback {
             let head = match item {
                 Item::AudioMode => Some(Head::AudioTrack),
                 Item::Mode => Some(Head::Subtitles),
+                Item::NextEpisode => Some(Head::Episodes),
                 _ => None,
             };
             rows.extend(head.map(|head| Row { kind: crate::RowKind::Header, head, ..row() }));
             if current == Some(&item) {
                 focus = Some(rows.len());
+            }
+            if let Some((title, &mut on)) = switched(item, &mut settings) {
+                rows.push(Row { title, switch: true, on, ..row() });
+                continue;
             }
             let (title, choices) = options(item, &tracks, &style);
             rows.push(match item {
@@ -203,8 +233,9 @@ impl Pane for Playback {
 
     fn chosen(&mut self, index: usize, cx: &mut Cx) {
         let account = cx.client.account();
+        let shown = cx.prefs.tracks(&account);
         let playback = &mut cx.prefs.settings.playback;
-        pick(self.open, index, playback.languages.entry(account).or_default(), &mut playback.subtitles);
+        pick(self.open, index, playback.languages.entry(account).or_insert(shown), &mut playback.subtitles);
         cx.save_prefs();
     }
 }
@@ -216,7 +247,7 @@ mod tests {
     #[test]
     fn what_is_picked_is_what_stays_checked() {
         let (mut tracks, mut style) = (Prefs::default(), SubtitleStyle::default());
-        for item in ITEMS.into_iter().filter(|&i| i != Item::Height) {
+        for item in ITEMS.into_iter().take_while(|&i| i != Item::Height) {
             let count = options(item, &tracks, &style).1.len();
             for index in 0..count {
                 pick(item, index, &mut tracks, &mut style);
