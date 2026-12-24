@@ -5,6 +5,8 @@ import { Spinner } from "spinner.slint";
 
 export component Button inherits Rectangle {
     in property <string> text;
+    // A longer text is cut.
+    in property <length> text-max: 2000px;
     in property <image> icon;
     in property <bool> has-icon;
     in property <bool> focused;
@@ -47,6 +49,8 @@ export component Button inherits Rectangle {
         }
         if root.text != "": Label {
             text: root.text;
+            max-width: root.text-max;
+            overflow: elide;
             font-weight: 600;
             color: root.lit ? Theme.bg : Theme.tx;
         }

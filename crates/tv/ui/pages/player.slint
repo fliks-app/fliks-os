@@ -5,7 +5,7 @@ import { Button, ButtonRow } from "../components/button.slint";
 import { RowView, RowKind } from "../components/sheet.slint";
 import { Spinner } from "../components/spinner.slint";
 
-export struct PlayerChoice { language: string, channels: int, flags: int, title: string, label: string, current: bool, off: bool, automatic: bool, eco: bool, delay: bool }
+export struct PlayerChoice { language: string, channels: int, flags: int, title: string, label: string, current: bool, off: bool, automatic: bool, eco: bool, kind: int }
 
 // `text` shows its value alone; stream, video and audio are headings; the codecs and below say why it is converted.
 export enum Stat { text, stream, video, audio, direct, remux, transcode, received, buffer, rate, hardware, software, dropped,
@@ -35,19 +35,24 @@ export global PlayerData {
     in property <bool> paused;
     // -1: the progress bar
     in property <int> button: -1;
+    in property <bool> has-next;
     in property <PlayerChoice> audio;
     in property <PlayerChoice> subtitle;
     in property <PlayerChoice> quality;
     in property <image> preview;
     in property <bool> has-preview;
     in property <float> preview-ratio: 0.5625;
-    // 0 none, 1 audio, 2 subtitles, 3 quality
+    // 0 none, 1 audio, 2 subtitles, 3 quality, 4 more, 5 speed, 6 chapters, 7 version
     in property <int> menu;
+    // Where the chapters start on the bar.
+    in property <[float]> marks;
     in property <[PlayerChoice]> rows;
     in-out property <int> menu-first;
     in property <int> menu-row;
     in property <bool> skip;
     in property <int> next-in: -1;
+    // The next episode waits for a key: 1 the setting, 2 still watching.
+    in property <int> next-waits;
     in property <int> next-season;
     in property <int> next-episode;
     in property <string> next-title;
@@ -67,18 +72,21 @@ global Format {
     }
     public pure function language(code: string) -> string { return code == "" ? @tr("Unknown language") : Languages.name(code); }
     public pure function channels(n: int) -> string {
-        return n == 0 ? "" : n == 1 ? " mono" : n == 2 ? " stereo" : n == 6 ? " 5.1" : n == 8 ? " 7.1" : " " + n;
+        return n == 0 ? "" : n == 1 ? " " + @tr("mono") : n == 2 ? " " + @tr("stereo") : n == 6 ? " 5.1" : n == 8 ? " 7.1" : " " + n;
     }
     public pure function flags(f: int) -> string {
-        return (mod(f, 2) == 1 ? " · " + @tr("Forced") : "") + (mod(floor(f / 2), 2) == 1 ? " · " + @tr("SDH") : "")
-            + (f >= 4 ? " · " + @tr("Automatic") : "");
+        return (mod(f, 2) == 1 ? " · " + @tr("Foreign parts") : "") + (mod(floor(f / 2), 2) == 1 ? " · " + @tr("SDH") : "")
+            + (f >= 4 ? " · " + @tr("Auto-generated") : "");
     }
     // Tenths of a second.
     public pure function seconds(t: int) -> string {
         return (t < 0 ? "−" : t > 0 ? "+" : "") + @tr("{}.{}", floor(abs(t) / 10), mod(abs(t), 10)) + " s";
     }
     public pure function choice(c: PlayerChoice) -> string {
-        return c.delay ? @tr("Delay") : c.off ? @tr("Off") : c.automatic ? @tr("Automatic") : c.label != "" ? c.label + (c.eco ? " · " + @tr("Low bandwidth") : "")
+        return c.kind == 1 ? @tr("Delay") : c.kind == 2 ? @tr("Speed: {}", c.label)
+            : c.kind == 3 ? @tr("Zoom to fill") : c.kind == 4 ? @tr("Chapters") : c.kind == 5 ? @tr("Version")
+            : c.kind == 6 ? Format.time(c.flags) + "  " + (c.label != "" ? c.label : @tr("Chapter {}", c.channels))
+            : c.off ? @tr("Off") : c.automatic ? @tr("Automatic") : c.label != "" ? c.label + (c.eco ? " · " + @tr("Slow connection") : "")
             : Format.language(c.language) + Format.channels(c.channels) + Format.flags(c.flags);
     }
 }
@@ -169,7 +177,12 @@ component Controls inherits Rectangle {
             x: 0;
             width: parent.width * clamp(PlayerData.progress, 0, 1);
             border-radius: 7px;
-            background: Theme.pr;
+            background: Theme.tx;
+        }
+        for mark in PlayerData.marks: Rectangle {
+            x: parent.width * clamp(mark, 0, 1) - self.width / 2;
+            width: 4px;
+            background: Theme.bg;
         }
         Rectangle {
             x: parent.width * clamp(PlayerData.cursor-progress, 0, 1) - self.width / 2;
@@ -203,12 +216,14 @@ component Controls inherits Rectangle {
             has-icon: true;
             icon: @image-url("../icons/volume-2.svg");
             text: Format.choice(PlayerData.audio);
+            text-max: 300px;
             focused: PlayerData.button == 1;
         }
         Button {
             has-icon: true;
             icon: @image-url("../icons/captions.svg");
             text: Format.choice(PlayerData.subtitle);
+            text-max: 300px;
             focused: PlayerData.button == 2;
         }
         Button {
@@ -220,8 +235,20 @@ component Controls inherits Rectangle {
         Button {
             has-icon: true;
             icon: @image-url("../icons/activity.svg");
-            text: @tr("Statistics");
+            hint: @tr("Statistics");
             focused: PlayerData.button == 4;
+        }
+        if PlayerData.has-next: Button {
+            has-icon: true;
+            icon: @image-url("../icons/fast-forward.svg");
+            hint: @tr("Next episode");
+            focused: PlayerData.button == 5;
+        }
+        Button {
+            has-icon: true;
+            icon: @image-url("../icons/menu.svg");
+            text: @tr("More");
+            focused: PlayerData.button == (PlayerData.has-next ? 6 : 5);
         }
     }
     if PlayerData.cursor >= 0: Label {
@@ -242,7 +269,9 @@ component Choices inherits Rectangle {
         x: 46px;
         y: 28px;
         height: 48px;
-        text: PlayerData.menu == 1 ? @tr("Audio") : PlayerData.menu == 2 ? @tr("Subtitles") : @tr("Quality");
+        text: PlayerData.menu == 1 ? @tr("Audio") : PlayerData.menu == 2 ? @tr("Subtitles") : PlayerData.menu == 3 ? @tr("Quality")
+            : PlayerData.menu == 4 ? @tr("More") : PlayerData.menu == 5 ? @tr("Speed") : PlayerData.menu == 6 ? @tr("Chapters")
+            : @tr("Version");
     }
     Rectangle {
         x: 20px;
@@ -267,8 +296,8 @@ component Choices inherits Rectangle {
                     check: row.current,
                     focused: PlayerData.menu-row == i,
                     text: Format.choice(row) + (row.title != "" && row.label == "" && !row.off ? " · " + row.title : ""),
-                    stepper: row.delay,
-                    value-text: row.delay ? Format.seconds(row.channels) : "",
+                    stepper: row.kind == 1,
+                    value-text: row.kind == 1 ? Format.seconds(row.channels) : "",
                 };
             }
         }
@@ -360,11 +389,17 @@ export component PlayerPage inherits Rectangle {
         width: 640px;
         height: 220px;
         animate y { duration: Motion.base; easing: Motion.enter; }
-        up: PlayerData.next-in >= 0 && PlayerData.menu == 0 && PlayerData.cursor < 0;
+        up: (PlayerData.next-in >= 0 || PlayerData.next-waits > 0) && PlayerData.menu == 0 && PlayerData.cursor < 0;
         Rectangle {
             background: Theme.s1;
             border-radius: Theme.radius-panel;
-            Heading { x: 32px; y: 24px; height: 44px; text: @tr("Next episode in {} s", max(0, PlayerData.next-in)); }
+            Heading {
+                x: 32px;
+                y: 24px;
+                height: 44px;
+                text: PlayerData.next-waits == 2 ? @tr("Still watching?") : PlayerData.next-waits == 1 ? @tr("Next episode")
+                    : @tr("Next episode in {} s", max(0, PlayerData.next-in));
+            }
             Label {
                 x: 32px;
                 y: 76px;
@@ -377,10 +412,19 @@ export component PlayerPage inherits Rectangle {
             ButtonRow {
                 x: 32px;
                 y: 124px;
-                Button { text: @tr("OK: play"); focused: true; }
+                Button { text: @tr("OK: play"); focused: PlayerData.button < 0; }
                 Label { font-size: Theme.caption; color: Theme.mu; text: @tr("Back: cancel"); }
             }
         }
+    }
+    if PlayerData.loading && !PlayerData.shown: Heading {
+        x: Theme.page-margin;
+        y: root.height - 200px;
+        width: root.width - 2 * Theme.page-margin;
+        height: 66px;
+        horizontal-alignment: center;
+        overflow: elide;
+        text: PlayerData.title;
     }
     if PlayerData.loading: Spinner { }
     if PlayerData.reconnecting: Label {
@@ -411,14 +455,14 @@ export component PlayerPage inherits Rectangle {
                 font-weight: 700;
                 wrap: word-wrap;
                 text: PlayerData.trouble == 1 ? @tr("Server unreachable")
-                    : PlayerData.trouble == 2 ? @tr("File not found")
+                    : PlayerData.trouble == 2 ? @tr("No longer available")
                     : PlayerData.trouble == 3 ? @tr("This file cannot be played")
                     : PlayerData.trouble == 4 ? @tr("Too many streams at once ({} maximum)", PlayerData.limit)
-                    : PlayerData.trouble == 5 ? @tr("No playback server available")
+                    : PlayerData.trouble == 5 ? @tr("Cannot play now. Try again later")
                     : PlayerData.trouble == 6 ? @tr("Playback unavailable for now")
                     : PlayerData.trouble == 7 ? @tr("Playback stopped unexpectedly")
                     : PlayerData.trouble == 8 ? @tr("Playing on another device")
-                    : @tr("Server error");
+                    : @tr("Cannot play now. Try again later");
             }
             if PlayerData.trouble == 4 && PlayerData.busy-device != "": Label {
                 x: 60px;
