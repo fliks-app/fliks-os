@@ -195,6 +195,8 @@ Both take a board, `pi4` by default.
   and other folders, read only. User `bench`, password in `admin-password` beside the clips.
 - `os/tests/media/play-all.sh`: plays each title on the dev box (`scripts/box`, SSH tunnel), with its own
   sign-in in RAM, and writes `results.tsv`. A title above 70 % of the measured link is marked `network`.
+  It waits while the owner plays something and only starts and plays what the server converts.
+  `--mpv-log DIR` keeps mpv's log of each title, `--minutes N` takes no new hold after that.
 
 ## Not proven on a real Pi 3
 

@@ -86,6 +86,11 @@ PQ="setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc"
     done
     clip "h264 interlaced 1080i25" ts $(pic $HD 50 $S interlace) $(snd stereo) "${P[@]}" "${AVC[@]}" -flags +ildct+ilme -x264opts tff=1 -b:v 10M "${AAC[@]}"
     clip "h264 422 10bit 1080p24" mkv $(pic $HD 24) $(snd stereo) -pix_fmt yuv422p10le "${AVC[@]}" -b:v 12M "${AAC[@]}"
+    # Converted by the server, and long enough for the bench to judge.
+    for r in "1280x720 720p" "$HD 1080p"; do
+        read -r size n <<<"$r"
+        clip "h264 444 $n" mkv $(pic "$size" 24 30) $(snd stereo 30) -pix_fmt yuv444p "${AVC[@]}" -b:v 6M "${AAC[@]}"
+    done
     clip "h264 4k30" mp4 $(pic $UHD 30 $U) $(snd stereo $U) "${P[@]}" "${AVC[@]}" -b:v 25M "${AAC[@]}" -movflags +faststart
     clip "h264 720p60" mp4 $(pic 1280x720 60) $(snd stereo 24 44100) "${P[@]}" "${AVC[@]}" -b:v 5M "${AAC[@]}"
     for m in 40 80; do
@@ -151,7 +156,7 @@ PQ="setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc"
     # Subtitles
     for s in "srt srt copy" "ass ass copy" "pgs sup copy" "vobsub sup dvdsub"; do
         read -r name ext codec <<<"$s"
-        clip "subtitles $name" mkv $(pic $HD 24) $(snd stereo) -i "$out/src/subs.$ext" "${V[@]}" "${AAC[@]}" -c:s "$codec" -metadata:s:s:0 language=eng
+        clip "subtitles $name" mkv $(pic $HD 24) $(snd stereo) -fix_sub_duration -i "$out/src/subs.$ext" "${V[@]}" "${AAC[@]}" -c:s "$codec" -metadata:s:s:0 language=eng
     done
     clip "subtitles mov_text" mp4 $(pic $HD 24) $(snd stereo) -i "$out/src/subs.srt" "${V[@]}" "${AAC[@]}" -c:s mov_text -metadata:s:s:0 language=eng
     clip "subtitles beside the file" mkv $(pic $HD 24) $(snd stereo) "${V[@]}" "${AAC[@]}"
@@ -165,6 +170,8 @@ cp "$out/src/subs.ass" "$d/subtitles beside the file (2000).fr.ass"
 # Made from other clips. The rotation is a flag in the container, so no encode.
 clip "h264 rotated 90" mp4 -display_rotation 90 -i "$lib/h264 4by3 1440x1080 (2000)/h264 4by3 1440x1080 (2000).mp4" -c copy
 src="$lib/h264 8bit 1080p24 (2000)/h264 8bit 1080p24 (2000).mkv"
+clip "h264 rotated 180" mp4 -display_rotation 180 -i "$src" -c copy
+clip "hevc rotated 90 4k" mp4 -display_rotation 90 -i "$lib/hevc 8bit 4k60 (2000)/hevc 8bit 4k60 (2000).mp4" -c copy
 cut="$lib/h264 truncated (2000)/h264 truncated (2000).mkv"
 if [ ! -s "$cut" ] && [ -s "$src" ]; then
     mkdir -p "${cut%/*}"
