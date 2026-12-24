@@ -62,8 +62,8 @@ jobs:
             echo "FLIKS_VERSION=$version"
             echo "FLIKS_UPDATE_PUBKEY=$keys/update.pub"
             echo "FLIKS_UPDATE_SPARE_PUBKEY=$keys/update-spare.pub"
-            echo "FLIKS_APP_BINARY=$HOME/.cache/fliks-os/cross/target/aarch64-unknown-linux-gnu/release/fliks-tv"
-            echo "FLIKS_FETCH_BINARY=$HOME/.cache/fliks-os/cross/target/aarch64-unknown-linux-gnu/release/fliks-fetch"
+            echo "FLIKS_APP_BINARY=$(scripts/cross-cache.sh target)/aarch64-unknown-linux-gnu/release/fliks-tv"
+            echo "FLIKS_FETCH_BINARY=$(scripts/cross-cache.sh target)/aarch64-unknown-linux-gnu/release/fliks-fetch"
             echo "BR=$HOME/.cache/fliks-os/buildroot"
           } >> "$GITHUB_ENV"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

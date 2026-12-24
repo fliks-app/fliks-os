@@ -33,8 +33,9 @@ BOX_OWNER=other sent sh uptime || fail "an expired reservation"
 [ "$(timeout 5 flock "$tmp/.cache/fliks-box.lock" "$box" sh uptime)" = sent ] || fail "under flock"
 
 # Every failing way out of `run` puts the app back, the log command failing included.
-mkdir -p "$tmp/cross/target/aarch64-unknown-linux-gnu/box"
-: >"$tmp/cross/target/aarch64-unknown-linux-gnu/box/fliks-tv"
+built=$(CROSS_CACHE="$tmp/cross" "${box%/box}/cross-cache.sh" target)/aarch64-unknown-linux-gnu/box
+mkdir -p "$built"
+: >"$built/fliks-tv"
 printf '#!/bin/sh\n' >"$tmp/bin/docker"
 printf '#!/bin/sh\n' >"$tmp/bin/fliks-heavy"
 cat >"$tmp/bin/ssh" <<'SSH'
