@@ -24,7 +24,12 @@ BOX = HERE.parents[2] / "scripts" / "box"
 BENCH = pathlib.Path(os.environ.get("BENCH_DIR", pathlib.Path.home() / ".cache/fliks-os/media/bench"))
 PORT = os.environ.get("BENCH_PORT", "4870")
 USER = "bench"
-HOLD = 14 * 60  # seconds the box is kept before it goes back to its owner
+HOLD = 10 * 60  # seconds the box is kept before it goes back to its owner
+QUIET = 2 * 60  # the box is only taken after nobody held it this long: everyone else goes first
+PAUSE = 3 * 60  # left free between two holds
+# Clips whose name is the point: their streams look like another clip's.
+SHAPES = ("interlaced", "rotated", "truncated", "longer", "variable", "anamorphic", "portrait", "odd", "4by3", "moov",
+          "beside", "several", "96khz", "mbps")
 NETWORK_SHARE = 0.7  # a title needing more of the link than this is the network's fault, not the box's
 RATE_PORT = int(PORT) + 1
 RATE_BYTES = 32 << 20
@@ -95,17 +100,70 @@ def setup(names):
     api("POST", "/api/tasks/pause", {})
 
 
+def signature(name, info):
+    """What makes a title worth playing when time is short."""
+    video = (info.get("video") or [{}])[0]
+    audio = (info.get("audio") or [{}])[0]
+    width = video.get("width") or 0
+    size = next((n for n, top in (("sd", 1024), ("720p", 1280), ("1080p", 1920), ("4k", 4096)) if width <= top), "8k")
+    hdr = f"dv{video['dvProfile']}" if video.get("dvRpuPresent") else video.get("colorTransfer") or "sdr"
+    subtitles = ",".join(sorted({s.get("codec", "") for s in info.get("subtitles") or []}))
+    return (name.rsplit(".", 1)[-1], video.get("codec"), video.get("bitDepth"), hdr, size, round(float(video.get("frameRate") or 0)),
+            audio.get("codec"), audio.get("channels"), subtitles)
+
+
 def titles(api):
-    """Every video file the server holds, as (library, label, media id, file id, Mb/s)."""
+    """Every video file the server holds, as (library, label, media id, file id, Mb/s, signature)."""
     for library in api("GET", "/api/libraries"):
         page = api("GET", f"/api/media?libraryId={library['id']}&limit=500")
         for media in page["data"]:
             if media.get("type") not in (None, "movie"):
                 continue
             for file in api("GET", f"/api/media/{media['id']}").get("files", []):
-                seconds = (file.get("streamInfo") or {}).get("durationSeconds") or 0
+                info = file.get("streamInfo") or {}
+                seconds = info.get("durationSeconds") or 0
                 mbps = round(file.get("size", 0) * 8 / seconds / 1e6, 1) if seconds else 0
-                yield library["name"], pathlib.PurePath(file["relativePath"]).name, media["id"], file["id"], mbps
+                name = pathlib.PurePath(file["relativePath"]).name
+                yield library["name"], name, media["id"], file["id"], mbps, signature(name, info)
+
+
+def plan(found):
+    """One title of each combination first (the library, then what only the clips have), then the rest,
+    episodes last. Returns the order and, for each title left for later, the one that stands for it."""
+    first, later, stands = [], [], {}
+    seen = {}
+    for title in sorted(found, key=lambda t: (t[0] == "clips", "tvshows" in t[0])):
+        shape = title[0] == "clips" and any(word in title[1] for word in SHAPES)
+        if title[5] in seen and not shape:
+            later.append(title)
+            stands[title[0], title[1]] = seen[title[5]]
+        else:
+            seen.setdefault(title[5], f"{title[0]}/{title[1]}")
+            first.append(title)
+    return first + sorted(later, key=lambda t: "tvshows" in t[0]), stands
+
+
+def wait_for_box(path):
+    """Returns the lock, held, once nobody has held the box for `QUIET` seconds."""
+    lock = open(path, "a")
+    quiet = time.monotonic()
+    while True:
+        taken = path.with_suffix(".taken")
+        try:
+            until = int(taken.read_text().split()[0])
+        except (OSError, ValueError, IndexError):
+            until = 0
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            quiet = time.monotonic()
+        else:
+            if until <= time.time() and time.monotonic() - quiet >= QUIET:
+                return lock
+            if until > time.time():
+                quiet = time.monotonic()
+            fcntl.flock(lock, fcntl.LOCK_UN)
+        time.sleep(5)
 
 
 def box(lock, *args, check=True):
@@ -217,7 +275,7 @@ def link_rate(lock):
 # framebuffers one plane showed across ten looks (1: the picture on screen never changed).
 MEASURE = """set -- $(head -1 /proc/stat); a=$(($2+$3+$4+$7+$8)); b=$(($a+$5+$6)); s=/tmp/bench.fb; : >$s
 for i in 0 1 2 3 4 5 6 7 8 9; do
-awk '/^plane/{{p=$1}} /fb=/ && $1!="fb=0"{{print p, $1}}' /sys/kernel/debug/dri/*/state >>$s; sleep {pause}; done
+awk '/^plane/{{p=FILENAME$1}} /fb=/ && $1!="fb=0"{{print p, $1}}' /sys/kernel/debug/dri/*/state >>$s; sleep {pause}; done
 set -- $(head -1 /proc/stat); c=$(($2+$3+$4+$7+$8)); d=$(($c+$5+$6))
 echo $((100*(c-a)/(d-b))) $(awk '/VmRSS/{{print int($2/1024)}}' /proc/$(systemctl show -P MainPID fliks-app)/status) $(($(cat /sys/class/thermal/thermal_zone0/temp)/1000)) $(sort -u $s | cut -d' ' -f1 | uniq -c | sort -rn | awk 'NR==1{{print $1}}'); rm $s"""
 
@@ -226,8 +284,8 @@ def session_of(api, file):
     return next((s for s in api("GET", "/api/system/streams") or [] if s.get("mediaFileId") == file), {})
 
 
-def play_one(api, mpv, lock, target, title, seconds):
-    _, _, media, file, _ = title
+def play_one(api, mpv, lock, target, title, seconds, args_check=False):
+    media, file = title[2], title[3]
     command = lambda body: api("POST", f"/api/remote/{urllib.parse.quote(target, safe='')}/command", body)
     row = {}
     mpv.events.clear()
@@ -264,6 +322,13 @@ def play_one(api, mpv, lock, target, title, seconds):
                       ("late", "vo-delayed-frame-count"), ("width", "video-params/w"), ("audio_out", "audio-out-params/channel-count"),
                       ("avsync_s", "avsync")):
         row[key] = mpv.get(name)
+    if args_check:
+        command({"action": "pause"})
+        time.sleep(5)
+        still = box(lock, "sh", MEASURE.format(pause=1)).split()
+        row["flips_paused"] = int(still[3]) if len(still) > 3 else 0
+        command({"action": "play"})
+        time.sleep(3)
     session = session_of(api, file) or session
     row["method"] = session.get("mode", "")
     row["reasons"] = ",".join(sorted({str(r.get("flag", r) if isinstance(r, dict) else r)
@@ -327,7 +392,7 @@ def verdict(row, link):
 
 ORDER = ["fails", "drops frames", "slow", "network", "works"]
 COLUMNS = ["verdict", "library", "file", "mbps", "method", "reasons", "decoder", "width", "fps", "start_s", "total_s",
-           "seek_mid_s", "seek_end_s", "speed", "frames_pct", "flips", "dropped", "dec_dropped", "late", "sound", "avsync_s",
+           "seek_mid_s", "seek_end_s", "speed", "frames_pct", "flips", "flips_paused", "dropped", "dec_dropped", "late", "sound", "avsync_s",
            "audio_out", "audio_switch", "sub_switch", "cpu_pct", "rss_mb", "temp_c", "error"]
 
 
@@ -385,12 +450,12 @@ def hold_box(api, lock, queue, args, out, link, rows):
             if not target:
                 raise RuntimeError("the box never showed up as a target")
             pid = box(lock, "sh", "systemctl show -P MainPID fliks-app")
-            while queue and time.monotonic() - started < HOLD - 150:
+            while queue and time.monotonic() - started < HOLD - 150 and (not args.max or len(rows) < args.max):
                 title = queue.pop(0)
                 row = {"library": title[0], "file": title[1], "mbps": title[4]}
                 lost = False
                 try:
-                    row |= play_one(api, mpv, lock, target["targetId"], title, args.seconds)
+                    row |= play_one(api, mpv, lock, target["targetId"], title, args.seconds, args.check)
                 except Lost as e:
                     lost, row["error"] = True, f"app gone: {e}"
                 except (RuntimeError, subprocess.TimeoutExpired) as e:
@@ -402,7 +467,7 @@ def hold_box(api, lock, queue, args, out, link, rows):
                                           "grep -iE 'panic|error|abort|signal|fail|memory' | tail -3; true")
                     row["error"] += " | " + log.replace("\n", " / ")[:400]
                 row["verdict"] = verdict(row, link[0])
-                if args.shots and row["verdict"] != "works" and not lost:
+                if args.shots and (args.check or row["verdict"] != "works") and not lost:
                     pathlib.Path(args.shots).mkdir(parents=True, exist_ok=True)
                     box(lock, "shot", "--video", f"{args.shots}/{title[0]} {title[1]}.png", check=False)
                 if "error" in row and not lost:
@@ -436,13 +501,13 @@ def hold_box(api, lock, queue, args, out, link, rows):
 def play(args):
     api = Api()
     api.login()
-    queue = [t for t in titles(api) if not args.only or any(o in f"{t[0]}/{t[1]}" for o in args.only)]
+    queue, stands = plan(titles(api))
+    queue = [t for t in queue if not args.only or any(o in f"{t[0]}/{t[1]}" for o in args.only)]
     # A run that stopped goes on where it was: the titles already in the report are left out.
     saved = pathlib.Path(args.report).with_suffix(".json")
     rows = {(r["library"], r["file"]): r for r in json.loads(saved.read_text())} if saved.exists() else {}
     queue = [t for t in queue if (t[0], t[1]) not in rows]
-    print(f"{len(queue)} titles to play, {len(rows)} already done")
-    lock_file = pathlib.Path.home() / ".cache/fliks-box.lock"
+    print(f"{len(queue)} titles to play, {sum((t[0], t[1]) not in stands for t in queue)} of a new combination, {len(rows)} done")
     # Built before the box is taken: `box run` then only has to copy it.
     heavy = shutil.which("fliks-heavy")
     subprocess.run([*([heavy] if heavy else []), str(BOX.parent / "build-pi.sh"), "-p", "fliks-tv", "--features", "dev"],
@@ -453,15 +518,18 @@ def play(args):
         signal.signal(sig, lambda *_: sys.exit("stopped"))
     with open(BENCH / "results.tsv", "a") as out:
         out.write("\t".join(COLUMNS) + "\n")
-        while queue:
+        while queue and (not args.max or len(rows) < args.max):
             left = len(queue)
-            with open(lock_file, "a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+            with wait_for_box(pathlib.Path.home() / ".cache/fliks-box.lock") as lock:
                 hold_box(api, lock, queue, args, out, link, rows)
             if len(queue) == left:
                 raise SystemExit("no title could be played in a whole hold")
-            time.sleep(120)  # lets the other batches in
-    print(BENCH / "results.tsv")
+            left_out = pathlib.Path(args.report).with_suffix(".left.tsv")
+            left_out.write_text("".join(f"{t[0]}/{t[1]}\t{stands.get((t[0], t[1]), '')}\n" for t in queue))
+            print(f"box free, {len(queue)} titles left", flush=True)
+            if queue and (not args.max or len(rows) < args.max):
+                time.sleep(PAUSE)
+    print(args.report)
 
 
 def main():
@@ -471,6 +539,8 @@ def main():
     one = commands.add_parser("play")
     one.add_argument("--seconds", type=int, default=20, help="played before the counters are read")
     one.add_argument("--report", default=str(BENCH / "media-results.md"), help="the table, rewritten after each title")
+    one.add_argument("--max", type=int, help="stop once the report holds this many titles")
+    one.add_argument("--check", action="store_true", help="trial: also check that a paused picture reads as still")
     one.add_argument("--shots", help="a folder for a picture of each title that does not work")
     one.add_argument("--only", action="append", help="titles whose library/file holds this text; repeatable")
     commands.add_parser("list")
