@@ -301,6 +301,12 @@ impl Loop {
             }
         }
         self.place_backdrop(&request)?;
+        self.shared.egl.set_white(match self.output.signal() {
+            // Where each signal puts the white of SDR.
+            Some(drm::Transfer::Pq) => 0.58,
+            Some(drm::Transfer::Hlg) => 0.75,
+            None => 1.0,
+        });
         // mpv adds its video plane to this request while the frame is drawn.
         self.shared.request.set(request.as_ptr().cast());
         let planned = request.len();
@@ -407,6 +413,8 @@ impl Loop {
                 match self.probe() {
                     // The screen just left.
                     Ok(true) => {}
+                    // HDR is given up before a mode is.
+                    Ok(false) if self.output.setting_mode() && self.output.set_signal(None) => self.redraw(),
                     Ok(false) if self.output.refuse() => {
                         let mut asked = self.shared.asked.get();
                         // A refused mode is never kept.
@@ -448,6 +456,7 @@ impl Loop {
         self.shared.plugged.set(self.output.plugged());
         self.shared.connector.set(self.output.connector());
         self.shared.hdmi.set(self.output.hdmi());
+        self.shared.hdr10.set(self.output.hdr().pq);
         if !self.output.plugged() {
             eprintln!("screen: unplugged");
             self.next = None;
@@ -464,8 +473,11 @@ impl Loop {
         let mut asked = self.shared.asked.get();
         let due = asked.tick(Instant::now());
         self.shared.asked.set(asked);
-        if (self.shared.reconsider.replace(false) || due) && self.output.ask(asked.wanted) {
-            self.changed_mode()?;
+        if self.shared.reconsider.replace(false) || due {
+            // Both, so that one change of the display carries them.
+            if self.output.set_signal(asked.signal) | self.output.ask(asked.wanted) {
+                self.changed_mode()?;
+            }
         }
         Ok(())
     }

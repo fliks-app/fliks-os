@@ -2,6 +2,7 @@
 
 mod backdrop;
 mod drm;
+mod edid;
 mod egl;
 mod hotplug;
 pub mod modes;
@@ -16,6 +17,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 pub use backdrop::Pixels;
+pub use drm::Transfer;
 pub use modes::Choice;
 use modes::{Mode, Wanted};
 use mpv::{Mpv, Planes, Render, Surface};
@@ -50,7 +52,9 @@ struct Asked {
     match_rate: bool,
     /// The mode on trial, what to go back to and when.
     trial: Option<Trial>,
-    /// When the film's rate is let go.
+    /// The HDR signal of the film on screen.
+    signal: Option<Transfer>,
+    /// When the film's rate and signal are let go.
     restore: Option<Instant>,
 }
 
@@ -60,6 +64,7 @@ impl Asked {
         let mut changed = self.trial.is_some_and(|(_, until)| now >= until) && self.revert();
         if self.restore.take_if(|at| now >= *at).is_some() {
             self.wanted.film = None;
+            self.signal = None;
             changed = true;
         }
         changed
@@ -158,6 +163,7 @@ struct Shared {
     reconsider: Cell<bool>,
     /// The screen's modes and the one in use.
     modes: RefCell<drm::Modes>,
+    hdr10: Cell<bool>,
 }
 
 impl Shared {
@@ -257,6 +263,7 @@ impl Screen {
             asked: Default::default(),
             reconsider: Cell::new(false),
             modes: RefCell::new(output.modes()),
+            hdr10: Cell::new(output.hdr().pq),
         });
         shared.backdrop.calm.set(options.calm);
         platform::install(shared.clone(), output, signals, hotplug)?;
@@ -368,18 +375,26 @@ impl Screen {
         safe.filter(|_| higher)
     }
 
-    /// A film of `rate` images per second is on screen; true when the screen is about to change for it.
-    pub fn film(&self, rate: Option<f64>) -> bool {
+    /// Whether the screen takes HDR10.
+    pub fn hdr10(&self) -> bool {
+        self.0.hdr10.get()
+    }
+
+    /// A film of `rate` images per second and of this HDR signal is on screen; true when the screen is
+    /// about to change for it. Neither: the screen goes back a moment later.
+    pub fn film(&self, rate: Option<f64>, signal: Option<Transfer>) -> bool {
         let asked = self.0.asked.get();
-        let Some(rate) = rate.filter(|r| asked.match_rate && *r > 0.0) else {
-            if asked.wanted.film.is_some() {
+        let rate = rate.filter(|r| asked.match_rate && *r > 0.0);
+        if rate.is_none() && signal.is_none() {
+            if asked.wanted.film.is_some() || asked.signal.is_some() {
                 self.ask(|a| a.restore = Some(Instant::now() + RESTORE));
             }
             return false;
-        };
-        self.ask(|a| (a.wanted.film, a.restore) = (Some(rate), None));
+        }
+        self.ask(|a| (a.wanted.film, a.signal, a.restore) = (rate, signal, None));
         let modes = self.0.modes.borrow();
-        modes::would_change(&modes.0, modes.2, modes.1, Wanted { film: Some(rate), ..asked.wanted })
+        asked.signal != signal && self.0.hdr10.get()
+            || rate.is_some() && modes::would_change(&modes.0, modes.2, modes.1, Wanted { film: rate, ..asked.wanted })
     }
 
     /// Puts mpv's picture under the UI, on its own plane, while the surface is active.

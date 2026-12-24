@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use away::Away;
 use fliks_core::playback::{Load, Player, PlayerEvent, Position, SubtitleSource};
 use fliks_screen::mpv::{Happened, Left, Mpv, Surface};
-use fliks_screen::{Display, Screen};
+use fliks_screen::{Display, Screen, Transfer};
 use fliks_system::audio::Mix;
 use jump::Jumps;
 use slint::{Timer, TimerMode};
@@ -237,12 +237,17 @@ impl Video {
         })
     }
 
-    /// Asks the screen for the film's rate, and holds the film while it changes.
+    /// Asks the screen for the film's rate and HDR signal, and holds the film while it changes.
     fn match_rate(&mut self) {
         let Some(screen) = &self.screen else { return };
-        // Asked of mpv: it is not one of the followed values.
+        // Asked of mpv: they are not among the followed values.
         let rate = self.mpv.ask("container-fps").and_then(|v| v.parse().ok());
-        if !screen.film(rate) || self.position().paused {
+        let signal = match self.mpv.ask("video-params/gamma").as_deref() {
+            Some("pq") => Some(Transfer::Pq),
+            Some("hlg") => Some(Transfer::Hlg),
+            _ => None,
+        };
+        if !screen.film(rate, signal) || self.position().paused {
             return;
         }
         self.set_paused(true);
@@ -539,7 +544,7 @@ impl Player for Video {
         self.mpv.command(&["stop"]);
         self.settle.stop();
         if let Some(screen) = &self.screen {
-            screen.film(None);
+            screen.film(None, None);
         }
     }
 
