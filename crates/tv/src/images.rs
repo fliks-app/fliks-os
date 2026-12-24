@@ -252,7 +252,7 @@ impl Images {
         inbox.1 = bytes > 0 || !inbox.0.is_empty();
         if inbox.1 {
             let deliver = self.deliver;
-            self.next.start(TimerMode::SingleShot, FRAME, move || deliver());
+            self.next.start(TimerMode::SingleShot, FRAME, deliver);
         }
     }
 
