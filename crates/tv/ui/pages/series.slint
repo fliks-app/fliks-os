@@ -144,14 +144,15 @@ export component SeriesPage inherits Rectangle {
                 has-icon: true;
                 icon: @image-url("../icons/play.svg");
                 // Beside "From the start" the season is left to the list, to end before the episodes.
-                text: SeriesData.resume-seconds > 0 ? @tr("Resume E{}", SeriesData.resume-episode)
+                text: SeriesData.resume-seconds > 0 && SeriesData.unresume-button >= 0 ? @tr("E{}", SeriesData.resume-episode)
+                    : SeriesData.resume-seconds > 0 ? @tr("Resume E{}", SeriesData.resume-episode)
                     : SeriesData.resume-season == 0 ? @tr("Play E{}", SeriesData.resume-episode)
                     : @tr("Play S{} E{}", SeriesData.resume-season, SeriesData.resume-episode);
                 focused: SeriesData.button == 0;
             }
             LikeButton { liked: SeriesData.liked; focused: SeriesData.button == 1; }
             if SeriesData.resume-seconds > 0: RestartButton { focused: SeriesData.button == 2; }
-            if SeriesData.unresume-button >= 0: UnresumeButton { focused: SeriesData.button == SeriesData.unresume-button; }
+            if SeriesData.unresume-button >= 0: UnresumeButton { hint-inward: true; focused: SeriesData.button == SeriesData.unresume-button; }
             if SeriesData.cast-button >= 0: CastButton { hint-inward: true; focused: SeriesData.button == SeriesData.cast-button; }
         }
     }

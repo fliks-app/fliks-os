@@ -88,6 +88,9 @@ msgstr "Marquer comme vu"
 msgid "Similar movies"
 msgstr "Films similaires"
 
+msgid "E{}"
+msgstr "É{}"
+
 msgid "Resume E{}"
 msgstr "Reprendre É{}"
 
