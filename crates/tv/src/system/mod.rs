@@ -7,8 +7,8 @@ mod real;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, RwLock};
 
-use fliks_core::api::Client;
 pub use abilities::Abilities;
+use fliks_core::api::Client;
 use fliks_setup::{Fault, Setup, Status};
 use fliks_system::audio;
 use fliks_system::bluetooth::{self as bt, Step};
