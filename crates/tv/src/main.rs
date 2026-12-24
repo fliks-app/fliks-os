@@ -16,8 +16,10 @@ mod songs;
 mod system;
 mod video;
 
+use std::os::unix::net::UnixDatagram;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use fliks_core::api::Client;
 use slint::ComponentHandle;
@@ -70,6 +72,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app::start(&window, screen, client, sys, prefs)?;
     #[cfg(feature = "dev")]
     script::start(&window);
+    // From the event loop, never another thread: a frozen app goes silent and systemd restarts it.
+    let watchdog = slint::Timer::default();
+    if let Some(socket) = std::env::var_os("NOTIFY_SOCKET") {
+        watchdog.start(slint::TimerMode::Repeated, Duration::from_secs(20), move || {
+            let _ = UnixDatagram::unbound().and_then(|s| s.send_to(b"WATCHDOG=1", &socket));
+        });
+    }
     window.run()?;
     app::shutdown();
     Ok(())

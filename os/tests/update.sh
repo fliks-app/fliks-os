@@ -212,7 +212,7 @@ target; touch "$t/target/usr/bin/dropbear"; FLIKS_SSH_KEY="$t/dev/update.pub"; e
 build x "$t/dev/update.pub" "$s" ""; stops "development build refuses the spare" "development key only"
 
 echo "--- damaged data partition"
-for c in e2fsck mke2fs resize2fs mount install chmod mkdir rm; do
+for c in e2fsck mke2fs resize2fs mount umount install chmod mkdir rm touch; do
 	printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n[ ! -f "%s/broken" ] || case "%s $*" in e2fsck*) exit 8 ;; "mount -t ext4"*) exit 32 ;; esac\n' \
 		"$c" "$t" "$t" "$c" > "$t/data-$c"
 done
@@ -228,5 +228,12 @@ touch "$t/broken"; data
 ok "damaged: kept, runs from memory, app told" '! called mke2fs && called "mount -t tmpfs" && grep -qx state=damaged "$t/fliks-data.state"'
 data erase
 ok "damaged: erased when asked, then restarts" 'called mke2fs && called "systemctl reboot"'
+printf '#!/bin/sh\nexit 1\n' > "$t/databin/mke2fs"; data erase || true
+ok "card that cannot be formatted: replace it" 'grep -qx state=replace "$t/fliks-data.state" && ! called "systemctl reboot"'
+rm "$t/broken" "$t/fliks-data.state"
+# Mounts, but writing fails until memory has taken over.
+printf '#!/bin/sh\necho "install $*" >> "%s/calls"\ngrep -q "^mount -t tmpfs" "%s/calls"\n' "$t" "$t" > "$t/databin/install"
+data
+ok "mounts but does not work: runs from memory" 'called "umount -l /data" && called "mount -t tmpfs" && grep -qx state=damaged "$t/fliks-data.state" && called "mount --bind /data/timesync"'
 
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

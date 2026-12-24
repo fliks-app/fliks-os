@@ -31,6 +31,8 @@ pub struct Config {
     pub result: PathBuf,
     pub run: PathBuf,
     pub app_run: PathBuf,
+    /// There while `/data` is damaged: the updater then refuses every bundle.
+    pub damaged: PathBuf,
     pub url: String,
 }
 
@@ -42,6 +44,7 @@ impl Default for Config {
             result: "/data/update/state".into(),
             run: "/run/fliks-fetch".into(),
             app_run: "/run/fliks".into(),
+            damaged: "/run/fliks-data.state".into(),
             url: "https://os.fliks.media".into(),
         }
     }
@@ -289,6 +292,9 @@ fn take(path: &Path) -> bool {
 
 /// One pass: check when due, download while idle, hand over after two idle hours.
 pub fn step(cfg: &Config, now: &Now) -> io::Result<()> {
+    if cfg.damaged.exists() {
+        return Ok(());
+    }
     let update = cfg.data.join("update");
     fs::create_dir_all(&update)?;
     fs::create_dir_all(&cfg.run)?;
