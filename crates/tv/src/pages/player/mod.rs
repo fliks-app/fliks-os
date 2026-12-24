@@ -24,8 +24,8 @@ use fliks_system::audio::DELAY_STEP;
 use slint::{Timer, VecModel};
 
 use crate::pages::Sleep;
-use crate::pages::settings::SLEEP;
-use crate::prefs;
+use crate::pages::settings::{SLEEP, raised};
+use crate::prefs::{self, SubtitleStyle};
 use crate::video::Video;
 use crate::{PlayerChoice, StatLine};
 use controls::{Action, Context, Controls, Menu, Watching, seek_step};
@@ -50,10 +50,12 @@ pub enum Leave {
     SoundDelay(i32),
     /// The quality to keep for what plays after.
     Quality(Option<String>),
-    /// A place in [`prefs::SIZES`], the Playback setting.
-    SubtitleSize(usize),
+    /// The subtitles' look, a Playback setting.
+    Subtitles(SubtitleStyle),
     /// Night mode, the Sound setting, to the other side.
     Night,
+    /// Clearer voices, likewise.
+    Voices,
     Timer(Option<Sleep>),
     /// The title ended under the sleep timer; true when nothing is left to show.
     SleepNow(bool),
@@ -141,10 +143,10 @@ pub struct Session {
     delay: i32,
     /// Milliseconds the output in use holds the sound back.
     pub sound_delay: i32,
-    /// The subtitle size setting.
-    pub size: usize,
-    /// The night mode setting.
+    /// The subtitle and sound settings the lists show.
+    pub style: SubtitleStyle,
     pub night: bool,
+    pub voices: bool,
     /// A place in [`SPEEDS`]; this and `zoom` carry over to the next episode, like the player's own state.
     speed: usize,
     zoom: bool,
@@ -197,8 +199,9 @@ impl Session {
             marks: Rc::default(),
             delay: 0,
             sound_delay: 0,
-            size: 0,
+            style: SubtitleStyle::default(),
             night: false,
+            voices: false,
             speed: NORMAL,
             zoom: false,
             habits: Habits::default(),
@@ -570,7 +573,7 @@ impl Session {
                 return Some(Leave::SoundDelay(-self.sound_delay / DELAY_STEP));
             }
             Action::Choose(menu, row) => {
-                if let Some(leave) = comfort(self.playback.as_ref()?.info(), self.size, menu, row, None) {
+                if let Some(leave) = comfort(self.playback.as_ref()?.info(), self.style, menu, row, None) {
                     self.controls.menu = Some((menu, row));
                     return Some(leave);
                 }
@@ -578,7 +581,7 @@ impl Session {
             }
             Action::Adjust(menu, row, way) if self.is_delay(menu, row) => self.shift_subtitles(client, memory, video, way),
             Action::Adjust(menu, row, way) if self.is_sound_delay(menu, row) => return Some(Leave::SoundDelay(way)),
-            Action::Adjust(menu, row, way) => return comfort(self.playback.as_ref()?.info(), self.size, menu, row, Some(way)),
+            Action::Adjust(menu, row, way) => return comfort(self.playback.as_ref()?.info(), self.style, menu, row, Some(way)),
         }
         None
     }
@@ -783,28 +786,35 @@ fn picked(info: &Info, row: usize) -> Option<Option<usize>> {
     index.is_none_or(|i| i < info.subtitles.len()).then_some(index)
 }
 
-/// The night mode row, under the sound delay.
-fn night_row(info: &Info) -> usize {
-    info.audio.len() + 1
-}
-
-/// The size row under the delay, for a track the size applies to.
-fn size_row(info: &Info) -> Option<usize> {
+/// The first of the look rows (size, colour, background, height), for a track they apply to.
+fn look_row(info: &Info) -> Option<usize> {
     info.plain_subtitle().then(|| info.subtitles.len() + 2)
 }
 
 /// What a key on a row of a setting asks of the app; `way` is Left or Right, `None` is OK.
-fn comfort(info: &Info, size: usize, menu: Menu, row: usize, way: Option<i32>) -> Option<Leave> {
-    match menu {
-        Menu::Subtitles if size_row(info) == Some(row) => {
-            let last = prefs::SIZES.len() - 1;
-            // OK has one way only, so it goes round.
-            let next = way.map_or_else(|| (size + 1) % (last + 1), |way| size.saturating_add_signed(way as isize).min(last));
-            (next != size).then_some(Leave::SubtitleSize(next))
-        }
-        Menu::Audio if way.is_none() && night_row(info) == row => Some(Leave::Night),
-        _ => None,
+fn comfort(info: &Info, style: SubtitleStyle, menu: Menu, row: usize, way: Option<i32>) -> Option<Leave> {
+    // Under the sound delay.
+    if menu == Menu::Audio {
+        let switches = [Leave::Night, Leave::Voices];
+        return switches.into_iter().nth(row.checked_sub(info.audio.len() + 1)?).filter(|_| way.is_none());
     }
+    // OK has one way only, so it goes round.
+    let step = |at: usize, len: usize| way.map_or_else(|| (at + 1) % len, |way| at.saturating_add_signed(way as isize).min(len - 1));
+    let mut next = style;
+    match row.checked_sub(look_row(info).filter(|_| menu == Menu::Subtitles)?)? {
+        0 => next.size = step(style.size, prefs::SIZES.len()),
+        1 => next.color = step(style.color, prefs::COLORS.len()),
+        2 => next.background = step(style.background, prefs::BACKGROUNDS.len()),
+        3 => {
+            next.margin = match way {
+                Some(way) => raised(style.margin, way),
+                None if style.margin >= prefs::MARGIN_MAX => 0,
+                None => raised(style.margin, 1),
+            }
+        }
+        _ => return None,
+    }
+    (next != style).then_some(Leave::Subtitles(next))
 }
 
 fn key(client: &Client, media: i64) -> String {
@@ -821,9 +831,10 @@ mod tests {
         Info { direct_play: true, subtitles: vec![subtitle], subtitle_index: Some(0), ..Info::default() }
     }
 
-    fn resized(info: &Info, size: usize, way: Option<i32>) -> Option<usize> {
-        match comfort(info, size, Menu::Subtitles, 3, way)? {
-            Leave::SubtitleSize(size) => Some(size),
+    /// The style after a key on the look row `row` places under the size one.
+    fn pressed(info: &Info, style: SubtitleStyle, row: usize, way: Option<i32>) -> Option<SubtitleStyle> {
+        match comfort(info, style, Menu::Subtitles, 3 + row, way)? {
+            Leave::Subtitles(style) => Some(style),
             _ => None,
         }
     }
@@ -837,12 +848,19 @@ mod tests {
     }
 
     #[test]
-    fn a_text_subtitle_is_resized_from_its_list() {
+    fn the_look_of_a_text_subtitle_is_changed_from_its_list() {
         let text = with(Subtitle { codec: "subrip".into(), ..Subtitle::default() });
-        assert_eq!(size_row(&text), Some(3), "after Off, the track and the delay");
-        assert_eq!((resized(&text, 4, Some(1)), resized(&text, 4, Some(-1))), (Some(5), Some(3)));
-        assert_eq!((resized(&text, 6, Some(1)), resized(&text, 6, None)), (None, Some(0)), "arrows stop, OK goes round");
-        assert_eq!(size_row(&with(Subtitle { image: true, ..Subtitle::default() })), None, "a picture has its own size");
+        assert_eq!(look_row(&text), Some(3), "after Off, the track and the delay");
+        let style = SubtitleStyle::default();
+        let size = |at, way| pressed(&text, SubtitleStyle { size: at, ..style }, 0, way).map(|s| s.size);
+        assert_eq!((size(4, Some(1)), size(4, Some(-1))), (Some(5), Some(3)));
+        assert_eq!((size(6, Some(1)), size(6, None)), (None, Some(0)), "arrows stop, OK goes round");
+        assert_eq!(pressed(&text, style, 1, Some(1)).map(|s| s.color), Some(1));
+        assert_eq!(pressed(&text, style, 2, None).map(|s| s.background), Some(1));
+        let height = |margin, way| pressed(&text, SubtitleStyle { margin, ..style }, 3, way).map(|s| s.margin);
+        assert_eq!((height(5, Some(1)), height(0, Some(-1)), height(20, None)), (Some(10), None, Some(0)));
+        assert_eq!(pressed(&text, style, 4, None), None, "no such row");
+        assert_eq!(look_row(&with(Subtitle { image: true, ..Subtitle::default() })), None, "a picture has its own look");
     }
 
     #[test]
@@ -935,10 +953,12 @@ mod tests {
     }
 
     #[test]
-    fn night_mode_is_switched_under_the_sound_delay() {
+    fn the_sound_switches_are_under_the_sound_delay() {
         let info = Info { audio: vec![Default::default(); 2], ..Info::default() };
-        assert!(matches!(comfort(&info, 4, Menu::Audio, 3, None), Some(Leave::Night)));
-        assert!(comfort(&info, 4, Menu::Audio, 2, None).is_none(), "that one is the delay");
-        assert!(comfort(&info, 4, Menu::Audio, 3, Some(1)).is_none());
+        let pressed = |row, way| comfort(&info, SubtitleStyle::default(), Menu::Audio, row, way);
+        assert!(matches!(pressed(3, None), Some(Leave::Night)));
+        assert!(matches!(pressed(4, None), Some(Leave::Voices)));
+        assert!(pressed(2, None).is_none(), "that one is the delay");
+        assert!(pressed(3, Some(1)).is_none());
     }
 }
