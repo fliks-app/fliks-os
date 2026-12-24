@@ -19,4 +19,4 @@ RUN PKG_CONFIG_PATH=/deps/lib/pkgconfig meson setup /build /mpv -Dauto_features=
     -Dlibmpv=true -Dcplayer=false -Dgl=disabled \
  && ninja -C /build
 COPY check.py /
-RUN python3 /check.py /build/libmpv.so.2
+RUN python3 -u /check.py /build/libmpv.so.2

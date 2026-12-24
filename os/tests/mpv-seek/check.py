@@ -1,4 +1,4 @@
-# A jump past the data of a cut file ends without reading it all; a whole file is never ended.
+# A jump past the data of a cut file ends without reading it all; no other jump is ended or reads its tail.
 import ctypes as C, http.server, os, re, subprocess, sys, tempfile, threading, time
 
 mpv = C.CDLL(sys.argv[1])
@@ -20,10 +20,17 @@ subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640
 # The size in the header stays known, the index goes: what a cut leaves of a film.
 subprocess.run(["mkvmerge", "-q", "--no-cues", "-o", "whole.mkv", "made.mkv"], check=True)
 size = os.path.getsize("whole.mkv")
-with open("whole.mkv", "rb") as whole, open("cut.mkv", "wb") as cut:
-    cut.write(whole.read(size * 3 // 4))  # about 90 s of 120
+with open("whole.mkv", "rb") as whole:
+    data = whole.read()
+with open("cut.mkv", "wb") as cut:
+    cut.write(data[:size * 3 // 4])  # about 90 s of 120
+# Written to a pipe: no index, and a size left unknown in the header.
+with open("piped.mkv", "wb") as piped:
+    subprocess.run(["ffmpeg", "-v", "error", "-i", "made.mkv", "-c", "copy", "-f", "matroska", "-"], stdout=piped, check=True)
 
+TAIL = 16 << 20
 served = 0
+asked_at = []
 
 
 class Range(http.server.BaseHTTPRequestHandler):
@@ -35,6 +42,7 @@ class Range(http.server.BaseHTTPRequestHandler):
         total = os.path.getsize(path)
         asked = re.match(r"bytes=(\d+)-", self.headers.get("Range") or "")
         start = int(asked[1]) if asked else 0
+        asked_at.append(start)
         if start >= total:
             self.send_response(416)
             self.send_header("Content-Length", "0")
@@ -72,48 +80,107 @@ def wait(handle, wanted):
     sys.exit("no answer from mpv")
 
 
-def jump(name, to, ends, resume):
-    """The place shown after a jump (None: the file ended) and the bytes it took."""
-    global served
-    handle = C.c_void_p(mpv.mpv_create())
-    for key, value in {"vo": "null", "ao": "null", "config": "no", "demuxer-max-bytes": "4MiB",
-                       "demuxer-lavf-o": RECONNECT, "stream-lavf-o": RECONNECT}.items():
-        mpv.mpv_set_option_string(handle, key.encode(), value.encode())
-    if resume:
-        mpv.mpv_set_option_string(handle, b"start", str(to).encode())
-    mpv.mpv_initialize(handle)
+class Player:
+    def __init__(self, name, start=None, **extra):
+        self.name = name
+        self.handle = C.c_void_p(mpv.mpv_create())
+        options = {"vo": "null", "ao": "null", "config": "no", "demuxer-max-bytes": "4MiB",
+                   "demuxer-max-back-bytes": "0", "demuxer-lavf-o": RECONNECT, "stream-lavf-o": RECONNECT}
+        if start is not None:
+            options["start"] = str(start)
+        for key, value in (options | extra).items():
+            mpv.mpv_set_option_string(self.handle, key.encode(), value.encode())
+        mpv.mpv_initialize(self.handle)
+        self.command("loadfile", f"http://127.0.0.1:{server.server_port}/{name}")
 
-    def command(*args):
-        mpv.mpv_command(handle, (C.c_char_p * (len(args) + 1))(*[a.encode() for a in args], None))
+    def command(self, *args):
+        mpv.mpv_command(self.handle, (C.c_char_p * (len(args) + 1))(*[a.encode() for a in args], None))
 
-    served = 0
-    command("loadfile", f"http://127.0.0.1:{server.server_port}/{name}")
-    if not resume:
-        wait(handle, (RESTART,))
-        served = 0
-        command("seek", str(to), "absolute+exact")
-    shown = None
-    if ends:
-        # Its last picture may show on the way.
-        while wait(handle, (RESTART, END)) != END:
-            pass
-    elif wait(handle, (RESTART, END)) == RESTART:
-        value = mpv.mpv_get_property_string(handle, b"time-pos")
+    def wait(self, ends):
+        """The place shown, or None once the file has ended."""
+        if ends:
+            # Its last picture may show on the way.
+            while wait(self.handle, (RESTART, END)) != END:
+                pass
+            return None
+        if wait(self.handle, (RESTART, END)) == END:
+            return None
+        value = mpv.mpv_get_property_string(self.handle, b"time-pos")
+        if not value:
+            return None
         shown = float(C.string_at(value))
         mpv.mpv_free(value)
-    took = served
-    mpv.mpv_terminate_destroy(handle)
-    return shown, took
+        # A picture and then the end at once is an end too.
+        time.sleep(0.5)
+        return None if mpv.mpv_get_property_string(self.handle, b"path") is None else shown
+
+    def jump(self, to, ends=False):
+        self.mark()
+        self.command("seek", str(to), "absolute+exact")
+        return self.wait(ends)
+
+    def mark(self):
+        global served
+        served = 0
+        asked_at.clear()
+
+    def close(self):
+        mpv.mpv_terminate_destroy(self.handle)
 
 
 failed = False
 # Bytes a jump past the data may take: the tail read and what is in flight.
 FEW = 30 << 20
-for name, to, resume, ends in [("cut.mkv", 110, False, True), ("cut.mkv", 110, True, True), ("cut.mkv", 60, False, False),
-                               ("whole.mkv", 110, False, False), ("whole.mkv", 110, True, False)]:
-    shown, took = jump(name, to, ends, resume)
-    ok = took < FEW if ends else shown is not None and abs(shown - to) < 1
+
+
+def check(label, player, to, shown, ends=False, tail=None):
+    """`tail`: whether the jump read the file's last bytes apart, when that matters."""
+    global failed
+    size = os.path.getsize(player.name)
+    read_tail = any(abs(at - (size - TAIL)) < 1 << 20 for at in asked_at)
+    ok = served < FEW if ends else shown is not None and abs(shown - to) < 1
+    ok &= tail is None or read_tail == tail
     failed |= not ok
-    print(f"{'ok  ' if ok else 'FAIL'} {name} {'resume' if resume else 'jump'} to {to}: "
-          f"{'ended' if shown is None else f'at {shown:.1f}'}, {took >> 20} MiB of {os.path.getsize(name) >> 20}")
+    print(f"{'ok  ' if ok else 'FAIL'} {label} to {to}: {'ended' if shown is None else f'at {shown:.1f}'}, "
+          f"{served >> 20} MiB of {size >> 20}{', tail read' if read_tail else ''}")
+
+
+def one(name, to, ends=False, resume=False, tail=None):
+    player = Player(name, to if resume else None)
+    if resume:
+        player.mark()
+        shown = player.wait(ends)
+    else:
+        player.wait(False)
+        shown = player.jump(to, ends)
+    check(f"{name} {'resume' if resume else 'jump'}", player, to, shown, ends, tail)
+    player.close()
+
+
+one("cut.mkv", 110, ends=True)
+one("cut.mkv", 110, ends=True, resume=True)
+one("whole.mkv", 110)
+one("whole.mkv", 110, resume=True)
+one("piped.mkv", 110, tail=False)
+one("piped.mkv", 110, resume=True, tail=False)
+
+# A cut file, inside its data: back over what was read costs no tail read, walking forward does.
+player = Player("cut.mkv", cache="no")
+player.wait(False)
+time.sleep(5)
+check("cut.mkv jump back", player, 1, player.jump(1), tail=False)
+check("cut.mkv jump", player, 40, player.jump(40), tail=True)
+player.close()
+
+# A file still being written: what arrived since a jump is there for the next one.
+with open("grow.mkv", "wb") as grow:
+    grow.write(data[:size // 2])  # about 60 s
+player = Player("grow.mkv")
+player.wait(False)
+check("grow.mkv jump", player, 30, player.jump(30))
+with open("grow.mkv", "ab") as grow:
+    grow.write(data[size // 2:size * 9 // 10])
+check("grow.mkv grown, jump back", player, 5, player.jump(5))  # the new size is read with it
+check("grow.mkv grown, jump", player, 80, player.jump(80))
+player.close()
 sys.exit(failed)
