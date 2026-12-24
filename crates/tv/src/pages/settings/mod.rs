@@ -76,7 +76,7 @@ impl Default for SettingsPage {
             panes: [
                 Box::new(network::Network::default()),
                 Box::new(bluetooth::Bluetooth::default()),
-                Box::new(picture::Picture),
+                Box::new(picture::Picture::default()),
                 Box::new(sound::Sound::default()),
                 Box::new(playback::Playback::default()),
                 Box::new(power::Power::default()),

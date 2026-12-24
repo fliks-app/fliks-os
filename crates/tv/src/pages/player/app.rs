@@ -280,7 +280,7 @@ impl App {
         stage.set_player(self.playing.is_some());
         let picture = self.playing.is_some() && self.video.has_picture();
         stage.set_picture(picture);
-        if let Some(screen) = &self.screen {
+        if let Some(screen) = &self.cx.screen {
             screen.leave_backdrop(self.playing.is_some(), picture);
         }
         let Some(session) = self.playing.as_mut() else {

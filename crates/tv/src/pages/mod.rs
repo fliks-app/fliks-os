@@ -235,6 +235,8 @@ pub struct Cx {
     pub music: Option<music::Playing>,
     pub sought: Sought,
     pub sys: Arc<dyn System>,
+    /// The box's display; `None` in a window.
+    pub screen: Option<fliks_screen::Screen>,
     pub prefs: Prefs,
     /// This device's name, for the thread that registers it.
     pub name: Arc<RwLock<String>>,
