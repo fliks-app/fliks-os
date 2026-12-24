@@ -1,0 +1,451 @@
+//! HDMI-CEC through `/dev/cec*`: what the box tells the TV, and what it hears from it.
+//! The kernel claims the address (`cec-ctl --playback`, see `fliks-cec@.service`).
+
+use std::fs::{File, OpenOptions};
+use std::os::fd::AsRawFd;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use fliks_core::focus::Key;
+
+const TV: u8 = 0;
+/// A soundbar or an amplifier: it takes the volume when there is one.
+const AUDIO: u8 = 5;
+const BROADCAST: u8 = 15;
+
+const FEATURE_ABORT: u8 = 0x00;
+const IMAGE_VIEW_ON: u8 = 0x04;
+const STANDBY: u8 = 0x36;
+const KEY_PRESSED: u8 = 0x44;
+const KEY_RELEASED: u8 = 0x45;
+const ACTIVE_SOURCE: u8 = 0x82;
+const SET_STREAM_PATH: u8 = 0x86;
+const ROUTING_CHANGE: u8 = 0x80;
+const REQUEST_ACTIVE_SOURCE: u8 = 0x85;
+const MENU_REQUEST: u8 = 0x8d;
+const MENU_STATUS: u8 = 0x8e;
+const GIVE_POWER_STATUS: u8 = 0x8f;
+const POWER_STATUS: u8 = 0x90;
+const GIVE_AUDIO_STATUS: u8 = 0x71;
+const AUDIO_STATUS: u8 = 0x7a;
+/// Said to the box and needing no answer; anything else directed at it is turned down.
+const TAKEN: [u8; 11] = [FEATURE_ABORT, STANDBY, KEY_PRESSED, KEY_RELEASED, 0x47, 0x72, AUDIO_STATUS, 0x7e, POWER_STATUS, 0x9e, 0x84];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// The TV goes to standby.
+    Standby,
+    /// The TV switched to the box's input.
+    Selected,
+    /// The TV asks who is on screen: it is on again, on whatever input.
+    Asked,
+    /// Nobody took this volume button.
+    Refused(Key),
+}
+
+/// The bus, so that a PC and the tests can stand in for the device.
+pub trait Adapter: Send + Sync + 'static {
+    /// The box's logical and physical addresses; `None` without a TV that speaks CEC.
+    fn address(&self) -> Option<(u8, u16)>;
+    /// True when the destination acknowledged the message.
+    fn transmit(&self, message: &[u8]) -> bool;
+    /// True when it also answered with `reply`, within a second.
+    fn ask(&self, message: &[u8], reply: u8) -> bool;
+    /// Waits about a second for a message.
+    fn receive(&self) -> Option<Vec<u8>>;
+}
+
+enum Command {
+    Wake,
+    /// Says the box is what plays, without turning the TV on; `false` only if the TV showed it last.
+    Claim(bool),
+    Volume(Key),
+}
+
+/// What the answers to the TV depend on.
+#[derive(Default)]
+struct State {
+    asleep: AtomicBool,
+    /// The TV shows the box's input.
+    active: AtomicBool,
+    /// A volume button is on its way: a held one must not queue up.
+    volume: AtomicBool,
+}
+
+/// Sends happen on a thread: the bus is slow.
+pub struct Cec(Sender<Command>, Arc<State>);
+
+impl Cec {
+    /// Turns the TV on and takes its input.
+    pub fn wake(&self) {
+        let _ = self.0.send(Command::Wake);
+    }
+
+    /// Takes the input of a TV that is already on; one that is off stays off.
+    pub fn claim(&self) {
+        let _ = self.0.send(Command::Claim(true));
+    }
+
+    /// Answers a "who is on screen?" heard while asleep.
+    pub fn answer(&self) {
+        let _ = self.0.send(Command::Claim(false));
+    }
+
+    /// Dropped while the previous one is still being sent.
+    pub fn volume(&self, key: Key) {
+        if !self.1.volume.swap(true, Ordering::SeqCst) {
+            let _ = self.0.send(Command::Volume(key));
+        }
+    }
+
+    pub fn set_asleep(&self, asleep: bool) {
+        self.1.asleep.store(asleep, Ordering::SeqCst);
+    }
+}
+
+pub fn start(adapter: Arc<dyn Adapter>) -> (Cec, Receiver<Event>) {
+    let (commands, todo) = channel();
+    let (events, heard) = channel();
+    let state = Arc::new(State::default());
+    let (bus, refused, shared) = (adapter.clone(), events.clone(), state.clone());
+    thread::spawn(move || {
+        // Who said it takes the volume buttons.
+        let mut takes = None;
+        for command in todo {
+            match command {
+                Command::Claim(anyway) => {
+                    if anyway {
+                        wait(bus.as_ref());
+                    }
+                    if anyway || shared.active.load(Ordering::SeqCst) {
+                        claim(bus.as_ref());
+                        shared.active.store(true, Ordering::SeqCst);
+                    }
+                }
+                Command::Wake => {
+                    wait(bus.as_ref());
+                    wake(bus.as_ref());
+                    shared.active.store(true, Ordering::SeqCst);
+                    takes = None;
+                }
+                Command::Volume(key) => {
+                    let taken = volume(bus.as_ref(), &mut takes, key);
+                    shared.volume.store(false, Ordering::SeqCst);
+                    if !taken && refused.send(Event::Refused(key)).is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    });
+    let shared = state.clone();
+    thread::spawn(move || {
+        loop {
+            let Some(message) = adapter.receive() else { continue };
+            let Some((own, physical)) = adapter.address() else { continue };
+            if let Some(active) = switched(&message, physical) {
+                shared.active.store(active, Ordering::SeqCst);
+            }
+            if let Some(answer) = answer(&message, own, physical, &shared) {
+                adapter.transmit(&answer);
+            }
+            if let Some(event) = event(&message, physical)
+                && events.send(event).is_err()
+            {
+                return;
+            }
+        }
+    });
+    (Cec(commands, state), heard)
+}
+
+/// Right after the cable or the TV comes back, the address takes a moment.
+fn wait(bus: &dyn Adapter) {
+    for _ in 0..5 {
+        if bus.address().is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_secs(1));
+    }
+}
+
+fn wake(bus: &dyn Adapter) {
+    let Some((own, _)) = bus.address() else { return };
+    bus.transmit(&[own << 4 | TV, IMAGE_VIEW_ON]);
+    claim(bus);
+}
+
+fn claim(bus: &dyn Adapter) {
+    let Some((own, physical)) = bus.address() else { return };
+    let [high, low] = physical.to_be_bytes();
+    bus.transmit(&[own << 4 | BROADCAST, ACTIVE_SOURCE, high, low]);
+}
+
+fn volume(bus: &dyn Adapter, takes: &mut Option<u8>, key: Key) -> bool {
+    let code = match key {
+        Key::VolumeUp => 0x41,
+        Key::VolumeDown => 0x42,
+        Key::Mute => 0x43,
+        _ => return false,
+    };
+    let Some((own, _)) = bus.address() else { return false };
+    // Many TVs ignore the buttons without a word: only who reports its level gets them.
+    if takes.is_none() {
+        *takes = [AUDIO, TV].into_iter().find(|to| bus.ask(&[own << 4 | to, GIVE_AUDIO_STATUS], AUDIO_STATUS));
+    }
+    let Some(to) = *takes else { return false };
+    let taken = bus.transmit(&[own << 4 | to, KEY_PRESSED, code]);
+    if taken {
+        bus.transmit(&[own << 4 | to, KEY_RELEASED]);
+    } else {
+        *takes = None;
+    }
+    taken
+}
+
+/// Whether the TV shows the box after this message; `None` when it says nothing about it.
+fn switched(message: &[u8], physical: u16) -> Option<bool> {
+    let to = match *message {
+        [_, ACTIVE_SOURCE | SET_STREAM_PATH, high, low] | [_, ROUTING_CHANGE, _, _, high, low] => [high, low],
+        _ => return None,
+    };
+    Some(u16::from_be_bytes(to) == physical)
+}
+
+fn answer(message: &[u8], own: u8, physical: u16, state: &State) -> Option<Vec<u8>> {
+    let (&header, rest) = message.split_first()?;
+    let (from, to, opcode) = (header >> 4, header & 0x0f, *rest.first()?);
+    let asleep = state.asleep.load(Ordering::SeqCst);
+    if to == BROADCAST {
+        let [high, low] = physical.to_be_bytes();
+        return (opcode == REQUEST_ACTIVE_SOURCE && !asleep && state.active.load(Ordering::SeqCst))
+            .then(|| vec![own << 4 | BROADCAST, ACTIVE_SOURCE, high, low]);
+    }
+    let reply = |body: &[u8]| Some([&[own << 4 | from], body].concat());
+    match opcode {
+        _ if to != own => None,
+        GIVE_POWER_STATUS => reply(&[POWER_STATUS, u8::from(asleep)]),
+        MENU_REQUEST => reply(&[MENU_STATUS, 0]),
+        opcode if TAKEN.contains(&opcode) => None,
+        // "Unrecognized opcode".
+        opcode => reply(&[FEATURE_ABORT, opcode, 0]),
+    }
+}
+
+fn event(message: &[u8], physical: u16) -> Option<Event> {
+    match *message {
+        [header, STANDBY] if header >> 4 == TV => Some(Event::Standby),
+        [header, REQUEST_ACTIVE_SOURCE] if header >> 4 == TV => Some(Event::Asked),
+        _ if message.get(1) != Some(&ACTIVE_SOURCE) && switched(message, physical) == Some(true) => Some(Event::Selected),
+        _ => None,
+    }
+}
+
+/// `struct cec_msg` of `linux/cec.h`.
+#[repr(C)]
+#[derive(Default)]
+struct Msg {
+    tx_ts: u64,
+    rx_ts: u64,
+    len: u32,
+    timeout: u32,
+    sequence: u32,
+    flags: u32,
+    msg: [u8; 16],
+    reply: u8,
+    rx_status: u8,
+    tx_status: u8,
+    errors: [u8; 4],
+}
+
+const fn ioc(direction: u32, number: u32, size: usize) -> libc::Ioctl {
+    (direction << 30 | (size as u32) << 16 | (b'a' as u32) << 8 | number) as libc::Ioctl
+}
+
+const G_PHYS_ADDR: libc::Ioctl = ioc(2, 1, 2);
+/// `struct cec_log_addrs` is 92 bytes: four addresses, then their mask.
+const G_LOG_ADDRS: libc::Ioctl = ioc(2, 3, 92);
+const TRANSMIT: libc::Ioctl = ioc(3, 5, size_of::<Msg>());
+const RECEIVE: libc::Ioctl = ioc(3, 6, size_of::<Msg>());
+const S_MODE: libc::Ioctl = ioc(1, 9, 4);
+/// Initiator, and a follower among others.
+const MODE: u32 = 0x11;
+const TX_OK: u8 = 1;
+const RX_OK: u8 = 1;
+const RX_FEATURE_ABORT: u8 = 4;
+/// The longest a TV takes to answer.
+const REPLY_MS: u32 = 1000;
+
+/// The first `/dev/cec*` whose cable leads to a TV; the Pi 4 has one per HDMI port.
+#[derive(Default)]
+pub struct Device(Mutex<Option<Arc<File>>>);
+
+/// # Safety: `value` must be what `request` expects.
+unsafe fn ioctl<T>(file: &File, request: libc::Ioctl, value: &mut T) -> bool {
+    // SAFETY: the caller's.
+    unsafe { libc::ioctl(file.as_raw_fd(), request, std::ptr::from_mut(value)) == 0 }
+}
+
+fn physical(file: &File) -> Option<u16> {
+    let mut address = 0xffff_u16;
+    // SAFETY: the request writes one u16.
+    let read = unsafe { ioctl(file, G_PHYS_ADDR, &mut address) };
+    (read && address != 0xffff).then_some(address)
+}
+
+impl Device {
+    fn open(&self) -> Option<Arc<File>> {
+        let mut held = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if held.as_deref().and_then(physical).is_none() {
+            *held = (0..4).find_map(|n| {
+                let file = OpenOptions::new().read(true).write(true).open(format!("/dev/cec{n}")).ok()?;
+                physical(&file)?;
+                let mut mode = MODE;
+                // SAFETY: the request reads one u32.
+                unsafe { ioctl(&file, S_MODE, &mut mode) }.then(|| Arc::new(file))
+            });
+        }
+        held.clone()
+    }
+}
+
+impl Device {
+    fn send(&self, message: &[u8], reply: u8) -> Option<Msg> {
+        let file = self.open()?;
+        let timeout = if reply == 0 { 0 } else { REPLY_MS };
+        let mut msg = Msg { len: message.len() as u32, timeout, reply, ..Msg::default() };
+        msg.msg[..message.len()].copy_from_slice(message);
+        // SAFETY: the request's own struct.
+        unsafe { ioctl(&file, TRANSMIT, &mut msg) }.then_some(msg)
+    }
+}
+
+impl Adapter for Device {
+    fn address(&self) -> Option<(u8, u16)> {
+        let file = self.open()?;
+        let mut claimed = [0u32; 23];
+        // SAFETY: 92 aligned bytes, the size in the request.
+        if !unsafe { ioctl(&file, G_LOG_ADDRS, &mut claimed) } {
+            return None;
+        }
+        let bytes = claimed[0].to_ne_bytes();
+        let mask = claimed[1].to_ne_bytes();
+        let claimed = u16::from_ne_bytes([mask[0], mask[1]]) != 0;
+        Some((claimed.then_some(bytes[0])?, physical(&file)?))
+    }
+
+    fn transmit(&self, message: &[u8]) -> bool {
+        self.send(message, 0).is_some_and(|msg| msg.tx_status & TX_OK != 0)
+    }
+
+    fn ask(&self, message: &[u8], reply: u8) -> bool {
+        self.send(message, reply).is_some_and(|msg| msg.rx_status & (RX_OK | RX_FEATURE_ABORT) == RX_OK)
+    }
+
+    fn receive(&self) -> Option<Vec<u8>> {
+        let Some(file) = self.open() else {
+            thread::sleep(Duration::from_secs(1));
+            return None;
+        };
+        let mut msg = Msg { timeout: 1000, ..Msg::default() };
+        // SAFETY: the request's own struct.
+        if unsafe { ioctl(&file, RECEIVE, &mut msg) } {
+            return msg.msg.get(..msg.len as usize).map(<[u8]>::to_vec);
+        }
+        if std::io::Error::last_os_error().raw_os_error() != Some(libc::ETIMEDOUT) {
+            *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            thread::sleep(Duration::from_secs(1));
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Takes what is sent to the addresses in `takes`.
+    #[derive(Default)]
+    struct Bus {
+        sent: Mutex<Vec<Vec<u8>>>,
+        takes: Vec<u8>,
+    }
+
+    impl Adapter for Bus {
+        fn address(&self) -> Option<(u8, u16)> {
+            Some((4, 0x2000))
+        }
+
+        fn transmit(&self, message: &[u8]) -> bool {
+            self.sent.lock().unwrap().push(message.to_vec());
+            self.takes.contains(&(message[0] & 0x0f))
+        }
+
+        fn ask(&self, message: &[u8], _reply: u8) -> bool {
+            self.transmit(message)
+        }
+
+        fn receive(&self) -> Option<Vec<u8>> {
+            None
+        }
+    }
+
+    #[test]
+    fn waking_turns_the_tv_on_and_takes_the_input() {
+        let bus = Bus::default();
+        wake(&bus);
+        assert_eq!(*bus.sent.lock().unwrap(), [vec![0x40, 0x04], vec![0x4f, 0x82, 0x20, 0x00]]);
+    }
+
+    #[test]
+    fn volume_goes_to_who_reports_its_level_and_says_when_nobody_does() {
+        let tv = Bus { takes: vec![TV], ..Bus::default() };
+        let mut takes = None;
+        assert!(volume(&tv, &mut takes, Key::VolumeUp));
+        assert!(volume(&tv, &mut takes, Key::VolumeUp));
+        let (press, release) = (vec![0x40, 0x44, 0x41], vec![0x40, 0x45]);
+        assert_eq!(*tv.sent.lock().unwrap(), [vec![0x45, 0x71], vec![0x40, 0x71], press.clone(), release.clone(), press, release]);
+        let bar = Bus { takes: vec![AUDIO, TV], ..Bus::default() };
+        assert!(volume(&bar, &mut None, Key::Mute));
+        assert_eq!(*bar.sent.lock().unwrap(), [vec![0x45, 0x71], vec![0x45, 0x44, 0x43], vec![0x45, 0x45]]);
+        assert!(!volume(&Bus::default(), &mut None, Key::VolumeDown));
+    }
+
+    #[test]
+    fn what_the_tv_does_reaches_the_app() {
+        assert_eq!(event(&[0x0f, 0x36], 0x2000), Some(Event::Standby));
+        assert_eq!(event(&[0x04, 0x36], 0x2000), Some(Event::Standby));
+        assert_eq!(event(&[0x5f, 0x36], 0x2000), None, "the soundbar");
+        assert_eq!(event(&[0x0f, 0x86, 0x20, 0x00], 0x2000), Some(Event::Selected));
+        assert_eq!(event(&[0x0f, 0x80, 0x10, 0x00, 0x20, 0x00], 0x2000), Some(Event::Selected));
+        assert_eq!(event(&[0x0f, 0x86, 0x10, 0x00], 0x2000), None, "another input");
+        assert_eq!(event(&[0x0f, 0x85], 0x2000), Some(Event::Asked));
+        assert_eq!(event(&[0x0f, 0x82, 0x20, 0x00], 0x2000), None);
+    }
+
+    #[test]
+    fn the_tv_gets_its_answers() {
+        let state = State::default();
+        let said = |message: &[u8]| answer(message, 4, 0x2000, &state);
+        assert_eq!(said(&[0x04, 0x8f]), Some(vec![0x40, 0x90, 0]));
+        assert_eq!(said(&[0x04, 0x8d, 0x02]), Some(vec![0x40, 0x8e, 0]));
+        assert_eq!(said(&[0x04, 0x99]), Some(vec![0x40, 0x00, 0x99, 0]));
+        assert_eq!(said(&[0x04, 0x44, 0x41]), None, "a button");
+        assert_eq!(said(&[0x04]), None, "a poll");
+        assert_eq!(said(&[0x0f, 0x85]), None, "the TV is elsewhere");
+        state.active.store(true, Ordering::SeqCst);
+        assert_eq!(said(&[0x0f, 0x85]), Some(vec![0x4f, 0x82, 0x20, 0x00]));
+        state.asleep.store(true, Ordering::SeqCst);
+        assert_eq!(said(&[0x0f, 0x85]), None);
+        assert_eq!(said(&[0x04, 0x8f]), Some(vec![0x40, 0x90, 1]));
+    }
+
+    #[test]
+    fn the_structures_have_the_sizes_of_the_kernel() {
+        assert_eq!(size_of::<Msg>(), 56);
+        assert_eq!([G_PHYS_ADDR, G_LOG_ADDRS, TRANSMIT, S_MODE].map(|n| n as u32), [0x8002_6101, 0x805c_6103, 0xc038_6105, 0x4004_6109]);
+    }
+}

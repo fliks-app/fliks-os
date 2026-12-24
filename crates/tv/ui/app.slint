@@ -10,6 +10,7 @@ import { Meta } from "components/meta.slint";
 import { TopBar } from "components/topbar.slint";
 import { Notice } from "components/notice.slint";
 import { Dialog, Toast, VolumePopup } from "components/overlay.slint";
+import { StandbyCover, StandbyData } from "components/standby.slint";
 import { Stage, Backdrop } from "components/stage.slint";
 import { AddressPage, AddressData } from "pages/address.slint";
 import { CodePage, CodeData } from "pages/code.slint";
@@ -30,6 +31,7 @@ import { Note } from "components/status.slint";
 import { RemoteKey } from "components/remote.slint";
 
 export { Row, RowKind, RowIcon, Head, Sub, Title, Btn, SheetButton, Note, RemoteKey }
+export { StandbyData }
 export { SettingsData, ListData, EntryData, WelcomeData, PhoneData }
 export { Ui, Screen, Caption, StageState, Transition, KeyboardData, Card, Meta, HomeRow, SeasonRow, EpisodeRow, PlayerChoice, Stat, StatLine }
 export { Motion, AddressData, CodeData, HomeData, GridData, SearchData, FilmData, SeriesData, PlayerData }
@@ -97,6 +99,11 @@ export component AppWindow inherits Window {
     VolumePopup {
         width: frame.width;
         height: frame.height;
+    }
+
+    StandbyCover {
+        width: root.width;
+        height: root.height;
     }
 
     // The splash's picture, at its very place, until the first page is ready.

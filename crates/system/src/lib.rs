@@ -3,7 +3,9 @@
 pub mod audio;
 pub mod bluetooth;
 pub mod bus;
+pub mod cec;
 pub mod device;
 pub mod input;
 pub mod network;
+pub mod power;
 pub mod remotes;

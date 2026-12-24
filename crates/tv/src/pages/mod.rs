@@ -94,6 +94,8 @@ pub enum Cmd {
     AskSignOut,
     /// The output of the sound, or how it is mixed, changed.
     Sound,
+    Standby,
+    Restart,
 }
 
 /// What a page works with.
@@ -122,6 +124,8 @@ pub struct Cx {
     pub heard: Vec<DeviceId>,
     /// Where the sound goes, for films, music and the volume alike.
     pub sound: audio::Sound,
+    /// The sleep timer: the minutes chosen and when they end.
+    pub sleep: Option<(u32, std::time::Instant)>,
 }
 
 impl Cx {
@@ -144,10 +148,10 @@ pub fn remote_key(key: Key) -> RemoteKey {
         Key::Back => RemoteKey::Back,
         Key::Home => RemoteKey::Home,
         Key::Menu => RemoteKey::Menu,
-        Key::PlayPause => RemoteKey::Play,
+        Key::PlayPause | Key::Play | Key::Pause => RemoteKey::Play,
         Key::Rewind => RemoteKey::Rewind,
         Key::Forward => RemoteKey::Forward,
-        Key::VolumeUp | Key::VolumeDown | Key::Mute => RemoteKey::None,
+        Key::VolumeUp | Key::VolumeDown | Key::Mute | Key::Power | Key::Stop => RemoteKey::None,
     }
 }
 

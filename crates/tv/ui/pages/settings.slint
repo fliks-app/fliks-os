@@ -7,6 +7,8 @@ import { Spinner } from "../components/spinner.slint";
 import { Remote, RemoteKey, KeyName } from "../components/remote.slint";
 
 export global SettingsData {
+    /// False while the top bar or a dialog has the focus.
+    in property <bool> focused;
     // 0 network, 1 Bluetooth, 2 picture, 3 sound, 4 playback, 5 power, 6 server, 7 system
     in property <int> section;
     // The ones listed, in order.
@@ -29,7 +31,7 @@ export component SettingsPage inherits Rectangle {
             : id == 2 ? @tr("Picture")
             : id == 3 ? @tr("Sound")
             : id == 4 ? @tr("Playback")
-            : id == 5 ? @tr("Power")
+            : id == 5 ? @tr("Sleep and TV")
             : id == 6 ? @tr("Server and account")
             : @tr("System");
         x: 68px;
@@ -37,7 +39,8 @@ export component SettingsPage inherits Rectangle {
         width: 480px;
         height: 80px;
         border-radius: Theme.radius-key;
-        background: SettingsData.section != id ? transparent : SettingsData.inside ? Theme.s2 : Theme.tx;
+        property <bool> lit: SettingsData.focused && !SettingsData.inside;
+        background: SettingsData.section != id ? transparent : self.lit ? Theme.tx : Theme.s2;
         animate background { duration: Motion.quick; easing: Motion.enter; }
         Icon {
             x: 28px;
@@ -51,7 +54,7 @@ export component SettingsPage inherits Rectangle {
                 : id == 5 ? @image-url("../icons/power.svg")
                 : id == 6 ? @image-url("../icons/server.svg")
                 : @image-url("../icons/settings.svg");
-            colorize: SettingsData.section != id ? Theme.mu : SettingsData.inside ? Theme.tx : Theme.bg;
+            colorize: SettingsData.section != id ? Theme.mu : parent.lit ? Theme.bg : Theme.tx;
         }
         Label {
             x: 84px;
@@ -59,7 +62,7 @@ export component SettingsPage inherits Rectangle {
             text: name;
             font-size: Theme.lead;
             font-weight: 600;
-            color: SettingsData.section != id ? Theme.mu : SettingsData.inside ? Theme.tx : Theme.bg;
+            color: SettingsData.section != id ? Theme.mu : parent.lit ? Theme.bg : Theme.tx;
         }
     }
     Sheet {

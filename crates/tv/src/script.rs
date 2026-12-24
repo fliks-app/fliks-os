@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use fliks_core::focus::Key;
 use slint::{ComponentHandle, Timer, Weak};
 
-use crate::{AppWindow, app};
+use crate::AppWindow;
+use crate::app::{self, App};
 
 pub fn start(window: &AppWindow) {
     if let Ok(path) = std::env::var("FLIKS_TV_CONTROL") {
@@ -63,11 +64,18 @@ fn step(window: Weak<AppWindow>, mut steps: VecDeque<String>, after: Duration, s
             "volup" => Some(Key::VolumeUp),
             "voldown" => Some(Key::VolumeDown),
             "mute" => Some(Key::Mute),
+            "power" => Some(Key::Power),
+            "play" => Some(Key::Play),
+            "pause" => Some(Key::Pause),
+            "stop" => Some(Key::Stop),
             _ => None,
         };
         match (command, key) {
             (_, Some(key)) => app::with(|a| a.key(key)),
             ("wait", _) => wait = Duration::from_millis(arg.parse().unwrap_or(500)),
+            ("tvoff", _) => app::with(|a| a.tv(fliks_system::cec::Event::Standby)),
+            // The delays of the screen saver and of the sleep timer, at once.
+            ("idle", _) => app::with(App::pretend_idle),
             ("size", _) => {
                 if let (Some(window), Some((w, h))) = (window.upgrade(), arg.split_once('x')) {
                     window.window().set_size(slint::PhysicalSize::new(w.parse().unwrap_or(1920), h.parse().unwrap_or(1080)));

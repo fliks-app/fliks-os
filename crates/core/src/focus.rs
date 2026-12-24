@@ -16,6 +16,10 @@ pub enum Key {
     VolumeUp,
     VolumeDown,
     Mute,
+    Power,
+    Play,
+    Pause,
+    Stop,
 }
 
 /// Where focus lands when it changes row.

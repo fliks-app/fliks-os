@@ -5,6 +5,7 @@ mod bar;
 mod first_run;
 mod remote;
 mod sound;
+pub mod standby;
 pub mod volume;
 
 use std::cell::RefCell;
@@ -18,6 +19,7 @@ use fliks_core::api::Client;
 use fliks_core::focus::Key;
 use fliks_core::keyboard::Keyboard;
 use fliks_core::memory::Memory;
+use fliks_core::playback::Player;
 use fliks_core::remote::Answer;
 use fliks_system::bluetooth as bt;
 use fliks_system::input::{self, Action};
@@ -115,8 +117,10 @@ pub fn start(
         last: RemoteKey::None,
         heard: Vec::new(),
         sound: Default::default(),
+        sleep: None,
     };
     let volume = Volume::new();
+    let standby = standby::Standby::start(cx.sys.as_ref());
     let mut app = App {
         nav: Nav::default(),
         cx,
@@ -144,6 +148,7 @@ pub fn start(
         started: Instant::now(),
         retry: Timer::default(),
         booting: false,
+        standby,
     };
     app.video.set_volume(app.volume.level());
     app.watch_sound();
@@ -166,6 +171,7 @@ pub fn start(
         app.reset(Box::new(Blank));
         app.advance(None);
     }
+    app.take_input();
     app.update();
     APP.set(Some(app));
     Ok(())
@@ -218,10 +224,11 @@ pub struct App {
     retry: Timer,
     /// The first real page is ready: the boot logo is on its way out.
     booting: bool,
+    standby: standby::Standby,
 }
 
-/// Keys closer than this come from a held arrow.
-const HELD: Duration = Duration::from_millis(100);
+/// Keys closer than this come from a held arrow: the kernel repeats a TV remote's every 125 ms.
+const HELD: Duration = Duration::from_millis(200);
 /// Between two tries of a page whose server cannot be reached.
 const RETRY: Duration = Duration::from_secs(2);
 /// How long the boot logo waits for the network before the failure shows.
@@ -432,6 +439,8 @@ impl App {
                     }
                     Cmd::AskSignOut => self.confirm = Some(false),
                     Cmd::Sound => self.apply_sound(),
+                    Cmd::Standby => self.sleep(),
+                    Cmd::Restart => self.restart(),
                 }
             }
         }
@@ -492,6 +501,9 @@ impl App {
             return self.greet(device);
         }
         let input::Event::Button { device, code, key, action } = event else { return };
+        if self.stirs(device, code, action) {
+            return;
+        }
         if !self.cx.heard.contains(&device) {
             self.cx.heard.push(device);
         }
@@ -539,10 +551,22 @@ impl App {
     pub fn key(&mut self, key: Key) {
         self.cx.running = self.pressed.elapsed() < HELD;
         self.pressed = Instant::now();
+        if self.wake() {
+            return;
+        }
+        if key == Key::Power {
+            return self.sleep();
+        }
         if self.volume_key(key) {
             return;
         }
+        // Play and Pause are one button to the pages; a player is only told what changes it.
+        let paused = self.playing.is_some().then(|| self.video.position().paused);
+        let Some(key) = transport(key, paused) else { return };
         if self.playing.is_some() {
+            if key == Key::Stop {
+                return self.close_player();
+            }
             return self.player_key(key);
         }
         if let Some(yes) = self.confirm {
@@ -611,7 +635,9 @@ impl App {
         ui.set_toast_shown(self.toast.1);
         self.volume.render(&ui);
         // The pages are neither drawn nor asked for pictures under the player.
-        if self.render_player() {
+        let player = self.render_player();
+        self.render_standby();
+        if player {
             return;
         }
         stage.set_kind(self.nav.kind());
@@ -700,6 +726,16 @@ impl App {
     }
 }
 
+/// The key to act on; `paused` is the player's state, `None` without one.
+fn transport(key: Key, paused: Option<bool>) -> Option<Key> {
+    match key {
+        Key::Play if paused == Some(false) => None,
+        Key::Pause if paused == Some(true) => None,
+        Key::Play | Key::Pause => Some(Key::PlayPause),
+        key => Some(key),
+    }
+}
+
 /// Whether holding the button does it again: moving, deleting and the volume.
 fn repeats(key: Key, keyboard: Option<&Keyboard>) -> bool {
     match key {
@@ -713,6 +749,20 @@ fn repeats(key: Key, keyboard: Option<&Keyboard>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn play_never_pauses() {
+        assert_eq!(transport(Key::Play, Some(false)), None);
+        assert_eq!(transport(Key::Play, Some(true)), Some(Key::PlayPause));
+        assert_eq!(transport(Key::Pause, Some(true)), None);
+        assert_eq!(transport(Key::Pause, Some(false)), Some(Key::PlayPause));
+        assert_eq!(transport(Key::Stop, Some(false)), Some(Key::Stop));
+    }
+
+    #[test]
+    fn a_held_arrow_of_a_tv_remote_is_held() {
+        assert!(HELD > Duration::from_millis(125));
+    }
 
     #[test]
     fn ok_does_not_repeat() {

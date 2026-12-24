@@ -23,6 +23,11 @@ impl App {
             Event::Superseded(sid) => return self.playing.iter().for_each(|p| p.taken_over(&sid)),
             Event::Reachable => return self.cx.images.retry_failed(),
         };
+        self.used();
+        // Only what puts something on screen brings the box out of standby.
+        if matches!(action, Action::Load(_) | Action::Browse { .. } | Action::Play | Action::Toggle | Action::Next) {
+            self.wake();
+        }
         match action {
             Action::Load(load) => {
                 (self.bar, self.confirm) = (None, None);

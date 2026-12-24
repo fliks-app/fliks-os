@@ -341,17 +341,17 @@ mod tests {
         let id = DeviceId { vendor: 0x171, product: 0x43e };
         let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(matches!(next(), Event::Added(d) if d.id == id && d.name == "AR"));
-        for (kind, code, value) in [(4, 4, 7), (1, 403, 1), (0, 0, 0), (1, 403, 2), (1, 403, 0), (1, 116, 1)] {
+        for (kind, code, value) in [(4, 4, 7), (1, 403, 1), (0, 0, 0), (1, 403, 2), (1, 403, 0), (1, 240, 1)] {
             pipe.write_all(&record(kind, code, value)).unwrap();
         }
         let button = |code, key, action| Event::Button { device: id, code, key, action };
         assert_eq!(next(), button(403, Some(Key::Rewind), Action::Press));
         assert_eq!(next(), button(403, Some(Key::Rewind), Action::Repeat));
         assert_eq!(next(), button(403, Some(Key::Rewind), Action::Release));
-        assert_eq!(next(), button(116, None, Action::Press));
+        assert_eq!(next(), button(240, None, Action::Press));
         fs::remove_file(&node).unwrap();
         drop(pipe);
-        assert_eq!(next(), button(116, None, Action::Release));
+        assert_eq!(next(), button(240, None, Action::Release));
         assert!(matches!(next(), Event::Removed(_)));
         fs::remove_dir_all(root).unwrap();
     }
