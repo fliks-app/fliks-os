@@ -44,6 +44,8 @@ pub enum Leave {
     SignIn,
     /// Steps of the sound delay, which the app keeps by output.
     SoundDelay(i32),
+    /// The quality to keep for what plays after.
+    Quality(Option<String>),
 }
 
 #[derive(Clone, Copy)]
@@ -190,6 +192,7 @@ impl Session {
     ) {
         let Picks { audio, subtitle } = memory.get(&key(&client, self.target.media));
         self.start_at = load.at;
+        self.quality = habits.quality.clone();
         let request = Request {
             wake: Some(|| drop(slint::invoke_from_event_loop(|| crate::app::with(crate::app::App::player_tick)))),
             media_id: self.target.media,
@@ -471,7 +474,7 @@ impl Session {
                 self.controls.menu = Some((menu, row));
                 return Some(Leave::SoundDelay(-self.sound_delay / DELAY_STEP));
             }
-            Action::Choose(menu, row) => self.choose(menu, row, client, memory, video),
+            Action::Choose(menu, row) => return self.choose(menu, row, client, memory, video),
             Action::Adjust(menu, row, way) if self.is_delay(menu, row) => self.shift_subtitles(video, way),
             Action::Adjust(menu, row, way) if self.is_sound_delay(menu, row) => return Some(Leave::SoundDelay(way)),
             Action::Adjust(..) => {}
@@ -554,16 +557,15 @@ impl Session {
             | remote::Action::Volume(_)
             | remote::Action::Mute(_) => return Err("no_player"),
         };
-        self.choose(menu, row, client, memory, video);
-        Ok(None)
+        Ok(self.choose(menu, row, client, memory, video))
     }
 
-    fn choose(&mut self, menu: Menu, row: usize, client: &Client, memory: &mut Memory, video: &mut Video) {
-        let Some(playback) = self.playback.as_mut() else { return };
+    fn choose(&mut self, menu: Menu, row: usize, client: &Client, memory: &mut Memory, video: &mut Video) -> Option<Leave> {
+        let playback = self.playback.as_mut()?;
         let title = key(client, self.target.media);
         let stored = match menu {
             Menu::Audio => {
-                let Some(track) = playback.info().audio.get(row) else { return };
+                let track = playback.info().audio.get(row)?;
                 let value = remembered_audio(track);
                 playback.select_audio(video, row);
                 memory.change(&title, |p| p.audio = Some(value))
@@ -580,14 +582,16 @@ impl Session {
                 self.reopening = quality != self.quality;
                 self.quality = quality;
                 playback.select_quality(self.quality.clone());
-                Ok(())
+                // Row 1 is the best quality: kept as none, so every title gets its own best.
+                return Some(Leave::Quality(self.quality.clone().filter(|_| row > 1)));
             }
             // Handled where the key is.
-            Menu::More | Menu::Speed | Menu::Chapters | Menu::Versions => return,
+            Menu::More | Menu::Speed | Menu::Chapters | Menu::Versions => return None,
         };
         if let Err(e) = stored {
             eprintln!("cannot remember the choice: {e}");
         }
+        None
     }
 }
 
