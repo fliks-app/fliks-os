@@ -29,6 +29,7 @@ impl App {
                 self.cx.music.iter().for_each(|m| m.music.taken_over(&sid));
                 return self.playing.iter().for_each(|p| p.taken_over(&sid));
             }
+            Event::Reachable => return self.cx.images.retry_failed(),
         };
         match action {
             // The account is changing.

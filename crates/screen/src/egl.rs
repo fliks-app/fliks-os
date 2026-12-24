@@ -37,8 +37,9 @@ impl Egl {
             .into_iter()
             .find(|&c| api.get_config_attrib(display, c, egl::NATIVE_VISUAL_ID) == Ok(gbm::Format::Argb8888 as i32))
             .ok_or_else(|| error("no EGL config for ARGB8888 with a stencil"))?;
-        let context =
-            api.create_context(display, config, None, &[egl::CONTEXT_CLIENT_VERSION, 3, egl::NONE]).context("OpenGL ES 3 context")?;
+        // ES 3, else 2: VideoCore IV stops at 2.
+        let context_of = |version| api.create_context(display, config, None, &[egl::CONTEXT_CLIENT_VERSION, version, egl::NONE]);
+        let context = context_of(3).or_else(|_| context_of(2)).context("OpenGL ES context")?;
         // SAFETY: the GBM surface outlives the EGL surface.
         let surface = unsafe { api.create_window_surface(display, config, output.surface().as_raw() as *mut c_void, None) }
             .context("EGL window surface")?;

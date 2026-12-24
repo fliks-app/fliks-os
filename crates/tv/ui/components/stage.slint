@@ -6,7 +6,8 @@ import { Ui } from "../ui.slint";
 export component Stage inherits Rectangle {
     private property <float> shown: StageState.leaving || StageState.player ? 0 : 1;
     animate shown {
-        duration: StageState.leaving ? Motion.quick : StageState.player ? Motion.slow
+        // Calm: the page is swapped at once.
+        duration: Motion.calm ? 0ms : StageState.leaving ? Motion.quick : StageState.player ? Motion.slow
             // Its parts arrive by themselves.
             : StageState.kind == Transition.open ? 0ms : Motion.base;
         easing: StageState.leaving ? Motion.leave : Motion.enter;
@@ -56,7 +57,7 @@ export component Stage inherits Rectangle {
 export component Backdrop inherits Rectangle {
     opacity: StageState.picture ? 0 : 1;
     visible: self.opacity > 0;
-    animate opacity { duration: Motion.slow; easing: Motion.enter; }
+    animate opacity { duration: Motion.calm ? 0ms : Motion.slow; easing: Motion.enter; }
     transform-scale: StageState.player ? 1 + Motion.zoom : 1;
     animate transform-scale { duration: Motion.slow; easing: Motion.enter; }
     Image {
@@ -67,7 +68,7 @@ export component Backdrop inherits Rectangle {
         // A full-screen layer costs the Pi's GPU: not drawn once the other hides it.
         visible: self.opacity > 0 && upper.opacity < 1;
         opacity: Ui.backdrop-shown ? 1 : 0;
-        animate opacity { duration: Motion.slow; easing: Motion.enter; }
+        animate opacity { duration: Motion.calm ? 0ms : Motion.slow; easing: Motion.enter; }
     }
     upper := Image {
         width: parent.width;
@@ -76,6 +77,6 @@ export component Backdrop inherits Rectangle {
         source: Ui.backdrop-b;
         visible: self.opacity > 0;
         opacity: Ui.backdrop-shown && Ui.backdrop-b-front ? 1 : 0;
-        animate opacity { duration: Motion.slow; easing: Motion.enter; }
+        animate opacity { duration: Motion.calm ? 0ms : Motion.slow; easing: Motion.enter; }
     }
 }

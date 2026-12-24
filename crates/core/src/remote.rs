@@ -78,6 +78,8 @@ pub enum Event {
     },
     /// Another device took this playback session over.
     Superseded(String),
+    /// The server answers again after it could not be reached.
+    Reachable,
 }
 
 /// What became of a command, for the app that sent it.
@@ -161,16 +163,16 @@ pub fn acknowledge(client: &Client, answer: &Answer) {
 
 /// Runs for as long as the app does. `name` is what the other apps show for this device.
 pub fn listen(client: &Client, name: &RwLock<String>, each: impl Fn(Event)) {
-    let mut registered = String::new();
+    let (mut registered, mut lost) = (String::new(), false);
     loop {
         if client.signed_in() {
-            turn(client, name, &mut registered, &each);
+            turn(client, name, &mut registered, &mut lost, &each);
         }
         std::thread::sleep(POLL);
     }
 }
 
-fn turn(client: &Client, name: &RwLock<String>, registered: &mut String, each: &impl Fn(Event)) {
+fn turn(client: &Client, name: &RwLock<String>, registered: &mut String, lost: &mut bool, each: &impl Fn(Event)) {
     let name = name.read().map(|n| n.clone()).unwrap_or_default();
     if (client.target().is_none() || *registered != name) && register(client, &name).is_ok() {
         *registered = name;
@@ -178,10 +180,15 @@ fn turn(client: &Client, name: &RwLock<String>, registered: &mut String, each: &
     let Some(target) = client.target() else { return };
     let account = client.turn();
     match client.get_as::<Vec<Value>>(account, &format!("/api/remote/commands?targetId={}", encode(&target))) {
-        Ok(events) => events.iter().for_each(|event| read(client, account, event, each)),
+        Ok(events) => {
+            if std::mem::take(lost) {
+                each(Event::Reachable);
+            }
+            events.iter().for_each(|event| read(client, account, event, each));
+        }
         // The server restarted, or the account changed.
         Err(Error::Status(404)) => client.set_target(None),
-        Err(_) => {}
+        Err(_) => *lost = true,
     }
 }
 
@@ -273,20 +280,20 @@ mod tests {
         let (name, mut registered) = (RwLock::new("Salon".to_string()), String::new());
         let events = Mutex::new(Vec::new());
         let each = |e| events.lock().unwrap().push(e);
-        turn(&c, &name, &mut registered, &each);
+        turn(&c, &name, &mut registered, &mut false, &each);
         let pause = Event::Command { id: Asked { id: "c1".into(), turn: c.turn() }, action: Action::Pause };
         assert_eq!(*events.lock().unwrap(), [pause, Event::Superseded("s1".into())]);
         assert_eq!(count(r#""cmdId":"c2","refused":"unsupported_action""#), 1);
 
-        turn(&c, &name, &mut registered, &each);
+        turn(&c, &name, &mut registered, &mut false, &each);
         assert_eq!(count("/register"), 1);
         *name.write().unwrap() = "Chambre".into();
-        turn(&c, &name, &mut registered, &each);
+        turn(&c, &name, &mut registered, &mut false, &each);
         assert_eq!((count("/register"), count("Chambre")), (2, 1));
         *forgotten.lock().unwrap() = true;
-        turn(&c, &name, &mut registered, &each);
+        turn(&c, &name, &mut registered, &mut false, &each);
         assert_eq!(c.target(), None);
-        turn(&c, &name, &mut registered, &each);
+        turn(&c, &name, &mut registered, &mut false, &each);
         assert_eq!((count("/register"), c.target().as_deref()), (3, Some("box#native")));
         cleanup(&c);
     }

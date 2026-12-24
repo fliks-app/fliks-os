@@ -75,7 +75,8 @@ impl App {
 
     pub fn caps(&self) -> DeviceCaps {
         // ponytail: no HDR until the screen says what the TV takes.
-        DeviceCaps { name: self.cx.prefs.name().into(), hdr10: false, h264_4k: self.cx.sys.h264_4k() }
+        let able = self.cx.sys.abilities();
+        DeviceCaps { name: self.cx.prefs.name().into(), hdr10: false, h264_4k: able.h264_4k, hevc: able.hevc }
     }
 
     /// The signed-in person's preferred languages.
@@ -199,7 +200,7 @@ impl App {
         let leave = session.tick(&mut self.video, &mut sheet);
         let failed = session.unanswered();
         let (id, due) = (session.id, !session.released && session.picture_since.is_some_and(|at| at.elapsed() >= RELEASE));
-        if let Some(file) = sheet {
+        if let Some(file) = sheet.filter(|_| self.cx.sys.abilities().seek_pictures) {
             let client = self.cx.client.clone();
             std::thread::spawn(move || {
                 let sheet = Sheet::load(&client, file);
