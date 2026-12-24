@@ -733,6 +733,7 @@ impl Page for GridPage {
         }
         self.draw_items(&data, cx, cx.focused && zone == Zone::Items);
         let on = |control| cx.focused && !self.picking && zone == control;
+        data.set_under_bar(cx.bar_open);
         data.set_cell_width(width);
         data.set_pitch_y(self.pitch());
         data.set_scroll(if self.view == View::Songs { 0.0 } else { self.scroll() });

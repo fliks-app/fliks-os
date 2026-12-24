@@ -16,7 +16,6 @@ use crate::{AppWindow, CoverKind, HomeData, HomeRow, Screen};
 
 /// Where the rows start, under the title on top and once it has left.
 const LOW: f32 = 670.0;
-const HIGH: f32 = 56.0;
 /// A row: its heading, its posters, what is under the focused one, the space before the next.
 const HEAD: f32 = 60.0;
 const POSTERS: f32 = 300.0;
@@ -392,7 +391,7 @@ impl Page for HomePage {
             let follow = (here && cx.focused).then_some(&self.follow);
             shelf.draw(images, items, self.focus.col_of(r), follow, near, size);
         }
-        let from = if self.on_top { LOW } else { HIGH - tops.get(row).copied().unwrap_or(0.0) };
+        let from = if self.on_top { LOW } else { cx.high() - tops.get(row).copied().unwrap_or(0.0) };
         let rows = self.rows.iter().zip(shelves.iter().zip(&self.covers)).enumerate().map(|(r, (line, (shelf, covers)))| HomeRow {
             kind: line.kind,
             name: line.name.as_str().into(),
