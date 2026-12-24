@@ -43,6 +43,7 @@ reset() { # a box freshly written with 1.0.0, running slot A
 	  head -c 4096 /dev/zero; } > "$t/parts/select"
 	dt partition 2; dt tryboot 0
 	rm -rf "$t/work" "$t/then" "$t/minutes" "$t/source" "$t/fliks-data.state"; echo 100 > "$t/pid"; echo default > "$t/route"
+	mkdir -p "$t/fliks"; : > "$t/fliks/idle"
 	image 1.0.0; keys
 }
 make() { # version key [variant]
@@ -148,6 +149,15 @@ up confirm >/dev/null
 ok "network back late: confirmed" '[ "$(default)" = 3 ]'
 reset; rm "$t/route"; trial; up confirm >/dev/null
 ok "no network before the update: not asked after" '[ "$(default)" = 3 ]'
+
+reset; trial; rm "$t/fliks/idle"
+ok "app never says it is idle: not confirmed" 'not_confirmed'
+reset; trial; echo "rm -f \"$t/fliks/idle\"" > "$t/then"
+up confirm >/dev/null
+ok "something plays after the start: confirmed" '[ "$(default)" = 3 ]'
+reset; trial; rm "$t/fliks/idle"; echo "[ \$(wc -l < \"$t/minutes\") != 2 ] || : > \"$t/fliks/idle\"" > "$t/then"
+up confirm >/dev/null
+ok "idle said later: confirmed" '[ "$(default)" = 3 ]'
 
 back() { dt partition 2; dt tryboot 0; image 1.0.0; }
 reset; trial; back; up check-trial >/dev/null

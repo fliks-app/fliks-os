@@ -87,7 +87,8 @@ written counts as damaged; `state=replace` means formatting failed too.
 - `/etc/fliks-device`: model and name. Its presence means a real device.
 - DRM master by being the only program that opens the card. No seat manager.
 - **It must create `$RUNTIME_DIRECTORY/healthy` once its first screen is up**, else every update
-  is rolled back.
+  is rolled back. It must also create `$RUNTIME_DIRECTORY/idle` while nothing plays and remove it
+  while something does: updates wait for it, and one never seen is rolled back.
 - `/data/update/state`: the last update, `result=ok|failed|returned`, `version=`, `tries=`. No
   `result` while it is on trial.
 - To update: write the bundle under another name in `/data/fliks/update/`, then rename it to
