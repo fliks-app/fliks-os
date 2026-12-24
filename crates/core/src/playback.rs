@@ -71,7 +71,7 @@ fn jumped(last: Position, next: Position, elapsed: Duration) -> bool {
     (next.seconds - last.seconds - played).abs() > SEEK
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PlayerEvent {
     /// The file of the last `load` is open: tracks can be chosen, the position is real.
     Ready,
@@ -79,6 +79,13 @@ pub enum PlayerEvent {
     Failed,
     /// The file is open and this device cannot show it.
     Unplayable,
+    /// The data ran out before the position asked for was shown.
+    Unreached {
+        /// Whether the file was read to its last byte; `None` when its size is not known.
+        read: Option<bool>,
+        /// The time of the last data.
+        data_to: Option<f64>,
+    },
 }
 
 /// What a player does for the session and the controls. Every call returns at once.
@@ -95,6 +102,10 @@ pub trait Player {
     /// `plain`: text with no style of its own, so the viewer's height applies to it.
     fn set_subtitle(&mut self, source: Option<&SubtitleSource>, plain: bool);
     fn position(&self) -> Position;
+    /// The position is one asked for, not yet shown.
+    fn seeking(&self) -> bool {
+        false
+    }
     fn poll(&mut self) -> Option<PlayerEvent>;
 }
 
@@ -233,6 +244,8 @@ pub enum PlaybackError {
     Unavailable,
     /// The session or the player kept failing.
     Lost,
+    /// The file's data stops before its length says.
+    Truncated,
     Server(u16),
 }
 
@@ -337,6 +350,14 @@ enum Command {
     Unplayable {
         load: u64,
     },
+    Unreached {
+        load: u64,
+        read: Option<bool>,
+        data_to: Option<f64>,
+    },
+    /// The place and the pause asked for, which the picture may not show yet.
+    Seek(f64),
+    Pause(bool),
     Audio(usize),
     Subtitle(Option<usize>),
     Quality(Option<String>),
@@ -361,6 +382,8 @@ enum Update {
     Open(Box<Opened>),
     Reconnecting,
     Subtitle(Option<SubtitleSource>, Option<usize>),
+    /// What ran out was the end of the film.
+    Ended,
     Failed(PlaybackError),
     Superseded,
 }
@@ -441,6 +464,7 @@ impl Playback {
     pub fn set_paused(&mut self, player: &mut dyn Player, paused: bool) {
         self.paused = (!self.ready).then_some(paused);
         player.set_paused(paused);
+        self.send(Command::Pause(paused));
     }
 
     /// Chains what this session opened to what plays, for a session that waits its turn.
@@ -453,7 +477,7 @@ impl Playback {
                     player.line_up(Some(&opened.load));
                 }
                 Update::Failed(e) => return Err(e),
-                Update::Reopening | Update::Reconnecting | Update::Subtitle(..) | Update::Superseded => {}
+                Update::Reopening | Update::Reconnecting | Update::Subtitle(..) | Update::Ended | Update::Superseded => {}
             }
         }
         Ok(())
@@ -517,6 +541,7 @@ impl Playback {
                         player.set_subtitle(self.subtitle.as_ref(), self.info.plain_subtitle());
                     }
                 }
+                Update::Ended => notices.push(Notice::Ended),
                 Update::Failed(e) => {
                     self.ready = false;
                     player.stop();
@@ -565,9 +590,14 @@ impl Playback {
                     self.ready = false;
                     self.send(Command::PlayerFailed { load });
                 }
+                PlayerEvent::Unreached { read, data_to } => {
+                    self.ready = false;
+                    self.send(Command::Unreached { load, read, data_to });
+                }
             }
         }
-        if self.ready {
+        // A position only asked for must not become the resume point.
+        if self.ready && !player.seeking() {
             let (position, at) = (player.position(), Instant::now());
             let due = self
                 .sent
@@ -584,9 +614,10 @@ impl Playback {
         self.sent.is_some_and(|(last, _)| last.duration <= 0.0 && self.info.duration - last.seconds > CUT_SHORT)
     }
 
-    /// A seek made while the session reopens: the new load would undo it.
+    /// A seek made while nothing is open, or the session reopens: the next load would undo it.
     pub fn seeked(&mut self, seconds: f64) {
-        if self.stale {
+        self.send(Command::Seek(seconds));
+        if !self.ready {
             self.seek_to = Some(seconds);
         }
     }
@@ -761,7 +792,12 @@ struct Machine {
     queue_told: bool,
     /// The row the live session burns into the picture.
     burned: Option<i64>,
+    /// The last place shown; `target` and `wanted_paused` are what was asked since.
     position: Position,
+    target: Option<f64>,
+    wanted_paused: Option<bool>,
+    /// This film already ran out once with nothing shown.
+    ran_out: bool,
     /// The last position report of the live load; none until the player is ready.
     seen: Option<Instant>,
     beaten: Option<Instant>,
@@ -795,6 +831,9 @@ impl Machine {
             queue_told: true,
             burned: None,
             position,
+            target: None,
+            wanted_paused: None,
+            ran_out: false,
             seen: None,
             beaten: None,
             due: false,
@@ -947,14 +986,15 @@ impl Machine {
         let delivery = serde_json::from_value(Value::Object(answer.rest)).unwrap_or_default();
         self.info.delivery = Delivery { play_method: answer.play_method, ..delivery };
         self.info.qualities = answer.qualities.map(|q| q.0).unwrap_or_default();
-        self.position = Position { seconds: start, duration: self.info.duration, paused: self.position.paused };
+        let shown = if self.target.is_some() { self.position.seconds } else { start };
+        self.position = Position { seconds: shown, duration: self.info.duration, paused: self.position.paused };
         self.seen = None;
         self.loaded_at = start;
 
         let load = Load {
             url: self.play_url(&answer.play_url, start)?,
             start,
-            paused: self.position.paused,
+            paused: self.wanted_paused.unwrap_or(self.position.paused),
             audio_language: self.info.audio_index.and_then(|i| tracks::language(self.info.audio[i].language.as_deref())),
             music: self.request.track.map(|t| t.level),
         };
@@ -1019,15 +1059,17 @@ impl Machine {
         }
         match command {
             Command::Position { load, position, at } if load == self.load => self.report(position, at, now),
-            Command::Ended { load } if load == self.load => {
-                let end = self.position.duration.max(self.position.seconds);
-                self.position = Position { seconds: end, paused: true, ..self.position };
-                self.beat(now);
-                self.seen = None;
-            }
+            Command::Ended { load } if load == self.load => self.ended(now),
             Command::PlayerFailed { load } if load == self.load => self.recover(now),
             Command::Unplayable { load } if load == self.load => self.fail(PlaybackError::Unplayable),
-            Command::Position { .. } | Command::Ended { .. } | Command::PlayerFailed { .. } | Command::Unplayable { .. } => {}
+            Command::Unreached { load, read, data_to } if load == self.load => self.unreached(read, data_to, now),
+            Command::Position { .. }
+            | Command::Ended { .. }
+            | Command::PlayerFailed { .. }
+            | Command::Unplayable { .. }
+            | Command::Unreached { .. } => {}
+            Command::Seek(to) => self.target = Some(to),
+            Command::Pause(paused) => self.wanted_paused = Some(paused),
             Command::Audio(index) => {
                 self.info.audio_index = Some(index);
                 self.due = true;
@@ -1084,6 +1126,7 @@ impl Machine {
             self.attempts = 0;
         }
         self.position = Position { duration, ..next };
+        (self.target, self.wanted_paused, self.ran_out) = (None, None, false);
         self.seen = Some(at);
         if changed {
             self.beat(now);
@@ -1190,7 +1233,7 @@ impl Machine {
         self.attempts = 0;
         self.retry_at = None;
         self.drop_load();
-        if let Err(e) = self.open(Some(self.position.seconds)) {
+        if let Err(e) = self.open(Some(self.aim())) {
             self.retry(e, now);
         }
     }
@@ -1203,13 +1246,50 @@ impl Machine {
         self.again(now);
     }
 
+    /// Where a new session goes: the place asked for, else the last one shown.
+    fn aim(&self) -> f64 {
+        self.target.unwrap_or(self.position.seconds)
+    }
+
+    fn ended(&mut self, now: Instant) {
+        let end = self.position.duration.max(self.position.seconds);
+        self.position = Position { seconds: end, paused: true, ..self.position };
+        self.beat(now);
+        self.seen = None;
+    }
+
+    /// Nothing was shown: the end of the film, a cut file, or a stream that was refused or broke off.
+    fn unreached(&mut self, read: Option<bool>, data_to: Option<f64>, now: Instant) {
+        let at = self.aim();
+        let near = |to: f64| self.info.duration - to <= CUT_SHORT;
+        let (over, cut) = match (self.info.direct_play, read) {
+            (true, Some(true)) => (data_to.is_some_and(near), true),
+            // A size but nothing read to it, as a cut MP4: the file's the second time.
+            (true, Some(false)) => (false, std::mem::replace(&mut self.ran_out, true)),
+            (true, None) => (false, false),
+            // A converted film has no size to read to: only running out twice says it is over.
+            (false, _) => (std::mem::replace(&mut self.ran_out, true) && near(data_to.unwrap_or(at)), false),
+        };
+        match (over, cut) {
+            (true, _) => {
+                self.ended(now);
+                self.update(Update::Ended);
+            }
+            (false, true) => self.fail(PlaybackError::Truncated),
+            (false, false) => {
+                self.target = Some(at);
+                self.recover(now);
+            }
+        }
+    }
+
     /// A new session for the same playback.
     fn again(&mut self, now: Instant) {
         if self.down.is_some_and(|since| now - since > AWAY) {
-            self.position.paused = true;
+            (self.position.paused, self.wanted_paused) = (true, None);
         }
         self.drop_load();
-        match self.open(Some(self.position.seconds)) {
+        match self.open(Some(self.aim())) {
             Ok(()) => (self.down, self.waits) = (None, 0),
             Err(e) => self.retry(e, now),
         }

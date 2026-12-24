@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use away::Away;
 use fliks_core::playback::{Load, Player, PlayerEvent, Position, SubtitleSource};
-use fliks_screen::mpv::{Happened, Mpv, Surface};
+use fliks_screen::mpv::{Happened, Left, Mpv, Surface};
 use fliks_screen::{Display, Screen};
 use fliks_system::audio::Mix;
 use slint::{Timer, TimerMode};
@@ -27,7 +27,27 @@ fn broke_off(last: Position, music: bool, before: Option<f64>) -> bool {
     last.duration - last.seconds > CUT_SHORT && !again
 }
 
+/// Whether mpv's restart shows the position asked for: it also restarts where the data ran out.
+fn shown(seeking: Option<&str>, at: Option<f64>, data_to: Option<f64>) -> bool {
+    // A place or a last data unknown shows nothing: a stream refused restarts where it was asked.
+    seeking == Some("no") && at.zip(data_to).is_some_and(|(at, end)| at <= end + 1.0)
+}
+
+/// What the end of a file means. `unshown`: a film never reached the position asked for.
+/// An error after it `opened` is how mpv ends a cut MP4.
+fn ending(failed: bool, opened: bool, unshown: bool, cut: bool, left: Left) -> PlayerEvent {
+    // A stream refused gives a size of 0 or under the place read: it says nothing.
+    let size = left.file_size.filter(|&size| size > 0 && left.stream_pos.is_none_or(|at| at <= size));
+    let read = size.map(|size| left.stream_pos.is_some_and(|at| size - at <= 4 << 20));
+    match (unshown && (opened || !failed), failed || cut) {
+        (true, _) => PlayerEvent::Unreached { read, data_to: left.data_to },
+        (false, false) => PlayerEvent::Ended,
+        (false, true) => PlayerEvent::Failed,
+    }
+}
+
 /// A transcode not ready yet answers 503: retried for about 30 s before the player gives up. `%7%` carries the comma.
+/// The size and place read when a file closes depend on it too.
 const RECONNECT: &str =
     "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_on_http_error=%7%4xx,5xx,reconnect_delay_max=30";
 
@@ -82,6 +102,8 @@ pub struct Video {
     broke: Option<f64>,
     current: bool,
     ready: bool,
+    /// A position asked for that no picture or sound has come from yet.
+    sought: bool,
     last: Position,
     /// What was last loaded, to load it again when the screen changes.
     loaded: Option<Load>,
@@ -170,6 +192,7 @@ impl Video {
             broke: None,
             current: false,
             ready: false,
+            sought: false,
             last: Position::default(),
             loaded: None,
             away,
@@ -405,7 +428,7 @@ impl Player for Video {
         self.mpv.command_now(&["loadfile", &load.url, "replace", "-1", &options(&Load { paused, ..load.clone() })]);
         self.chained = None;
         self.entry = self.mpv.ask("playlist/0/id").and_then(|id| id.parse().ok()).unwrap_or(-1);
-        (self.current, self.ready) = (false, false);
+        (self.current, self.ready, self.sought) = (false, false, true);
         self.last = Position { seconds: load.start, duration: 0.0, paused };
         self.surface.active.set(load.music.is_none());
     }
@@ -432,7 +455,7 @@ impl Player for Video {
     }
 
     fn seek(&mut self, seconds: f64) {
-        self.last.seconds = seconds;
+        (self.last.seconds, self.sought) = (seconds, true);
         self.mpv.expect("time-pos", seconds.to_string());
         self.mpv.command(&["seek", &format!("{seconds:.3}"), "absolute"]);
     }
@@ -482,6 +505,10 @@ impl Player for Video {
         }
     }
 
+    fn seeking(&self) -> bool {
+        self.sought
+    }
+
     fn poll(&mut self) -> Option<PlayerEvent> {
         if self.ready {
             self.last = self.position();
@@ -489,7 +516,12 @@ impl Player for Video {
         while let Some(happened) = self.mpv.next() {
             match happened {
                 Happened::Started(entry) => self.current = entry == self.entry,
-                Happened::Restarted if self.current && !self.ready => {
+                Happened::Restarted if self.current => {
+                    let at = |name| self.mpv.ask(name).and_then(|v| v.parse().ok());
+                    self.sought &= !shown(self.mpv.ask("seeking").as_deref(), at("time-pos"), at("demuxer-cache-time"));
+                    if self.ready {
+                        continue;
+                    }
                     self.ready = true;
                     // The TV left while this was loading.
                     if self.away.held {
@@ -509,15 +541,18 @@ impl Player for Video {
                     self.match_rate();
                     return Some(PlayerEvent::Ready);
                 }
-                Happened::Finished { entry, failed } if entry == self.entry => {
+                Happened::Finished { entry, failed, left } if entry == self.entry => {
                     let cut = broke_off(self.last, !self.surface.active.get(), self.broke);
                     self.broke = cut.then_some(self.last.seconds);
+                    let opened = self.ready;
                     (self.current, self.ready) = (false, false);
                     let next = self.chained.take();
-                    if failed || cut {
+                    let unshown = std::mem::take(&mut self.sought) && self.surface.active.get();
+                    let end = ending(failed, opened, unshown, cut, left);
+                    if end != PlayerEvent::Ended {
                         // The session opens this file again: the chained one must not start.
                         next.inspect(|_| self.mpv.command_now(&["stop"]));
-                        return Some(PlayerEvent::Failed);
+                        return Some(end);
                     }
                     if let Some(next) = next {
                         (self.entry, self.last) = (next, Position::default());
@@ -566,6 +601,32 @@ mod tests {
         assert_eq!(turn(90.0, (1440, 1080)), Turn::Gpu);
         assert_eq!(turn(180.0, (1920, 1080)), Turn::Gpu);
         assert_eq!(turn(90.0, (3840, 2160)), Turn::Never);
+    }
+
+    #[test]
+    fn a_restart_past_the_data_shows_nothing() {
+        assert!(shown(Some("no"), Some(2990.0), Some(3000.1)));
+        assert!(!shown(Some("no"), Some(6000.0), Some(3000.3)), "past the data");
+        assert!(!shown(None, None, None), "the file is gone");
+        assert!(!shown(Some("no"), None, None), "nowhere");
+        assert!(!shown(Some("yes"), Some(10.0), None), "another seek waits");
+        assert!(!shown(Some("no"), Some(10.0), None), "no data known");
+        assert!(shown(Some("no"), Some(10.0), Some(12.0)));
+    }
+
+    #[test]
+    fn a_film_that_runs_out_before_the_position_asked_for_has_not_ended() {
+        let left = |stream_pos, file_size| Left { stream_pos, file_size, data_to: Some(199.0) };
+        let (all, part, unknown) = (left(Some(995), Some(1000)), left(Some(10), Some(900 << 20)), left(None, None));
+        let unreached = |read| PlayerEvent::Unreached { read, data_to: Some(199.0) };
+        assert_eq!(ending(false, true, true, true, all), unreached(Some(true)));
+        assert_eq!(ending(false, true, true, false, part), unreached(Some(false)), "broken off");
+        assert_eq!(ending(true, true, true, true, unknown), unreached(None), "gone");
+        assert_eq!(ending(true, true, true, true, left(Some(9_600_000), Some(0))), unreached(None), "refused");
+        assert_eq!(ending(true, true, true, true, left(Some(995), Some(10))), unreached(None), "under the place");
+        assert_eq!(ending(true, false, true, true, all), PlayerEvent::Failed, "never opened: the server's to explain");
+        assert_eq!(ending(false, true, false, true, all), PlayerEvent::Failed);
+        assert_eq!(ending(false, true, false, false, all), PlayerEvent::Ended);
     }
 
     #[test]

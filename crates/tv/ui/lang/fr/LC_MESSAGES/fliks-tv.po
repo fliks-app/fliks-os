@@ -517,6 +517,9 @@ msgstr "La lecture s’est interrompue"
 msgid "Playing on another device"
 msgstr "Lecture reprise sur un autre appareil"
 
+msgid "This file is incomplete"
+msgstr "Ce fichier est incomplet"
+
 msgid "In use on {}"
 msgstr "En cours sur {}"
 

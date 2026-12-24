@@ -75,6 +75,12 @@ struct EndFile {
     entry: i64,
 }
 
+#[repr(C)]
+struct Hook {
+    name: *const c_char,
+    id: u64,
+}
+
 type Callback = Option<unsafe extern "C" fn(*mut c_void)>;
 
 #[link(name = "mpv")]
@@ -92,6 +98,8 @@ unsafe extern "C" {
     fn mpv_request_log_messages(mpv: *mut c_void, level: *const c_char) -> c_int;
     fn mpv_wait_event(mpv: *mut c_void, timeout: f64) -> *const Event;
     fn mpv_set_wakeup_callback(mpv: *mut c_void, callback: Callback, data: *mut c_void);
+    fn mpv_hook_add(mpv: *mut c_void, reply: u64, name: *const c_char, priority: c_int) -> c_int;
+    fn mpv_hook_continue(mpv: *mut c_void, id: u64) -> c_int;
     fn mpv_error_string(error: c_int) -> *const c_char;
     fn mpv_render_context_create(context: *mut *mut c_void, mpv: *mut c_void, params: *mut RenderParam) -> c_int;
     fn mpv_render_context_set_update_callback(context: *mut c_void, callback: Callback, data: *mut c_void);
@@ -117,7 +125,16 @@ pub enum Happened {
     Finished {
         entry: i64,
         failed: bool,
+        left: Left,
     },
+}
+
+/// How far a file had got when it closed, in bytes and seconds.
+#[derive(Clone, Copy, Default)]
+pub struct Left {
+    pub stream_pos: Option<u64>,
+    pub file_size: Option<u64>,
+    pub data_to: Option<f64>,
 }
 
 fn check(code: c_int, what: &str) -> Result<(), String> {
@@ -155,6 +172,7 @@ pub struct Mpv {
     /// The last value of every observed property that has one.
     values: RefCell<HashMap<String, String>>,
     happened: RefCell<VecDeque<Happened>>,
+    left: Cell<Left>,
 }
 
 impl Mpv {
@@ -168,7 +186,7 @@ impl Mpv {
         if raw.is_null() {
             return Err("mpv_create failed".into());
         }
-        let mpv = Self { raw, values: RefCell::default(), happened: RefCell::default() };
+        let mpv = Self { raw, values: RefCell::default(), happened: RefCell::default(), left: Cell::default() };
         for (name, value) in options {
             let (n, v) = (CString::new(*name).unwrap_or_default(), CString::new(*value).unwrap_or_default());
             // SAFETY: live handle and C strings.
@@ -181,6 +199,8 @@ impl Mpv {
         unsafe {
             check(mpv_initialize(raw), "initialise")?;
             mpv_request_log_messages(raw, c"warn".as_ptr());
+            // Holds each file open until `drain` has read what only an open one knows.
+            check(mpv_hook_add(raw, 0, c"on_unload".as_ptr(), 0), "hook")?;
         }
         Ok(mpv)
     }
@@ -278,9 +298,20 @@ impl Mpv {
                         if end.reason != 0 && end.reason != 4 {
                             continue;
                         }
-                        Happened::Finished { entry: end.entry, failed: end.reason == 4 }
+                        Happened::Finished { entry: end.entry, failed: end.reason == 4, left: self.left.take() }
                     }
                     21 => Happened::Restarted,
+                    25 => {
+                        // The player waits for us here, so these answer at once.
+                        let number = |name| self.ask(name).and_then(|v| v.parse().ok());
+                        self.left.set(Left {
+                            stream_pos: number("stream-pos"),
+                            file_size: number("file-size"),
+                            data_to: self.ask("demuxer-cache-time").and_then(|v| v.parse().ok()),
+                        });
+                        mpv_hook_continue(self.raw, (*event.data.cast::<Hook>()).id);
+                        continue;
+                    }
                     22 => {
                         let p = &*event.data.cast::<Property>();
                         let name = CStr::from_ptr(p.name).to_string_lossy().into_owned();
