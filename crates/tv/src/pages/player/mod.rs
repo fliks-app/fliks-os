@@ -399,6 +399,8 @@ impl Session {
                 Some(_) => {
                     self.controls.hide();
                     self.ended = true;
+                    // Off the screen now: the backdrop takes its place, not mpv's black.
+                    video.halt();
                     sleeps.then_some(Leave::SleepNow(false))
                 }
                 None if sleeps => Some(Leave::SleepNow(true)),

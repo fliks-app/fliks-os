@@ -642,26 +642,26 @@ impl App {
         });
     }
 
-    /// Drops the pictures the player covers.
+    /// Makes room under a film. Only a board short of memory drops the page.
     pub fn release_pictures(&mut self) {
-        self.cx.images.clear();
         // The film needs the graphics memory: no texture is kept for later.
         i_slint_renderer_femtovg::set_spare_textures(0);
-        self.backdrop = Backdrop::default();
+        if self.cx.sys.abilities().keep_page {
+            return;
+        }
+        // The backdrop stays: it closes over the film.
+        self.cx.images.clear();
         self.visit.set_vec(Vec::new());
-        let Some(window) = self.cx.window.upgrade() else { return };
-        let ui = window.global::<Ui>();
-        ui.set_backdrop_a(Default::default());
-        ui.set_backdrop_b(Default::default());
-        ui.set_backdrop_shown(false);
-        self.behind(None);
     }
 
-    /// Builds the page under the player again.
+    /// Undoes `release_pictures`.
     pub fn restore(&mut self) {
         let Some(window) = self.cx.window.upgrade() else { return };
-        window.global::<StageState>().set_fresh(false);
         i_slint_renderer_femtovg::set_spare_textures(self.cx.sys.abilities().spare_texture_bytes);
+        if self.cx.sys.abilities().keep_page {
+            return;
+        }
+        window.global::<StageState>().set_fresh(false);
         self.visit.set_vec(vec![self.nav.top().map_or(0, |e| e.id as i32)]);
     }
 
@@ -1045,13 +1045,13 @@ impl App {
         ui.set_toast_shown(self.toast.1);
         self.volume.render(&ui);
         self.render_music(&window);
+        stage.set_kind(self.nav.kind());
         // The pages are neither drawn nor asked for pictures under the player.
         let player = self.render_player();
         self.render_standby();
         if player {
             return;
         }
-        stage.set_kind(self.nav.kind());
         // While the page on screen leaves, it is left as it was.
         if self.nav.leaving() {
             stage.set_leaving(true);

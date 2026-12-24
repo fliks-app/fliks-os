@@ -141,6 +141,8 @@ pub struct Video {
     hide: Timer,
     /// Holds the film while the TV takes its rate.
     settle: Timer,
+    /// Stops a film closed in a window, once the page covers it.
+    late: Timer,
     watching: Cell<bool>,
     /// Percent of the picture under plain subtitles.
     margin: Cell<u32>,
@@ -243,6 +245,7 @@ impl Video {
             screen,
             hide,
             settle: Timer::default(),
+            late: Timer::default(),
             watching,
             margin,
             plain,
@@ -264,6 +267,43 @@ impl Video {
             loaded: None,
             away,
         })
+    }
+
+    /// Leaves a film for good: the screen's rate goes back at once, and nothing waits for mpv.
+    pub fn close(&mut self) {
+        self.release();
+        if self.screen.is_some() || !self.surface.active.get() {
+            return self.halt();
+        }
+        // A window draws the film itself: it stays, paused, under the page as it arrives.
+        self.pause(true);
+        self.forget();
+        let (mpv, surface) = (self.mpv.clone(), self.surface.clone());
+        self.late.start(TimerMode::SingleShot, fliks_screen::MOVE, move || {
+            surface.active.set(false);
+            mpv.command(&["stop"]);
+        });
+    }
+
+    /// Stops the file and keeps the screen's rate: another one follows, or the player stays.
+    pub fn halt(&mut self) {
+        self.forget();
+        self.surface.active.set(false);
+        self.mpv.command(&["stop"]);
+    }
+
+    fn release(&self) {
+        if let Some(screen) = &self.screen {
+            screen.film(None);
+        }
+    }
+
+    fn forget(&mut self) {
+        (self.entry, self.chained, self.current, self.ready, self.broke) = (-1, None, false, false, None);
+        self.loaded = None;
+        self.jumps.cancel();
+        self.away.stop();
+        self.settle.stop();
     }
 
     /// Asks the screen for the film's rate and HDR signal, and holds the film while it changes.
@@ -564,6 +604,7 @@ fn options(load: &Load) -> String {
 
 impl Player for Video {
     fn load(&mut self, load: &Load) {
+        self.late.stop();
         self.settle.stop();
         self.music.set(load.music.is_some());
         self.filter();
@@ -616,16 +657,8 @@ impl Player for Video {
     }
 
     fn stop(&mut self) {
-        (self.entry, self.chained, self.current, self.ready, self.broke) = (-1, None, false, false, None);
-        self.loaded = None;
-        self.jumps.cancel();
-        self.away.stop();
-        self.surface.active.set(false);
-        self.mpv.command(&["stop"]);
-        self.settle.stop();
-        if let Some(screen) = &self.screen {
-            screen.film(None);
-        }
+        self.halt();
+        self.release();
     }
 
     fn set_audio(&mut self, index: usize) {
