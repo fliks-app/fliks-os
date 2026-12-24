@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use fliks_core::api::Client;
 use fliks_core::focus::Key;
-use fliks_system::hosting::{self, Own, Phase};
+use fliks_system::hosting::{self, Own, Phase, Step};
 use fliks_system::updates::{Reason, State};
 use slint::{ComponentHandle, Image, Rgb8Pixel, SharedPixelBuffer, Timer, TimerMode};
 
@@ -54,6 +54,7 @@ fn reason(phase: Phase) -> Title {
 pub struct HostPage {
     phase: Option<Phase>,
     code: String,
+    step: Step,
     address: String,
     /// What the picture was drawn for.
     drawn: String,
@@ -108,7 +109,8 @@ impl HostPage {
         } else if self.since.get_or_insert_with(Instant::now).elapsed() > START {
             self.late = true;
         }
-        self.code = seen.own.map(|o| o.code).unwrap_or_default();
+        let own = seen.own.unwrap_or_default();
+        (self.code, self.step) = (own.code, own.step);
         self.address = seen.address.map(|a| format!("http://{a}:{}", hosting::PORT)).unwrap_or_default();
         self.phase = Some(now);
         if now == Phase::Known && !self.settings && cx.id == cx.top {
@@ -158,8 +160,8 @@ impl Page for HostPage {
     fn key(&mut self, key: Key, cx: &mut Cx) {
         match (key, self.phase) {
             (Key::Back, _) => {
-                // Nobody has an account on it yet: it does not stay on for nothing.
-                if self.started && !self.settings {
+                // Nobody took it: it does not stay on for nothing. What is still being prepared goes on behind.
+                if self.started && !self.settings && self.phase == Some(Phase::Ready) {
                     let (sys, client) = (cx.sys.clone(), cx.client.clone());
                     std::thread::spawn(move || client.awaits_admin(hosting::URL).ok() != Some(false) && sys.host(false));
                 }
@@ -190,6 +192,8 @@ impl Page for HostPage {
             Some(Phase::Downloading(percent)) => (HostView::Downloading, percent, Title::None),
             Some(Phase::Installing) => (HostView::Installing, 0, Title::None),
             Some(Phase::Known) if self.settings => (HostView::Address, 0, Title::None),
+            Some(Phase::Starting) if self.step == Step::Creating => (HostView::Creating, 0, Title::None),
+            Some(Phase::Starting) if self.step == Step::Writing => (HostView::Writing, 0, Title::None),
             Some(Phase::Off | Phase::Starting | Phase::Known) => (HostView::Starting, 0, Title::None),
             Some(Phase::Ready) => (HostView::Ready, 0, Title::None),
             Some(failed @ (Phase::Unavailable | Phase::NotBrought(_))) => (HostView::Failed, 0, reason(failed)),

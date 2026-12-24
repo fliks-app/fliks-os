@@ -33,7 +33,10 @@ for d in /dev/vd?; do [ "$(head -c4 "$d")" = hsqs ] && dd if="$d" of=/data/serve
 ln -s images/1.0.0.squashfs /data/server/current.squashfs
 start=$(up)
 want "turned on" "" "$(call SetServer b true)"
-ready 900 || { fail "the server does not answer"; logs 40; }
+said='' now=''
+until_ok 900 'now=$(call Server | sed -n "s/.*\"step\" s \"\([a-z]*\)\".*/\1/p"); case " $said " in *" $now "*) ;; *) said="$said $now" ;; esac; wget -q -O /dev/null $server/auth/setup' || { fail "the server does not answer"; logs 40; }
+# This disk may be too fast for the second one to be seen.
+case "$said |$now" in " creating |" | " creating writing |") echo "ok   the steps the TV shows:$said" ;; *) fail "the steps the TV shows: $said |$now" ;; esac
 echo "first start: $(($(up) - start)) s"
 case $(call Server) in *false*) fail "$(call Server)" ;; *) echo "ok   says so" ;; esac
 want "restarts" "0 0" "$(systemctl show -P NRestarts fliks-db) $(systemctl show -P NRestarts fliks-server)"

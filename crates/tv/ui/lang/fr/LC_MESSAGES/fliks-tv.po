@@ -1574,6 +1574,18 @@ msgstr "Téléchargement de votre serveur"
 msgid "Installing your server"
 msgstr "Installation de votre serveur"
 
+msgid "Preparing your server"
+msgstr "Préparation de votre serveur"
+
+msgid "Creating your library"
+msgstr "Création de votre bibliothèque"
+
+msgid "Writing to the card"
+msgstr "Écriture sur la carte"
+
+msgid "Several minutes on a slow card. You can leave this page."
+msgstr "Plusieurs minutes sur une carte lente. Vous pouvez quitter cette page."
+
 msgid "Starting your server"
 msgstr "Démarrage de votre serveur"
 

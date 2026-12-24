@@ -143,7 +143,7 @@ Only root and `fliks` may call `fliks-storage`, on the system bus: `media.fliks.
 | `SetWritable(name, bool)` | |
 | `AddShare(name, kind, host, path, user, password, writable)` | `kind` is `smb` or `nfs`; kept only if it works, else `Error.Denied`, `NotFound`, `Unreachable`, `Unsupported` |
 | `RemoveShare(name)` | |
-| `Server()` | `installed`, `on`, `running`, `code` for the first account; whether it is ready is for `/api/auth/setup` to say |
+| `Server()` | `installed`, `on`, `running`, `code` for the first account, `step` of the first start (`creating`, `writing`, then empty); whether it is ready is for `/api/auth/setup` to say |
 | `SetServer(bool)` | the box's own server, on or off; off keeps its data. `Error.NotFound` without its file |
 | `DeleteServer()` | the box's own server and its library; the disks are let go. `Error.Busy` during an update |
 

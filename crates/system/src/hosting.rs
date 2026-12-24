@@ -21,6 +21,17 @@ pub struct Own {
     pub on: bool,
     /// Asked of whoever creates the first account, so that only someone who sees the TV can.
     pub code: String,
+    /// Where its start is at.
+    pub step: Step,
+}
+
+/// Only a first start has the first two.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Step {
+    Creating,
+    Writing,
+    #[default]
+    Starting,
 }
 
 /// Waits on the bus.
@@ -30,6 +41,11 @@ pub fn state() -> zbus::Result<Own> {
         installed: prop(&state, "installed").unwrap_or(false),
         on: prop(&state, "on").unwrap_or(false),
         code: prop(&state, "code").unwrap_or_default(),
+        step: match prop::<String>(&state, "step").as_deref() {
+            Some("creating") => Step::Creating,
+            Some("writing") => Step::Writing,
+            _ => Step::Starting,
+        },
     })
 }
 
@@ -309,7 +325,7 @@ mod tests {
 
     #[test]
     fn each_step_follows_what_the_box_says() {
-        let of = |installed, on, brought, awaits| phase(Some(&Own { installed, on, code: String::new() }), brought, awaits);
+        let of = |installed, on, brought, awaits| phase(Some(&Own { installed, on, ..Own::default() }), brought, awaits);
         assert_eq!(of(false, false, State::Unknown, None), Phase::Downloading(0));
         assert_eq!(of(false, false, State::Downloading(45), None), Phase::Downloading(45));
         assert_eq!(of(false, false, State::Installing, None), Phase::Installing);

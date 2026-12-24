@@ -538,6 +538,14 @@ impl System for Fake {
             "alone" => self.lock().alone = arg == "on",
             // What the fetcher says of the server, as in its file, or "installed".
             "server" if arg == "installed" => self.lock().own.installed = true,
+            "step" => {
+                use fliks_system::hosting::Step as Start;
+                self.lock().own.step = match arg {
+                    "creating" => Start::Creating,
+                    "writing" => Start::Writing,
+                    _ => Start::Starting,
+                }
+            }
             "server" => {
                 let _ = fs::create_dir_all(self.folder.join("server"));
                 let _ = fs::write(self.folder.join("server/status"), arg.replace(',', "\n"));
