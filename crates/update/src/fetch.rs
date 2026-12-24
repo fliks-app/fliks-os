@@ -303,24 +303,46 @@ impl<'a> Device<'a> {
     }
 }
 
-/// What the box's own server says, `watched`, `ready` or `liveness`. It may have been broken into: ten seconds, a few bytes.
+/// The engine of the box's own server.
+const ENGINE: &str = "http://127.0.0.1:4850";
+
+/// What the box's own server says, `watched`, `ready` or `liveness`. It may have been broken into: ten seconds, few bytes.
 /// `None`: it does not say whether someone watches.
 pub fn ask(server: &Path, what: &str) -> Option<bool> {
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).max_redirects(0).build().into();
+    if what == "watched" {
+        return watched(server, ENGINE);
+    }
     // The first one reads the database and asks for no account.
     let path = if what == "ready" { "auth/setup" } else { "system/liveness" };
-    if what != "watched" {
-        return Some(agent.get(format!("{OWN}/api/{path}")).call().is_ok_and(|res| res.status() == 200));
-    }
+    Some(local(10).get(format!("{OWN}/api/{path}")).call().is_ok_and(|res| res.status() == 200))
+}
+
+fn local(seconds: u64) -> ureq::Agent {
+    ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(seconds))).max_redirects(0).build().into()
+}
+
+/// Films, live TV and recordings: a yes from one is enough, a no takes all three.
+pub(crate) fn watched(server: &Path, engine: &str) -> Option<bool> {
     let token = fliks_files::read_inside(&server.join("app"), "conf/.engine-token", 256).unwrap_or_default();
     let token = token.trim();
     if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
         return None;
     }
-    let res = agent.get("http://127.0.0.1:4850/v1/sessions").header("Authorization", format!("Bearer {token}")).call().ok()?;
-    let mut sessions = String::new();
-    res.into_body().into_reader().take(8).read_to_string(&mut sessions).ok()?;
-    Some(sessions.trim() != "[]")
+    let agent = local(3);
+    let going = |list: &str| -> Option<bool> {
+        let res = match agent.get(format!("{engine}/v1/{list}")).header("Authorization", format!("Bearer {token}")).call() {
+            // A server from before live TV.
+            Err(ureq::Error::StatusCode(404)) if list != "sessions" => return Some(false),
+            res => res.ok()?,
+        };
+        let mut body = Vec::new();
+        res.into_body().into_reader().take(256 << 10).read_to_end(&mut body).ok()?;
+        // A recording that ended stays listed until the server has taken it.
+        let all: Vec<serde_json::Value> = serde_json::from_slice(&body).ok()?;
+        Some(all.iter().any(|one| one["state"] != "ended"))
+    };
+    let said = ["sessions", "live", "live/recordings"].map(going);
+    if said.contains(&Some(true)) { Some(true) } else { said.into_iter().collect::<Option<Vec<_>>>().map(|_| false) }
 }
 
 /// Is there a source to update from? The updater asks before and after an update.

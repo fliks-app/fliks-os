@@ -183,10 +183,12 @@ It has its own updates, signed with the same keys: `make-update.sh` on a folder 
 - `/run/fliks-server.installing` exists while one is put in place.
 
 Nothing is installed over a server that is turned off: it could not be tried. It waits until nobody watches,
-on the TV or elsewhere, a day at most if only the server says so, stops the old server, and keeps the new one when
+on the TV or elsewhere, and nothing records, a day at most if only the server says so, stops the old server, and keeps the new one when
 `/api/auth/setup` has answered for a minute: up to an hour, since it saves its database before it changes it. A server that
 stays silent for three minutes is replaced by the old one, which finds that save in `/data/restore.dump`,
 kept as `restore.failed.dump` if it cannot be put back.
+
+The server counts films, live TV and recordings. Subsonic and Audiobookshelf apps are not seen: they read their files without a session.
 
 The `Server` workflow makes one from a Fliks release: `server-vX.Y.Z`, on `beta`. `Stable` moves it on.
 It signs, so it starts from a system release that holds this workflow, never from `main`:

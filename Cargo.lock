@@ -1123,6 +1123,7 @@ dependencies = [
  "fliks-core",
  "fliks-files",
  "rustix 1.1.7",
+ "serde_json",
  "ureq",
 ]
 
