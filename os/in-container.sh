@@ -6,7 +6,9 @@ out=/cache/output-$device-$variant
 mk() { make -C /buildroot O="$out" BR2_EXTERNAL=/repo/os "$@"; }
 
 mkdir -p "$HOME" "$out"
-cat /repo/os/configs/common.fragment "/repo/os/configs/${device}_defconfig" > "$out/defconfig.in"
+family=
+case $device in pi*) family=/repo/os/configs/rpi.fragment ;; esac
+cat /repo/os/configs/common.fragment $family "/repo/os/configs/${device}_defconfig" > "$out/defconfig.in"
 case $variant in
 release) [ -z "${FLIKS_SSH_KEY:-}" ] || { echo "no SSH key in a release image" >&2; exit 1; } ;;
 dev) cat /repo/os/configs/dev.fragment >> "$out/defconfig.in" ;;

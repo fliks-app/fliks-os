@@ -22,7 +22,9 @@ tarball=$cache/buildroot-$br.tar.xz
 [ -f "$tarball" ] || wget -qO "$tarball" "https://buildroot.org/downloads/buildroot-$br.tar.xz"
 echo "$sha  $tarball" | sha256sum -c --quiet
 # A fresh pinned tree each time the pins change.
-pins="$here/board/common/pins.sh $here/board/$device/pins.sh"
+pins=$here/board/common/pins.sh
+case $device in pi*) pins="$pins $here/board/rpi/pins.sh" ;; esac
+[ ! -f "$here/board/$device/pins.sh" ] || pins="$pins $here/board/$device/pins.sh"
 # shellcheck disable=SC2086
 stamp=$br-$device-$(cat $pins "$repo/scripts/mpv-source.sh" | sha256sum | cut -c1-12)
 src=$cache/src-$stamp
