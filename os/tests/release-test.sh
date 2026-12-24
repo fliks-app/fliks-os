@@ -46,6 +46,8 @@ refused() {
 	ok "$1" "[ $code != 0 ] && echo \"\$out\" | grep -q '$2'"
 }
 
+ok "min-server is empty or one x.y.z line" '[ ! -s "$os/min-server" ] || { [ "$(wc -l < "$os/min-server")" = 1 ] && grep -qxE "[0-9]+\.[0-9]+\.[0-9]+" "$os/min-server"; }'
+
 reset
 out=$(check) && code=0 || code=$?
 ok "a release image passes" '[ $code = 0 ]' || true
