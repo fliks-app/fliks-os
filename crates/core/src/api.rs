@@ -75,6 +75,11 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Client {
     pub fn open(file: PathBuf) -> io::Result<Self> {
+        Self::with_timeout(file, Duration::from_secs(20))
+    }
+
+    /// `whole` bounds one request with its body: long for a download.
+    pub fn with_timeout(file: PathBuf, whole: Duration) -> io::Result<Self> {
         let mut session: Session = match fs::read(&file) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Session::default(),
@@ -86,7 +91,8 @@ impl Client {
         }
         let agent = ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(5)))
-            .timeout_global(Some(Duration::from_secs(20)))
+            .timeout_recv_response(Some(Duration::from_secs(20)))
+            .timeout_global(Some(whole))
             .http_status_as_error(false)
             .build()
             .into();
@@ -114,7 +120,26 @@ impl Client {
         s.server.is_some() && s.tokens.is_some()
     }
 
+    /// The update fetcher shares the session file: rotated tokens used twice end the session.
+    fn lock_file(&self) -> Result<fs::File> {
+        let lock = fs::File::options().write(true).create(true).truncate(false).mode(0o600).open(self.file.with_extension("lock"));
+        lock.and_then(|f| f.lock().map(|()| f)).map_err(|e| Error::Offline(e.to_string()))
+    }
+
+    fn reload(&self) {
+        if let Some(stored) = fs::read(&self.file).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+            *lock(&self.session) = stored;
+        }
+    }
+
     fn update(&self, change: impl FnOnce(&mut Session)) -> Result<()> {
+        let _file = self.lock_file()?;
+        self.reload();
+        self.store(change)
+    }
+
+    /// The file lock is held.
+    fn store(&self, change: impl FnOnce(&mut Session)) -> Result<()> {
         let mut session = lock(&self.session);
         change(&mut session);
         save(&self.file, &session).map_err(|e| Error::Offline(e.to_string()))
@@ -218,6 +243,8 @@ impl Client {
     /// `used` is the access token the server just refused.
     fn refresh(&self, used: &str) -> Result<()> {
         let _one = lock(&self.refreshing);
+        let _file = self.lock_file()?;
+        self.reload();
         let Some(tokens) = lock(&self.session).tokens.clone() else { return Err(Error::SignedOut) };
         if tokens.access_token != used {
             return Ok(());
@@ -230,7 +257,7 @@ impl Client {
             Err(e) => return Err(e),
         };
         let signed_out = next.is_none();
-        self.update(|s| {
+        self.store(|s| {
             // A sign-out during the refresh wins.
             if s.tokens.as_ref() == Some(&tokens) {
                 s.tokens = next;
@@ -259,6 +286,13 @@ impl Client {
         res.body_mut().read_to_vec().map_err(|e| Error::Offline(e.to_string()))
     }
 
+    /// The body unread, from byte `from`: for files too large to hold.
+    pub fn download(&self, path: &str, from: u64) -> Result<Response<ureq::Body>> {
+        let range = format!("bytes={from}-");
+        let extra = [("Range", range.as_str()), ("Accept-Encoding", "identity")];
+        self.authed_with("GET", path, None, if from > 0 { &extra } else { &extra[1..] })
+    }
+
     /// `size`: `thumb`, `medium` or `full`. Images need no session.
     pub fn image(&self, path: &str, size: &str) -> Result<Vec<u8>> {
         let path = if path.starts_with("http") {
@@ -280,6 +314,10 @@ impl Client {
 
     /// The answer is not status-checked: callers do it.
     fn authed(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Response<ureq::Body>> {
+        self.authed_with(method, path, body, &[])
+    }
+
+    fn authed_with(&self, method: &str, path: &str, body: Option<&Value>, extra: &[(&str, &str)]) -> Result<Response<ureq::Body>> {
         let url = self.url(path)?;
         // Ties a playback to this device, for the apps that drive it.
         let connection = self.target().map(|t| format!("polled:{t}"));
@@ -291,6 +329,7 @@ impl Client {
             let bearer = format!("Bearer {token}");
             let mut headers = vec![("Authorization", bearer.as_str())];
             headers.extend(connection.as_deref().map(|c| ("X-Fliks-Sse-Connection", c)));
+            headers.extend_from_slice(extra);
             let res = self.send(method, &url, &headers, body)?;
             if res.status() != 401 || replayed {
                 return Ok(res);
