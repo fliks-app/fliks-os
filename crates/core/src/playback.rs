@@ -121,6 +121,20 @@ pub struct NextEpisode {
     pub still_url: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Chapter {
+    pub start_seconds: f64,
+    pub title: Option<String>,
+}
+
+/// Another file of the same film or episode.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Version {
+    pub file_id: i64,
+    pub label: String,
+}
+
 /// The session as it stands, for the controls.
 #[derive(Debug, Clone, Default)]
 pub struct Info {
@@ -128,6 +142,9 @@ pub struct Info {
     pub duration: f64,
     pub direct_play: bool,
     pub markers: Markers,
+    /// In order; empty on a server that has none.
+    pub chapters: Vec<Chapter>,
+    pub versions: Vec<Version>,
     pub next: Option<NextEpisode>,
     pub audio: Vec<AudioTrack>,
     pub audio_index: Option<usize>,
@@ -247,6 +264,8 @@ pub enum Notice {
 
 #[derive(Clone, Default)]
 pub struct Request {
+    /// Called when an answer is ready for [`Playback::sync`].
+    pub wake: Option<fn()>,
     pub media_id: i64,
     pub episode_id: Option<i64>,
     /// `None` resumes where the server says, `Some(0.0)` starts over.
@@ -523,6 +542,7 @@ struct StreamInfo {
 struct File {
     id: i64,
     episode_id: Option<i64>,
+    quality: Option<String>,
     stream_info: Option<StreamInfo>,
 }
 
@@ -543,6 +563,7 @@ struct Answer {
     start_at_seconds: Option<f64>,
     duration_seconds: Option<f64>,
     markers: Option<Markers>,
+    chapters: Option<List<Chapter>>,
     quality: Option<String>,
     qualities: Option<List<Quality>>,
     burn_in_dropped: Option<i64>,
@@ -666,19 +687,27 @@ impl Machine {
     /// The file and its tracks: read once, kept across reopenings.
     fn prepare(&mut self) -> Result<(), PlaybackError> {
         let media = self.request.media_id;
-        let title: Title = request(&self.client, "GET", &format!("/api/media/{media}"), None)?;
+        let client = self.client.clone();
+        let (title, rows) = std::thread::scope(|s| {
+            let rows = s.spawn(|| client.get::<List<SubtitleRow>>(&format!("/api/media/{media}/subtitles")));
+            (request::<Title>(&client, "GET", &format!("/api/media/{media}"), None), rows.join())
+        });
+        let title = title?;
         let mut files = title.files.0.iter().filter(|f| f.episode_id == self.request.episode_id);
         let named = files.clone().find(|f| Some(f.id) == self.request.file_id);
         let file = named.or_else(|| files.next()).ok_or(PlaybackError::FileMissing)?;
         self.file_id = file.id;
         // A title still plays when its subtitle list cannot be read.
-        let rows = self.client.get::<List<SubtitleRow>>(&format!("/api/media/{media}/subtitles"));
-        let rows = rows.map(|l| l.0).unwrap_or_default();
+        let rows = rows.ok().and_then(|r| r.ok()).map(|l| l.0).unwrap_or_default();
         let no_streams = StreamInfo::default();
         let streams = file.stream_info.as_ref().unwrap_or(&no_streams);
         let prefs = &self.request.prefs;
         let info = &mut self.info;
         info.file_id = file.id;
+        let others = title.files.0.iter().filter(|f| f.episode_id == self.request.episode_id);
+        info.versions = others
+            .map(|f| Version { file_id: f.id, label: f.quality.clone().filter(|q| !q.is_empty()).unwrap_or_else(|| format!("#{}", f.id)) })
+            .collect();
         info.audio = streams.audio.clone();
         info.audio_index =
             tracks::pick_audio(&info.audio, &prefs.audio, title.original_language.as_deref(), self.request.saved_audio.as_deref());
@@ -748,6 +777,7 @@ impl Machine {
         self.info.direct_play = answer.play_method == "DirectPlay";
         self.info.duration = answer.duration_seconds.unwrap_or(0.0);
         self.info.markers = answer.markers.unwrap_or_default();
+        self.info.chapters = answer.chapters.map(|c| c.0).unwrap_or_default();
         self.info.quality = answer.quality;
         // Only for display: a field this app does not understand must not stop the film.
         let delivery = serde_json::from_value(Value::Object(answer.rest)).unwrap_or_default();
@@ -764,6 +794,7 @@ impl Machine {
             audio_language: self.info.audio_index.and_then(|i| tracks::language(self.info.audio[i].language.as_deref())),
         };
         let subtitle = self.subtitle_source()?;
+        eprintln!("player: answer");
         self.update(Update::Open(Box::new(Opened { number: self.load, info: self.info.clone(), load, subtitle })));
         Ok(())
     }
@@ -808,6 +839,9 @@ impl Machine {
     fn update(&self, update: Update) {
         // Nobody listens once the handle is dropped.
         let _ = self.out.send(update);
+        if let Some(wake) = self.request.wake {
+            wake();
+        }
     }
 
     fn deadline(&self) -> Option<Instant> {

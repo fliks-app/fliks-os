@@ -18,12 +18,13 @@ use fliks_core::models::Media;
 use fliks_core::playback::{Notice, Playback, PlaybackError, Player, Position, Request, Status};
 use fliks_core::profile::DeviceCaps;
 use fliks_core::remote::{self, Load};
-use fliks_core::tracks::{Prefs, remembered_audio, remembered_subtitle};
+use fliks_core::tracks::{remembered_audio, remembered_subtitle};
 use slint::{Timer, VecModel};
 
+use crate::prefs;
 use crate::video::Video;
 use crate::{PlayerChoice, StatLine};
-use controls::{Action, Context, Controls, Menu};
+use controls::{Action, Context, Controls, Menu, Watching};
 use preview::Sheet;
 
 /// What to play: a film, or an episode of a series.
@@ -37,7 +38,17 @@ pub struct Target {
 pub enum Leave {
     Close,
     Next(Target),
+    /// Another file of the same title.
+    Version(i64),
     SignIn,
+}
+
+#[derive(Clone, Copy)]
+enum More {
+    Speed,
+    Zoom,
+    Chapters,
+    Versions,
 }
 
 /// Why nothing plays.
@@ -46,11 +57,25 @@ pub enum Trouble {
     Superseded,
 }
 
-/// Without a marker, the credits are the last seconds.
-const CREDITS: f64 = 30.0;
+/// Without a marker, the credits are the last seconds: the countdown's length, so nothing is cut.
+const CREDITS: f64 = 10.0;
+/// More than this after the credits is a scene, not the end of them.
+const SCENE: f64 = 30.0;
+
+pub const SPEEDS: [f64; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+const NORMAL: usize = 3;
 
 /// How often the statistics are read.
 const STATS: Duration = Duration::from_secs(1);
+
+/// The viewer's Playback settings the player acts on.
+#[derive(Clone, Copy, Default)]
+pub struct Habits {
+    skip_intro: bool,
+    skip_credits: bool,
+    next_episode: bool,
+    still_watching: bool,
+}
 
 pub struct Session {
     /// Tells a late answer from the current player.
@@ -84,8 +109,21 @@ pub struct Session {
     /// When the statistics were last read; `None` while they are hidden.
     pub stats: Option<Instant>,
     stat_lines: Rc<VecModel<StatLine>>,
+    /// Where the chapters start on the bar.
+    marks: Rc<VecModel<f32>>,
     /// Tenths of a second the subtitles are moved by.
     delay: i32,
+    /// A place in [`SPEEDS`]; this and `zoom` carry over to the next episode, like the player's own state.
+    speed: usize,
+    zoom: bool,
+    habits: Habits,
+    /// When it was asked for, for the start times in the log.
+    since: Instant,
+    watching: Watching,
+    /// The episode ended and the next one waits for a key.
+    ended: bool,
+    skipped_intro: bool,
+    skipped_credits: bool,
 }
 
 impl Session {
@@ -113,8 +151,22 @@ impl Session {
             rows: Rc::default(),
             stats: None,
             stat_lines: Rc::default(),
+            marks: Rc::default(),
             delay: 0,
+            speed: NORMAL,
+            zoom: false,
+            habits: Habits::default(),
+            since: Instant::now(),
+            watching: Watching::new(Instant::now()),
+            ended: false,
+            skipped_intro: false,
+            skipped_credits: false,
         }
+    }
+
+    /// Takes over what the previous session of the same sitting had.
+    pub fn continues(&mut self, old: &Session) {
+        (self.speed, self.zoom, self.watching, self.stats) = (old.speed, old.zoom, old.watching, old.stats);
     }
 
     /// `asked` is the command of another app this answers.
@@ -123,7 +175,8 @@ impl Session {
         &mut self,
         client: Arc<Client>,
         caps: DeviceCaps,
-        prefs: Prefs,
+        prefs: fliks_core::tracks::Prefs,
+        habits: &prefs::Playback,
         memory: &Memory,
         status: Status,
         asked: Option<String>,
@@ -132,6 +185,7 @@ impl Session {
         let Picks { audio, subtitle } = memory.get(&key(&client, self.target.media));
         self.asked = asked;
         let request = Request {
+            wake: Some(|| drop(slint::invoke_from_event_loop(|| crate::app::with(crate::app::App::player_tick)))),
             media_id: self.target.media,
             episode_id: self.target.episode,
             start_at: load.at,
@@ -145,7 +199,14 @@ impl Session {
             saved_audio: audio,
             saved_subtitle: subtitle,
         };
+        eprintln!("player: ok");
         self.trouble = None;
+        self.habits = Habits {
+            skip_intro: habits.skip_intro,
+            skip_credits: habits.skip_credits,
+            next_episode: habits.next_episode,
+            still_watching: habits.still_watching,
+        };
         self.playback = Some(Playback::start(client, caps, request));
     }
 
@@ -177,6 +238,21 @@ impl Session {
         Some(Target { media: self.target.media, episode: Some(next.episode_id) })
     }
 
+    /// Whether the next episode may start by itself.
+    fn chains(&self) -> bool {
+        self.habits.next_episode && !(self.habits.still_watching && self.watching.asks(Instant::now()))
+    }
+
+    /// Why the next episode waits: 1 the setting, 2 nobody may be watching.
+    pub(super) fn waits(&self) -> Option<i32> {
+        (!self.chains()).then_some(if self.habits.next_episode { 2 } else { 1 })
+    }
+
+    fn chain(&mut self, next: Target) -> Leave {
+        self.watching.chained();
+        Leave::Next(next)
+    }
+
     fn context(&self) -> Context {
         let info = self.playback.as_ref().map(Playback::info);
         let at = self.position.seconds;
@@ -188,6 +264,7 @@ impl Session {
             },
             skip: self.picture_since.is_some()
                 && info.and_then(|i| i.markers.intro).is_some_and(|m| at >= m.start_seconds && at < m.end_seconds),
+            next: self.next().is_some(),
         }
     }
 
@@ -202,6 +279,7 @@ impl Session {
         for notice in notices {
             match notice {
                 Notice::Loading => {
+                    eprintln!("player: loadfile {} ms", self.since.elapsed().as_millis());
                     (self.reopening, self.reconnecting) = (false, false);
                     if file != self.sheet_file {
                         (self.sheet, self.sheet_file) = (None, file);
@@ -216,10 +294,16 @@ impl Session {
             }
         }
         if ended {
-            return Some(match self.next().filter(|_| !self.controls.countdown.cancelled()) {
-                Some(next) => Leave::Next(next),
-                None => Leave::Close,
-            });
+            let next = self.next().filter(|_| !self.controls.countdown.cancelled() && self.habits.next_episode);
+            return match next {
+                Some(next) if self.chains() && self.controls.menu.is_none() => Some(self.chain(next)),
+                Some(_) => {
+                    self.controls.hide();
+                    self.ended = true;
+                    None
+                }
+                None => Some(Leave::Close),
+            };
         }
         if !video.has_picture() || self.trouble.is_some() {
             return None;
@@ -228,17 +312,41 @@ impl Session {
         if std::mem::take(&mut self.held) {
             video.set_paused(true);
         }
-        self.picture_since.get_or_insert(now);
+        if self.picture_since.is_none() {
+            eprintln!("player: picture {} ms", self.since.elapsed().as_millis());
+            self.picture_since = Some(now);
+        }
         self.asked = None;
         self.position = video.position();
         let cx = self.context();
-        let outro = self.playback.as_ref().and_then(|p| p.info().markers.outro);
+        let markers = self.playback.as_ref().map(|p| p.info().markers).unwrap_or_default();
+        if self.habits.skip_intro && cx.skip && !self.skipped_intro && !self.controls.skip_dismissed() {
+            self.skipped_intro = true;
+            if let Some(intro) = markers.intro {
+                self.seek(video, intro.end_seconds);
+            }
+        }
+        let outro = markers.outro;
+        if self.habits.skip_credits
+            && !self.skipped_credits
+            && let Some(outro) = outro.filter(|m| cx.position >= m.start_seconds && cx.position < m.end_seconds)
+        {
+            self.skipped_credits = true;
+            if cx.duration - outro.end_seconds > SCENE {
+                self.seek(video, outro.end_seconds);
+            } else if let Some(next) = self.next().filter(|_| self.chains()) {
+                return Some(self.chain(next));
+            }
+        }
         let credits = outro.map_or(cx.duration - CREDITS, |m| m.start_seconds);
         let near_end = self.next().is_some() && cx.duration > 0.0 && cx.position >= credits;
-        if self.controls.countdown.tick(near_end, self.position.paused, elapsed)
+        let auto = self.chains();
+        // The count waits while a list is open or a button has the focus.
+        let held = self.position.paused || self.controls.menu.is_some() || self.controls.button.is_some();
+        if self.controls.countdown.tick(near_end, auto, held, elapsed)
             && let Some(next) = self.next()
         {
-            return Some(Leave::Next(next));
+            return Some(self.chain(next));
         }
         if let Some(Action::Seek(to)) = self.controls.tick(now, self.position.paused) {
             self.seek(video, to);
@@ -258,6 +366,14 @@ impl Session {
     }
 
     pub fn key(&mut self, key: Key, client: &Client, memory: &mut Memory, video: &mut Video) -> Option<Leave> {
+        self.watching = Watching::new(Instant::now());
+        if self.ended {
+            return match key {
+                Key::Ok | Key::PlayPause => self.next().map(Leave::Next),
+                Key::Back => Some(Leave::Close),
+                _ => None,
+            };
+        }
         if self.trouble.is_some() {
             match key {
                 Key::Left => self.trouble_focus = 0,
@@ -298,6 +414,37 @@ impl Session {
                 let current = self.choices().iter().position(|c| c.current).unwrap_or(0);
                 self.controls.menu = Some((menu, current));
             }
+            Action::Choose(Menu::More, row) => match self.more().get(row).copied() {
+                Some(More::Zoom) => {
+                    self.zoom = !self.zoom;
+                    video.set_zoom(self.zoom);
+                    self.controls.menu = Some((Menu::More, row));
+                }
+                Some(item) => {
+                    let menu = match item {
+                        More::Chapters => Menu::Chapters,
+                        More::Versions => Menu::Versions,
+                        _ => Menu::Speed,
+                    };
+                    self.controls.open(menu);
+                    let current = self.choices().iter().position(|c| c.current).unwrap_or(0);
+                    self.controls.menu = Some((menu, current));
+                }
+                None => {}
+            },
+            Action::Choose(Menu::Speed, row) => {
+                self.speed = row.min(SPEEDS.len() - 1);
+                video.set_speed(SPEEDS[self.speed]);
+            }
+            Action::Choose(Menu::Chapters, row) => {
+                let at = self.playback.as_ref()?.info().chapters.get(row)?.start_seconds;
+                self.seek(video, at);
+            }
+            Action::Choose(Menu::Versions, row) => {
+                let info = self.playback.as_ref()?.info();
+                let file = info.versions.get(row).map(|v| v.file_id).filter(|&id| id != info.file_id)?;
+                return Some(Leave::Version(file));
+            }
             Action::Choose(menu, row) if self.is_delay(menu, row) => {
                 self.shift_subtitles(video, -self.delay);
                 self.controls.menu = Some((menu, row));
@@ -326,6 +473,15 @@ impl Session {
         video.set_subtitle_delay(f64::from(self.delay) / 10.0);
     }
 
+    /// What the More menu holds for this file.
+    fn more(&self) -> Vec<More> {
+        let Some(info) = self.playback.as_ref().map(Playback::info) else { return Vec::new() };
+        let mut rows = vec![More::Speed, More::Zoom];
+        rows.extend((info.chapters.len() > 1).then_some(More::Chapters));
+        rows.extend((info.versions.len() > 1).then_some(More::Versions));
+        rows
+    }
+
     /// A command of another app, once a picture shows; the error is what that app is told.
     pub fn command(
         &mut self,
@@ -334,6 +490,10 @@ impl Session {
         memory: &mut Memory,
         video: &mut Video,
     ) -> Result<Option<Leave>, &'static str> {
+        self.watching = Watching::new(Instant::now());
+        if self.ended && action == remote::Action::Next {
+            return self.next().map(|n| Some(Leave::Next(n))).ok_or("no_next");
+        }
         let playback = self.playback.as_ref().filter(|_| video.has_picture() && self.trouble.is_none()).ok_or("no_player")?;
         let info = playback.info();
         let (menu, row) = match action {
@@ -394,6 +554,8 @@ impl Session {
                 playback.select_quality(self.quality.clone());
                 Ok(())
             }
+            // Handled where the key is.
+            Menu::More | Menu::Speed | Menu::Chapters | Menu::Versions => return,
         };
         if let Err(e) = stored {
             eprintln!("cannot remember the choice: {e}");

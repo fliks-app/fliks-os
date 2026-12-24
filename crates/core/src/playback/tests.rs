@@ -76,7 +76,8 @@ fn server(name: &str) -> (Arc<Server>, Arc<Client>) {
                 };
                 let answer = json!({"sessionId": format!("s{n}"), "playMethod": method, "playUrl": url,
                     "startAtSeconds": 125.4, "durationSeconds": 600.0, "quality": "original", "surprise": [],
-                    "markers": {"intro": {"startSeconds": 10, "endSeconds": 70}}});
+                    "markers": {"intro": {"startSeconds": 10, "endSeconds": 70}},
+                    "chapters": [{"startSeconds": 0, "endSeconds": 70, "title": "One"}, {"startSeconds": 70, "endSeconds": 600}]});
                 (201, answer.to_string())
             }
             _ => (204, String::new()),
@@ -583,4 +584,17 @@ fn a_seek_made_while_the_session_reopens_is_kept() {
     playback.sync(&mut player);
     playback.sync(&mut player);
     assert_eq!(player.position.seconds, 200.0);
+}
+
+#[test]
+fn it_hands_over_the_chapters_and_the_versions() {
+    let (_, client) = server("chapters");
+    let (_machine, updates) = machine(&client, film());
+    let info = opened(&updates).info;
+    assert_eq!(
+        info.chapters.iter().map(|c| (c.start_seconds, c.title.clone())).collect::<Vec<_>>(),
+        [(0.0, Some("One".into())), (70.0, None)]
+    );
+    assert_eq!(info.versions, [Version { file_id: 9, label: "#9".into() }]);
+    cleanup(&client);
 }

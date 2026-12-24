@@ -193,6 +193,14 @@ pub struct Prefs {
     pub hearing_impaired: HearingImpaired,
 }
 
+impl Prefs {
+    /// For someone who chose nothing: sound in the app's language, else subtitles in it.
+    pub fn for_language(language: &str) -> Self {
+        let audio = AudioMode::Language(language.into());
+        Self { audio, subtitle_language: Some(language.into()), ..Self::default() }
+    }
+}
+
 /// The stored form of an audio pick, `language:role:channels[:variant]`: it survives another track order.
 pub fn remembered_audio(track: &AudioTrack) -> String {
     let language = language(track.language.as_deref()).unwrap_or_else(|| "und".into());
@@ -235,13 +243,16 @@ pub fn pick_audio(tracks: &[AudioTrack], mode: &AudioMode, original: Option<&str
         AudioMode::Original => language(original),
         _ => None,
     };
-    let in_language = wanted.and_then(|w| {
+    let spoken = |w: String| {
         (0..tracks.len()).filter(|&i| language(tracks[i].language.as_deref()).as_ref() == Some(&w)).min_by_key(|&i| {
             let t = &tracks[i];
             let dubbed = *mode == AudioMode::Original && !t.marked("original");
             (t.role() != "main", dubbed, t.is_default != Some(true))
         })
-    });
+    };
+    // A wanted language the file lacks gives the original sound.
+    let in_language =
+        wanted.and_then(spoken).or_else(|| matches!(mode, AudioMode::Language(_)).then(|| language(original).and_then(spoken))?);
     let by_default = || (*mode == AudioMode::Default).then(|| tracks.iter().position(|t| t.is_default == Some(true)));
     in_language.or_else(|| by_default().flatten()).or(Some(0))
 }
@@ -334,6 +345,20 @@ mod tests {
 
     fn prefs(mode: SubtitleMode, lang: &str) -> Prefs {
         Prefs { subtitle_mode: mode, subtitle_language: Some(lang.into()), ..Default::default() }
+    }
+
+    #[test]
+    fn nothing_chosen_follows_the_app_language() {
+        let prefs = Prefs::for_language("fr");
+        let audio = |l: &str| AudioTrack { language: Some(l.into()), ..Default::default() };
+        let subs = [Subtitle { language: Some("fr".into()), ..Default::default() }];
+        let both = [audio("eng"), audio("fre")];
+        assert_eq!(pick_audio(&both, &prefs.audio, Some("en"), None), Some(1));
+        assert_eq!(pick_subtitle(&subs, &prefs, Some("fre"), None), None);
+        // No French sound: the original, with French subtitles.
+        let dubbed = [audio("ger"), audio("jpn")];
+        assert_eq!(pick_audio(&dubbed, &prefs.audio, Some("ja"), None), Some(1));
+        assert_eq!(pick_subtitle(&subs, &prefs, Some("jpn"), None), Some(0));
     }
 
     #[test]

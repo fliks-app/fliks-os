@@ -268,8 +268,8 @@ msgstr "Russe"
 msgid "Arabic"
 msgstr "Arabe"
 
-msgid "Forced"
-msgstr "Forcés"
+msgid "Foreign parts"
+msgstr "Passages étrangers"
 
 msgid "SDH"
 msgstr "Malentendants"
@@ -565,7 +565,7 @@ msgid "Quality"
 msgstr "Qualité"
 
 msgid "Skip intro"
-msgstr "Passer l'intro"
+msgstr "Passer l’intro"
 
 msgid "Next episode in {} s"
 msgstr "Épisode suivant dans {} s"
@@ -576,8 +576,8 @@ msgstr "OK : lire"
 msgid "Back: cancel"
 msgstr "Retour : annuler"
 
-msgid "File not found"
-msgstr "Fichier introuvable"
+msgid "No longer available"
+msgstr "N’est plus disponible"
 
 msgid "This file cannot be played"
 msgstr "Ce fichier ne peut pas être lu"
@@ -585,20 +585,19 @@ msgstr "Ce fichier ne peut pas être lu"
 msgid "Too many streams at once ({} maximum)"
 msgstr "Trop de lectures en même temps ({} maximum)"
 
-msgid "No playback server available"
-msgstr "Aucun serveur de lecture disponible"
+msgid "Cannot play now. Try again later"
+msgstr "Lecture impossible. Réessayez plus tard"
 
 msgid "Playback unavailable for now"
 msgstr "Lecture indisponible pour le moment"
 
 msgid "Playback stopped unexpectedly"
-msgstr "La lecture s'est interrompue"
+msgstr "La lecture s’est interrompue"
 
 msgid "Playing on another device"
 msgstr "Lecture reprise sur un autre appareil"
 
-msgid "Server error"
-msgstr "Erreur du serveur"
+
 
 msgid "In use on {}"
 msgstr "En cours sur {}"
@@ -606,8 +605,8 @@ msgstr "En cours sur {}"
 msgid "In use on {}: {}"
 msgstr "En cours sur {} : {}"
 
-msgid "Low bandwidth"
-msgstr "Faible consommation"
+msgid "Slow connection"
+msgstr "Connexion lente"
 
 msgid "Polish"
 msgstr "Polonais"
@@ -789,7 +788,7 @@ msgid "Preferred language"
 msgstr "Langue préférée"
 
 msgid "For hard of hearing"
-msgstr "Pour sourds et malentendants"
+msgstr "Sourds et malentendants"
 
 msgid "Size"
 msgstr "Taille"
@@ -803,8 +802,8 @@ msgstr "Fond"
 msgid "Height"
 msgstr "Hauteur"
 
-msgid "File's default"
-msgstr "Celle du fichier"
+msgid "The film's own"
+msgstr "Celle du film"
 
 msgid "Original version"
 msgstr "Version originale"
@@ -818,8 +817,8 @@ msgstr "La première"
 msgid "Never"
 msgstr "Jamais"
 
-msgid "Forced only"
-msgstr "Forcés seulement"
+msgid "Foreign parts only"
+msgstr "Passages étrangers seulement"
 
 msgid "When needed"
 msgstr "Si nécessaire"
@@ -901,6 +900,54 @@ msgstr "Slovaque"
 
 msgid "Malay"
 msgstr "Malais"
+
+msgid "Speed: {}"
+msgstr "Vitesse : {}"
+
+msgid "Speed"
+msgstr "Vitesse"
+
+msgid "Zoom to fill"
+msgstr "Remplir l’écran"
+
+msgid "Chapters"
+msgstr "Chapitres"
+
+msgid "Chapter {}"
+msgstr "Chapitre {}"
+
+msgid "More"
+msgstr "Plus"
+
+msgid "Still watching?"
+msgstr "Toujours là ?"
+
+msgid "Next episode"
+msgstr "Épisode suivant"
+
+msgid "Auto-generated"
+msgstr "Généré automatiquement"
+
+msgid "Skip intros"
+msgstr "Passer les intros"
+
+msgid "Skip credits"
+msgstr "Passer les génériques"
+
+msgid "Episodes"
+msgstr "Épisodes"
+
+msgid "Huge"
+msgstr "Énorme"
+
+msgid "Largest"
+msgstr "Maximale"
+
+msgid "mono"
+msgstr "mono"
+
+msgid "stereo"
+msgstr "stéréo"
 
 # power
 

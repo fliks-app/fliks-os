@@ -6,7 +6,7 @@ import { Button } from "button.slint";
 
 export enum RowKind { card, item, header }
 export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, language, name, address, gateway, dns, mode, version, screen, speaker }
-export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output, audio-track, subtitles, tv, time, updates, help }
+export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output, audio-track, subtitles, tv, time, updates, help, episodes }
 export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
     reachable, unreachable, auto, fixed,
@@ -23,7 +23,8 @@ export enum Title {
     audio-mode, audio-language, subtitle-mode, subtitle-language, hearing, sub-size, sub-color, sub-background, sub-height,
     language-code, any-language, audio-default, audio-original, audio-preferred, audio-first,
     never, forced-only, when-needed, always, avoid, either, prefer,
-    very-small, small, medium, large, very-large, white, yellow, green, cyan, no-background, translucent, black,
+    very-small, small, medium, large, very-large, huge, largest, white, yellow, green, cyan, no-background, translucent, black,
+    next-episode, skip-intro, skip-credits, still-watching,
     // power
     off, screen-saver, sleep-timer, pause-with-tv, wake-tv, tv-volume,
     // system
@@ -93,12 +94,12 @@ export global TitleText {
             : title == Title.sub-height ? @tr("Height")
             : title == Title.language-code ? Languages.name(text)
             : title == Title.any-language ? @tr("Any")
-            : title == Title.audio-default ? @tr("File's default")
+            : title == Title.audio-default ? @tr("The film's own")
             : title == Title.audio-original ? @tr("Original version")
             : title == Title.audio-preferred ? @tr("Preferred")
             : title == Title.audio-first ? @tr("First")
             : title == Title.never ? @tr("Never")
-            : title == Title.forced-only ? @tr("Forced only")
+            : title == Title.forced-only ? @tr("Foreign parts only")
             : title == Title.when-needed ? @tr("When needed")
             : title == Title.always ? @tr("Always")
             : title == Title.avoid ? @tr("Avoid")
@@ -109,6 +110,8 @@ export global TitleText {
             : title == Title.medium ? @tr("Medium")
             : title == Title.large ? @tr("Large")
             : title == Title.very-large ? @tr("Very large")
+            : title == Title.huge ? @tr("Huge")
+            : title == Title.largest ? @tr("Largest")
             : title == Title.white ? @tr("White")
             : title == Title.yellow ? @tr("Yellow")
             : title == Title.green ? @tr("Green")
@@ -116,6 +119,10 @@ export global TitleText {
             : title == Title.no-background ? @tr("None")
             : title == Title.translucent ? @tr("Translucent")
             : title == Title.black ? @tr("Black")
+            : title == Title.next-episode ? @tr("Next episode")
+            : title == Title.skip-intro ? @tr("Skip intros")
+            : title == Title.skip-credits ? @tr("Skip credits")
+            : title == Title.still-watching ? @tr("Still watching?")
             // power
             : title == Title.off ? @tr("Off")
             : title == Title.screen-saver ? @tr("Screen saver")
@@ -202,6 +209,7 @@ export component RowView inherits Rectangle {
             : data.head == Head.time ? @tr("Time")
             : data.head == Head.updates ? @tr("Updates")
             : data.head == Head.help ? @tr("Help")
+            : data.head == Head.episodes ? @tr("Episodes")
             : "";
     }
     if data.kind != RowKind.header: Rectangle {
