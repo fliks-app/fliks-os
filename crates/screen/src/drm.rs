@@ -724,6 +724,12 @@ impl Output {
         Ok(Frame { request, buffer: Some(buffer), film: false })
     }
 
+    /// Names the screen in a frame that may move nothing: the kernel refuses a flip that names none.
+    pub fn keep_ui(&self, request: &Request) -> Result<()> {
+        let ui = &self.link.overlays[2];
+        request.set(ui.handle, &ui.properties, "CRTC_ID", self.crtc().into())
+    }
+
     /// Puts a framebuffer on one of our planes, over the whole screen; `zoom` cuts its edges off.
     fn fill(&self, request: &Request, overlay: usize, framebuffer: framebuffer::Handle, size: (u32, u32), zoom: f64) -> Result<()> {
         let plane = &self.link.overlays[overlay];
