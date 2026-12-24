@@ -164,6 +164,12 @@ impl PlayingPage {
         self.near = near;
     }
 
+    /// The list stays when the next song has words: they would cover the focus.
+    fn enter_list(&mut self, from: Zone) -> Zone {
+        (self.from, self.words) = (from, false);
+        Zone::Next
+    }
+
     /// Takes the focus off what has left the page.
     fn settle(&mut self, waiting: usize) {
         let tabs = self.lyrics.is_some();
@@ -171,8 +177,7 @@ impl PlayingPage {
             self.zone = Zone::Tabs;
         }
         if self.zone == Zone::Tabs && !tabs && !self.asking {
-            self.from = Zone::Controls;
-            self.zone = if waiting > 0 { Zone::Next } else { Zone::Controls };
+            self.zone = if waiting > 0 { self.enter_list(Zone::Controls) } else { Zone::Controls };
         }
     }
 
@@ -191,10 +196,7 @@ impl PlayingPage {
                 Zone::Controls
             }
             (Zone::Controls, Key::Right) | (Zone::Bar, Key::Up) if tabs => Zone::Tabs,
-            (from @ Zone::Controls, Key::Right) | (from @ Zone::Bar, Key::Up) if waiting > 0 => {
-                (self.from, self.words) = (from, false);
-                Zone::Next
-            }
+            (from @ Zone::Controls, Key::Right) | (from @ Zone::Bar, Key::Up) if waiting > 0 => self.enter_list(from),
             (Zone::Controls, Key::Up) => Zone::Bar,
             (Zone::Bar, Key::Down) | (Zone::Words | Zone::Next, Key::Left) => Zone::Controls,
             (Zone::Tabs, Key::Left) if self.lyrics.is_some() && !self.words => {
@@ -207,11 +209,7 @@ impl PlayingPage {
                 Zone::Tabs
             }
             (Zone::Tabs, Key::Down) if self.shows_words() && untimed => Zone::Words,
-            (Zone::Tabs, Key::Down) if !self.shows_words() && waiting > 0 => {
-                // The list stays when the next song has words.
-                (self.from, self.words) = (Zone::Controls, false);
-                Zone::Next
-            }
+            (Zone::Tabs, Key::Down) if !self.shows_words() && waiting > 0 => self.enter_list(Zone::Controls),
             (Zone::Words, Key::Up) if self.line == 0 => Zone::Tabs,
             (Zone::Next, Key::Up) if self.at == 0 => {
                 if tabs {
@@ -406,6 +404,8 @@ mod tests {
             page.asking = false;
             page.settle(waiting);
             assert_eq!(page.zone, there);
+            page.lyrics = Some(Lyrics::default());
+            assert_eq!(page.shows_words(), there != Zone::Next, "words never cover the focused list");
         }
     }
 
