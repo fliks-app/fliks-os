@@ -452,7 +452,8 @@ impl Client {
         let answer = read::<Tokens>(&mut self.send("POST", &format!("{server}/api/auth/refresh"), &[], Some(&body))?);
         let next = match answer {
             Ok(next) => Some(next),
-            Err(Error::Status(401 | 403)) => None,
+            // A 403 is as often a proxy's: it costs no saved account.
+            Err(Error::Status(401)) => None,
             Err(e) => return Err(e),
         };
         let signed_out = next.is_none();
@@ -906,6 +907,9 @@ pub(crate) mod tests {
         let c = client("refusal", &base, Some(("a1", "r1")));
         assert!(matches!(c.get::<Value>("/api/x"), Err(Error::Status(503))));
         assert!(c.signed_in());
+        status.store(403, Ordering::SeqCst);
+        assert!(matches!(c.get::<Value>("/api/x"), Err(Error::Status(403))));
+        assert!(c.signed_in(), "a proxy's refusal");
         status.store(401, Ordering::SeqCst);
         assert!(matches!(c.get::<Value>("/api/x"), Err(Error::SignedOut)));
         assert!(!c.signed_in() && c.server().is_some());
