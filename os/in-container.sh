@@ -14,5 +14,5 @@ dev) cat /repo/os/configs/dev.fragment >> "$out/defconfig.in" ;;
 esac
 mk BR2_DEFCONFIG="$out/defconfig.in" defconfig >/dev/null
 # Local packages are only copied once: redo ours, their sources change.
-rm -rf "$out"/build/fliks-app-* "$out"/build/fliks-splash-*
+rm -rf "$out"/build/fliks-app-* "$out"/build/fliks-fetch-* "$out"/build/fliks-splash-*
 if [ $# -gt 0 ]; then mk "$@"; else mk; echo "image: $out/images/sdcard.img"; fi

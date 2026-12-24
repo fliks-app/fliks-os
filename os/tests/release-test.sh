@@ -13,6 +13,11 @@ reset() {
 	r=$t/root
 	mkdir -p "$r/etc/fliks" "$r/etc/systemd/system" "$r/usr/bin" "$r/usr/lib/systemd/system" "$t/boot"
 	printf '\177ELF app' > "$r/usr/bin/fliks-tv"
+	mkdir -p "$r/usr/libexec" "$r/etc/systemd/system/timers.target.wants" "$r/etc/systemd/system/multi-user.target.wants"
+	printf '\177ELF fetcher' > "$r/usr/libexec/fliks-fetch"
+	ln -s fliks-fetch "$r/usr/libexec/fliks-probe"
+	ln -s ../fliks-fetch.timer "$r/etc/systemd/system/timers.target.wants/fliks-fetch.timer"
+	ln -s ../fliks-fetch.path "$r/etc/systemd/system/multi-user.target.wants/fliks-fetch.path"
 	echo 'root:*:::::::' > "$r/etc/shadow"
 	printf 'VERSION=1.0.0\nVARIANT=release\n' > "$r/etc/fliks/release"
 	cp "$t/key.pub" "$r/etc/fliks/update.pub"
@@ -52,6 +57,9 @@ refused "ctl" "development files" 'touch root/usr/bin/ctl'
 refused "script in the app" "FLIKS_TV_SCRIPT" 'echo FLIKS_TV_SCRIPT >> root/usr/bin/fliks-tv'
 refused "MCP in the app" "SLINT_MCP_PORT" 'echo SLINT_MCP_PORT >> root/usr/bin/fliks-tv'
 refused "placeholder app" "no app" 'echo "#!/bin/sh" > root/usr/bin/fliks-tv'
+refused "no fetcher" "no fetcher" 'rm root/usr/libexec/fliks-fetch'
+refused "probe replaced" "fliks-probe is not" 'rm root/usr/libexec/fliks-probe && touch root/usr/libexec/fliks-probe'
+refused "timer off" "not enabled" 'rm root/etc/systemd/system/timers.target.wants/fliks-fetch.timer'
 refused "serial console" "serial console" 'echo console=serial0,115200 > boot/cmdline.txt'
 refused "debug shell" "serial console or shell" 'echo systemd.debug_shell > boot/cmdline.txt'
 refused "serial port" "serial port" 'echo enable_uart=1 >> boot/config.txt'

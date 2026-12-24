@@ -12,6 +12,7 @@ Needs Docker, about 30 GB of disk and one to three hours for the first build. Ev
 os/scripts/keygen.sh                       # main key, in ~/.config/fliks-os
 os/scripts/keygen.sh /media/usb/spare      # spare key, kept offline
 FLIKS_APP_BINARY=path/to/fliks-tv \
+FLIKS_FETCH_BINARY=path/to/fliks-fetch \
 FLIKS_UPDATE_PUBKEY=~/.config/fliks-os/update.pub \
 FLIKS_UPDATE_SPARE_PUBKEY=/media/usb/spare/update.pub \
 FLIKS_VERSION=0.1.0 \

@@ -194,7 +194,23 @@ impl Client {
         s.server.is_some() && s.tokens.is_some()
     }
 
+    /// The update fetcher shares the session file: rotated tokens used twice end the session.
+    /// `lock` guards a read-modify-write and is never held over the network; `refresh` is.
+    fn lock_file(&self, extension: &str) -> Result<fs::File> {
+        let lock = fs::File::options().write(true).create(true).truncate(false).mode(0o600).open(self.file.with_extension(extension));
+        lock.and_then(|f| f.lock().map(|()| f)).map_err(|e| Error::Offline(e.to_string()))
+    }
+
+    fn reload(&self) {
+        let mut session = lock(&self.session);
+        if let Some(stored) = fs::read(&self.file).ok().and_then(|b| serde_json::from_slice::<Session>(&b).ok()) {
+            *session = Session { turn: session.turn, ..stored };
+        }
+    }
+
     fn update(&self, change: impl FnOnce(&mut Session)) -> Result<()> {
+        let _file = self.lock_file("lock")?;
+        self.reload();
         let mut session = lock(&self.session);
         change(&mut session);
         save(&self.file, &session).map_err(|e| Error::Offline(e.to_string()))
@@ -367,6 +383,8 @@ impl Client {
     /// `used` is the access token the server just refused.
     fn refresh(&self, used: &str) -> Result<()> {
         let _one = lock(&self.refreshing);
+        let _others = self.lock_file("refresh")?;
+        self.reload();
         let (server, tokens) = {
             let s = lock(&self.session);
             s.server.clone().zip(s.tokens.clone()).ok_or(Error::SignedOut)?
@@ -416,6 +434,14 @@ impl Client {
         res.body_mut().read_to_vec().map_err(|e| Error::Offline(e.to_string()))
     }
 
+    /// The body unread, from byte `from`: for files too large to hold.
+    pub fn download(&self, path: &str, from: u64, whole: Duration) -> Result<Response<ureq::Body>> {
+        let range = format!("bytes={from}-");
+        let extra = [("Range", range.as_str()), ("Accept-Encoding", "identity")];
+        let extra = if from > 0 { &extra[..] } else { &extra[1..] };
+        self.authed_with(KINDS, self.turn(), "GET", path, None, extra, Some(whole))
+    }
+
     /// `size`: `thumb`, `medium` or `full`. Images need no session.
     pub fn image(&self, path: &str, size: &str) -> Result<Vec<u8>> {
         let path = if path.starts_with("http") {
@@ -451,6 +477,21 @@ impl Client {
     }
 
     fn authed_for(&self, kinds: &str, turn: u64, method: &str, path: &str, body: Option<&Value>) -> Result<Response<ureq::Body>> {
+        self.authed_with(kinds, turn, method, path, body, &[], None)
+    }
+
+    /// `whole` replaces the 20 s bound on an answer with its body.
+    #[allow(clippy::too_many_arguments)]
+    fn authed_with(
+        &self,
+        kinds: &str,
+        turn: u64,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+        extra: &[(&str, &str)],
+        whole: Option<Duration>,
+    ) -> Result<Response<ureq::Body>> {
         // Ties a playback to this device, for the apps that drive it.
         let connection = self.target().map(|t| format!("polled:{t}"));
         let mut replayed = false;
@@ -463,7 +504,8 @@ impl Client {
             let bearer = format!("Bearer {token}");
             let mut headers = vec![("Authorization", bearer.as_str()), ("X-Fliks-Kinds", kinds)];
             headers.extend(connection.as_deref().map(|c| ("X-Fliks-Sse-Connection", c)));
-            let res = self.send(method, &url, &headers, body)?;
+            headers.extend_from_slice(extra);
+            let res = send_within(&self.agent, whole, method, &url, &headers, body)?;
             if res.status() != 401 || replayed {
                 drop(self.during(turn)?);
                 return Ok(res);
@@ -493,6 +535,17 @@ fn log_out(agent: &ureq::Agent, server: String, tokens: Tokens) {
 }
 
 fn send(agent: &ureq::Agent, method: &str, url: &str, headers: &[(&str, &str)], body: Option<&Value>) -> Result<Response<ureq::Body>> {
+    send_within(agent, None, method, url, headers, body)
+}
+
+fn send_within(
+    agent: &ureq::Agent,
+    whole: Option<Duration>,
+    method: &str,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: Option<&Value>,
+) -> Result<Response<ureq::Body>> {
     let mut req = Request::builder().method(method).uri(url).header("X-Fliks-Client", CLIENT);
     for (name, value) in headers {
         req = req.header(*name, *value);
@@ -502,7 +555,13 @@ fn send(agent: &ureq::Agent, method: &str, url: &str, headers: &[(&str, &str)], 
             // The likes route takes a body on DELETE.
             agent.run(agent.configure_request(r).allow_non_standard_methods(true).build())
         }),
-        None => req.body(()).map(|r| agent.run(r)),
+        None => req.body(()).map(|r| match whole {
+            Some(whole) => {
+                let config = agent.configure_request(r).timeout_recv_response(Some(Duration::from_secs(20)));
+                agent.run(config.timeout_global(Some(whole)).build())
+            }
+            None => agent.run(r),
+        }),
     };
     sent.map_err(|e| Error::Decode(e.to_string()))?.map_err(|e| Error::Offline(e.to_string()))
 }
@@ -664,6 +723,25 @@ pub(crate) mod tests {
         assert!(soon(|| log.lock().unwrap().iter().any(|l| l.starts_with("POST /api/auth/logout") && l.contains("r2"))));
         assert_eq!((fs::read(&c.file).unwrap(), c.turn(), c.accounts().len()), (before, turn, 1));
         cleanup(&c);
+    }
+
+    #[test]
+    fn a_reload_of_the_shared_file_keeps_the_turn() {
+        let client = client("turn", "http://localhost", Some(("a", "r")));
+        client.use_server("http://elsewhere".into()).unwrap();
+        let turn = client.turn();
+        client.reload();
+        assert_eq!((client.turn(), turn), (turn, 1));
+        cleanup(&client);
+    }
+
+    #[test]
+    fn a_refresh_in_flight_never_makes_a_change_wait() {
+        let client = client("locked", "http://localhost", None);
+        let _refresh = client.lock_file("refresh").unwrap();
+        client.forget_server().unwrap();
+        assert_eq!(client.server(), None);
+        cleanup(&client);
     }
 
     #[test]
