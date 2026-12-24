@@ -293,7 +293,7 @@ mod tests {
     use super::*;
 
     fn hosting(installed: bool, on: bool, awaits: Option<bool>) -> Hosting {
-        let own = Some(Own { installed, on, code: String::new() });
+        let own = Some(Own { installed, on, ..Own::default() });
         let disks = vec![Disk { name: "Films-1".into(), ..Disk::default() }];
         Hosting { seen: Seen { own, awaits, disks, ..Seen::default() }, ..Hosting::default() }
     }

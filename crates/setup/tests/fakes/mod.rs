@@ -50,7 +50,7 @@ pub struct FakeHost {
 impl Host for FakeHost {
     fn own(&self) -> Option<Own> {
         let installed = self.brought.lock().unwrap().is_empty();
-        self.able.then(|| Own { installed, on: self.on.load(Ordering::SeqCst), code: "305871".into() })
+        self.able.then(|| Own { installed, on: self.on.load(Ordering::SeqCst), code: "305871".into(), ..Own::default() })
     }
 
     fn turn(&self, on: bool) -> bool {

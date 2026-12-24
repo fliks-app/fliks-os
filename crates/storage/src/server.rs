@@ -34,6 +34,19 @@ pub struct ServerState {
     running: bool,
     /// Asked of whoever creates its first account; drawn by the server at each start.
     code: String,
+    /// Of its first start, minutes on a slow card: `creating` then `writing` its database. Empty after that.
+    step: String,
+}
+
+/// What `fliks-server db-start` leaves in this folder at each step.
+fn step(db: &Path) -> &'static str {
+    let fresh = db.join("data.new");
+    match fresh.exists() {
+        // Its own PostgreSQL has run and is stopped: what it made goes to the card.
+        true if fresh.join("postmaster.opts").exists() && !fresh.join("postmaster.pid").exists() => "writing",
+        false if db.join("data").exists() => "",
+        _ => "creating",
+    }
 }
 
 fn installed(server: &Path) -> bool {
@@ -46,7 +59,7 @@ pub fn state(server: &Path) -> Result<ServerState, Error> {
     // The server's own file: six digits, or nothing.
     let code = fliks_files::read_inside(&server.join("app"), "conf/.setup-code", 6).unwrap_or_default();
     let code = if code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()) { code } else { String::new() };
-    Ok(ServerState { installed: installed(server), on: server.join("on").exists(), running, code })
+    Ok(ServerState { installed: installed(server), on: server.join("on").exists(), running, code, step: step(&server.join("db")).into() })
 }
 
 /// Off keeps everything: the library is there when it is turned on again.
@@ -230,6 +243,22 @@ mod tests {
         super::remove(&top).unwrap();
         super::remove(&top).unwrap();
         assert!(!Path::new(&top).exists());
+    }
+
+    #[test]
+    fn the_first_start_says_its_steps() {
+        let db = std::env::temp_dir().join(format!("fliks-steps-{}", std::process::id()));
+        let fresh = db.join("data.new");
+        assert_eq!(super::step(&db), "creating");
+        std::fs::create_dir_all(&fresh).unwrap();
+        std::fs::write(fresh.join("postmaster.opts"), "").unwrap();
+        std::fs::write(fresh.join("postmaster.pid"), "").unwrap();
+        assert_eq!(super::step(&db), "creating");
+        std::fs::remove_file(fresh.join("postmaster.pid")).unwrap();
+        assert_eq!(super::step(&db), "writing");
+        std::fs::rename(&fresh, db.join("data")).unwrap();
+        assert_eq!(super::step(&db), "");
+        std::fs::remove_dir_all(&db).unwrap();
     }
 
     #[test]

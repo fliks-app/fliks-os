@@ -5,7 +5,7 @@ import { Button } from "../components/button.slint";
 import { Spinner } from "../components/spinner.slint";
 import { Title, TitleText } from "../components/sheet.slint";
 
-export enum HostView { downloading, installing, starting, ready, address, failed }
+export enum HostView { downloading, installing, creating, writing, starting, ready, address, failed }
 
 export global HostData {
     in property <HostView> view;
@@ -35,15 +35,21 @@ component Note inherits Label {
 }
 
 export component HostPage inherits Rectangle {
-    private property <bool> waiting: HostData.view == HostView.downloading || HostData.view == HostView.installing || HostData.view == HostView.starting;
+    // The first start.
+    private property <bool> preparing: HostData.view == HostView.creating || HostData.view == HostView.writing;
+    private property <bool> waiting: root.preparing || HostData.view == HostView.downloading || HostData.view == HostView.installing || HostData.view == HostView.starting;
     Image { x: Theme.page-margin; y: 84px; width: 74px; height: 81px; source: @image-url("../fliks.png"); }
     if root.waiting: Middle {
         text: HostData.view == HostView.downloading ? @tr("Downloading your server")
-            : HostData.view == HostView.installing ? @tr("Installing your server") : @tr("Starting your server");
+            : HostData.view == HostView.installing ? @tr("Installing your server")
+            : root.preparing ? @tr("Preparing your server") : @tr("Starting your server");
     }
     if root.waiting: Note {
-        text: HostData.view == HostView.downloading ? (HostData.percent > 0 ? @tr("{} %", HostData.percent) : "") : @tr("A few minutes");
+        text: HostData.view == HostView.downloading ? (HostData.percent > 0 ? @tr("{} %", HostData.percent) : "")
+            : HostData.view == HostView.creating ? @tr("Creating your library")
+            : HostData.view == HostView.writing ? @tr("Writing to the card") : @tr("A few minutes");
     }
+    if root.preparing: Note { y: 700px; text: @tr("Several minutes on a slow card. You can leave this page."); }
     if HostData.view == HostView.downloading && HostData.percent > 0: Rectangle {
         x: 560px;
         y: 540px;
