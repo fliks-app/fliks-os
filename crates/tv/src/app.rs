@@ -882,6 +882,10 @@ impl App {
         // A keyboard's Backspace deletes while typing.
         let back = key == Some(Key::Back) && !(code == 14 && self.typing());
         self.hold_back((device, code), back, action);
+        // Before `stirs`, which takes the press under the screen saver.
+        if action == Action::Press && self.called_off(device, code, key) {
+            return;
+        }
         if self.stirs(device, code, action) {
             return;
         }
@@ -934,7 +938,7 @@ impl App {
     pub fn key(&mut self, key: Key) {
         self.cx.running = self.pressed.elapsed() < HELD;
         self.pressed = Instant::now();
-        let called_off = self.keep_up();
+        let called_off = self.keep_up(Some(key));
         if self.wake() {
             return;
         }

@@ -143,6 +143,16 @@ fn warns(left: Option<Duration>) -> bool {
     left.is_some_and(|left| left <= WARN)
 }
 
+/// What a button does to a timer that warns: nothing, or calls it off and says if that is all it does.
+fn calls_off(warned: bool, key: Option<Key>) -> Option<bool> {
+    warned.then_some(!matches!(key, Some(Key::Power | Key::VolumeUp | Key::VolumeDown | Key::Mute)))
+}
+
+/// "End of film" goes with the film it was set on; the minutes belong to the box.
+pub(crate) fn kept_after_leaving(sleep: Option<Sleep>) -> Option<Sleep> {
+    sleep.filter(|&s| s != Sleep::End)
+}
+
 /// A film left paused is covered too.
 fn saver_due(minutes: u32, film: bool, idle: Duration) -> bool {
     minutes > 0 && !film && idle >= Duration::from_secs(u64::from(minutes) * 60)
@@ -278,13 +288,21 @@ impl App {
         (self.cx.sleep, self.standby.warned) = (None, false);
     }
 
-    /// A button while the timer warns calls it off; true when it did.
-    pub(super) fn keep_up(&mut self) -> bool {
-        let warned = self.standby.warned;
-        if warned {
-            self.drop_timer();
+    /// Calls off a timer that warns; true when the button does nothing else.
+    pub(super) fn keep_up(&mut self, key: Option<Key>) -> bool {
+        let Some(all) = calls_off(self.standby.warned, key) else { return false };
+        self.drop_timer();
+        all
+    }
+
+    /// `keep_up` for a button of a device: its repeats and release go with it, and the saver too.
+    pub(super) fn called_off(&mut self, device: DeviceId, code: u16, key: Option<Key>) -> bool {
+        let all = self.keep_up(key);
+        if all {
+            self.wake();
+            self.standby.waking = Some((device, code));
         }
-        warned
+        all
     }
 
     /// The box's picture, off while it sleeps.
@@ -469,6 +487,23 @@ mod tests {
         assert!(setting_up(false, Some(Screen::Home)), "no server yet");
         assert!(setting_up(true, Some(Screen::Welcome)) && setting_up(true, Some(Screen::Phone)));
         assert!(!setting_up(true, Some(Screen::Home)) && !setting_up(true, Some(Screen::Who)));
+    }
+
+    #[test]
+    fn a_button_calls_the_warning_off_and_volume_still_acts() {
+        assert_eq!(calls_off(false, Some(Key::Ok)), None);
+        assert_eq!(calls_off(true, Some(Key::Ok)), Some(true));
+        assert_eq!(calls_off(true, None), Some(true), "an unknown button, or a phone");
+        assert_eq!(calls_off(true, Some(Key::VolumeUp)), Some(false));
+        assert_eq!(calls_off(true, Some(Key::Power)), Some(false));
+    }
+
+    #[test]
+    fn leaving_a_film_keeps_the_minutes_and_not_its_end() {
+        let minutes = Some(Sleep::after(90));
+        assert_eq!(kept_after_leaving(minutes), minutes);
+        assert_eq!(kept_after_leaving(Some(Sleep::End)), None);
+        assert_eq!(kept_after_leaving(None), None);
     }
 
     #[test]

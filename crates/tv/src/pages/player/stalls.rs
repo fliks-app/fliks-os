@@ -10,23 +10,24 @@ const MANY: usize = 3;
 #[derive(Default)]
 pub struct Stalls {
     past: Vec<Instant>,
-    stalled: bool,
+    /// The wait under way, and whether it counts: decided where it begins.
+    waiting: Option<bool>,
     disturbed: Option<Instant>,
 }
 
 impl Stalls {
     /// Loading, seeking, paused or a silent server: what stops now is no stall.
     pub fn disturbed(&mut self, now: Instant) {
-        (self.stalled, self.disturbed) = (false, Some(now));
+        (self.waiting, self.disturbed) = (None, Some(now));
     }
 
     /// True when a stall ends and makes three within the window.
     pub fn tick(&mut self, now: Instant, stalled: bool) -> bool {
         if stalled {
-            self.stalled |= self.disturbed.is_none_or(|at| now - at >= GRACE);
+            self.waiting.get_or_insert(self.disturbed.is_none_or(|at| now - at >= GRACE));
             return false;
         }
-        if !std::mem::take(&mut self.stalled) {
+        if self.waiting.take() != Some(true) {
             return false;
         }
         self.past.retain(|&at| now - at < WINDOW);
@@ -61,6 +62,10 @@ mod tests {
             stalls.disturbed(at(i * 10));
             assert!(!stall(&mut stalls, at(i * 10 + 2)), "still filling");
         });
+        stalls.disturbed(at(60));
+        stalls.tick(at(62), true);
+        stalls.tick(at(80), true);
+        assert!(!stalls.tick(at(81), false), "a long wait after a jump");
         stalls.tick(at(100), true);
         stalls.disturbed(at(101));
         assert!(!stalls.tick(at(102), false), "the server went silent meanwhile");

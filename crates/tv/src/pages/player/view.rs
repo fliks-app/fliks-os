@@ -155,7 +155,7 @@ impl Session {
             }
             Menu::Timer => {
                 let chosen = |m| matches!(self.sleep, Some(Sleep::At(at, _)) if at == m);
-                let off = PlayerChoice { off: true, current: self.sleep.is_none(), ..PlayerChoice::default() };
+                let off = PlayerChoice { kind: 11, flags: 2, current: self.sleep.is_none(), ..PlayerChoice::default() };
                 let minutes = SLEEP[1..TIMERS].iter().map(|&m| PlayerChoice {
                     label: format!("{m} min").into(),
                     current: chosen(m),
@@ -218,7 +218,8 @@ impl Session {
         data.set_next_waits(if offered { self.waits().unwrap_or(1) } else { 0 });
         let card = next.is_some() || offered;
         let lower = self.lower().filter(|_| self.offer.is_some() && !card && picture);
-        let label = lower.and_then(|row| Some(self.playback.as_ref()?.info().qualities.get(row - 1)?.label.clone()));
+        data.set_lower_same_name(lower.as_ref().is_some_and(|l| l.same_name));
+        let label = lower.as_ref().and_then(|l| Some(self.playback.as_ref()?.info().qualities.get(l.row - 1)?.label.clone()));
         data.set_lower(label.unwrap_or_default().into());
         data.set_skip(cx.skip && !self.controls.skip_dismissed() && !card && lower.is_none() && self.controls.menu.is_none());
         data.set_shown(self.controls.shown && picture);

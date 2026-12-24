@@ -327,8 +327,7 @@ impl Session {
         known.then(|| Duration::from_secs_f64((cx.duration - cx.position).max(0.0) / SPEEDS[self.speed]))
     }
 
-    /// The row of the quality list just under the one playing.
-    fn lower(&self) -> Option<usize> {
+    fn lower(&self) -> Option<Lighter> {
         lower(self.playback.as_ref()?.info(), self.quality.as_deref())
     }
 
@@ -506,9 +505,10 @@ impl Session {
             Action::Next => return self.next().map(Leave::Next),
             Action::Keep => self.offer = None,
             Action::Lower => {
-                let row = self.lower();
+                let row = self.lower().map(|l| l.row);
                 self.offer = None;
-                return self.choose(Menu::Quality, row?, client, memory, video);
+                // For this film only: what the list would keep for later ones is dropped.
+                self.choose(Menu::Quality, row?, client, memory, video);
             }
             Action::Open(menu) => {
                 let current = self.choices().iter().position(|c| c.current).unwrap_or(0);
@@ -634,6 +634,7 @@ impl Session {
         }
         if let remote::Action::Seek(to) = action
             && !video.has_picture()
+            && !self.ended
             && self.playback.is_some()
             && self.trouble.is_none()
         {
@@ -691,7 +692,7 @@ impl Session {
                 memory.change(&title, |p| p.subtitle = Some(value))
             }
             Menu::Quality => {
-                self.offer = None;
+                (self.offer, self.stalls) = (None, Stalls::default());
                 let rungs = playback.info().qualities.clone();
                 return Some(self.pick_quality(row, &rungs));
             }
@@ -717,14 +718,25 @@ impl Session {
     }
 }
 
-/// The list goes from the best quality down; `picked` is none on automatic.
-fn lower(info: &Info, picked: Option<&str>) -> Option<usize> {
+/// A row of the quality list, and whether it bears the name of the one playing.
+#[derive(Debug, PartialEq)]
+struct Lighter {
+    row: usize,
+    same_name: bool,
+}
+
+/// The first rung under the one playing that is truly lighter; `picked` is none on automatic.
+fn lower(info: &Info, picked: Option<&str>) -> Option<Lighter> {
     let rungs = &info.qualities;
     let place = |id: &str| rungs.iter().position(|q| q.id == id);
     let playing = picked.and_then(place).or_else(|| info.quality.as_deref().and_then(place));
     let at = playing.or(info.direct_play.then_some(0))?;
+    let now = rungs.get(at)?;
+    // A lighter version of the same size may weigh more than a smaller one above it.
+    let lighter = |q: &Quality| q.total_bitrate_bps > 0 && q.total_bitrate_bps < now.total_bitrate_bps;
+    let next = at + 1 + rungs.get(at + 1..)?.iter().position(lighter)?;
     // Row 0 is automatic.
-    (at + 1 < rungs.len()).then_some(at + 2)
+    Some(Lighter { row: next + 1, same_name: rungs[next].label == now.label })
 }
 
 /// `duration` is 0 while unknown.
@@ -854,16 +866,34 @@ mod tests {
         assert!(session.chains(), "minutes run over episodes");
     }
 
+    /// The engine's answer for a 4K HDR film.
+    fn film_4k(playing: &str) -> Info {
+        let rungs = [
+            ("original", "4K", 30_000_000),
+            ("eco-2160p-hdr", "4K", 12_000_000),
+            ("1080p-hdr", "1080p", 5_700_000),
+            ("eco-1080p-hdr", "1080p", 2_400_000),
+            ("720p-hdr", "720p", 2_900_000),
+        ];
+        let qualities = rungs.map(|(id, label, total_bitrate_bps)| Quality {
+            id: id.into(),
+            label: label.into(),
+            total_bitrate_bps,
+            ..Default::default()
+        });
+        Info { qualities: qualities.to_vec(), quality: Some(playing.into()), ..Info::default() }
+    }
+
     #[test]
-    fn the_lower_quality_is_the_next_of_the_list() {
-        let rungs = ["original", "1080p", "720p"].map(|id| Quality { id: id.into(), ..Default::default() });
-        let info = Info { qualities: rungs.to_vec(), quality: Some("1080p".into()), ..Info::default() };
-        assert_eq!(lower(&info, None), Some(3), "under the one served, after Automatic");
-        assert_eq!(lower(&info, Some("original")), Some(2));
-        assert_eq!(lower(&info, Some("720p")), None, "nothing lower");
+    fn the_offer_is_truly_lighter_and_says_so_under_the_same_name() {
+        let offer = |playing| lower(&film_4k(playing), None);
+        assert_eq!(offer("original"), Some(Lighter { row: 2, same_name: true }));
+        assert_eq!(offer("eco-2160p-hdr"), Some(Lighter { row: 3, same_name: false }));
+        assert_eq!(offer("eco-1080p-hdr"), None, "the 720p under it is heavier");
+        assert_eq!(lower(&film_4k("original"), Some("1080p-hdr")).map(|l| l.row), Some(4), "the one picked");
         assert_eq!(lower(&Info::default(), None), None, "no list");
-        let as_it_is = Info { quality: None, direct_play: true, ..info };
-        assert_eq!(lower(&as_it_is, None), Some(2));
+        let as_it_is = Info { quality: None, direct_play: true, ..film_4k("original") };
+        assert_eq!(lower(&as_it_is, None).map(|l| l.row), Some(2));
     }
 
     #[test]

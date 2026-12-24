@@ -63,6 +63,7 @@ export global PlayerData {
     in property <string> next-title;
     // The lower quality offered after stalls, empty for none.
     in property <string> lower;
+    in property <bool> lower-same-name;
     // 0 none, see the messages below
     in property <int> trouble;
     in property <int> trouble-focus;
@@ -95,9 +96,9 @@ global Format {
             : c.kind == 6 ? Format.time(c.flags) + "  " + (c.label != "" ? c.label : @tr("Chapter {}", c.channels))
             : c.kind == 8 ? TitleText.of(Title.sub-size, "")
             : c.kind == 9 ? TitleText.of(Title.night, "")
-            : c.kind == 10 ? @tr("Sleep timer: {}", c.flags == 0 ? @tr("Off") : c.flags == 1 ? c.label
+            : c.kind == 10 ? @tr("Sleep timer: {}", c.flags == 0 ? @tr("timer" => "Off") : c.flags == 1 ? c.label
                 : c.flags == 2 ? @tr("End of film") : @tr("End of episode"))
-            : c.kind == 11 ? (c.flags == 0 ? @tr("End of film") : @tr("End of episode"))
+            : c.kind == 11 ? (c.flags == 0 ? @tr("End of film") : c.flags == 1 ? @tr("End of episode") : @tr("timer" => "Off"))
             : c.off ? @tr("Off") : c.automatic ? @tr("Automatic") : c.label != "" ? c.label + (c.eco ? " · " + @tr("Slow connection") : "")
             : Format.language(c.language) + Format.channels(c.channels) + Format.flags(c.flags);
     }
@@ -511,8 +512,8 @@ export component PlayerPage inherits Rectangle {
             ButtonRow {
                 x: 32px;
                 y: 124px;
-                Button { text: @tr("OK: {}", PlayerData.lower); focused: PlayerData.button < 0; }
-                Label { font-size: Theme.caption; color: Theme.mu; text: @tr("Back: keep"); }
+                Button { text: PlayerData.lower-same-name ? @tr("Switch to {}, lighter", PlayerData.lower) : @tr("Switch to {}", PlayerData.lower); focused: PlayerData.button < 0; }
+                Label { font-size: Theme.caption; color: Theme.mu; text: @tr("Back: close"); }
             }
         }
     }
