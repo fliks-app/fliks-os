@@ -144,8 +144,27 @@ want "files for root only" "-rw------- drwx------" "$(ls -ld /data/server/shares
 want "no password in what is shown" "" "$(call Shares | grep ght)"
 want "no password in the journal" "" "$(journalctl -b --no-pager | grep -v 'audit\|storage-guest' | grep 'ri=ght')"
 
+echo "=== what the network shares"
+want "its socket, for the app alone" "srw------- fliks" "$(ls -l /run/fliks-find.sock | awk '{ print $1, $3 }')"
+# The question comes from a file: nothing in the box writes to such a socket. The rest is the real unit.
+mkdir -p /run/systemd/system/fliks-find@.service.d
+printf '[Service]\nStandardInput=file:/run/question\nStandardOutput=truncate:/run/answer\n' > /run/systemd/system/fliks-find@.service.d/test.conf
+systemctl daemon-reload
+ask() { (umask 077; echo "$1" > /run/question); systemctl start --wait fliks-find@test; cat /run/answer; }
+folders() { ask "{\"folders\":{\"address\":\"$1\",\"user\":\"$2\",\"password\":\"$3\"}}"; }
+why "machines, none here" - '{"machines":[' "$(ask '"machines"')"
+got=$(folders 10.0.2.2 me 'ri=ght, 1')
+for d in films open; do why "folder $d" - "{\"kind\":\"smb\",\"path\":\"$d\"}" "$got"; done
+want "nothing hidden" "" "$(echo "$got" | grep -F '$')"
+want "folders, wrong password" '{"problem":"denied"}' "$(folders 10.0.2.2 me wrong)"
+want "no machine there" '{"problem":"unreachable"}' "$(folders 10.0.2.77 me 'ri=ght, 1')"
+want "another network" '{"problem":"unreachable"}' "$(folders 192.0.2.7 me 'ri=ght, 1')"
+want "no password in its journal" "" "$(journalctl -b --no-pager -u 'fliks-find@*' | grep 'ri=ght')"
+rm -f /run/question
+
 echo "=== the NAS goes silent, then comes back"
 echo "@nas-off"; sleep 2
+want "a silent NAS still shows its NFS folders" '{"kind":"nfs","path":"/old"}' "$(folders 10.0.2.2 me 'ri=ght, 1' | grep -o '{"kind":"nfs","path":"/old"}')"
 start=$(cut -d. -f1 /proc/uptime)
 echo 3 > /proc/sys/vm/drop_caches
 cat /media/net/nas/film >/dev/null 2>&1 && fail "read a film from a silent NAS"
