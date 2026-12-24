@@ -222,9 +222,12 @@ undrop fliks-server.service
 drop fliks-server.service 'User=no-such-user'; again
 ! judged && echo "ok   a server systemd cannot run: not confirmed" || fail "confirmed with $(status)"
 undrop fliks-server.service
+# Back to a sound server, or the status just left would explain the next refusal.
+again; ready 600 || { fail "the server is not back"; logs 30; }
+want "nothing left of it" 0 "$(systemctl show -P ExecMainStatus fliks-server)"
 file=/data/server/images/$(at).squashfs
 systemctl stop run-hosting.mount; mv "$file" "$file.aside"; head -c 1048576 /dev/urandom > "$file"; again
-! judged && echo "ok   files that do not mount: not confirmed" || fail "confirmed with $(status)"
+! judged && [ "$(systemctl show -P ExecMainStatus fliks-server)" -lt 200 ] && echo "ok   files that do not mount: not confirmed" || fail "confirmed, or not for the mount: $(status)"
 systemctl stop run-hosting.mount; mv "$file.aside" "$file"; again
 ready 600 || { fail "the server is not back"; logs 30; }
 
