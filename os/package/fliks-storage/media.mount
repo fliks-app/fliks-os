@@ -1,0 +1,11 @@
+[Unit]
+Description=Folders of the disks and of the network
+
+[Mount]
+What=tmpfs
+Where=/media
+Type=tmpfs
+Options=size=1m,mode=0755,nosuid,nodev,noexec
+
+[Install]
+WantedBy=local-fs.target

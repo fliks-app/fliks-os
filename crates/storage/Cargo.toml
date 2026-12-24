@@ -1,0 +1,12 @@
+[package]
+name = "fliks-storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+blocking = "1"
+rustix = { version = "1", features = ["event", "fs", "mount"] }
+serde = "1"
+zbus = "5"

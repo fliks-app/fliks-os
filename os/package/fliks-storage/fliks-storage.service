@@ -1,0 +1,27 @@
+[Unit]
+Description=Disks and network folders
+After=fliks-data.service
+Requires=fliks-data.service media.mount
+After=media.mount
+
+[Service]
+Type=dbus
+BusName=media.fliks.Storage
+ExecStart=/usr/libexec/fliks-storage
+RuntimeDirectory=fliks-storage
+Restart=on-failure
+RestartSec=2
+# A crash must not leave a password behind.
+LimitCORE=0
+UMask=0077
+# What it mounts must be seen by the others: nothing here may give it a mount namespace of its own.
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_OVERRIDE
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallFilter=@system-service @mount
+SystemCallArchitectures=native

@@ -15,6 +15,7 @@ reset() {
 	printf '\177ELF app' > "$r/usr/bin/fliks-tv"
 	mkdir -p "$r/usr/libexec" "$r/etc/systemd/system/timers.target.wants" "$r/etc/systemd/system/multi-user.target.wants"
 	printf '\177ELF fetcher' > "$r/usr/libexec/fliks-fetch"
+	printf '\177ELF storage' > "$r/usr/libexec/fliks-storage"
 	ln -s fliks-fetch "$r/usr/libexec/fliks-probe"
 	ln -s ../fliks-fetch.timer "$r/etc/systemd/system/timers.target.wants/fliks-fetch.timer"
 	ln -s ../fliks-fetch.path "$r/etc/systemd/system/multi-user.target.wants/fliks-fetch.path"
@@ -62,6 +63,7 @@ refused "control pipe in the app" "FLIKS_TV_CONTROL" 'echo FLIKS_TV_CONTROL >> r
 refused "mpv socket in the app" "FLIKS_TV_MPV_SOCKET" 'echo FLIKS_TV_MPV_SOCKET >> root/usr/bin/fliks-tv'
 refused "placeholder app" "no app" 'echo "#!/bin/sh" > root/usr/bin/fliks-tv'
 refused "no fetcher" "no fetcher" 'rm root/usr/libexec/fliks-fetch'
+refused "no storage helper" "no storage helper" 'rm root/usr/libexec/fliks-storage'
 refused "probe replaced" "fliks-probe is not" 'rm root/usr/libexec/fliks-probe && touch root/usr/libexec/fliks-probe'
 refused "timer off" "not enabled" 'rm root/etc/systemd/system/timers.target.wants/fliks-fetch.timer'
 refused "serial console" "serial console" 'echo console=serial0,115200 > boot/cmdline.txt'

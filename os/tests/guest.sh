@@ -27,7 +27,8 @@ echo "=== failed logs"; for u in $(systemctl list-units --failed --plain --no-le
 echo "=== ordering cycles"; ! journalctl -b --no-pager | grep -i 'ordering cycle' || fail "ordering cycle"
 echo "=== app"; active fliks-app; ps -o user,group,args | grep -E "[s]leep|[f]liks"; cat /etc/fliks-device; grep -E 'Groups|CapEff' /proc/"$(systemctl show -P MainPID fliks-app)"/status
 echo "=== services"; echo "no adapter here: bluetooth $(systemctl is-active bluetooth), bluealsa $(systemctl is-active bluealsa)"
-active NetworkManager dbus polkit systemd-timesyncd fliks-data fliks-confirm fliks-update.path fliks-erase.path fliks-trial.timer fliks-fetch.path fliks-fetch.timer
+active NetworkManager dbus polkit systemd-timesyncd fliks-data fliks-confirm fliks-update.path fliks-erase.path fliks-trial.timer fliks-fetch.path fliks-fetch.timer fliks-storage.path media.mount
+want "storage helper on a box that hosts nothing" inactive "$(systemctl is-active fliks-storage)"
 echo "=== fetcher"
 systemctl start fliks-fetch.service
 want "fliks-fetch" success "$(systemctl show -P Result fliks-fetch.service)"

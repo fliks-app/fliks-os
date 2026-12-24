@@ -16,13 +16,14 @@ os/scripts/keygen.sh                       # main key, in ~/.config/fliks-os
 os/scripts/keygen.sh /media/usb/spare      # spare key, kept offline
 FLIKS_APP_BINARY=path/to/fliks-tv \
 FLIKS_FETCH_BINARY=path/to/fliks-fetch \
+FLIKS_STORAGE_BINARY=path/to/fliks-storage \
 FLIKS_UPDATE_PUBKEY=~/.config/fliks-os/update.pub \
 FLIKS_UPDATE_SPARE_PUBKEY=/media/usb/spare/update.pub \
 FLIKS_VERSION=0.1.0 \
 os/build.sh pi4 release
 ```
 
-- A release build fails without the app, the fetcher, both public keys or an `x.y.z` version.
+- A release build fails without the app, the fetcher, the storage helper, both public keys or an `x.y.z` version.
 - `keygen.sh` asks for a passphrase (`FLIKS_KEY_PASS` gives it; empty means none). Copy each key
   to two places. Either public key in the image accepts a bundle, so a lost key can be replaced.
 - The image is `~/.cache/fliks-os/buildroot/output-pi4-release/images/sdcard.img`.
@@ -104,6 +105,33 @@ written counts as damaged; `state=replace` means formatting failed too.
   it is restarted. Five crashes or hangs in 15 minutes: the screen says to leave the box plugged
   in, and the app is started again after 10 minutes.
 
+## Disks and network folders
+
+For a box that hosts its own server: nothing is mounted until `/data/server` exists.
+`fliks-storage` (root, `crates/storage`) then mounts USB disks under `/media/usb/<label>-<id>` and
+SMB or NFS folders under `/media/net/<name>`. The same disk always gets the same folder.
+
+- Formats: exFAT, NTFS, FAT32, ext4. Others are listed and left alone.
+- Read-only until `SetWritable`, remembered per disk. `nosuid,nodev,noexec` always.
+- Read by the group `fliks-media`. An ext4 disk keeps its own rights.
+- `/data/server/shares/`: one file per network folder with its password, for root only.
+- A disk pulled out loses its folder at once. A silent NAS gives read errors, and is tried again.
+
+Only root and `fliks` may call it, on the system bus: `media.fliks.Storage`, object
+`/media/fliks/Storage`.
+
+| Method | |
+|---|---|
+| `Disks()`, `Shares()` | what is there: `mounted`, `writable`, `problem`. The signal `Changed` says to ask again |
+| `Eject(name)` | the whole disk; `Error.Busy` while it is read |
+| `SetWritable(name, bool)` | |
+| `AddShare(name, kind, host, path, user, password, writable)` | `kind` is `smb` or `nfs`; kept only if it works, else `Error.Denied`, `NotFound`, `Unreachable`, `Unsupported` |
+| `RemoveShare(name)` | |
+
+```sh
+busctl call media.fliks.Storage /media/fliks/Storage media.fliks.Storage Disks
+```
+
 ## Updates
 
 ```sh
@@ -160,6 +188,7 @@ Both take a board, `pi4` by default.
 - `os/tests/update.sh`: updater rules, with files standing in for partitions.
 - `os/tests/qemu.sh`: after a release build. `pi4` runs its user space with a generic kernel. `pi3`
   boots its own kernel on QEMU's `raspi3b`, and does not finish yet: it stops in the update check.
+- `os/tests/qemu.sh pi4 storage`: disks unplugged while they are read, wrong password, a NAS that goes silent.
 - `os/tests/hybrid.sh`: growing `/data` keeps a Pi 3 image's MBR entry (after a release build).
 - `os/tests/media/make-clips.sh`: short clips in many formats (ffmpeg), in `~/.cache/fliks-os/media/bench`.
 - `os/tests/media/bench-server.sh up [name=folder ...]` then `down`: a throwaway Fliks with those clips

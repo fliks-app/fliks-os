@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=media.fliks.Storage
+Exec=/bin/false
+User=root
+SystemdService=fliks-storage.service

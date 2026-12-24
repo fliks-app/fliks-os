@@ -1,16 +1,21 @@
 #!/bin/sh
-# Boots a release image in QEMU and runs tests/guest.sh in it: qemu.sh [BOARD]. Needs a finished release build.
+# Boots a release image in QEMU and runs a test in it: qemu.sh [BOARD] [guest|storage]. Needs a finished release build.
+# storage: tests/storage-guest.sh, with USB disks and a NAS (not on pi3).
 # pi3 boots its own kernel on QEMU's raspi3b, the others a generic one. Not a test of the hardware:
 # no firmware, display, Wi-Fi or Bluetooth here.
 set -eu
 os=$(cd "$(dirname "$0")/.." && pwd)
-board=${1:-pi4}
+board=${1:-pi4} suite=${2:-guest}
 cache=${BR_CACHE:-$HOME/.cache/fliks-os/buildroot}
 q=$cache/qemu
-images=$cache/output-$board-release/images
+images=${IMAGES:-$cache/output-$board-release/images}
 mkdir -p "$q"
-if [ "$board" != pi3 ] && [ ! -f "$q/Image" ]; then
-	docker run --rm --user "$(id -u):$(id -g)" -v "$cache:/cache" fliks-os-buildroot:trixie nice -n 19 sh -ec '
+options="-e SQUASHFS -e SQUASHFS_ZSTD -e EXT4_FS -e VIRTIO_BLK -e VIRTIO_MMIO -e VIRTIO_PCI -e VIRTIO_NET
+	-e USB_XHCI_HCD -e USB_STORAGE -e VFAT_FS -e EXFAT_FS -e NTFS3_FS -e NLS_UTF8 -e CIFS -d CIFS_ALLOW_INSECURE_LEGACY
+	-e NFS_FS -e NFS_V3 -e NFS_V4 -e NFS_V4_1 -e NFS_V4_2 -d ROOT_NFS -d DEBUG_INFO -d NETFILTER -d WLAN -d BT -d SOUND -d DRM"
+kernel=Image-$(echo "$options" | cksum | cut -d' ' -f1)
+if [ "$board" != pi3 ] && [ ! -f "$q/$kernel" ]; then
+	docker run --rm -e options="$options" -e kernel="$kernel" --user "$(id -u):$(id -g)" -v "$cache:/cache" fliks-os-buildroot:trixie nice -n 19 sh -ec '
 		rm -rf /cache/qemu/linux && mkdir -p /cache/qemu/linux
 		tar -xf /cache/dl/linux/linux-*.tar.gz -C /cache/qemu/linux --strip-components=1
 		cd /cache/qemu/linux
@@ -19,19 +24,20 @@ if [ "$board" != pi3 ] && [ ! -f "$q/Image" ]; then
 		# The build image has no OpenSSL headers: borrow the ones Buildroot built.
 		make() { command make HOSTCC="gcc -I$h/include -L$h/lib -Wl,-rpath,$h/lib" "$@"; }
 		make defconfig virt.config >/dev/null
-		scripts/config -e SQUASHFS -e SQUASHFS_ZSTD -e EXT4_FS -e VIRTIO_BLK -e VIRTIO_MMIO -d DEBUG_INFO -d NETFILTER -d WLAN -d BT -d SOUND -d DRM
+		scripts/config $options
 		make olddefconfig >/dev/null
 		make -j4 Image >/dev/null
-		cp arch/arm64/boot/Image /cache/qemu/Image
+		cp arch/arm64/boot/Image "/cache/qemu/$kernel"
 		cd / && rm -rf /cache/qemu/linux'
 fi
 cp "$images/sdcard.img" "$q/disk.img"
 truncate -s 4G "$q/disk.img"   # a bigger card: the data partition must grow
-(echo "#guest"; cat "$os/tests/guest.sh") > "$q/guest.sh"
+(echo "#guest"; cat "$os/tests/$([ "$suite" = guest ] || echo "$suite-")guest.sh") > "$q/guest.sh"
 truncate -s 1M "$q/guest.sh"
 docker build -q -t fliks-os-qemu:trixie - >/dev/null <<'DOCKER'
 FROM debian:trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends qemu-system-arm && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends qemu-system-arm \
+	samba exfatprogs ntfs-3g e2fsprogs rpcbind nfs-ganesha nfs-ganesha-vfs && rm -rf /var/lib/apt/lists/*
 DOCKER
 run_cmd() { # guest-side command finding and running the script, then the kernel command line
 	printf "root=PARTLABEL=rootA rootfstype=squashfs ro rootwait console=$1,115200 loglevel=4 panic=5 ${3:-} systemd.run=\"/bin/sh -c 'sleep 45; %s'\" systemd.run_success_action=poweroff systemd.run_failure_action=poweroff" \
@@ -49,10 +55,19 @@ if [ "$board" = pi3 ]; then
 else
 	# The guest script is found by its first bytes: virtio disks have no stable order.
 	cmd=$(run_cmd ttyAMA0 'for d in /dev/vd?; do [ "$(head -c6 $d)" = "#guest" ] && tr -d \\000 <$d >/run/guest.sh; done; sh /run/guest.sh >/dev/ttyAMA0 2>&1')
-	set -- -M virt -cpu cortex-a72 -smp 4 -m 2048 -nic none -kernel /q/Image \
+	set -- -M virt -cpu cortex-a72 -smp 4 -m 2048 -kernel "/q/$kernel" \
 		-drive if=none,file=/q/disk.img,format=raw,id=d0 -device virtio-blk-device,drive=d0 \
 		-drive if=none,file=/q/guest.sh,format=raw,id=d1,readonly=on -device virtio-blk-device,drive=d1
 fi
+if [ "$suite" = storage ]; then
+	# Root in the container for the NAS, whose folders are in memory.
+	docker run --rm --name fliks-os-qemu-storage --cap-add DAC_READ_SEARCH --tmpfs /nas --tmpfs /nfs \
+		-v "$q:/q:ro" -v "$os/tests/storage-host.sh:/host.sh:ro" --tmpfs /tmp fliks-os-qemu:trixie \
+		sh /host.sh "$@" -append "$cmd" | tee "$q/boot-storage.log"
+	grep -q "=== end: 0 failures" "$q/boot-storage.log"
+	exit
+fi
+[ "$board" = pi3 ] || set -- "$@" -nic none
 docker run --rm --name fliks-os-qemu --user "$(id -u):$(id -g)" -v "$q:/q" fliks-os-qemu:trixie \
 	timeout 1500 qemu-system-aarch64 "$@" -nographic -no-reboot -append "$cmd" | tee "$q/boot.log"
 grep -q "=== end: 0 failures" "$q/boot.log"

@@ -1,5 +1,5 @@
 #!/bin/sh
-# The user's factory reset, asked by the app: accounts, networks and Bluetooth go; updates and SSH stay.
+# The user's factory reset, asked by the app: accounts, networks, Bluetooth and the box's own server go; updates and SSH stay.
 data=${FLIKS_DATA:-/data}
 [ -e "$data/fliks/reset" ] || exit 0
 failed=''
@@ -17,6 +17,9 @@ empty "$data/fliks/config"
 empty "$data/nm/connections"
 empty "$data/nm/state"
 empty "$data/bluetooth"
+# The library and the passwords of the network folders. The disks are not mounted yet: films stay.
+empty "$data/server"
+rmdir "$data/server" 2>/dev/null
 # The app's folder goes whole, hidden files included: what it or a bad film left there must not stay.
 empty "$data/fliks" reset
 

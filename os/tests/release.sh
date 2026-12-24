@@ -30,6 +30,8 @@ for u in timer path; do
 	[ -n "$found" ] || fail "fliks-fetch.$u is not enabled"
 done
 
+[ "$(head -c 4 "$root/usr/libexec/fliks-storage" 2>/dev/null | tail -c 3)" = ELF ] || fail "no storage helper"
+
 open=$(awk -F: '$2 !~ /^[*!]/ { print $1 }' "$root/etc/shadow" | tr '\n' ' ')
 [ -z "$open" ] || fail "accounts with a password or none: $open"
 for u in getty@ serial-getty@ autovt@; do
@@ -41,8 +43,8 @@ found=$(find "$root/etc/systemd" "$root/usr/lib/systemd" -path '*.wants/*' \( -n
 # What a release starts by itself: a new unit is added here on purpose.
 known='NetworkManager.service bluealsa.service bluetooth.service clonesetup.target dbus.service dbus.socket
 dev-hugepages.mount dev-mqueue.mount fliks-app.service fliks-confirm.path fliks-data.service fliks-erase.path
-fliks-fetch.path fliks-fetch.timer fliks-reset.service fliks-splash.service fliks-trial.timer fliks-update.path
-getty.target kmod-static-nodes.service polkit.service remote-fs.target sys-fs-fuse-connections.mount
+fliks-fetch.path fliks-fetch.timer fliks-reset.service fliks-splash.service fliks-storage.path fliks-trial.timer fliks-update.path
+getty.target kmod-static-nodes.service media.mount polkit.service remote-fs.target sys-fs-fuse-connections.mount
 sys-kernel-config.mount sys-kernel-debug.mount sys-kernel-tracing.mount systemd-ask-password-console.path
 systemd-ask-password-wall.path systemd-ask-password.socket systemd-creds.socket
 systemd-factory-reset-request.service systemd-factory-reset.socket systemd-journal-flush.service
