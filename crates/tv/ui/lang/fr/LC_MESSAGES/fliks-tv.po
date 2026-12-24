@@ -984,6 +984,9 @@ msgstr "Des données n’ont pas été effacées"
 msgid "Restart the box?"
 msgstr "Redémarrer la box ?"
 
+msgid "App version"
+msgstr "Version de l’application"
+
 msgid "OK"
 msgstr "OK"
 

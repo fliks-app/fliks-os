@@ -45,7 +45,7 @@ impl Page for AboutPage {
         let card = |title, text: String| Row { title, value_text: text.into(), ..row() };
         sheet.card(card(Title::DeviceName, cx.prefs.name().into()), None);
         sheet.card(card(Title::SystemVersion, cx.sys.updates().read().installed), None);
-        sheet.card(card(Title::Version, env!("CARGO_PKG_VERSION").into()), None);
+        sheet.card(card(Title::AppVersion, env!("CARGO_PKG_VERSION").into()), None);
         sheet.card(card(Title::Address, self.addresses.clone()), None);
         if let Some(degrees) = health::temperature() {
             sheet.card(card(Title::Temperature, format!("{degrees} °C")), None);
