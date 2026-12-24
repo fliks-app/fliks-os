@@ -54,13 +54,12 @@ impl App {
         screen.revert();
         self.update();
         let tv = screen.tv();
-        let own = self.cx.prefs.settings.resolution.is_some_and(|c| Some(c.0) == tv);
-        // Kept on a screen where automatic would bring back what could not be seen.
         let safe = screen.recover();
-        if own || safe.is_some() {
-            self.cx.prefs.settings.resolution = safe;
-            self.cx.save_prefs();
-        }
+        let settings = &mut self.cx.prefs.settings;
+        // Kept on a screen where automatic would bring back what could not be seen.
+        settings.resolution = safe.or(settings.resolution.filter(|c| Some(c.0) != tv));
+        settings.hdr = settings.hdr.filter(|&hdr| Some(hdr) != tv);
+        self.cx.save_prefs();
         self.update();
     }
 }

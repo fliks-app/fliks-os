@@ -411,7 +411,7 @@ impl Screen {
             let offered = &self.0.modes.borrow().0;
             modes::choose(offered, self.tv(), Default::default()).is_some_and(|i| !offered[i].mode.modest())
         };
-        self.ask(|a| (a.wanted.chosen, a.wanted.film, a.trial) = (safe, None, None));
+        self.ask(|a| (a.wanted.chosen, a.wanted.film, a.wanted.hdr, a.trial) = (safe, None, None, None));
         safe.filter(|_| higher)
     }
 
