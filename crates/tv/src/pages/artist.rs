@@ -85,7 +85,7 @@ impl ArtistPage {
             self.asked = col;
             return cx.listen::<Self>(col == 1, move |c| music::songs_of(c, id));
         }
-        let Some(albums) = self.group() else { return cx.cmds.push(Cmd::Listen(Queue::new(self.popular.clone(), col))) };
+        let Some(albums) = self.group() else { return cx.cmds.push(Cmd::Song(Queue::new(self.popular.clone(), col))) };
         if let Some((entry, id)) = albums.get(col).and_then(|e| Some((e, e.media_id?))) {
             let media =
                 Media { id, title: entry.title.clone(), kind: Kind::Album, poster_url: entry.poster_url.clone(), ..Media::default() };

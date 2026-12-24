@@ -116,6 +116,8 @@ pub enum Cmd {
     Play(player::Target),
     /// Starts music and shows it; `None` when there is nothing to play.
     Listen(Option<Queue>),
+    /// `Listen`, for a press on a song rather than on Play or Shuffle.
+    Song(Option<Queue>),
     Music(music::Do),
     /// `Play`, from the start rather than where it was left.
     Restart(player::Target),

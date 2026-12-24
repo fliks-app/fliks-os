@@ -435,7 +435,7 @@ impl GridPage {
                 let songs =
                     |items: &[Item]| items.iter().filter_map(|i| if let Item::Song(t) = i { t.song() } else { None }).collect::<Vec<_>>();
                 let before = songs(&self.items[..self.at()]).len();
-                return cx.cmds.push(Cmd::Listen(Queue::new(songs(&self.items), before)));
+                return cx.cmds.push(Cmd::Song(Queue::new(songs(&self.items), before)));
             }
             _ => return,
         };

@@ -150,7 +150,7 @@ impl SearchPage {
             }
             Found::Artists => Cmd::Open(Box::new(ArtistPage::new(found.artists[col].clone()))),
             Found::Albums => Cmd::Open(title(found.albums[col].clone())),
-            Found::Songs => Cmd::Listen(Queue::new(found.songs.clone(), col)),
+            Found::Songs => Cmd::Song(Queue::new(found.songs.clone(), col)),
         });
     }
 }
