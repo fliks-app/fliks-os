@@ -38,6 +38,10 @@ pub struct PlayingPage {
     /// The song on screen, for which the words and the like were asked.
     item: Option<i64>,
     lyrics: Option<Lyrics>,
+    /// The words were asked and not answered: there may still be a tab for them.
+    asking: bool,
+    /// Where Up goes back to from the list when there are no tabs.
+    from: Zone,
     /// The line in the middle of words that do not follow the song.
     line: usize,
     liked: bool,
@@ -63,6 +67,8 @@ impl PlayingPage {
             cover,
             item: None,
             lyrics: None,
+            asking: false,
+            from: Zone::Controls,
             line: 0,
             liked: false,
             zone: Zone::Controls,
@@ -123,6 +129,7 @@ impl PlayingPage {
         self.item = Some(item);
         self.cover.clone_from(&song.cover);
         (self.lyrics, self.liked, self.line, self.at) = (None, false, 0, 0);
+        self.asking = true;
         sync(&self.visit, Vec::new());
         self.visit.set_vec(vec![item as i32]);
         cx.spawn(
@@ -130,6 +137,7 @@ impl PlayingPage {
             move |page: &mut Self, _, found| {
                 if page.item == Some(item) {
                     page.lyrics = found.ok().flatten();
+                    page.asking = false;
                     page.near = 0..0;
                 }
             },
@@ -156,9 +164,28 @@ impl PlayingPage {
         self.near = near;
     }
 
+    /// The list stays when the next song has words: they would cover the focus.
+    fn enter_list(&mut self, from: Zone) -> Zone {
+        (self.from, self.words) = (from, false);
+        Zone::Next
+    }
+
+    /// Takes the focus off what has left the page.
+    fn settle(&mut self, waiting: usize) {
+        let tabs = self.lyrics.is_some();
+        if self.zone == Zone::Next && waiting == 0 || self.zone == Zone::Words && !tabs {
+            self.zone = Zone::Tabs;
+        }
+        if self.zone == Zone::Tabs && !tabs && !self.asking {
+            self.zone = if waiting > 0 { self.enter_list(Zone::Controls) } else { Zone::Controls };
+        }
+    }
+
     fn move_to(&mut self, key: Key, waiting: usize) {
         let untimed = self.lyrics.as_ref().is_some_and(|l| !l.timed());
         let last = self.lyrics.as_ref().map_or(0, |l| l.lines.len().saturating_sub(1));
+        // A lone "Up next" is a title, not a tab.
+        let tabs = self.lyrics.is_some();
         self.zone = match (self.zone, key) {
             (Zone::Controls, Key::Left) => {
                 self.button = self.button.saturating_sub(1);
@@ -168,7 +195,8 @@ impl PlayingPage {
                 self.button += 1;
                 Zone::Controls
             }
-            (Zone::Controls, Key::Right) | (Zone::Bar, Key::Up) => Zone::Tabs,
+            (Zone::Controls, Key::Right) | (Zone::Bar, Key::Up) if tabs => Zone::Tabs,
+            (from @ Zone::Controls, Key::Right) | (from @ Zone::Bar, Key::Up) if waiting > 0 => self.enter_list(from),
             (Zone::Controls, Key::Up) => Zone::Bar,
             (Zone::Bar, Key::Down) | (Zone::Words | Zone::Next, Key::Left) => Zone::Controls,
             (Zone::Tabs, Key::Left) if self.lyrics.is_some() && !self.words => {
@@ -181,13 +209,15 @@ impl PlayingPage {
                 Zone::Tabs
             }
             (Zone::Tabs, Key::Down) if self.shows_words() && untimed => Zone::Words,
-            (Zone::Tabs, Key::Down) if !self.shows_words() && waiting > 0 => {
-                // The list stays when the next song has words.
-                self.words = false;
-                Zone::Next
-            }
+            (Zone::Tabs, Key::Down) if !self.shows_words() && waiting > 0 => self.enter_list(Zone::Controls),
             (Zone::Words, Key::Up) if self.line == 0 => Zone::Tabs,
-            (Zone::Next, Key::Up) if self.at == 0 => Zone::Tabs,
+            (Zone::Next, Key::Up) if self.at == 0 => {
+                if tabs {
+                    Zone::Tabs
+                } else {
+                    self.from
+                }
+            }
             (Zone::Words, Key::Up | Key::Down) => {
                 self.line = if key == Key::Up { self.line - 1 } else { (self.line + 1).min(last) };
                 Zone::Words
@@ -270,9 +300,7 @@ impl Page for PlayingPage {
         let (song, now) = (music.song(), music.position());
         let waiting = queue.songs().len() - 1 - queue.at();
         self.at = self.at.min(waiting.saturating_sub(1));
-        if self.zone == Zone::Next && waiting == 0 || self.zone == Zone::Words && self.lyrics.is_none() {
-            self.zone = Zone::Tabs;
-        }
+        self.settle(waiting);
         let data = window.global::<PlayingData>();
         let (image, loaded) = draw::ready(&mut cx.images, song.cover.as_deref().map(|url| draw::cover(url, 580, 18)));
         data.set_cover(Card { title: song.album_title.as_str().into(), image, loaded, ..Card::default() });
@@ -292,7 +320,7 @@ impl Page for PlayingPage {
         let has = |zone| cx.focused && !self.resting && !self.stopping && self.zone == zone;
         data.set_button(if has(Zone::Controls) { self.button as i32 } else { -1 });
         data.set_bar_focused(has(Zone::Bar));
-        data.set_tab_focus(if has(Zone::Tabs) { i32::from(!words) } else { -1 });
+        data.set_tab_focus(if has(Zone::Tabs) && self.lyrics.is_some() { i32::from(!words) } else { -1 });
         data.set_view(i32::from(!words));
         data.set_has_lyrics(self.lyrics.is_some());
         let timed = self.lyrics.as_ref().is_some_and(Lyrics::timed);
@@ -326,6 +354,59 @@ mod tests {
         assert_eq!(around(&(35..50), 58, 60), 53..60);
         assert_eq!(around(&(0..3), 2, 3), 0..3);
         assert!(around(&(0..0), 0, 0).is_empty());
+    }
+
+    fn without_words() -> PlayingPage {
+        let mut page = PlayingPage::new(None);
+        page.button = 5;
+        page
+    }
+
+    #[test]
+    fn a_lone_tab_is_passed_over_to_the_list() {
+        for (zone, key) in [(Zone::Controls, Key::Right), (Zone::Bar, Key::Up)] {
+            let mut page = without_words();
+            page.zone = zone;
+            page.move_to(key, 3);
+            assert_eq!(page.zone, Zone::Next);
+        }
+    }
+
+    #[test]
+    fn up_from_the_first_song_goes_back_where_the_focus_came_from() {
+        for (zone, key) in [(Zone::Controls, Key::Right), (Zone::Bar, Key::Up)] {
+            let mut page = without_words();
+            page.zone = zone;
+            for key in [key, Key::Down, Key::Up, Key::Up] {
+                page.move_to(key, 3);
+            }
+            assert_eq!(page.zone, zone);
+        }
+    }
+
+    #[test]
+    fn an_empty_list_takes_no_focus() {
+        for (zone, key) in [(Zone::Controls, Key::Right), (Zone::Bar, Key::Up)] {
+            let mut page = without_words();
+            page.zone = zone;
+            page.move_to(key, 0);
+            assert_eq!(page.zone, zone);
+        }
+    }
+
+    #[test]
+    fn the_focus_leaves_tabs_once_the_words_are_known_to_be_gone() {
+        for (waiting, there) in [(3, Zone::Next), (0, Zone::Controls)] {
+            let mut page = without_words();
+            (page.zone, page.asking) = (Zone::Tabs, true);
+            page.settle(waiting);
+            assert_eq!(page.zone, Zone::Tabs, "the next song may have some");
+            page.asking = false;
+            page.settle(waiting);
+            assert_eq!(page.zone, there);
+            page.lyrics = Some(Lyrics::default());
+            assert_eq!(page.shows_words(), there != Zone::Next, "words never cover the focused list");
+        }
     }
 
     #[test]

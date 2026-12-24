@@ -155,7 +155,7 @@ impl DiscPage {
         // The list starts at this song, among those that can be played.
         let before = self.tracks[..self.at].iter().filter(|t| t.song.is_some()).count();
         if self.tracks[self.at].song.is_some() {
-            cx.cmds.push(Cmd::Listen(Queue::new(self.songs(), before)));
+            cx.cmds.push(Cmd::Song(Queue::new(self.songs(), before)));
         }
     }
 }

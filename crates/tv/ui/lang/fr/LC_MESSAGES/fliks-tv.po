@@ -727,8 +727,14 @@ msgstr "Playlist"
 msgid "Shuffle"
 msgstr "Aléatoire"
 
+msgid "Surprise me"
+msgstr "Au hasard"
+
 msgid "Movies and shows"
 msgstr "Films et séries"
+
+msgid "People"
+msgstr "Personnes"
 
 msgid "Recently listened"
 msgstr "Écoutés récemment"

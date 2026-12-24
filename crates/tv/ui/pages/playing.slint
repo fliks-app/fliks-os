@@ -1,6 +1,6 @@
 import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
-import { Icon, Label } from "../components/basics.slint";
+import { Heading, Icon, Label } from "../components/basics.slint";
 import { Card, Tile } from "../components/tile.slint";
 import { TabStrip } from "../components/topbar.slint";
 import { NowData, Song, Songs } from "../components/music.slint";
@@ -218,10 +218,11 @@ export component PlayingPage inherits Rectangle {
             selected: PlayingData.view;
             current: PlayingData.tab-focus;
         }
-        if !PlayingData.has-lyrics: TabStrip {
-            tabs: [@tr("Up next")];
-            selected: 0;
-            current: min(PlayingData.tab-focus, 0);
+        // Alone it is the list's title: nothing to choose.
+        if !PlayingData.has-lyrics: Heading {
+            x: 26px;
+            height: parent.height;
+            text: @tr("Up next");
         }
     }
     Words {

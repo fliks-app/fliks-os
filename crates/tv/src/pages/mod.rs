@@ -116,6 +116,8 @@ pub enum Cmd {
     Play(player::Target),
     /// Starts music and shows it; `None` when there is nothing to play.
     Listen(Option<Queue>),
+    /// `Listen`, for a press on a song rather than on Play or Shuffle.
+    Song(Option<Queue>),
     Music(music::Do),
     /// `Play`, from the start rather than where it was left.
     Restart(player::Target),
@@ -616,6 +618,44 @@ fn slowed(delay: Duration, tries: u32) -> Duration {
 /// The notice for a server that cannot be had: the Wi-Fi is blamed only for a sign-in page it really has.
 pub fn notice(sign_in_page: bool) -> i32 {
     if sign_in_page { 3 } else { 1 }
+}
+
+#[cfg(test)]
+impl Cx {
+    /// A page's surroundings with no window, no server and the fake box.
+    pub fn test() -> Self {
+        let dir = std::env::temp_dir().join(format!("fliks-tv-cx-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let client = Arc::new(Client::open(dir.join("session.json")).expect("session"));
+        let sys: Arc<dyn System> = Arc::new(crate::system::Fake::new("", Default::default()));
+        Self {
+            id: 1,
+            images: Images::new(client.clone(), &sys.abilities(), || {}),
+            client,
+            window: Weak::default(),
+            focused: true,
+            bar_open: false,
+            draft: None,
+            running: false,
+            libraries: Vec::new(),
+            cmds: Vec::new(),
+            signing_in: false,
+            plays: false,
+            music: None,
+            sought: Sought::default(),
+            sys,
+            screen: None,
+            prefs: Prefs::open(dir, "Test"),
+            name: Default::default(),
+            maps: Default::default(),
+            top: 1,
+            last: RemoteKey::None,
+            heard: Vec::new(),
+            sound: Default::default(),
+            sleep: None,
+            phone: None,
+        }
+    }
 }
 
 #[cfg(test)]

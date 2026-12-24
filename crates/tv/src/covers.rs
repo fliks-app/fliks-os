@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use fliks_core::models::Media;
+use fliks_core::models::{Media, Person};
 use fliks_core::music::queue::Song;
 use fliks_core::music::{Artist, Entry, Playlist, by};
 use slint::VecModel;
@@ -33,6 +33,12 @@ impl From<&Media> for Thing {
 impl From<&Artist> for Thing {
     fn from(a: &Artist) -> Self {
         Self { title: a.name.clone(), picture: a.avatar_url.clone(), ..Self::default() }
+    }
+}
+
+impl From<&Person> for Thing {
+    fn from(p: &Person) -> Self {
+        Self { title: p.name.clone(), picture: p.avatar_url.clone(), ..Self::default() }
     }
 }
 
