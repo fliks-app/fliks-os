@@ -184,6 +184,7 @@ impl Loop {
                 self.retry_at = None;
                 self.redraw();
             }
+            self.reconsider()?;
             if self.shared.video.borrow().as_ref().and_then(|v| v.render.as_ref()).is_some_and(|render| render.has_frame()) {
                 self.shared.dirty.set(true);
             }
@@ -206,7 +207,9 @@ impl Loop {
             let floor =
                 if !shown || self.retry_at.is_some() { Some(UNPLUGGED) } else { self.next.is_some().then_some(Duration::from_millis(4)) };
             timeout = timeout.map(|t| floor.map_or(t, |floor| t.max(floor)));
-            if let Some(at) = self.probe_at.into_iter().chain(self.retry_at).chain(self.flip_pending.then_some(self.flip_due)).min() {
+            let flip = self.flip_pending.then_some(self.flip_due);
+            let due = [self.probe_at, self.retry_at, self.shared.asked.get().deadline(), flip];
+            if let Some(at) = due.into_iter().flatten().min() {
                 let left = at.saturating_duration_since(Instant::now());
                 timeout = Some(timeout.map_or(left, |t| t.min(left)));
             }
@@ -379,6 +382,7 @@ impl Loop {
         if !self.output.plugged() {
             eprintln!("screen: unplugged");
             self.next = None;
+            *self.shared.modes.borrow_mut() = self.output.modes();
             self.announce();
             return Ok(true);
         }
@@ -386,11 +390,25 @@ impl Loop {
         Ok(true)
     }
 
+    /// Takes what is asked of the screen, once it is due.
+    fn reconsider(&mut self) -> Result<()> {
+        let mut asked = self.shared.asked.get();
+        let due = asked.tick(Instant::now());
+        self.shared.asked.set(asked);
+        if (self.shared.reconsider.replace(false) || due) && self.output.ask(asked.wanted) {
+            self.changed_mode()?;
+        }
+        Ok(())
+    }
+
     /// Lays everything out for the mode the next commit sets.
     fn changed_mode(&mut self) -> Result<()> {
         // Drawn for the mode that is gone.
         self.next = None;
         self.bare = false;
+        *self.shared.modes.borrow_mut() = self.output.modes();
+        let mode = self.output.modes().1;
+        eprintln!("screen: {}x{} at {:.3} Hz", mode.width, mode.height, mode.refresh);
         self.shared.drop_stale_render(self.output.geometry());
         if let Some(size) = self.output.new_ui_size() {
             self.shared.egl.resize(&mut self.output, |output| output.resize(size))?;

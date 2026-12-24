@@ -4,6 +4,7 @@ mod backdrop;
 mod drm;
 mod egl;
 mod hotplug;
+pub mod modes;
 pub mod mpv;
 mod platform;
 
@@ -12,8 +13,10 @@ use std::ffi::c_void;
 use std::fmt;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 pub use backdrop::Pixels;
+use modes::{Mode, Wanted};
 use mpv::{Mpv, Planes, Render, Surface};
 
 /// What a plug or an unplug changed.
@@ -27,6 +30,43 @@ pub struct Display {
 }
 
 type OnDisplay = Rc<dyn Fn(Display)>;
+
+/// How long a picture on trial stays before the one before it comes back.
+pub const TRIAL: Duration = Duration::from_secs(15);
+/// The menus' rate comes back this long after a film: the next one may want the film's again.
+const RESTORE: Duration = Duration::from_secs(2);
+
+/// What is asked of the screen.
+#[derive(Clone, Copy, Default)]
+struct Asked {
+    wanted: Wanted,
+    /// Whether a film gets the screen's rate to match its own.
+    match_rate: bool,
+    /// The mode on trial, what to go back to and when.
+    trial: Option<(Option<(u32, u32, u32)>, Instant)>,
+    /// When the film's rate is let go.
+    restore: Option<Instant>,
+}
+
+impl Asked {
+    /// Applies what is due; true when `wanted` changed.
+    fn tick(&mut self, now: Instant) -> bool {
+        let mut changed = false;
+        if let Some((before, _)) = self.trial.take_if(|(_, until)| now >= *until) {
+            self.wanted.chosen = before;
+            changed = true;
+        }
+        if self.restore.take_if(|at| now >= *at).is_some() {
+            self.wanted.film = None;
+            changed = true;
+        }
+        changed
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        [self.trial.map(|t| t.1), self.restore].into_iter().flatten().min()
+    }
+}
 
 /// The video on screen, and what its render context was made for.
 struct Video {
@@ -95,6 +135,11 @@ struct Shared {
     accepted: Cell<bool>,
     /// The app asks for a dark screen.
     off: Cell<bool>,
+    asked: Cell<Asked>,
+    /// `asked` changed: the loop has to look.
+    reconsider: Cell<bool>,
+    /// The screen's modes and the one in use.
+    modes: RefCell<(Vec<Mode>, Mode)>,
 }
 
 impl Shared {
@@ -191,6 +236,9 @@ impl Screen {
             on_display: RefCell::new(None),
             accepted: Cell::new(false),
             off: Cell::new(false),
+            asked: Default::default(),
+            reconsider: Cell::new(false),
+            modes: RefCell::new(output.modes()),
         });
         platform::install(shared.clone(), output, signals, hotplug)?;
         Ok(Self(shared))
@@ -224,6 +272,68 @@ impl Screen {
     /// For a film the plane cannot show as it is.
     pub fn draw_on_gpu(&self) {
         self.0.draw_on_gpu();
+    }
+
+    /// The modes of the screen, empty when there is none, and the one in use.
+    pub fn modes(&self) -> (Vec<Mode>, Mode) {
+        self.0.modes.borrow().clone()
+    }
+
+    fn ask(&self, change: impl FnOnce(&mut Asked)) {
+        let mut asked = self.0.asked.get();
+        change(&mut asked);
+        self.0.asked.set(asked);
+        self.0.reconsider.set(true);
+        // Wakes the loop.
+        let _ = slint::invoke_from_event_loop(|| {});
+    }
+
+    /// The user's standing choice: a mode as [`Mode::key`], none for automatic.
+    pub fn prefer(&self, chosen: Option<(u32, u32, u32)>, match_rate: bool) {
+        self.ask(|a| {
+            (a.wanted.chosen, a.match_rate, a.trial) = (chosen, match_rate, None);
+            a.wanted.film = a.wanted.film.filter(|_| match_rate);
+        });
+    }
+
+    /// Shows a mode for [`TRIAL`], then goes back unless [`Screen::keep`] is called.
+    pub fn try_mode(&self, chosen: Option<(u32, u32, u32)>) {
+        self.ask(|a| {
+            let before = a.trial.map_or(a.wanted.chosen, |t| t.0);
+            (a.wanted.chosen, a.trial) = (chosen, Some((before, Instant::now() + TRIAL)));
+        });
+    }
+
+    /// Whole seconds the mode on trial has left; `None` when none is.
+    pub fn trial_left(&self) -> Option<u64> {
+        let until = self.0.asked.get().trial?.1;
+        Some(until.saturating_duration_since(Instant::now()).as_millis().div_ceil(1000) as u64)
+    }
+
+    pub fn keep(&self) {
+        self.ask(|a| a.trial = None);
+    }
+
+    pub fn revert(&self) {
+        self.ask(|a| {
+            if let Some((before, _)) = a.trial.take() {
+                a.wanted.chosen = before;
+            }
+        });
+    }
+
+    /// A film of `rate` images per second is on screen; true when the screen is about to change for it.
+    pub fn film(&self, rate: Option<f64>) -> bool {
+        let asked = self.0.asked.get();
+        let Some(rate) = rate.filter(|r| asked.match_rate && *r > 0.0) else {
+            if asked.wanted.film.is_some() {
+                self.ask(|a| a.restore = Some(Instant::now() + RESTORE));
+            }
+            return false;
+        };
+        let (modes, current) = self.modes();
+        self.ask(|a| (a.wanted.film, a.restore) = (Some(rate), None));
+        modes::would_change(&modes, current, Wanted { film: Some(rate), ..asked.wanted })
     }
 
     /// Puts mpv's picture under the UI, on its own plane, while the surface is active.

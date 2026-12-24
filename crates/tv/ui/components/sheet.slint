@@ -6,7 +6,7 @@ import { Button } from "button.slint";
 
 export enum RowKind { card, item, header }
 export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, language, name, address, gateway, dns, mode, version, film, show, disc, song, playlist, screen, speaker, collection, heart, history }
-export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output, audio-track, subtitles, tv, time, updates, help, episodes }
+export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output, audio-track, subtitles, tv, time, updates, help, episodes, accepts }
 export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
     reachable, unreachable, auto, fixed,
@@ -19,6 +19,7 @@ export enum Title {
     all-titles, collections, video-playlists, favourites, history, cast,
     // One block per settings section: add under its own comment.
     // picture
+    resolution, automatic, match-rate, current-picture, keep-picture,
     // sound
     tv-screen, speakers, sound-auto, stereo, surround, passthrough, night, voices, level,
     // playback
@@ -44,7 +45,7 @@ export struct Row {
     value: Title, value-text: string, switch: bool, on: bool, stepper: bool,
 }
 
-export enum Btn { none, connect, forget, rename, cancel, other-network, advanced, add-device, sign-out, learn, done, search-again, continue, apply, reset-buttons, standby, restart }
+export enum Btn { none, connect, forget, rename, cancel, other-network, advanced, add-device, sign-out, learn, done, search-again, continue, apply, reset-buttons, standby, restart, keep, go-back }
 export struct SheetButton { label: Btn, focused: bool }
 
 // Static titles of rows and pages; `text` wins when it holds a name.
@@ -90,6 +91,11 @@ export global TitleText {
             : title == Title.password-of ? @tr("Password for “{}”", text)
             : title == Title.forget ? @tr("Forget “{}”?", text)
             // picture
+            : title == Title.resolution ? @tr("Resolution")
+            : title == Title.automatic ? @tr("Automatic")
+            : title == Title.match-rate ? @tr("Match the film's frame rate")
+            : title == Title.current-picture ? @tr("Current picture")
+            : title == Title.keep-picture ? @tr("Keep this picture?")
             // sound
             : title == Title.tv-screen ? @tr("TV")
             : title == Title.speakers ? @tr("Speakers")
@@ -228,6 +234,7 @@ export component RowView inherits Rectangle {
             : data.head == Head.updates ? @tr("Updates")
             : data.head == Head.help ? @tr("Help")
             : data.head == Head.episodes ? @tr("Episodes")
+            : data.head == Head.accepts ? @tr("This TV accepts")
             : "";
     }
     if data.kind != RowKind.header: Rectangle {
@@ -389,6 +396,8 @@ export component Sheet inherits Rectangle {
                 : button.label == Btn.reset-buttons ? @tr("Original buttons")
                 : button.label == Btn.standby ? @tr("Sleep now")
                 : button.label == Btn.restart ? @tr("Restart")
+                : button.label == Btn.keep ? @tr("Keep")
+                : button.label == Btn.go-back ? @tr("Go back")
                 : "";
         }
     }

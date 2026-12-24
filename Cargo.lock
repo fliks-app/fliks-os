@@ -1130,6 +1130,7 @@ name = "fliks-screen"
 version = "0.1.0"
 dependencies = [
  "drm",
+ "drm-ffi",
  "gbm",
  "khronos-egl",
  "libc",
