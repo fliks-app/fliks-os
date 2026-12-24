@@ -39,6 +39,12 @@ CONFIG_USB_HID=y
 CONFIG_INPUT_EVDEV=y
 CONFIG_SND_USB_AUDIO=m
 
+# Nothing here needs them, and each is a usual way from a taken app to root.
+CONFIG_USER_NS=n
+CONFIG_KGDB=n
+CONFIG_DEVMEM=n
+CONFIG_SECURITY_DMESG_RESTRICT=y
+
 # Not in this box
 CONFIG_MEDIA_USB_SUPPORT=n
 CONFIG_NETFILTER=n

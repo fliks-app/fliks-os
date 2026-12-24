@@ -59,8 +59,13 @@ if [ $variant = dev ]; then
 		UMask=0022
 	UNIT
 	ln -sfn ../fliks-log.service "$t/etc/systemd/system/multi-user.target.wants/fliks-log.service"
+	# Development runs programs from /data/dev and /run.
+	for u in fliks-app fliks-fetch; do
+		mkdir -p "$t/etc/systemd/system/$u.service.d"
+		printf '[Service]\nNoExecPaths=\n' > "$t/etc/systemd/system/$u.service.d/dev.conf"
+	done
 else
-	rm -rf "$t/root/.ssh"
+	rm -rf "$t/root/.ssh" "$t/etc/systemd/system/fliks-app.service.d/dev.conf" "$t/etc/systemd/system/fliks-fetch.service.d/dev.conf"
 fi
 
 # libv4l's DVB charsets: their glibc helpers are not copied, and nothing here reads DVB.
