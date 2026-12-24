@@ -16,7 +16,7 @@ dev) cat /repo/os/configs/dev.fragment >> "$out/defconfig.in" ;;
 esac
 mk BR2_DEFCONFIG="$out/defconfig.in" defconfig >/dev/null
 # Local packages are only copied once: redo ours, their sources change.
-rm -rf "$out"/build/fliks-app-* "$out"/build/fliks-fetch-* "$out"/build/fliks-splash-*
+rm -rf "$out"/build/fliks-app-* "$out"/build/fliks-fetch-* "$out"/build/fliks-storage-* "$out"/build/fliks-splash-*
 case ${1:-} in
 # In the container: show-info names files under /repo and /buildroot.
 sbom) mk -s --no-print-directory show-info | /buildroot/utils/generate-cyclonedx ;;

@@ -4,9 +4,9 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d)
 trap 'chmod -R u+w "$t"; rm -rf "$t"' EXIT
-mkdir -p "$t/fliks/config/fliks-tv" "$t/nm/connections" "$t/bluetooth/AA" "$t/update"
+mkdir -p "$t/fliks/config/fliks-tv" "$t/nm/connections" "$t/bluetooth/AA" "$t/server/shares" "$t/update"
 touch "$t/fliks/config/fliks-tv/session.json" "$t/nm/connections/home" "$t/update/state"
-touch "$t/fliks/.asoundrc" "$t/fliks/config/.hidden"
+touch "$t/server/shares/nas" "$t/fliks/.asoundrc" "$t/fliks/config/.hidden"
 # The image's BusyBox has no `find -delete`.
 mkdir "$t/bin"
 printf '#!/bin/sh\nfor a in "$@"; do [ "$a" != -delete ] || exit 1; done\nexec %s "$@"\n' "$(command -v find)" > "$t/bin/find"
@@ -17,6 +17,7 @@ reset
 touch "$t/fliks/reset"
 reset
 [ -z "$(find "$t/fliks" "$t/nm/connections" "$t/bluetooth" -mindepth 1)" ] || { echo "FAIL: something is left"; exit 1; }
+[ ! -e "$t/server" ] || { echo "FAIL: the server is left"; exit 1; }
 [ -e "$t/update/state" ] && [ ! -e "$t/fliks/reset" ] || { echo "FAIL: update state or flag"; exit 1; }
 [ ! -e "$t/fliks/reset-failed" ] || { echo "FAIL: said it failed"; exit 1; }
 

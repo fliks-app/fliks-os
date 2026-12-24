@@ -2,7 +2,7 @@
 # Read-only root: mount points and links into /data and /run, then checks.
 set -e
 t=$1
-mkdir -p "$t/data" "$t/etc/NetworkManager/system-connections"
+mkdir -p "$t/data" "$t/media" "$t/etc/NetworkManager/system-connections"
 ln -sfn /run/NetworkManager/resolv.conf "$t/etc/resolv.conf"
 : > "$t/etc/machine-id"
 for u in getty@.service serial-getty@.service autovt@.service ctrl-alt-del.target \

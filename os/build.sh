@@ -2,9 +2,9 @@
 # Builds the SD image in Docker: os/build.sh DEVICE [release|dev] [make targets]
 #   FLIKS_APP_BINARY=binary  FLIKS_VERSION=x.y.z  FLIKS_UPDATE_PUBKEY=update.pub
 #   FLIKS_UPDATE_SPARE_PUBKEY=update.pub (release)  FLIKS_SSH_KEY=key.pub (dev)
-#   FLIKS_FETCH_BINARY=binary (the update fetcher)
+#   FLIKS_FETCH_BINARY=binary (the update fetcher)  FLIKS_STORAGE_BINARY=binary (disks and network folders)
 # The target `sbom` prints the CycloneDX list of what the image holds.
-# A release image needs the app, the fetcher, both keys and the version.
+# A release image needs the app, the fetcher, the storage helper, both keys and the version.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(dirname "$here")
@@ -41,7 +41,7 @@ docker build -q -t "$image" - < "$here/Dockerfile" >/dev/null
 set -- "$device" "$variant" "$@"
 mounts="-v $repo:/repo:ro -v $src:/buildroot -v $cache:/cache"
 env="-e FLIKS_VERSION=${FLIKS_VERSION:-}"
-for v in FLIKS_APP_BINARY FLIKS_FETCH_BINARY FLIKS_UPDATE_PUBKEY FLIKS_UPDATE_SPARE_PUBKEY FLIKS_SSH_KEY FLIKS_LICENSES; do
+for v in FLIKS_APP_BINARY FLIKS_FETCH_BINARY FLIKS_STORAGE_BINARY FLIKS_UPDATE_PUBKEY FLIKS_UPDATE_SPARE_PUBKEY FLIKS_SSH_KEY FLIKS_LICENSES; do
 	eval "f=\${$v:-}"
 	[ -n "$f" ] || continue
 	mounts="$mounts -v $(readlink -f "$f"):/input/$v:ro"
