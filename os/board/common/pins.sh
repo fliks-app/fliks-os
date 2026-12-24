@@ -13,4 +13,4 @@ sed -i \
 	-e '/-Dsdl2=/s/.*/\t# no sdl2 option in mpv 0.42/' \
 	-e "s|^MPV_CPE_ID_VENDOR = .*|&\nMPV_CPE_ID_VERSION = ${MPV_VERSION%-*}|" \
 	package/mpv/mpv.mk
-echo "sha256  a5fb438a70a235606ed486bfa7b80ff75eaf2d5146221220c5ca2c4ec1583afa  mpv-$MPV_COMMIT.tar.gz" >> package/mpv/mpv.hash
+echo "sha256  e291e715e0a55dd07951e5043768eb6b338d96ed423d3931147a38795dac1f1e  mpv-$MPV_COMMIT.tar.gz" >> package/mpv/mpv.hash
