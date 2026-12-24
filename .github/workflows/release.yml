@@ -62,7 +62,7 @@ jobs:
           (umask 077; printf '%s\n' "$KEY" > "$RUNNER_TEMP/update.key")
           mkdir signed
           name=fliks-os-pi4-$TAG.tar
-          os/scripts/make-update.sh images "${TAG#v}" "$RUNNER_TEMP/update.key" "signed/$name" \
+          FLIKS_MIN_SERVER=$(cat os/min-server) os/scripts/make-update.sh images "${TAG#v}" "$RUNNER_TEMP/update.key" "signed/$name" \
             "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$name"
           rm "$RUNNER_TEMP/update.key"
           tar -C signed -xf "signed/$name" manifest manifest.sig
