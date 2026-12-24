@@ -24,11 +24,14 @@ pub struct RawRequest {
 unsafe extern "C" {
     fn drmModeAtomicAlloc() -> *mut RawRequest;
     fn drmModeAtomicFree(request: *mut RawRequest);
+    fn drmModeAtomicGetCursor(request: *mut RawRequest) -> i32;
+    fn drmModeAtomicSetCursor(request: *mut RawRequest, cursor: i32);
     fn drmModeAtomicAddProperty(request: *mut RawRequest, object: u32, property: u32, value: u64) -> i32;
     fn drmModeAtomicCommit(fd: i32, request: *mut RawRequest, flags: u32, user_data: *mut c_void) -> i32;
 }
 
 const PAGE_FLIP_EVENT: u32 = 0x01;
+const TEST_ONLY: u32 = 0x0100;
 const NONBLOCK: u32 = 0x0200;
 const ALLOW_MODESET: u32 = 0x0400;
 
@@ -38,6 +41,8 @@ pub struct Request(*mut RawRequest);
 pub struct Frame {
     request: Request,
     buffer: gbm::BufferObject<()>,
+    /// It holds the film's plane.
+    pub film: bool,
 }
 
 impl Request {
@@ -49,6 +54,31 @@ impl Request {
 
     pub fn as_ptr(&self) -> *mut RawRequest {
         self.0
+    }
+
+    /// How many properties it holds.
+    pub fn len(&self) -> i32 {
+        // SAFETY: the request is live for as long as `self`.
+        unsafe { drmModeAtomicGetCursor(self.0) }
+    }
+
+    pub fn truncate(&self, len: i32) {
+        // SAFETY: as above; libdrm keeps what is past the cursor until something else is added.
+        unsafe { drmModeAtomicSetCursor(self.0, len) }
+    }
+
+    /// Cuts the film's plane, added from `from` on, off a request the display refuses only because of it.
+    pub fn cut_refused(&self, from: i32, fits: impl Fn(&Self) -> bool) -> bool {
+        let all = self.len();
+        if fits(self) {
+            return false;
+        }
+        self.truncate(from);
+        let without = fits(self);
+        if !without {
+            self.truncate(all);
+        }
+        without
     }
 
     fn set(&self, object: impl Into<u32>, properties: &Properties, name: &str, value: u64) -> Result<()> {
@@ -473,7 +503,7 @@ impl Output {
             request.set(video.handle, &video.properties, "FB_ID", 0)?;
             request.set(video.handle, &video.properties, "CRTC_ID", 0)?;
         }
-        Ok(Frame { request, buffer })
+        Ok(Frame { request, buffer, film: false })
     }
 
     /// Puts a framebuffer on one of our planes, over the whole screen; `zoom` cuts its edges off.
@@ -531,6 +561,11 @@ impl Output {
         };
         request.set(plane.handle, &plane.properties, "alpha", (alpha * 65535.0) as u64)?;
         self.fill(request, overlay, picture.framebuffer, picture.buffer.size(), zoom)
+    }
+
+    /// Whether the display would take this change, asked without making it.
+    pub fn fits(&self, request: &Request) -> bool {
+        request.commit(self.fd(), TEST_ONLY).is_ok()
     }
 
     /// Asks the display to show a frame at the next vertical blank.
@@ -656,6 +691,22 @@ impl Drop for Output {
 #[cfg(test)]
 mod tests {
     use super::{Mode, left, pick, ui_size};
+
+    #[test]
+    fn only_a_film_plane_that_is_refused_is_cut() {
+        let request = super::Request::new().unwrap();
+        let properties = [("FB_ID".to_string(), 1)].into();
+        let add = |plane: u32| request.set(plane, &properties, "FB_ID", 1).unwrap();
+        add(1);
+        let from = request.len();
+        add(2);
+        let all = request.len();
+        assert!(!request.cut_refused(from, |_| true), "it fits");
+        assert!(!request.cut_refused(from, |_| false), "refused without it too: not the film's fault");
+        assert_eq!(request.len(), all);
+        assert!(request.cut_refused(from, |r| r.len() == from));
+        assert_eq!(request.len(), from);
+    }
 
     #[test]
     fn a_refused_mode_stays_out() {

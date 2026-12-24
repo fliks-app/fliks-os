@@ -117,6 +117,15 @@ impl Shared {
         }
     }
 
+    /// The display refuses the film's plane: mpv copies the picture, draws it in the UI's and turns it itself.
+    fn draw_on_gpu(&self) {
+        eprintln!("screen: the film's plane is refused, the GPU draws it");
+        if let Some(video) = self.video.borrow().as_ref() {
+            video.mpv.command(&["set", "file-local-options/hwdec", "drm-copy,v4l2m2m-copy,no"]);
+        }
+        self.dirty.set(true);
+    }
+
     /// A context for the video's planes, which reads the CRTC's mode once.
     fn render(&self, mpv: Rc<Mpv>) -> std::result::Result<Render, String> {
         let planes = Planes {

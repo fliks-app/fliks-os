@@ -136,6 +136,8 @@ struct Loop {
     flip_due: Instant,
     /// Page flips that never came, in a row.
     losses: u8,
+    /// A frame holding the film was refused: the film's plane is tried before it is sent.
+    suspect: bool,
     /// Drawn while the previous frame waits for its flip, so that the GPU has a whole period per frame.
     next: Option<drm::Frame>,
 }
@@ -269,7 +271,7 @@ impl Loop {
         let filming = surface.as_ref().is_some_and(|s| s.active.get());
         // The load that was too much may have been the film's.
         if std::mem::replace(&mut self.filming, filming) && !filming {
-            self.bare = false;
+            (self.bare, self.suspect) = (false, false);
             if self.output.forgive() {
                 self.probe_at = Some(Instant::now());
             }
@@ -283,6 +285,7 @@ impl Loop {
         self.shared.backdrop_visible.set(!self.bare && self.backdrop.visible());
         // mpv adds its video plane to this request while the frame is drawn.
         self.shared.request.set(request.as_ptr().cast());
+        let planned = request.len();
         let drawn = if self.shared.ui_visible.get() {
             self.adapter.renderer.render().context("drawing the UI")
         } else {
@@ -294,15 +297,31 @@ impl Loop {
         self.shared.request.set(std::ptr::null_mut());
         drawn?;
         surface.iter().for_each(|s| s.frame_end());
-        // Stopped, the plane would keep showing its last picture.
-        self.output.frame(request, !surface.is_some_and(|s| s.active.get()))
+        let (mut film, mut cut) = (request.len() > planned, false);
+        if film && self.suspect {
+            if self.output.setting_mode() {
+                // The mode is not to be blamed for the film's plane: it goes first, without it.
+                request.truncate(planned);
+                film = false;
+                self.shared.dirty.set(true);
+            } else if request.cut_refused(planned, |r| self.output.fits(r)) {
+                (film, cut) = (false, true);
+                self.shared.draw_on_gpu();
+            }
+        }
+        // Stopped, or refused, the plane would keep showing its last picture.
+        let mut frame = self.output.frame(request, cut || !surface.is_some_and(|s| s.active.get()))?;
+        frame.film = film;
+        Ok(frame)
     }
 
     fn commit(&mut self, frame: drm::Frame) -> Result<()> {
+        let film = frame.film;
         match self.output.commit(frame) {
             Ok(mode_set) => {
                 (self.flip_pending, self.flip_due) = (true, Instant::now() + FLIP);
                 self.shared.accepted.set(true);
+                self.suspect &= !film;
                 if mode_set {
                     self.shared.geometry.set(self.output.geometry());
                     self.announce();
@@ -313,7 +332,9 @@ impl Loop {
             Err(e) => {
                 eprintln!("screen: {e}");
                 // At once without the backdrop's planes, the usual load too many.
-                if !std::mem::replace(&mut self.bare, true) {
+                let first = !std::mem::replace(&mut self.bare, true);
+                // And a film's frame without the film's plane, before the mode is blamed.
+                if first | (film && !std::mem::replace(&mut self.suspect, true)) {
                     self.redraw();
                     self.proxy.wake();
                     return Ok(());
@@ -453,6 +474,7 @@ pub fn install(shared: Rc<Shared>, output: drm::Output, signals: OwnedFd, hotplu
         flip_pending: false,
         flip_due: Instant::now(),
         losses: 0,
+        suspect: false,
         next: None,
     };
     state.look_again();
