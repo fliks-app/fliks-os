@@ -138,6 +138,8 @@ struct Loop {
     losses: u8,
     /// A frame holding the film was refused: the film's plane is tried before it is sent.
     suspect: bool,
+    /// A mode set is on its way to the screen.
+    landing: bool,
     /// Drawn while the previous frame waits for its flip, so that the GPU has a whole period per frame.
     next: Option<drm::Frame>,
 }
@@ -156,7 +158,8 @@ impl Loop {
                 self.probe_at = None;
                 match self.probe() {
                     // The same screen again: its sound may still need opening anew.
-                    Ok(false) if !self.output.setting_mode() => self.announce(),
+                    // With a mode to set, the app is told once it is on screen.
+                    Ok(_) if !self.output.setting_mode() => self.announce(),
                     Ok(_) => {}
                     Err(e) => {
                         eprintln!("screen: {e}");
@@ -184,6 +187,7 @@ impl Loop {
                 self.retry_at = None;
                 self.redraw();
             }
+            self.reconsider()?;
             if self.shared.video.borrow().as_ref().and_then(|v| v.render.as_ref()).is_some_and(|render| render.has_frame()) {
                 self.shared.dirty.set(true);
             }
@@ -206,7 +210,9 @@ impl Loop {
             let floor =
                 if !shown || self.retry_at.is_some() { Some(UNPLUGGED) } else { self.next.is_some().then_some(Duration::from_millis(4)) };
             timeout = timeout.map(|t| floor.map_or(t, |floor| t.max(floor)));
-            if let Some(at) = self.probe_at.into_iter().chain(self.retry_at).chain(self.flip_pending.then_some(self.flip_due)).min() {
+            let flip = self.flip_pending.then_some(self.flip_due);
+            let due = [self.probe_at, self.retry_at, self.shared.asked.get().deadline(), flip];
+            if let Some(at) = due.into_iter().flatten().min() {
                 let left = at.saturating_duration_since(Instant::now());
                 timeout = Some(timeout.map_or(left, |t| t.min(left)));
             }
@@ -242,6 +248,11 @@ impl Loop {
         }
         if fds[1].revents != 0 && self.output.flipped()? {
             (self.flip_pending, self.losses) = (false, 0);
+            // The new mode is on screen: what was timed on the old one is opened again.
+            if std::mem::take(&mut self.landing) {
+                self.changed = true;
+                self.announce();
+            }
             if let Some(render) = self.shared.video.borrow().as_ref().and_then(|v| v.render.as_ref()) {
                 render.report_swap();
             }
@@ -266,6 +277,9 @@ impl Loop {
 
     fn render(&mut self) -> Result<drm::Frame> {
         let request = drm::Request::new()?;
+        if self.output.setting_mode() {
+            self.output.leftovers_off(&request)?;
+        }
         let surface = self.shared.video.borrow().as_ref().map(|v| v.surface.clone());
         surface.iter().for_each(|s| s.frame_start());
         let filming = surface.as_ref().is_some_and(|s| s.active.get());
@@ -273,7 +287,7 @@ impl Loop {
         if std::mem::replace(&mut self.filming, filming) && !filming {
             (self.bare, self.suspect) = (false, false);
             if self.output.forgive() {
-                self.probe_at = Some(Instant::now());
+                self.probe_at = Some(self.shared.asked.get().look_at(Instant::now()));
             }
         }
         if self.bare {
@@ -325,6 +339,7 @@ impl Loop {
                 self.suspect &= !film;
                 if mode_set {
                     self.shared.geometry.set(self.output.geometry());
+                    self.landing = true;
                     self.announce();
                 }
                 Ok(())
@@ -343,7 +358,15 @@ impl Loop {
                 match self.probe() {
                     // The screen just left.
                     Ok(true) => {}
-                    Ok(false) if self.output.refuse() => self.changed_mode()?,
+                    Ok(false) if self.output.refuse() => {
+                        let mut asked = self.shared.asked.get();
+                        // A refused mode is never kept.
+                        if asked.revert() {
+                            self.shared.asked.set(asked);
+                            self.shared.reconsider.set(true);
+                        }
+                        self.changed_mode()?;
+                    }
                     Ok(false) => self.retry_at = Some(Instant::now() + RETRY),
                     Err(e) => {
                         eprintln!("screen: {e}");
@@ -379,6 +402,7 @@ impl Loop {
         if !self.output.plugged() {
             eprintln!("screen: unplugged");
             self.next = None;
+            *self.shared.modes.borrow_mut() = self.output.modes();
             self.announce();
             return Ok(true);
         }
@@ -386,11 +410,25 @@ impl Loop {
         Ok(true)
     }
 
+    /// Takes what is asked of the screen, once it is due.
+    fn reconsider(&mut self) -> Result<()> {
+        let mut asked = self.shared.asked.get();
+        let due = asked.tick(Instant::now());
+        self.shared.asked.set(asked);
+        if (self.shared.reconsider.replace(false) || due) && self.output.ask(asked.wanted) {
+            self.changed_mode()?;
+        }
+        Ok(())
+    }
+
     /// Lays everything out for the mode the next commit sets.
     fn changed_mode(&mut self) -> Result<()> {
         // Drawn for the mode that is gone.
         self.next = None;
         self.bare = false;
+        *self.shared.modes.borrow_mut() = self.output.modes();
+        let mode = self.output.modes().1;
+        eprintln!("screen: {}x{} at {:.3} Hz", mode.width, mode.height, mode.refresh);
         self.shared.drop_stale_render(self.output.geometry());
         if let Some(size) = self.output.new_ui_size() {
             self.shared.egl.resize(&mut self.output, |output| output.resize(size))?;
@@ -411,7 +449,8 @@ impl Loop {
         }
         let told = self.shared.on_display.borrow().clone();
         if let Some(told) = told {
-            told(Display { plugged: self.output.plugged(), hdmi: self.output.hdmi(), video_reset });
+            let (plugged, hdmi, shown) = (self.output.plugged(), self.output.hdmi(), !self.landing);
+            told(Display { plugged, hdmi, video_reset, shown });
         }
     }
 }
@@ -476,6 +515,7 @@ pub fn install(shared: Rc<Shared>, output: drm::Output, signals: OwnedFd, hotplu
         flip_due: Instant::now(),
         losses: 0,
         suspect: false,
+        landing: false,
         next: None,
     };
     state.look_again();

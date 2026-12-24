@@ -17,7 +17,7 @@ impl App {
     /// Reads the outputs, then again whenever one comes or goes.
     /// What is sent wakes it, with the HDMI port when a TV came.
     pub fn watch_sound(&self) -> Sender<Option<u32>> {
-        let (sys, hdmi) = (self.cx.sys.clone(), self.screen.as_ref().and_then(fliks_screen::Screen::hdmi_port));
+        let (sys, hdmi) = (self.cx.sys.clone(), self.cx.screen.as_ref().and_then(fliks_screen::Screen::hdmi_port));
         let (wake, woken) = mpsc::channel();
         let (bus, told) = (sys.clone(), wake.clone());
         thread::spawn(move || {
@@ -59,7 +59,7 @@ impl App {
         }
         self.video.display(display);
         // Music on a headset is left alone.
-        if display.plugged && self.heard_on_tv() {
+        if display.plugged && display.shown && self.heard_on_tv() {
             self.video.reload_sound();
         }
     }

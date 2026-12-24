@@ -12,6 +12,7 @@ use drm::control::dumbbuffer::DumbBuffer;
 use drm::control::{Device as _, Event, FbCmd2Flags, ResourceHandle, connector, crtc, framebuffer, plane};
 
 use crate::backdrop::Pixels;
+use crate::modes::{self, Mode, Offered, Wanted};
 use crate::{Context, Result, error};
 
 /// libdrm's `drmModeAtomicReq`, the type mpv writes into.
@@ -140,6 +141,13 @@ impl Card {
         })
     }
 
+    /// The maker, product and serial number of the screen's description.
+    fn identity(&self, connector: connector::Handle) -> Option<u64> {
+        let (blob, _) = self.property(connector, "EDID")?;
+        let edid = self.get_property_blob(blob).ok()?;
+        Some(u64::from_le_bytes(edid.get(8..16)?.try_into().ok()?))
+    }
+
     /// Every connector, as it is now.
     fn connectors(&self) -> Vec<connector::Info> {
         let Ok(resources) = self.resource_handles() else { return Vec::new() };
@@ -161,22 +169,62 @@ fn pick<T>(connectors: &[T], in_use: impl Fn(&T) -> bool, plugged: impl Fn(&T) -
         .or_else(|| connectors.first())
 }
 
-#[derive(Clone, Copy)]
-struct Mode {
-    width: u32,
-    height: u32,
-    refresh: f64,
+fn mode_of(raw: &drm::control::Mode) -> Mode {
+    let ((width, height), (_, _, htotal), (_, _, vtotal)) = (raw.size(), raw.hsync(), raw.vsync());
+    let refresh = f64::from(raw.clock()) * 1000.0 / (f64::from(htotal) * f64::from(vtotal));
+    Mode { width: width.into(), height: height.into(), refresh }
 }
 
-impl Mode {
-    /// What the UI is laid out for while no screen ever said its own.
-    const NONE: Mode = Mode { width: 1920, height: 1080, refresh: 60.0 };
+/// The CEA timings of 1080p60 and 720p60, for a screen that describes itself too badly to offer them.
+fn standard_modes() -> [drm::control::Mode; 2] {
+    let timings = |clock, h: [u16; 4], v: [u16; 4], vic: &[u8]| {
+        let mut name = [0; 32];
+        name.iter_mut().zip(vic).for_each(|(to, &from)| *to = from as _);
+        drm::control::Mode::from(drm_ffi::drm_sys::drm_mode_modeinfo {
+            clock,
+            hdisplay: h[0],
+            hsync_start: h[1],
+            hsync_end: h[2],
+            htotal: h[3],
+            vdisplay: v[0],
+            vsync_start: v[1],
+            vsync_end: v[2],
+            vtotal: v[3],
+            vrefresh: 60,
+            // Both syncs positive.
+            flags: 0x1 | 0x4,
+            name,
+            ..Default::default()
+        })
+    };
+    [
+        timings(148_500, [1920, 2008, 2052, 2200], [1080, 1084, 1089, 1125], b"1920x1080"),
+        timings(74_250, [1280, 1390, 1430, 1650], [720, 725, 730, 750], b"1280x720"),
+    ]
+}
 
-    fn of(raw: &drm::control::Mode) -> Self {
-        let ((width, height), (_, _, htotal), (_, _, vtotal)) = (raw.size(), raw.hsync(), raw.vsync());
-        let refresh = f64::from(raw.clock()) * 1000.0 / (f64::from(htotal) * f64::from(vtotal));
-        Self { width: width.into(), height: height.into(), refresh }
+/// The modes worth setting: whole images, of 720 lines at least.
+fn usable(connector: &connector::Info) -> Vec<drm::control::Mode> {
+    worth(connector.modes())
+}
+
+/// The modes to choose from: the screen's own, or the standard ones when it has not described itself.
+fn worth(modes: &[drm::control::Mode]) -> Vec<drm::control::Mode> {
+    // With no description the kernel makes up modes of 1024x768 at most, none preferred.
+    if !modes.iter().any(|m| preferred(m) || m.size().0 > 1024 || m.size().1 > 768) {
+        return standard_modes().into();
     }
+    let whole = |m: &&drm::control::Mode| !m.flags().contains(drm::control::ModeFlags::INTERLACE);
+    let large: Vec<_> = modes.iter().filter(|m| whole(m) && m.size().1 >= 720).copied().collect();
+    if !large.is_empty() {
+        return large;
+    }
+    let small: Vec<_> = modes.iter().filter(whole).copied().collect();
+    if small.is_empty() { modes.to_vec() } else { small }
+}
+
+fn offered(modes: &[drm::control::Mode]) -> Vec<Offered> {
+    modes.iter().map(|m| Offered { mode: mode_of(m), preferred: preferred(m) }).collect()
 }
 
 /// The size the UI is drawn at: 1920x1080, longer on one side to take the shape of the screen.
@@ -240,16 +288,18 @@ struct Link {
     planes: Vec<Plane>,
     /// The number of the HDMI port in use, from 1.
     hdmi: Option<u32>,
-    /// What is left to try; empty while nothing is plugged in.
+    /// What the screen offers; empty while nothing is plugged in.
     modes: Vec<drm::control::Mode>,
     /// `None` while nothing is plugged in.
     raw_mode: Option<drm::control::Mode>,
     mode: Mode,
+    /// Tells this screen from another, from its own description.
+    tv: Option<u64>,
 }
 
 impl Link {
     /// `last` is the mode to keep the UI laid out for while nothing is plugged in.
-    fn new(card: &Card, connector: &connector::Info, refused: &[drm::control::Mode], last: Mode) -> Result<Self> {
+    fn new(card: &Card, connector: &connector::Info, refused: &[drm::control::Mode], wanted: Wanted, last: Mode) -> Result<Self> {
         let resources = card.resource_handles().context("DRM resources")?;
         let encoders: Vec<_> = connector.encoders().iter().filter_map(|&e| card.get_encoder(e).ok()).collect();
         // Keep the CRTC the console uses, else the first one the encoder accepts.
@@ -285,8 +335,9 @@ impl Link {
             planes.push(Plane { handle, properties });
         }
 
-        let modes = if plugged_in(connector) { left(connector.modes(), refused) } else { Vec::new() };
-        let raw_mode = best(&modes);
+        let modes = if plugged_in(connector) { left(&usable(connector), refused) } else { Vec::new() };
+        let tv = card.identity(connector.handle()).filter(|_| plugged_in(connector));
+        let raw_mode = modes::choose(&offered(&modes), tv, wanted).map(|i| modes[i]);
         Ok(Self {
             connector: connector.handle(),
             crtc,
@@ -298,7 +349,8 @@ impl Link {
             hdmi: (connector.interface() == connector::Interface::HDMIA).then(|| connector.interface_id()),
             modes,
             raw_mode,
-            mode: raw_mode.as_ref().map_or(last, Mode::of),
+            mode: raw_mode.as_ref().map_or(last, mode_of),
+            tv,
         })
     }
 }
@@ -306,11 +358,15 @@ impl Link {
 /// What the video is laid out for: the CRTC and the size of its picture.
 pub type Geometry = (u32, u32, u32);
 
+/// What the screen offers, what it shows and which one it is.
+pub(crate) type Modes = (Vec<Offered>, Mode, Option<u64>);
+
 pub struct Output {
     pub card: Card,
     link: Link,
     /// The modes the display would not set on this screen.
     refused: Vec<drm::control::Mode>,
+    wanted: Wanted,
     mode_blob: u64,
     modeset: bool,
     pub ui_size: (u32, u32),
@@ -329,11 +385,6 @@ fn preferred(mode: &drm::control::Mode) -> bool {
 fn left<T: Copy + PartialEq>(offered: &[T], refused: &[T]) -> Vec<T> {
     let left: Vec<T> = offered.iter().copied().filter(|m| !refused.contains(m)).collect();
     if left.is_empty() { offered.to_vec() } else { left }
-}
-
-/// The preferred mode, else the first: the kernel lists the largest first.
-fn best(modes: &[drm::control::Mode]) -> Option<drm::control::Mode> {
-    modes.iter().find(|m| preferred(m)).or_else(|| modes.first()).copied()
 }
 
 fn surface(gbm: &gbm::Device<std::os::fd::OwnedFd>, (width, height): (u32, u32)) -> Result<gbm::Surface<()>> {
@@ -366,7 +417,7 @@ impl Output {
         card.set_client_capability(drm::ClientCapability::Atomic, true).context("atomic modesetting")?;
 
         let connector = pick(&connectors, |_| false, plugged_in).ok_or_else(|| error("no connector"))?;
-        let link = Link::new(&card, connector, &[], Mode::NONE)?;
+        let link = Link::new(&card, connector, &[], Wanted::default(), Mode::NONE)?;
         let ui_size = ui_size(&link.mode);
 
         let gbm = gbm::Device::new(card.as_fd().try_clone_to_owned().context("duplicating the DRM fd")?).context("GBM device")?;
@@ -375,6 +426,7 @@ impl Output {
             card,
             link,
             refused: Vec::new(),
+            wanted: Wanted::default(),
             mode_blob: 0,
             modeset: true,
             ui_size,
@@ -423,16 +475,18 @@ impl Output {
         if connector.handle() != in_use || !plugged_in(connector) {
             self.refused.clear();
         }
-        let link = Link::new(&self.card, connector, &self.refused, self.link.mode)?;
-        let same = link.connector == self.link.connector && link.raw_mode == self.link.raw_mode;
-        if same || (!self.plugged() && link.raw_mode.is_none()) {
+        let link = Link::new(&self.card, connector, &self.refused, self.wanted, self.link.mode)?;
+        let moved = link.connector != self.link.connector || link.raw_mode != self.link.raw_mode;
+        // Another TV, or other modes on it: taken even when the mode stays.
+        let told = moved || link.tv != self.link.tv || link.modes != self.link.modes;
+        if !told || (!self.plugged() && link.raw_mode.is_none()) {
             return Ok(false);
         }
         if self.plugged() && (link.raw_mode.is_none() || link.crtc != self.link.crtc) {
             self.blank();
         }
         self.link = link;
-        self.modeset = true;
+        self.modeset |= moved;
         Ok(true)
     }
 
@@ -446,6 +500,24 @@ impl Output {
         self.modeset && self.plugged()
     }
 
+    /// Every mode of the screen, and the one in use.
+    pub fn modes(&self) -> Modes {
+        (offered(&self.link.modes), self.link.mode, self.link.tv)
+    }
+
+    /// Follows what is asked; true when that is another mode than the one set.
+    pub fn ask(&mut self, wanted: Wanted) -> bool {
+        self.wanted = wanted;
+        let chosen = modes::choose(&offered(&self.link.modes), self.link.tv, wanted).map(|i| self.link.modes[i]);
+        if chosen.is_none() || chosen == self.link.raw_mode {
+            return false;
+        }
+        self.link.raw_mode = chosen;
+        self.link.mode = chosen.as_ref().map_or(self.link.mode, mode_of);
+        self.modeset = true;
+        true
+    }
+
     /// Gives up a mode the display refused to set; false when there is no other.
     pub fn refuse(&mut self) -> bool {
         if !self.setting_mode() || self.link.modes.len() < 2 {
@@ -453,9 +525,8 @@ impl Output {
         }
         self.refused.extend(self.link.raw_mode);
         self.link.modes = left(&self.link.modes, &self.refused);
-        self.link.raw_mode = best(&self.link.modes);
-        self.link.mode = self.link.raw_mode.as_ref().map_or(self.link.mode, Mode::of);
-        true
+        self.link.raw_mode = None;
+        self.ask(self.wanted)
     }
 
     /// Sets the mode again with the next commit, after [`Output::blank`].
@@ -593,13 +664,6 @@ impl Output {
         request.set(link.connector, &link.connector_properties, "CRTC_ID", self.crtc().into())?;
         request.set(link.crtc, &link.crtc_properties, "MODE_ID", self.mode_blob)?;
         request.set(link.crtc, &link.crtc_properties, "ACTIVE", 1)?;
-        for plane in &link.planes {
-            let ours = self.card.get_plane(plane.handle).context("DRM plane")?.crtc() == Some(link.crtc);
-            if ours && link.overlays.iter().all(|o| o.handle != plane.handle) {
-                request.set(plane.handle, &plane.properties, "FB_ID", 0)?;
-                request.set(plane.handle, &plane.properties, "CRTC_ID", 0)?;
-            }
-        }
         Ok(())
     }
 
@@ -642,6 +706,18 @@ impl Output {
     /// False once replacing the UI's buffers failed: nothing can be drawn any more.
     pub fn has_surface(&self) -> bool {
         self.surface.is_some()
+    }
+
+    /// Switches off what the console or the last mode left, before mpv puts the film in the same request.
+    pub fn leftovers_off(&self, request: &Request) -> Result<()> {
+        for plane in &self.link.planes {
+            let ours = self.card.get_plane(plane.handle).context("DRM plane")?.crtc() == Some(self.link.crtc);
+            if ours && self.link.overlays.iter().all(|o| o.handle != plane.handle) {
+                request.set(plane.handle, &plane.properties, "FB_ID", 0)?;
+                request.set(plane.handle, &plane.properties, "CRTC_ID", 0)?;
+            }
+        }
+        Ok(())
     }
 
     fn planes_off(&self, request: &Request) -> Result<()> {
@@ -690,7 +766,7 @@ impl Drop for Output {
 
 #[cfg(test)]
 mod tests {
-    use super::{Mode, left, pick, ui_size};
+    use super::{Mode, left, mode_of, pick, standard_modes, ui_size, worth};
 
     #[test]
     fn only_a_film_plane_that_is_refused_is_cut() {
@@ -712,6 +788,22 @@ mod tests {
     fn a_refused_mode_stays_out() {
         assert_eq!(left(&["a", "b", "c"], &["a", "b"]), ["c"]);
         assert_eq!(left(&["a"], &["a"]), ["a"]);
+    }
+
+    #[test]
+    fn the_standard_modes_are_sixty_hertz() {
+        let [full, small] = standard_modes();
+        assert_eq!((mode_of(&full).key(), mode_of(&small).key()), ((1920, 1080, 6000), (1280, 720, 6000)));
+    }
+
+    #[test]
+    fn an_undescribed_screen_gets_the_standard_modes() {
+        let made_up = |hdisplay, vdisplay| {
+            let info = drm_ffi::drm_sys::drm_mode_modeinfo { hdisplay, vdisplay, ..Default::default() };
+            ::drm::control::Mode::from(info)
+        };
+        assert_eq!(worth(&[made_up(1024, 768), made_up(800, 600)]), standard_modes());
+        assert_eq!(worth(&[made_up(1280, 1024)]), [made_up(1280, 1024)]);
     }
 
     #[test]

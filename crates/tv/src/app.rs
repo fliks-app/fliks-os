@@ -5,6 +5,7 @@ mod bar;
 mod battery;
 mod first_run;
 pub mod music;
+mod recover;
 mod remote;
 mod sound;
 pub mod standby;
@@ -142,6 +143,7 @@ pub fn start(
         music: None,
         sought: Sought::default(),
         sys,
+        screen: screen.clone(),
         prefs,
         name,
         maps,
@@ -165,11 +167,11 @@ pub fn start(
         confirm: None,
         toast: (0, false),
         toast_timer: Timer::default(),
+        back_held: Default::default(),
         volume,
         answer: None,
         popup: false,
         popup_timer: Timer::default(),
-        screen: screen.clone(),
         video: Video::new(window, screen, able.demuxer, || drop(slint::invoke_from_event_loop(woken)))?,
         memory: Memory::open(crate::config_dir().join("choices.json")),
         playing: None,
@@ -190,14 +192,15 @@ pub fn start(
     };
     app.video.set_volume(app.volume.level());
     let sound = app.watch_sound();
-    if let Some(screen) = &app.screen {
+    if let Some(screen) = &app.cx.screen {
+        screen.prefer(app.cx.prefs.settings.resolution, app.cx.prefs.match_rate());
         screen.on_display(move |display| {
             with(|a| a.tv_changed(display));
             // It may be on the other port now.
             let _ = sound.send(display.hdmi.filter(|_| display.plugged));
         });
     }
-    window.global::<Ui>().set_backdrop_below(app.screen.is_some());
+    window.global::<Ui>().set_backdrop_below(app.cx.screen.is_some());
     app.behind(None);
     window.global::<Ui>().set_visit(app.visit.clone().into());
     app.start_clock();
@@ -312,6 +315,8 @@ pub struct App {
     /// Which message, and whether it is up.
     pub toast: (i32, bool),
     toast_timer: Timer,
+    /// The Back being held, and its wait.
+    back_held: (Option<recover::Button>, Timer),
     pub volume: Volume,
     /// What a playback button did to the music is on screen.
     popup: bool,
@@ -319,8 +324,6 @@ pub struct App {
     /// To the last command of another app.
     pub answer: Option<Answer>,
     pub video: Video,
-    /// The box's display, which shows the backdrop by itself.
-    pub screen: Option<fliks_screen::Screen>,
     pub memory: Memory,
     pub playing: Option<player::Session>,
     /// Numbers the players, so a late answer finds only its own.
@@ -642,7 +645,7 @@ impl App {
                 window.global::<Ui>().set_booted(true);
                 if a.video.on_box() {
                     // After the logo's fade: the page is then on screen.
-                    let screen = a.screen.clone();
+                    let screen = a.cx.screen.clone();
                     Timer::single_shot(Duration::from_millis(600), move || mark_healthy(screen));
                 }
             });
@@ -837,6 +840,9 @@ impl App {
             return self.greet(device);
         }
         let input::Event::Button { device, code, key, action } = event else { return };
+        // A keyboard's Backspace deletes while typing.
+        let back = key == Some(Key::Back) && !(code == 14 && self.typing());
+        self.hold_back((device, code), back, action);
         if self.stirs(device, code, action) {
             return;
         }
@@ -1047,7 +1053,7 @@ impl App {
 
     /// On the box, what the display shows behind the pages: a picture or the plain background.
     fn behind(&self, picture: Option<slint::Image>) {
-        let Some(screen) = &self.screen else { return };
+        let Some(screen) = &self.cx.screen else { return };
         screen.set_backdrop(picture.and_then(|p| p.to_rgba8()).unwrap_or_else(crate::images::plain));
     }
 
@@ -1070,7 +1076,7 @@ impl App {
             return;
         }
         let Some(image) = self.cx.images.get(spec.clone()) else { return };
-        if self.screen.is_some() {
+        if self.cx.screen.is_some() {
             self.behind(Some(image));
             self.backdrop.spec = Some(spec);
             return;

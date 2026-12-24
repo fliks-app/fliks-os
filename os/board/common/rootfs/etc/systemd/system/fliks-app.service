@@ -1,7 +1,7 @@
 [Unit]
 Description=Fliks TV client
 Wants=dbus.service dev-dri-renderD128.device
-After=dbus.service dev-dri-renderD128.device fliks-splash.service fliks-data.service
+After=dbus.service dev-dri-renderD128.device fliks-data.service
 Requires=fliks-data.service
 # Room for five hangs of a minute before it counts as failed.
 StartLimitIntervalSec=900

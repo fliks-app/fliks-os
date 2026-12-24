@@ -36,6 +36,10 @@ pub struct Settings {
     pub power: crate::app::standby::Power,
     /// How the libraries are sorted, by [`fliks_core::memory::account`].
     pub sorts: BTreeMap<String, u8>,
+    /// A mode chosen by hand and the screen it was kept on; automatic when absent.
+    pub resolution: Option<fliks_screen::Choice>,
+    /// Off when never chosen: the TV's sound after a change of rate is not proven.
+    pub match_rate: Option<bool>,
     /// What a newer version wrote, kept for when it comes back.
     #[serde(flatten)]
     pub other: serde_json::Map<String, Value>,
@@ -136,6 +140,11 @@ impl Prefs {
 
     pub fn name(&self) -> &str {
         self.settings.name.as_deref().unwrap_or(&self.product)
+    }
+
+    /// Whether a film gets the screen's rate to match its own.
+    pub fn match_rate(&self) -> bool {
+        self.settings.match_rate.unwrap_or(false)
     }
 
     pub fn french(&self) -> bool {

@@ -47,6 +47,8 @@ const SHOWN: [&str; 8] = [
 ];
 /// Longer than any fade of the UI.
 const FADE: Duration = Duration::from_millis(600);
+/// What a TV stays black for after its rate changed: the film waits for it.
+const RESYNC: Duration = Duration::from_secs(2);
 
 pub struct Video {
     mpv: Rc<Mpv>,
@@ -54,6 +56,8 @@ pub struct Video {
     /// The box's display; `None` in a window.
     screen: Option<Screen>,
     hide: Timer,
+    /// Holds the film while the TV takes its rate.
+    settle: Timer,
     watching: Cell<bool>,
     /// Percent of the picture under plain subtitles.
     margin: Cell<u32>,
@@ -147,6 +151,7 @@ impl Video {
             surface,
             screen,
             hide,
+            settle: Timer::default(),
             watching,
             margin,
             spdif,
@@ -165,11 +170,28 @@ impl Video {
         })
     }
 
+    /// Asks the screen for the film's rate, and holds the film while it changes.
+    fn match_rate(&mut self) {
+        let Some(screen) = &self.screen else { return };
+        // Asked of mpv: it is not one of the followed values.
+        let rate = self.mpv.ask("container-fps").and_then(|v| v.parse().ok());
+        if !screen.film(rate) || self.position().paused {
+            return;
+        }
+        self.set_paused(true);
+        let mpv = self.mpv.clone();
+        self.settle.start(TimerMode::SingleShot, RESYNC, move || {
+            mpv.expect("pause", "no".into());
+            mpv.command(&["set", "pause", "no"]);
+        });
+    }
+
     /// The TV was plugged in, pulled out or swapped.
     pub fn display(&mut self, display: Display) {
         if !display.plugged {
-            let playing = self.surface.active.get() && !self.position().paused;
+            let playing = self.surface.active.get() && (self.settle.running() || !self.position().paused);
             if self.away.leave(playing, Instant::now()) {
+                self.settle.stop();
                 self.pause(true);
             }
             return;
@@ -360,6 +382,7 @@ fn options(load: &Load) -> String {
 
 impl Player for Video {
     fn load(&mut self, load: &Load) {
+        self.settle.stop();
         self.music.set(load.music.is_some());
         self.filter();
         self.loaded = Some(load.clone());
@@ -384,6 +407,11 @@ impl Player for Video {
 
     /// With no TV the film stays paused: this then says whether it plays once the TV is back.
     fn set_paused(&mut self, paused: bool) {
+        // Held while the TV changes rate: it plays when that is over.
+        if !paused && self.settle.running() {
+            return;
+        }
+        self.settle.stop();
         let paused = self.away.set_paused(self.surface.active.get(), paused);
         self.pause(paused);
     }
@@ -400,6 +428,10 @@ impl Player for Video {
         self.away.stop();
         self.surface.active.set(false);
         self.mpv.command(&["stop"]);
+        self.settle.stop();
+        if let Some(screen) = &self.screen {
+            screen.film(None);
+        }
     }
 
     fn set_audio(&mut self, index: usize) {
@@ -455,6 +487,7 @@ impl Player for Video {
                         }
                         screen.draw_on_gpu();
                     }
+                    self.match_rate();
                     return Some(PlayerEvent::Ready);
                 }
                 Happened::Finished { entry, failed } if entry == self.entry => {

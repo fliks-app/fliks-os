@@ -1298,3 +1298,30 @@ msgstr "Retirer de « Reprendre la lecture » ?"
 
 msgid "The whole series, until you play it again"
 msgstr "Toute la série, jusqu’à la prochaine lecture"
+
+msgid "Resolution"
+msgstr "Résolution"
+
+msgid "Match the film's frame rate"
+msgstr "Suivre la cadence du film"
+
+msgid "Current picture"
+msgstr "Image actuelle"
+
+msgid "Does the picture look right?"
+msgstr "L’image s’affiche bien ?"
+
+msgid "Black screen? Hold Back for 10 s"
+msgstr "Écran noir ? Maintenir Retour 10 s"
+
+msgid "Going back in {} s"
+msgstr "Retour automatique dans {} s"
+
+msgid "Yes"
+msgstr "Oui"
+
+msgid "No"
+msgstr "Non"
+
+msgid "This TV accepts"
+msgstr "Cette TV accepte"
