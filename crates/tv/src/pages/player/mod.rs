@@ -70,6 +70,8 @@ pub struct Session {
     sheet_file: i64,
     /// Another quality was asked for and its load has not come yet.
     reopening: bool,
+    /// Waiting for the server to answer again.
+    reconnecting: bool,
     position: Position,
     ticked: Instant,
     pub timer: Timer,
@@ -101,6 +103,7 @@ impl Session {
             sheet: None,
             sheet_file: 0,
             reopening: false,
+            reconnecting: false,
             position: Position::default(),
             ticked: Instant::now(),
             timer: Timer::default(),
@@ -188,13 +191,14 @@ impl Session {
         for notice in notices {
             match notice {
                 Notice::Loading => {
-                    self.reopening = false;
+                    (self.reopening, self.reconnecting) = (false, false);
                     if file != self.sheet_file {
                         (self.sheet, self.sheet_file) = (None, file);
                         *sheet_wanted = Some(file);
                     }
                 }
                 Notice::Ended => ended = true,
+                Notice::Reconnecting => self.reconnecting = true,
                 Notice::Failed(PlaybackError::SignedOut) => return Some(Leave::SignIn),
                 Notice::Failed(e) => self.failed(Trouble::Failed(e)),
                 Notice::Superseded => self.failed(Trouble::Superseded),
@@ -233,6 +237,9 @@ impl Session {
 
     fn seek(&mut self, video: &mut Video, to: f64) {
         video.seek(to);
+        if let Some(playback) = self.playback.as_mut() {
+            playback.seeked(to);
+        }
         self.position.seconds = to;
         if self.playback.as_ref().and_then(|p| p.info().markers.intro).is_some_and(|m| to < m.start_seconds) {
             self.controls.rearm_skip();

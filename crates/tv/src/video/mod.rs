@@ -25,9 +25,9 @@ fn broke_off(last: Position, music: bool, before: Option<f64>) -> bool {
     last.duration - last.seconds > CUT_SHORT && !again
 }
 
-/// The desktop client's: a transcode not ready yet answers 503. `%7%` carries the comma.
+/// A transcode not ready yet answers 503: retried for about 30 s before the player gives up. `%7%` carries the comma.
 const RECONNECT: &str =
-    "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_on_http_error=%7%4xx,5xx,reconnect_delay_max=5";
+    "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_on_http_error=%7%4xx,5xx,reconnect_delay_max=30";
 
 /// Observation groups: what the player follows, and what the statistics panel shows.
 const PLAYBACK: u64 = 1;
