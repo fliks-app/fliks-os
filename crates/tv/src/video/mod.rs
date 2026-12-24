@@ -173,7 +173,9 @@ impl Video {
     /// Asks the screen for the film's rate, and holds the film while it changes.
     fn match_rate(&mut self) {
         let Some(screen) = &self.screen else { return };
-        if !screen.film(self.mpv.number("container-fps")) || self.position().paused {
+        // Asked of mpv: it is not one of the followed values.
+        let rate = self.mpv.ask("container-fps").and_then(|v| v.parse().ok());
+        if !screen.film(rate) || self.position().paused {
             return;
         }
         self.set_paused(true);
