@@ -5,7 +5,7 @@ import { Button } from "../components/button.slint";
 import { Spinner } from "../components/spinner.slint";
 import { Title, TitleText } from "../components/sheet.slint";
 
-export enum HostView { downloading, installing, starting, ready, failed }
+export enum HostView { downloading, installing, starting, ready, address, failed }
 
 export global HostData {
     in property <HostView> view;
@@ -59,12 +59,12 @@ export component HostPage inherits Rectangle {
         Note { color: Theme.error; text: TitleText.of(HostData.reason, ""); }
         Button { x: (parent.width - self.width) / 2; y: 540px; text: @tr("Try again"); focused: true; }
     }
-    if HostData.view == HostView.ready: Rectangle {
-        Heading { x: 96px; y: 236px; width: 1040px; height: 78px; font-size: Theme.title; text: @tr("Create your account"); }
+    if HostData.view == HostView.ready || HostData.view == HostView.address: Rectangle {
+        Heading { x: 96px; y: 236px; width: 1040px; height: 78px; font-size: Theme.title; text: HostData.view == HostView.ready ? @tr("Create your account") : @tr("Your server on the web"); }
         Label { x: 96px; y: 372px; width: 1040px; height: 48px; font-size: Theme.code-text; text: @tr("Scan with your phone, or open in a browser:"); }
         Label { x: 96px; y: 432px; width: 1040px; height: 64px; font-size: Theme.subtitle; font-weight: 700; text: HostData.address; }
-        Label { x: 96px; y: 566px; width: 1040px; height: 48px; font-size: Theme.code-text; text: @tr("Then enter this code:"); }
-        Label { x: 96px; y: 626px; width: 1040px; height: 130px; font-size: Theme.digit; font-weight: 700; letter-spacing: 16px; text: HostData.code; }
+        if HostData.view == HostView.ready: Label { x: 96px; y: 566px; width: 1040px; height: 48px; font-size: Theme.code-text; text: @tr("Then enter this code:"); }
+        if HostData.view == HostView.ready: Label { x: 96px; y: 626px; width: 1040px; height: 130px; font-size: Theme.digit; font-weight: 700; letter-spacing: 16px; text: HostData.code; }
         Label { x: 96px; y: 800px; width: 1040px; height: 48px; color: Theme.mu; text: @tr("On the same network as the box"); }
         Rectangle {
             x: 1224px;

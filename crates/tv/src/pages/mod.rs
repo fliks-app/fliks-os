@@ -59,6 +59,7 @@ pub use choice::{ChoicePage, choice};
 pub use code::CodePage;
 pub use grid::GridPage;
 pub use home::HomePage;
+pub use host::HostPage;
 pub use phone::PhonePage;
 pub use place::PlacePage;
 pub use playing::PlayingPage;

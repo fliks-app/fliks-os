@@ -77,6 +77,8 @@ pub struct User {
     #[serde(rename = "username")]
     pub name: String,
     pub avatar: Option<String>,
+    #[serde(rename = "isAdmin", default)]
+    pub admin: bool,
     #[serde(rename = "hideSpoilers", default)]
     pub hide_spoilers: bool,
     #[serde(rename = "spoilerHideStills", default = "on")]

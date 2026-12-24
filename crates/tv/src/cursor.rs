@@ -34,6 +34,10 @@ impl<T: PartialEq + Clone> Cursor<T> {
         self.set(list, Vec::new());
     }
 
+    pub fn list(&self) -> &[T] {
+        &self.items[..self.items.len() - self.buttons]
+    }
+
     pub fn current(&self) -> Option<&T> {
         self.items.get(self.at)
     }

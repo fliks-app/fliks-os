@@ -85,11 +85,17 @@ pub struct HostPage {
     timer: Timer,
     busy: bool,
     since: Option<Instant>,
+    /// Opened from the settings: it shows where the server is, and changes nothing else.
+    settings: bool,
     /// Turned on by this page.
     started: bool,
 }
 
 impl HostPage {
+    pub fn from_settings() -> Self {
+        Self { settings: true, ..Self::default() }
+    }
+
     /// Does `act`, then looks at the box.
     fn look(&mut self, cx: &mut Cx, act: impl FnOnce(&dyn System) + Send + 'static) {
         self.busy = true;
@@ -127,7 +133,7 @@ impl HostPage {
         self.code = seen.own.map(|o| o.code).unwrap_or_default();
         self.address = seen.address.map(|a| format!("http://{a}:{}", hosting::PORT)).unwrap_or_default();
         self.phase = Some(now);
-        if now == Phase::Known && cx.id == cx.top {
+        if now == Phase::Known && !self.settings && cx.id == cx.top {
             self.timer.stop();
             cx.cmds.push(match cx.client.use_server(hosting::URL.into()) {
                 Ok(()) => Cmd::Pair,
@@ -175,7 +181,7 @@ impl Page for HostPage {
         match (key, self.phase) {
             (Key::Back, _) => {
                 // Nobody has an account on it yet: it does not stay on for nothing.
-                if self.started {
+                if self.started && !self.settings {
                     let (sys, client) = (cx.sys.clone(), cx.client.clone());
                     std::thread::spawn(move || client.awaits_admin(hosting::URL).ok() != Some(false) && sys.host(false));
                 }
@@ -204,6 +210,7 @@ impl Page for HostPage {
             None => (HostView::Downloading, 0, Title::None),
             Some(Phase::Downloading(percent)) => (HostView::Downloading, percent, Title::None),
             Some(Phase::Installing) => (HostView::Installing, 0, Title::None),
+            Some(Phase::Known) if self.settings => (HostView::Address, 0, Title::None),
             Some(Phase::Off | Phase::Starting | Phase::Known) => (HostView::Starting, 0, Title::None),
             Some(Phase::Ready) => (HostView::Ready, 0, Title::None),
             Some(Phase::Failed(reason)) => (HostView::Failed, 0, reason),

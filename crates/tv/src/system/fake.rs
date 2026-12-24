@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use fliks_system::audio;
 use fliks_system::bluetooth::{self as bt, Device, Kind, Step};
 use fliks_system::cec;
-use fliks_system::hosting::Own;
+use fliks_system::hosting::{Disk, NewShare, Own, Problem, Share};
 use fliks_system::input;
 use fliks_system::network::{self as net, Address, Connected, Ethernet, Ip, Link, Nearby, Security, Wifi};
 use fliks_system::remotes::{DeviceId, UserMaps};
@@ -36,6 +36,8 @@ struct World {
     search: Option<Instant>,
     input: Option<(Sender<input::Event>, Arc<RwLock<UserMaps>>)>,
     own: Own,
+    disks: Vec<Disk>,
+    shares: Vec<Share>,
 }
 
 pub struct Fake {
@@ -128,6 +130,18 @@ impl Fake {
             search: None,
             input: None,
             own: Own { code: "305871".into(), ..Own::default() },
+            disks: vec![
+                Disk {
+                    name: "Films-6E1F".into(),
+                    label: "Films".into(),
+                    size: 4_000_000_000_000,
+                    free: 812_000_000_000,
+                    mounted: true,
+                    writable: false,
+                },
+                Disk { name: "Mac-03AA".into(), label: "Mac".into(), ..Disk::default() },
+            ],
+            shares: Vec::new(),
         };
         Self {
             world: Mutex::new(world),
@@ -393,6 +407,40 @@ impl System for Fake {
     fn server_updates(&self) -> Updates {
         let at = |name| self.folder.join("server").join(name);
         Updates { flags: at("flags"), status: at("status"), result: at("result"), installing: at("installing"), ..Updates::server() }
+    }
+
+    fn disks(&self) -> Vec<Disk> {
+        self.lock().disks.clone()
+    }
+
+    fn shares(&self) -> Vec<Share> {
+        self.lock().shares.clone()
+    }
+
+    fn eject(&self, disk: &str) -> Result<(), Problem> {
+        self.busy();
+        self.lock().disks.retain(|d| d.name != disk);
+        Ok(())
+    }
+
+    fn set_writable(&self, disk: &str, on: bool) -> Result<(), Problem> {
+        self.lock().disks.iter_mut().filter(|d| d.name == disk).for_each(|d| d.writable = on);
+        Ok(())
+    }
+
+    fn add_share(&self, share: &NewShare) -> Result<(), Problem> {
+        self.busy();
+        if !share.user.is_empty() && share.password != PASSWORD {
+            return Err(Problem::Denied);
+        }
+        let added = Share { name: share.name().into(), host: share.host.clone(), mounted: true, problem: String::new() };
+        self.lock().shares.push(added);
+        Ok(())
+    }
+
+    fn remove_share(&self, name: &str) -> Result<(), Problem> {
+        self.lock().shares.retain(|s| s.name != name);
+        Ok(())
     }
 
     fn set_time_zone(&self, zone: &str) {

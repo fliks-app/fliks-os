@@ -50,8 +50,9 @@ impl Page for EntryPage {
     }
 
     fn text_event(&mut self, event: Event, cx: &mut Cx) {
-        // No DNS server at all is a choice; an empty address is not.
-        if event == Event::Submit && (self.title == Title::Dns || !self.keyboard.text.trim().is_empty()) {
+        // No DNS server or no user at all is a choice; an empty address is not.
+        let optional = matches!(self.title, Title::Dns | Title::ShareUser | Title::SharePassword);
+        if event == Event::Submit && (optional || !self.keyboard.text.trim().is_empty()) {
             cx.draft = None;
             cx.cmds.push(Cmd::Entered(self.keyboard.text.trim().into()));
         }

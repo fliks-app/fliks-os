@@ -152,6 +152,30 @@ impl System for Real {
         hosting::turn(on).inspect_err(|e| eprintln!("own server not set: {}", fliks_system::bus::error_name(e))).is_ok()
     }
 
+    fn disks(&self) -> Vec<hosting::Disk> {
+        hosting::disks()
+    }
+
+    fn shares(&self) -> Vec<hosting::Share> {
+        hosting::shares()
+    }
+
+    fn eject(&self, disk: &str) -> Result<(), hosting::Problem> {
+        hosting::eject(disk)
+    }
+
+    fn set_writable(&self, disk: &str, on: bool) -> Result<(), hosting::Problem> {
+        hosting::set_writable(disk, on)
+    }
+
+    fn add_share(&self, share: &hosting::NewShare) -> Result<(), hosting::Problem> {
+        hosting::add_share(share)
+    }
+
+    fn remove_share(&self, name: &str) -> Result<(), hosting::Problem> {
+        hosting::remove_share(name)
+    }
+
     fn set_time_zone(&self, zone: &str) {
         let run = std::env::var_os("RUNTIME_DIRECTORY").map_or_else(|| "/run/fliks".into(), std::path::PathBuf::from);
         if let Err(e) = clock::set(&run, zone) {
