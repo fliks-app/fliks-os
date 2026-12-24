@@ -17,7 +17,7 @@ use fliks_core::models::Media;
 use fliks_core::playback::{Notice, Playback, PlaybackError, Player, Position, Request, Status};
 use fliks_core::profile::DeviceCaps;
 use fliks_core::remote::{self, Load};
-use fliks_core::tracks::{remembered_audio, remembered_subtitle};
+use fliks_core::tracks::{Prefs, remembered_audio, remembered_subtitle};
 use slint::{Timer, VecModel};
 
 use crate::video::Video;
@@ -79,6 +79,8 @@ pub struct Session {
     /// When the statistics were last read; `None` while they are hidden.
     pub stats: Option<Instant>,
     stat_lines: Rc<VecModel<StatLine>>,
+    /// Tenths of a second the subtitles are moved by.
+    delay: i32,
 }
 
 impl Session {
@@ -104,11 +106,22 @@ impl Session {
             rows: Rc::default(),
             stats: None,
             stat_lines: Rc::default(),
+            delay: 0,
         }
     }
 
     /// `asked` is the command of another app this answers.
-    pub fn start(&mut self, client: Arc<Client>, caps: DeviceCaps, memory: &Memory, status: Status, asked: Option<String>, load: Load) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn start(
+        &mut self,
+        client: Arc<Client>,
+        caps: DeviceCaps,
+        prefs: Prefs,
+        memory: &Memory,
+        status: Status,
+        asked: Option<String>,
+        load: Load,
+    ) {
         let Picks { audio, subtitle } = memory.get(&key(&client, self.target.media));
         self.asked = asked;
         let request = Request {
@@ -120,10 +133,10 @@ impl Session {
             audio: load.audio,
             subtitle: load.subtitle,
             status,
+            prefs,
             quality: self.quality.clone(),
             saved_audio: audio,
             saved_subtitle: subtitle,
-            ..Request::default()
         };
         self.trouble = None;
         self.playback = Some(Playback::start(client, caps, request));
@@ -270,9 +283,32 @@ impl Session {
                 let current = self.choices().iter().position(|c| c.current).unwrap_or(0);
                 self.controls.menu = Some((menu, current));
             }
+            Action::Choose(menu, row) if self.is_delay(menu, row) => {
+                self.shift_subtitles(video, -self.delay);
+                self.controls.menu = Some((menu, row));
+            }
             Action::Choose(menu, row) => self.choose(menu, row, client, memory, video),
+            Action::Adjust(menu, row, way) if self.is_delay(menu, row) => self.shift_subtitles(video, way),
+            Action::Adjust(..) => {}
         }
         None
+    }
+
+    /// The row under the subtitle tracks, there while the player draws one itself.
+    fn delay_row(&self) -> Option<usize> {
+        let info = self.playback.as_ref()?.info();
+        let sub = info.subtitles.get(info.subtitle_index?)?;
+        (!sub.needs_burn_in(info.direct_play)).then(|| info.subtitles.len() + 1)
+    }
+
+    fn is_delay(&self, menu: Menu, row: usize) -> bool {
+        menu == Menu::Subtitles && self.delay_row() == Some(row)
+    }
+
+    /// `by` in tenths of a second.
+    fn shift_subtitles(&mut self, video: &Video, by: i32) {
+        self.delay = (self.delay + by).clamp(-600, 600);
+        video.set_subtitle_delay(f64::from(self.delay) / 10.0);
     }
 
     /// A command of another app, once a picture shows; the error is what that app is told.

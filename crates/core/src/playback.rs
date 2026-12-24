@@ -77,7 +77,8 @@ pub trait Player {
     fn stop(&mut self);
     /// Position in the source's audio list, which the server's HLS renditions keep.
     fn set_audio(&mut self, index: usize);
-    fn set_subtitle(&mut self, source: Option<&SubtitleSource>);
+    /// `plain`: text with no style of its own, so the viewer's height applies to it.
+    fn set_subtitle(&mut self, source: Option<&SubtitleSource>, plain: bool);
     fn position(&self) -> Position;
     fn poll(&mut self) -> Option<PlayerEvent>;
 }
@@ -130,6 +131,13 @@ pub struct Info {
     /// The rung the server settled on.
     pub quality: Option<String>,
     pub delivery: Delivery,
+}
+
+impl Info {
+    fn plain_subtitle(&self) -> bool {
+        let sub = self.subtitle_index.and_then(|i| self.subtitles.get(i));
+        sub.is_some_and(|s| !s.image && !s.styled && !matches!(s.codec.as_str(), "ass" | "ssa"))
+    }
 }
 
 /// What the server does with the file, for the statistics.
@@ -349,7 +357,7 @@ impl Playback {
                     self.info.subtitle_index = index;
                     self.subtitle = source;
                     if self.ready {
-                        player.set_subtitle(self.subtitle.as_ref());
+                        player.set_subtitle(self.subtitle.as_ref(), self.info.plain_subtitle());
                     }
                 }
                 Update::Failed(e) => {
@@ -375,7 +383,7 @@ impl Playback {
                     if let Some(index) = self.info.audio_index {
                         player.set_audio(index);
                     }
-                    player.set_subtitle(self.subtitle.as_ref());
+                    player.set_subtitle(self.subtitle.as_ref(), self.info.plain_subtitle());
                 }
                 PlayerEvent::Ended => {
                     self.ready = false;

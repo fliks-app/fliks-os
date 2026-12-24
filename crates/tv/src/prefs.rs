@@ -1,9 +1,11 @@
 //! What the user chose on this box, next to the session file.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
 
+use fliks_core::tracks;
 use fliks_system::audio;
 use fliks_system::remotes::UserMaps;
 use serde::de::DeserializeOwned;
@@ -18,6 +20,59 @@ pub struct Settings {
     pub volume: Option<u8>,
     #[serde(default)]
     pub sound: audio::Choice,
+    /// What the web client keeps in the browser; the server stores none of it.
+    #[serde(default)]
+    pub playback: Playback,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Playback {
+    /// Preferred languages, by [`fliks_core::api::Client::account`].
+    pub languages: BTreeMap<String, tracks::Prefs>,
+    pub subtitles: SubtitleStyle,
+}
+
+/// Places in the tables below.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SubtitleStyle {
+    pub size: usize,
+    pub color: usize,
+    pub background: usize,
+    /// Percent of the picture under the text.
+    pub margin: u32,
+}
+
+impl Default for SubtitleStyle {
+    /// The web client's on a TV.
+    fn default() -> Self {
+        Self { size: 4, color: 0, background: 0, margin: 5 }
+    }
+}
+
+pub const SIZES: [f32; 5] = [0.7, 0.85, 1.0, 1.15, 1.3];
+pub const COLORS: [&str; 4] = ["#FFFFFF", "#FFFF00", "#00FF00", "#00FFFF"];
+pub const BACKGROUNDS: [&str; 3] = ["", "#80000000", "#E6000000"];
+pub const MARGIN_MAX: u32 = 20;
+
+impl SubtitleStyle {
+    /// The desktop client's mpv properties, sticky: every one is restated. `sub-scale` stays at 1, as it
+    /// would also resize picture subtitles and styled ASS.
+    pub fn properties(&self) -> Vec<(&'static str, String)> {
+        let boxed = BACKGROUNDS.get(self.background).filter(|b| !b.is_empty());
+        let color = COLORS.get(self.color).unwrap_or(&COLORS[0]);
+        vec![
+            ("sub-font-size", (26.0 * SIZES.get(self.size).unwrap_or(&1.0)).round().to_string()),
+            ("sub-color", (*color).into()),
+            ("sub-border-style", if boxed.is_some() { "background-box" } else { "outline-and-shadow" }.into()),
+            ("sub-back-color", boxed.map_or("#00000000", |b| b).into()),
+            ("sub-outline-size", "0.5".into()),
+            ("sub-outline-color", "#AA000000".into()),
+            ("sub-shadow-offset", "0".into()),
+            ("sub-blur", "1".into()),
+        ]
+    }
 }
 
 pub struct Prefs {
@@ -76,4 +131,20 @@ fn store(file: &std::path::Path, value: &impl Serialize) -> io::Result<()> {
     let tmp = file.with_extension("tmp");
     fs::write(&tmp, serde_json::to_vec(value)?)?;
     fs::rename(tmp, file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_older_settings_file_keeps_the_tv_subtitles() {
+        let settings: Settings = serde_json::from_str(r#"{"volume":50}"#).unwrap();
+        assert_eq!(settings.playback.subtitles, SubtitleStyle::default());
+        let style = SubtitleStyle { background: 1, margin: 10, ..Default::default() };
+        let props = style.properties();
+        assert!(props.contains(&("sub-font-size", "34".into())));
+        assert!(!props.iter().any(|p| p.0 == "sub-scale" || p.0 == "sub-pos"));
+        assert!(props.contains(&("sub-border-style", "background-box".into())));
+    }
 }
