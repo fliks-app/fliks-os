@@ -15,6 +15,8 @@ export component Tile inherits Rectangle {
     in property <bool> lift: true;
     // The frame is not of the poster's shape: its rounded corners are cut off or in the way.
     in property <bool> cut;
+    // A dark edge around the progress bar, to be seen on a white poster.
+    in property <bool> edge;
     in property <float> strength: 1;
     // Two pictures over one another fade as one; a single one needs no layer for it.
     private property <bool> stacked: wide.opacity > 0;
@@ -81,6 +83,14 @@ export component Tile inherits Rectangle {
         height: 36px;
         source: @image-url("../icons/watched.svg");
         opacity: root.own;
+    }
+    if edge && card.progress > 0: Rectangle {
+        x: 13px;
+        y: parent.height - 25px;
+        width: parent.width - 26px;
+        height: 14px;
+        border-radius: self.height / 2;
+        background: Theme.black.with-alpha(0.7 * root.own);
     }
     if card.progress > 0: Progress {
         x: 16px;

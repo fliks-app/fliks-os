@@ -130,7 +130,7 @@ export component GridPage inherits Rectangle {
                     opacity: GridData.under-bar && 266px + card.row * GridData.pitch-y - GridData.scroll < 150px ? 0 : 1;
                     animate opacity { duration: Motion.base; easing: Motion.enter; }
                     if made >= 3 || made > abs(card.row - GridData.scroll / GridData.pitch-y) + card.x / root.width: Rectangle {
-                        Tile { x: 0; y: 0; width: parent.width; height: parent.height - 66px; card: card; }
+                        Tile { x: 0; y: 0; width: parent.width; height: parent.height - 66px; card: card; edge: true; }
                         Label {
                             x: 0;
                             // Under a focused tile the text moves out of the ring.
