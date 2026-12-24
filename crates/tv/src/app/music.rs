@@ -78,6 +78,8 @@ impl App {
             let music = Music::start(self.cx.client.clone(), self.caps(), queue, start, status);
             self.cx.music = Some(Playing { music, asked, _timer: timer });
         }
+        // Whatever played has stopped, and the new file is not loaded yet.
+        self.level_for_new_file();
         self.show_playing();
     }
 
@@ -164,6 +166,21 @@ impl App {
             _ => return Err("unsupported_action"),
         }
         Ok(())
+    }
+
+    /// Play, Pause and Stop keys say what they want, on any page; false for any other.
+    pub fn separate_key(&mut self, key: Key) -> bool {
+        if self.playing.is_some() || self.cx.music.is_none() {
+            return false;
+        }
+        match key {
+            Key::Play => drop(self.music_command(Action::Play)),
+            Key::Pause => drop(self.music_command(Action::Pause)),
+            Key::Stop => self.end_music(),
+            _ => return false,
+        }
+        self.music_tick();
+        true
     }
 
     /// Acts on a playback button while music is there; false for any other, and on the page of the music.

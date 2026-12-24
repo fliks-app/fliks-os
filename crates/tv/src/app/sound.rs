@@ -5,7 +5,6 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::thread;
 use std::time::Duration;
 
-use fliks_core::playback::Player;
 use fliks_system::audio::{self, Update};
 
 use super::{App, with};
@@ -28,10 +27,18 @@ impl App {
         }
         // Never carries on through the TV's speakers at night.
         if update == Update::HeadsetLost {
-            self.video.set_paused(true);
-            self.pause_music();
+            self.pause();
         }
         self.apply_sound();
+    }
+
+    /// Also pauses what is still on its way.
+    fn pause(&mut self) {
+        self.pause_music();
+        if let Some(session) = &mut self.playing {
+            session.hold(&mut self.video);
+            self.player_tick();
+        }
     }
 
     pub fn apply_sound(&mut self) {

@@ -167,6 +167,15 @@ impl Sound {
         choice.volumes.get(&self.current).map_or(UNHEARD_VOLUME, |&v| v.min(100))
     }
 
+    /// The one level kept before there was one per output was the TV's.
+    pub fn adopt_volume(&self, before: &mut Option<u8>, choice: &mut Choice) {
+        if self.current().is_some_and(|o| o.kind == Kind::Tv)
+            && let Some(level) = before.take()
+        {
+            choice.volumes.entry(self.current.clone()).or_insert(level);
+        }
+    }
+
     pub fn set_volume(&self, level: u8, choice: &mut Choice) {
         choice.volumes.insert(self.current.clone(), level);
     }
@@ -360,6 +369,17 @@ mod tests {
 
     fn out(id: &str, kind: Kind) -> Output {
         Output { id: id.into(), kind, ..headset(id, id.into()) }
+    }
+
+    #[test]
+    fn the_level_of_before_goes_to_the_tv() {
+        let (mut sound, mut choice, mut before) = (Sound::default(), Choice::default(), Some(35));
+        sound.update(vec![out("usb", Kind::Usb), out("tv", Kind::Tv)], &choice);
+        sound.adopt_volume(&mut before, &mut choice);
+        assert_eq!(before, Some(35), "not for the USB card");
+        sound.pick("tv", &mut choice);
+        sound.adopt_volume(&mut before, &mut choice);
+        assert_eq!((sound.volume(&choice), before), (35, None));
     }
 
     #[test]

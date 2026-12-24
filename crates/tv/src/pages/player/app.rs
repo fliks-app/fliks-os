@@ -61,6 +61,7 @@ impl App {
         let caps = self.caps();
         let start = move |a: &mut App| {
             let (status, prefs) = (a.status(), a.tracks());
+            a.level_for_new_file();
             if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
                 p.start(a.cx.client.clone(), caps, prefs, &a.cx.prefs.settings.playback, &a.memory, status, load);
             }
@@ -121,6 +122,8 @@ impl App {
         let Some(mut session) = self.playing.take() else { return then(self) };
         self.cx.sought.give_up(session.asked.take());
         self.video.stop();
+        // The music that may follow plays at its own pace.
+        self.video.set_speed(1.0);
         self.changed = true;
         if session.released {
             self.restore();
@@ -197,6 +200,7 @@ impl App {
         let caps = self.caps();
         let start = move |a: &mut App| {
             let (status, prefs) = (a.status(), a.tracks());
+            a.level_for_new_file();
             if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
                 p.start(a.cx.client.clone(), caps, prefs, &a.cx.prefs.settings.playback, &a.memory, status, load);
             }
