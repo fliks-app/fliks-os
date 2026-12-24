@@ -527,8 +527,8 @@ msgstr "N’est plus disponible"
 msgid "This file cannot be played"
 msgstr "Ce fichier ne peut pas être lu"
 
-msgid "Too many streams at once ({} maximum)"
-msgstr "Trop de lectures en même temps ({} maximum)"
+msgid "Too many streams ({} max). Stop one first"
+msgstr "Trop de lectures ({} maximum). Arrêtez-en une"
 
 msgid "Cannot play now. Try again later"
 msgstr "Lecture impossible. Réessayez plus tard"
@@ -790,8 +790,8 @@ msgstr "Enceintes"
 msgid "Stereo"
 msgstr "Stéréo"
 
-msgid "Dolby and DTS to the amplifier"
-msgstr "Dolby et DTS vers l'ampli"
+msgid "Cinema sound on the amplifier"
+msgstr "Son cinéma sur l'ampli"
 
 msgid "Output"
 msgstr "Sortie"
@@ -985,9 +985,6 @@ msgstr "stéréo"
 
 msgid "Screen saver"
 msgstr "Écran de veille"
-
-msgid "Turn off after"
-msgstr "Minuterie d’arrêt"
 
 msgid "Turn off when idle"
 msgstr "Éteindre si inutilisée"
@@ -1314,9 +1311,6 @@ msgstr "Ce Wi-Fi ne convient pas. Choisissez-en un autre"
 
 msgid "Trying again by itself"
 msgstr "Nouvel essai automatique"
-
-msgid "Server unreachable"
-msgstr "Serveur injoignable"
 
 msgid "All titles"
 msgstr "Tous les titres"

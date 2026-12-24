@@ -241,14 +241,18 @@ impl App {
                 self.cx.prefs.settings.playback.quality = quality;
                 self.cx.save_prefs();
             }
-            Some(Leave::SubtitleSize(size)) => {
-                let style = &mut self.cx.prefs.settings.playback.subtitles;
-                style.size = size;
-                self.video.set_subtitle_style(style);
+            Some(Leave::Subtitles(style)) => {
+                self.cx.prefs.settings.playback.subtitles = style;
+                self.video.set_subtitle_style(&style);
                 self.cx.save_prefs();
             }
-            Some(Leave::Night) => {
-                self.cx.prefs.settings.sound.night ^= true;
+            Some(switch @ (Leave::Night | Leave::Voices)) => {
+                let sound = &mut self.cx.prefs.settings.sound;
+                if matches!(switch, Leave::Night) {
+                    sound.night ^= true;
+                } else {
+                    sound.voices ^= true;
+                }
                 self.cx.save_prefs();
                 self.apply_sound();
             }
@@ -268,8 +272,8 @@ impl App {
         let Some(session) = self.playing.as_mut() else { return };
         let mut sheet = None;
         session.sound_delay = self.cx.sound.delay(&self.cx.prefs.settings.sound);
-        session.size = self.cx.prefs.settings.playback.subtitles.size;
-        session.night = self.cx.prefs.settings.sound.night;
+        session.style = self.cx.prefs.settings.playback.subtitles;
+        (session.night, session.voices) = (self.cx.prefs.settings.sound.night, self.cx.prefs.settings.sound.voices);
         session.sleep = self.cx.sleep;
         let leave = session.tick(&mut self.video, &mut sheet);
         session.follow_delay(&self.cx.client, &self.memory, &self.video);

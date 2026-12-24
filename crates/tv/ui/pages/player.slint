@@ -96,6 +96,8 @@ global Format {
             : c.kind == 6 ? Format.time(c.flags) + "  " + (c.label != "" ? c.label : @tr("Chapter {}", c.channels))
             : c.kind == 8 ? TitleText.of(Title.sub-size, "")
             : c.kind == 9 ? TitleText.of(Title.night, "")
+            : c.kind == 12 ? TitleText.of(Title.sub-color, "") : c.kind == 13 ? TitleText.of(Title.sub-background, "")
+            : c.kind == 14 ? TitleText.of(Title.sub-height, "") : c.kind == 15 ? TitleText.of(Title.voices, "")
             : c.kind == 10 ? @tr("Sleep timer: {}", c.flags == 0 ? @tr("timer" => "Off") : c.flags == 1 ? c.label
                 : c.flags == 2 ? @tr("End of film") : @tr("End of episode"))
             : c.kind == 11 ? (c.flags == 0 ? @tr("End of film") : c.flags == 1 ? @tr("End of episode") : @tr("timer" => "Off"))
@@ -285,11 +287,11 @@ component ChoiceRow inherits RowView {
         check: choice.current,
         focused: PlayerData.menu-row == root.at,
         text: Format.choice(choice) + (choice.title != "" && choice.label == "" && !choice.off ? " · " + choice.title : ""),
-        stepper: choice.kind == 1 || choice.kind == 7 || choice.kind == 8,
+        stepper: choice.kind == 1 || choice.kind == 7 || choice.kind == 8 || (choice.kind >= 12 && choice.kind <= 14),
         value: choice.value,
-        switch: choice.kind == 9,
+        switch: choice.kind == 9 || choice.kind == 15,
         on: choice.flags == 1,
-        value-text: choice.kind == 1 ? Format.seconds(choice.channels) : choice.kind == 7 ? choice.label : "",
+        value-text: choice.kind == 1 ? Format.seconds(choice.channels) : choice.kind == 7 || choice.kind == 14 ? choice.label : "",
     };
 }
 
@@ -302,9 +304,12 @@ component Group inherits RowView {
 component Choices inherits Rectangle {
     // Audio and Subtitles: the tracks under one heading, their settings at the bottom.
     private property <bool> grouped: PlayerData.menu-list == 1 || PlayerData.menu-list == 2;
-    private property <length> settings-y: 724px - PlayerData.settings.length * 80px;
+    // Closer rows, so that the panel ends above the subtitle being styled.
+    in property <bool> tight;
+    private property <length> pitch: root.tight ? 72px : 80px;
+    private property <length> settings-y: self.height - 120px - 72px - (PlayerData.settings.length - 1) * root.pitch;
     // Grouped, the list ends halfway down the next track, which shows there are more.
-    private property <length> list-height: PlayerData.menu-visible * 80px + (root.grouped ? 36px : -8px);
+    private property <length> list-height: PlayerData.menu-visible * root.pitch + (root.grouped ? 36px : -8px);
     background: Theme.s1;
     border-radius: Theme.radius-field;
     clip: true;
@@ -320,7 +325,7 @@ component Choices inherits Rectangle {
         x: 20px;
         y: 100px;
         width: parent.width - 40px;
-        height: 716px;
+        height: parent.height - 120px;
         if root.grouped: Group {
             x: 30px;
             y: 0;
@@ -335,12 +340,12 @@ component Choices inherits Rectangle {
             clip: true;
             Rectangle {
                 x: 0;
-                y: -PlayerData.menu-first * 80px;
+                y: -PlayerData.menu-first * root.pitch;
                 height: 0;
                 animate y { duration: Motion.base; easing: Motion.enter; }
                 for row[i] in PlayerData.rows: ChoiceRow {
                     x: 0;
-                    y: i * 80px;
+                    y: i * root.pitch;
                     width: parent.width;
                     choice: row;
                     at: i;
@@ -370,7 +375,7 @@ component Choices inherits Rectangle {
         }
         for row[i] in PlayerData.settings: ChoiceRow {
             x: 0;
-            y: root.settings-y + i * 80px;
+            y: root.settings-y + i * root.pitch;
             width: parent.width;
             choice: row;
             at: PlayerData.rows.length + i;
@@ -437,12 +442,13 @@ export component PlayerPage inherits Rectangle {
     }
     Fading {
         x: root.width - Theme.page-margin - self.width;
-        y: 96px;
+        private property <bool> tight: PlayerData.menu-list == 2 && PlayerData.settings.length > 0;
+        y: self.tight ? 48px : 96px;
         width: 700px;
-        height: 836px;
+        height: self.tight ? 832px : 836px;
         rise: Motion.shift;
         up: PlayerData.menu != 0;
-        Choices { }
+        Choices { tight: parent.tight; }
     }
     // Skip the intro
     Fading {
@@ -554,10 +560,10 @@ export component PlayerPage inherits Rectangle {
                 font-size: Theme.subtitle;
                 font-weight: 700;
                 wrap: word-wrap;
-                text: PlayerData.trouble == 1 ? @tr("Server unreachable")
+                text: PlayerData.trouble == 1 ? @tr("Fliks is not answering")
                     : PlayerData.trouble == 2 ? @tr("No longer available")
                     : PlayerData.trouble == 3 ? @tr("This file cannot be played")
-                    : PlayerData.trouble == 4 ? @tr("Too many streams at once ({} maximum)", PlayerData.limit)
+                    : PlayerData.trouble == 4 ? @tr("Too many streams ({} max). Stop one first", PlayerData.limit)
                     : PlayerData.trouble == 5 ? @tr("Cannot play now. Try again later")
                     : PlayerData.trouble == 6 ? @tr("Playback unavailable for now")
                     : PlayerData.trouble == 7 ? @tr("Playback stopped unexpectedly")
