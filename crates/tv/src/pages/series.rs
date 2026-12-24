@@ -8,7 +8,7 @@ use fliks_core::models::{Likes, Media, Resume};
 use slint::{ComponentHandle, VecModel};
 
 use super::player::Target;
-use super::{Cmd, Cx, Page, confirmed};
+use super::{Cmd, Cx, Page, Sought, confirmed};
 use crate::draw::{self, scroll, slots, sync};
 use crate::images::{Fit, Spec};
 use crate::{AppWindow, EpisodeRow, Screen, SeasonRow, SeriesData};
@@ -26,8 +26,8 @@ pub struct SeriesPage {
     resume: Option<Resume>,
     /// The server has said whether there is a place to resume.
     resume_read: bool,
-    /// Play was asked before it could be told which episode.
-    asked: bool,
+    /// Play was asked before it could be told which episode: the [`Sought::mark`] of then.
+    asked: Option<u64>,
     /// One of the two answers that name the episode did not come.
     failed: bool,
     season: usize,
@@ -68,7 +68,7 @@ impl SeriesPage {
             liked: false,
             resume: None,
             resume_read: false,
-            asked: false,
+            asked: None,
             failed: false,
             season: 0,
             left: Focus::new(&[2], Vertical::Remember),
@@ -188,26 +188,29 @@ impl SeriesPage {
         }
         eprintln!("{what} not read: {error:?}");
         self.failed = true;
-        if std::mem::take(&mut self.asked) {
+        if self.asked.take().is_some() {
             cx.cmds.push(Cmd::ActionFailed);
         }
         cx.cmds.push(Cmd::Partial);
     }
 
     /// The episode Play starts now; `None` keeps the ask until the server has said which.
-    fn ask_play(&mut self) -> Option<(usize, usize)> {
-        self.asked = true;
-        self.due_play()
+    fn ask_play(&mut self, sought: &Sought) -> Option<(usize, usize)> {
+        self.asked = Some(sought.mark());
+        self.due_play(sought)
     }
 
-    fn due_play(&mut self) -> Option<(usize, usize)> {
-        let known = self.watched.is_some() && self.resume_read;
-        (known && std::mem::take(&mut self.asked)).then(|| self.next_episode())?
+    fn due_play(&mut self, sought: &Sought) -> Option<(usize, usize)> {
+        if self.watched.is_none() || !self.resume_read {
+            return None;
+        }
+        // Standby forgets what was asked: nothing starts while the box sleeps.
+        sought.awaits(self.asked.take()?).then(|| self.next_episode())?
     }
 
     fn answered(&mut self, cx: &mut Cx) {
         if cx.id == cx.top
-            && let Some(at) = self.due_play()
+            && let Some(at) = self.due_play(&cx.sought)
         {
             self.play(at, cx);
         }
@@ -345,7 +348,7 @@ impl SeriesPage {
     }
 
     fn play_next(&mut self, cx: &mut Cx) {
-        if let Some(at) = self.ask_play() {
+        if let Some(at) = self.ask_play(&cx.sought) {
             self.play(at, cx);
         } else if std::mem::take(&mut self.failed) {
             self.parts(cx);
@@ -403,7 +406,7 @@ impl Page for SeriesPage {
         let armed = self.armed.take();
         self.held |= self.loaded;
         // Moving on takes back a Play still waiting.
-        self.asked = false;
+        self.asked = None;
         let seasons = self.media.seasons.len();
         match key {
             Key::Back => cx.cmds.push(Cmd::Back),
@@ -530,12 +533,19 @@ mod tests {
     fn play_before_the_place_is_known_waits_for_it() {
         let mut page = SeriesPage::new(Media::default());
         page.set_media(media());
-        assert_eq!(page.ask_play(), None);
+        let mut sought = Sought::default();
+        assert_eq!(page.ask_play(&sought), None);
         page.apply(|page| page.watched = Some(vec![1]));
-        assert_eq!(page.due_play(), None, "the resume place is still out");
+        assert_eq!(page.due_play(&sought), None, "the resume place is still out");
         page.resumed(Some(serde_json::from_value(serde_json::json!({"episodeId": 3, "positionSeconds": 60.0})).unwrap()));
-        assert_eq!(page.due_play(), Some((1, 1)));
-        assert_eq!(page.due_play(), None, "once");
+        assert_eq!(page.due_play(&sought), Some((1, 1)));
+        assert_eq!(page.due_play(&sought), None, "once");
+
+        page.resume_read = false;
+        assert_eq!(page.ask_play(&sought), None);
+        sought.forget();
+        page.resume_read = true;
+        assert_eq!(page.due_play(&sought), None, "standby came first");
     }
 
     #[test]

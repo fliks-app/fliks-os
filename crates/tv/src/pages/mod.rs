@@ -190,6 +190,11 @@ impl Sought {
         self.number == number
     }
 
+    /// What `awaits` takes, to hear later whether anything was forgotten since.
+    pub fn mark(&self) -> u64 {
+        self.number
+    }
+
     /// False when the answer comes too late.
     pub fn end(&mut self, number: u64) -> bool {
         let awaited = self.awaits(number);
