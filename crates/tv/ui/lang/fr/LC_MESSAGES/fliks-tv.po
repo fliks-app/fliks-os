@@ -73,6 +73,9 @@ msgstr "Regarder"
 msgid "Like"
 msgstr "J’aime"
 
+msgid "Liked"
+msgstr "Aimé"
+
 msgid "Mark as watched"
 msgstr "Marquer comme vu"
 

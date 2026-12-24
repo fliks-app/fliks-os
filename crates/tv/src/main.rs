@@ -92,3 +92,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app::shutdown();
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    fn used(dir: &Path, texts: &mut Vec<String>) {
+        for path in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+            if path.is_dir() {
+                used(&path, texts);
+            } else if path.extension().is_some_and(|e| e == "slint") {
+                let file = std::fs::read_to_string(path).unwrap();
+                texts.extend(file.split("@tr(\"").skip(1).map(|at| at.split('"').next().unwrap().to_string()));
+            }
+        }
+    }
+
+    #[test]
+    fn every_text_has_its_french() {
+        let ui = Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+        let french = std::fs::read_to_string(ui.join("lang/fr/LC_MESSAGES/fliks-tv.po")).unwrap();
+        let mut texts = Vec::new();
+        used(&ui, &mut texts);
+        texts.retain(|text| !french.contains(&format!("msgid \"{text}\"\n")));
+        assert!(texts.is_empty(), "no French for {texts:?}");
+    }
+}
