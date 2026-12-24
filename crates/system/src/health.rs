@@ -60,9 +60,25 @@ fn alarm(hwmon: &Path) -> Option<PathBuf> {
     volt.next().map(|d| d.join("in0_lcrit_alarm"))
 }
 
+/// How long after the start of the box its log last told of a drop.
+fn logged_drop(log: &str) -> Option<Duration> {
+    let line = log.lines().rfind(|l| l.contains("Undervoltage detected"))?;
+    Duration::try_from_secs_f64(line.trim_start_matches('[').split(']').next()?.trim().parse().ok()?).ok()
+}
+
+/// One from before the app started.
+fn earlier_drop() -> Option<Instant> {
+    let log = Command::new("journalctl").args(["-k", "-b", "-q", "--no-pager", "-o", "short-monotonic"]).output().ok()?;
+    let up = fs::read_to_string("/proc/uptime").ok()?.split(' ').next()?.parse().ok()?;
+    let ago = Duration::try_from_secs_f64(up).ok()?.saturating_sub(logged_drop(&String::from_utf8_lossy(&log.stdout))?);
+    Instant::now().checked_sub(ago)
+}
+
 /// The driver wakes a `poll` at each change of the alarm. Without the file, as on a PC, nothing waits.
 fn wait_for_drops() {
     let Some(Ok(mut file)) = alarm(Path::new("/sys/class/hwmon")).map(File::open) else { return };
+    let earlier = earlier_drop();
+    DROPS.lock().unwrap_or_else(PoisonError::into_inner).last = earlier;
     let mut value = String::new();
     loop {
         value.clear();
@@ -162,6 +178,16 @@ mod tests {
         drops.alarm(false, at(9001));
         assert!(drops.weak(at(9001 + 3599)));
         assert!(!drops.weak(at(9001 + 3600)));
+    }
+
+    #[test]
+    fn the_last_drop_of_the_log_is_read() {
+        let log = "[    3.100000] fliks-box kernel: hwmon hwmon1: Undervoltage detected!\n\
+                   [    9.200000] fliks-box kernel: hwmon hwmon1: Voltage normalised\n\
+                   [ 1234.500000] fliks-box kernel: hwmon hwmon1: Undervoltage detected!\n\
+                   [ 1300.000000] fliks-box kernel: usb 2-2: USB disconnect, device number 2\n";
+        assert_eq!(logged_drop(log), Some(Duration::from_millis(1_234_500)));
+        assert_eq!(logged_drop("[    1.000000] fliks-box kernel: ready\n"), None);
     }
 
     #[test]

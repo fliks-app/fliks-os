@@ -19,8 +19,8 @@ enum Say {
 
 #[derive(Default)]
 pub struct Watch {
-    /// What the first look found is old.
-    started: bool,
+    /// The first look. What it found, or what happened before it, is old.
+    started: Option<Instant>,
     disks: Vec<String>,
     at: Option<String>,
     plugged: Option<Instant>,
@@ -37,12 +37,13 @@ impl Watch {
         let plugged = found.disks.iter().any(|d| !self.disks.contains(d));
         let reset = found.reset.filter(|r| self.at.as_ref() != Some(&r.at));
         self.disks = found.disks;
-        let drop = found.dropped.filter(|&d| self.seen != Some(d));
+        let drop = found.dropped.filter(|&d| self.seen != Some(d) && self.started.is_some_and(|start| d >= start));
         self.seen = found.dropped;
         if let Some(reset) = &reset {
             self.at = Some(reset.at.clone());
         }
-        if !std::mem::replace(&mut self.started, true) {
+        if self.started.is_none() {
+            self.started = Some(now);
             return None;
         }
         if plugged {
@@ -116,6 +117,14 @@ mod tests {
     fn what_was_there_at_start_is_old() {
         let old = || found(true, &["sda"], Some((true, true, "5")));
         assert_eq!(said([old(), old()]), []);
+    }
+
+    #[test]
+    fn a_drop_read_late_in_the_log_is_old() {
+        let (mut watch, start) = (Watch::default(), Instant::now() + Duration::from_secs(60));
+        assert_eq!(watch.look(found(false, &[], None), start), None);
+        let current = Current { dropped: start.checked_sub(Duration::from_secs(2)), ..found(false, &["sda"], None) };
+        assert_eq!(watch.look(current, start + Duration::from_secs(1)), None);
     }
 
     #[test]

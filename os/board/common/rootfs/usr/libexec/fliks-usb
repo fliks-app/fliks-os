@@ -1,0 +1,28 @@
+#!/bin/sh
+# Starts a dead USB controller again: fliks-usb DEVICE. Three times in an hour, then it is left alone.
+set -eu
+sys=${FLIKS_SYS:-/sys} state=${FLIKS_RUN:-/run}/fliks-usb.state
+val() { sed -n "s/^$1=//p" "$state" 2>/dev/null || true; }
+now=$(cut -d. -f1 "${FLIKS_UPTIME:-/proc/uptime}")
+last=$(val at) count=$(val count)
+[ -n "$last" ] && [ $((now - last)) -lt 3600 ] || count=0
+# The usual cause: a disk that draws more than the box is given.
+power=0
+! journalctl -k -b -q --no-pager -o cat --since -60s | grep -q 'Undervoltage detected' || power=1
+# Read by the app, which says why a disk left: result=ok|dead power=0|1 count=N at=UPTIME
+say() {
+	printf 'result=%s\npower=%s\ncount=%s\nat=%s\n' "$1" $power "$count" "$now" > "$state.new"
+	mv "$state.new" "$state"
+	echo "fliks-usb: $device: $1, power=$power, time $count"
+}
+device=$1
+if [ "$count" -ge 3 ]; then say dead; exit 1; fi
+count=$((count + 1))
+for driver in "$sys"/bus/*/drivers/xhci*; do
+	[ -e "$driver/$device" ] || continue
+	echo "$device" > "$driver/unbind"
+	sleep 1
+	if echo "$device" > "$driver/bind"; then say ok; exit 0; fi
+done
+say dead
+exit 1

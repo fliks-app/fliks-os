@@ -1,0 +1,2 @@
+# The kernel gave up a USB controller: nothing plugged in is seen any more, until its driver starts again.
+ACTION=="offline", SUBSYSTEM=="usb", ENV{ERROR}=="DEAD", DRIVERS=="xhci*", RUN+="/usr/bin/systemctl start --no-block fliks-usb@%b.service"
