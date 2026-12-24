@@ -291,6 +291,7 @@ fn every_refusal_has_its_error() {
             (409, r#"{"code":"stream_user_at_capacity","limit":2}"#),
             PlaybackError::Capacity { transcode: false, limit: 2, sessions: vec![] },
         ),
+        ((409, r#"{"code":"video_conversion_off"}"#), PlaybackError::ConversionOff),
         ((503, r#"{"code":"playback_node_unavailable"}"#), PlaybackError::NoNode),
         ((503, "{}"), PlaybackError::Unavailable),
         ((410, "gone"), PlaybackError::Server(410)),

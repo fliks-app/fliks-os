@@ -524,6 +524,9 @@ msgstr "Retour : annuler"
 msgid "No longer available"
 msgstr "N’est plus disponible"
 
+msgid "This server can't convert this video"
+msgstr "Ce serveur ne peut pas convertir cette vidéo"
+
 msgid "This file cannot be played"
 msgstr "Ce fichier ne peut pas être lu"
 

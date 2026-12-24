@@ -184,6 +184,7 @@ impl Session {
                 PlaybackError::Unavailable => 6,
                 PlaybackError::Lost => 7,
                 PlaybackError::Truncated => 10,
+                PlaybackError::ConversionOff => 11,
                 PlaybackError::SignedOut | PlaybackError::Server(_) => 9,
             },
         });
