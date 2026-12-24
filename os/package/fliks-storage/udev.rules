@@ -1,0 +1,2 @@
+# Run once udev knows the disk, or that it left. Without the helper the folder is not there.
+SUBSYSTEM=="block", KERNEL=="sd*", RUN+="/bin/sh -c '[ ! -d /run/fliks-storage ] || : > /run/fliks-storage/event'"

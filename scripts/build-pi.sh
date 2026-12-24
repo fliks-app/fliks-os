@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds for the Pi in Docker: scripts/build-pi.sh [cargo args], default the app and the update fetcher.
+# Builds for the Pi in Docker: scripts/build-pi.sh [cargo args], default the app, the update fetcher and the storage helper.
 # The result is in $(scripts/cross-cache.sh target)/aarch64-unknown-linux-gnu/$PROFILE/ (default release).
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -9,7 +9,7 @@ target=$("$repo/scripts/cross-cache.sh" target)
 sccache=$HOME/.cache/fliks-os/sccache
 mkdir -p "$cache/cargo" "$target" "$sccache"
 image=$(docker build -q -t fliks-cross:trixie -f "$repo/scripts/pi.Dockerfile" "$repo/scripts")
-[ $# -gt 0 ] || set -- -p fliks-tv -p fliks-fetch
+[ $# -gt 0 ] || set -- -p fliks-tv -p fliks-fetch -p fliks-storage
 exec docker run --rm --user "$(id -u):$(id -g)" \
     -v "$repo:/src:ro" -v "$cache:/cache" -v "$target:/target" -v "$sccache:/sccache" -w /src \
     -e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/target -e SCCACHE_DIR=/sccache \

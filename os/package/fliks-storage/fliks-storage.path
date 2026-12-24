@@ -1,0 +1,9 @@
+[Unit]
+Description=Disks and network folders, on a box that hosts a server
+After=fliks-data.service
+
+[Path]
+PathExists=/data/server
+
+[Install]
+WantedBy=multi-user.target
