@@ -196,11 +196,19 @@ impl App {
         }
         (self.standby.asleep, self.standby.saver, self.standby.by_tv) = (true, false, false);
         self.standby.cec.set_asleep(true);
+        self.switch_output(false);
         self.dismiss();
         // Held even while it loads.
         if let Some(session) = self.playing.as_mut() {
             session.hold(&mut self.video);
             self.player_tick();
+        }
+    }
+
+    /// The box's picture, off while it sleeps.
+    fn switch_output(&self, on: bool) {
+        if let Some(screen) = &self.screen {
+            screen.set_off(!on);
         }
     }
 
@@ -232,6 +240,7 @@ impl App {
             if self.cx.prefs.settings.power.wake_tv {
                 standby.cec.wake();
             }
+            self.switch_output(true);
         }
         true
     }
@@ -266,10 +275,7 @@ impl App {
         match event {
             Event::Standby => {
                 if self.cx.prefs.settings.power.pause_with_tv {
-                    // Music on a headset or a USB card goes on.
-                    if self.heard_on_tv() {
-                        self.pause_music();
-                    }
+                    self.pause_tv_music();
                     self.screen_off();
                 }
                 // Even after "Sleep now": the TV coming back then wakes the box.
@@ -281,6 +287,7 @@ impl App {
                 self.standby.asleep = false;
                 self.standby.cec.set_asleep(false);
                 self.standby.cec.answer();
+                self.switch_output(true);
                 self.used();
             }
             Event::Asked => {}
@@ -290,6 +297,13 @@ impl App {
                 self.standby.refused = true;
                 self.box_volume_key(key);
             }
+        }
+    }
+
+    /// The TV went off or away: music on a headset or a USB card goes on.
+    pub(super) fn pause_tv_music(&mut self) {
+        if self.heard_on_tv() {
+            self.pause_music();
         }
     }
 

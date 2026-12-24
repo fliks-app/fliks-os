@@ -1,14 +1,16 @@
 //! libmpv as the core's `Player`, under the window on a PC and on its own plane on the box.
 
+mod away;
 mod underlay;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use away::Away;
 use fliks_core::playback::{Load, Player, PlayerEvent, Position, SubtitleSource};
-use fliks_screen::Screen;
 use fliks_screen::mpv::{Happened, Mpv, Surface};
+use fliks_screen::{Display, Screen};
 use fliks_system::audio::Mix;
 use slint::{Timer, TimerMode};
 
@@ -61,6 +63,8 @@ pub struct Video {
     /// The comfort filters, and whether music plays, which goes without them.
     filters: RefCell<String>,
     music: Cell<bool>,
+    /// What mpv was last told: telling it again would cut the sound.
+    mix: RefCell<Option<Mix>>,
     /// mpv's playlist entry of the last `load`; events of any other are dropped.
     entry: i64,
     /// The entry chained behind it.
@@ -70,6 +74,9 @@ pub struct Video {
     current: bool,
     ready: bool,
     last: Position,
+    /// What was last loaded, to load it again when the screen changes.
+    loaded: Option<Load>,
+    away: Away,
 }
 
 /// How the player copes with what it gets.
@@ -133,6 +140,8 @@ impl Video {
         };
         let (hide, watching, margin) = (Timer::default(), Cell::new(false), Cell::new(0));
         let (spdif, resampled) = (RefCell::default(), Cell::new(false));
+        let mut away = Away::default();
+        away.held = screen.as_ref().is_some_and(|s| !s.plugged());
         Ok(Self {
             mpv,
             surface,
@@ -144,13 +153,48 @@ impl Video {
             resampled,
             filters: RefCell::default(),
             music: Cell::new(false),
+            mix: RefCell::default(),
             entry: -1,
             chained: None,
             broke: None,
             current: false,
             ready: false,
             last: Position::default(),
+            loaded: None,
+            away,
         })
+    }
+
+    /// The TV was plugged in, pulled out or swapped.
+    pub fn display(&mut self, display: Display) {
+        if !display.plugged {
+            let playing = self.surface.active.get() && !self.position().paused;
+            if self.away.leave(playing, Instant::now()) {
+                self.pause(true);
+            }
+            return;
+        }
+        let resume = self.away.back(Instant::now());
+        if display.video_reset
+            && self.surface.active.get()
+            && let Some(load) = self.loaded.clone()
+        {
+            let at = self.position();
+            self.load(&Load { start: at.seconds, paused: at.paused && !resume, ..load });
+        } else if resume {
+            self.set_paused(false);
+        }
+    }
+
+    /// An output that lost its screen, or whose clock changed, stays silent until it is opened again.
+    pub fn reload_sound(&self) {
+        self.mpv.command(&["ao-reload"]);
+    }
+
+    fn pause(&mut self, paused: bool) {
+        self.last.paused = paused;
+        self.mpv.expect("pause", if paused { "yes" } else { "no" }.into());
+        self.mpv.command(&["set", "pause", if paused { "yes" } else { "no" }]);
     }
 
     pub fn set_volume(&self, level: Level) {
@@ -159,7 +203,10 @@ impl Video {
     }
 
     /// Where the sound goes and how: a film goes on while it moves.
-    pub fn set_sound(&self, mix: &Mix) {
+    pub fn set_sound(&self, mix: Mix) {
+        if self.mix.borrow().as_ref() == Some(&mix) {
+            return;
+        }
         let delay = format!("{:.3}", mix.delay);
         for (name, value) in [("audio-device", mix.device.as_str()), ("audio-channels", mix.channels), ("audio-delay", &delay)] {
             self.mpv.command(&["set", name, value]);
@@ -168,6 +215,7 @@ impl Video {
         self.passthrough();
         self.filters.replace(mix.filters.clone());
         self.filter();
+        self.mix.replace(Some(mix));
     }
 
     fn filter(&self) {
@@ -314,11 +362,13 @@ impl Player for Video {
     fn load(&mut self, load: &Load) {
         self.music.set(load.music.is_some());
         self.filter();
-        self.mpv.command_now(&["loadfile", &load.url, "replace", "-1", &options(load)]);
+        self.loaded = Some(load.clone());
+        let paused = self.away.load(load.music.is_none(), load.paused);
+        self.mpv.command_now(&["loadfile", &load.url, "replace", "-1", &options(&Load { paused, ..load.clone() })]);
         self.chained = None;
         self.entry = self.mpv.ask("playlist/0/id").and_then(|id| id.parse().ok()).unwrap_or(-1);
         (self.current, self.ready) = (false, false);
-        self.last = Position { seconds: load.start, duration: 0.0, paused: load.paused };
+        self.last = Position { seconds: load.start, duration: 0.0, paused };
         self.surface.active.set(load.music.is_none());
     }
 
@@ -332,10 +382,10 @@ impl Player for Video {
         });
     }
 
+    /// With no TV the film stays paused: this then says whether it plays once the TV is back.
     fn set_paused(&mut self, paused: bool) {
-        self.last.paused = paused;
-        self.mpv.expect("pause", if paused { "yes" } else { "no" }.into());
-        self.mpv.command(&["set", "pause", if paused { "yes" } else { "no" }]);
+        let paused = self.away.set_paused(self.surface.active.get(), paused);
+        self.pause(paused);
     }
 
     fn seek(&mut self, seconds: f64) {
@@ -346,6 +396,8 @@ impl Player for Video {
 
     fn stop(&mut self) {
         (self.entry, self.chained, self.current, self.ready, self.broke) = (-1, None, false, false, None);
+        self.loaded = None;
+        self.away.stop();
         self.surface.active.set(false);
         self.mpv.command(&["stop"]);
     }
@@ -388,6 +440,21 @@ impl Player for Video {
                 Happened::Started(entry) => self.current = entry == self.entry,
                 Happened::Restarted if self.current && !self.ready => {
                     self.ready = true;
+                    // The TV left while this was loading.
+                    if self.away.held {
+                        self.pause(true);
+                    }
+                    let number = |name| self.mpv.ask(name).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+                    let size = (number("video-params/w") as u32, number("video-params/h") as u32);
+                    let turn = turn(number("video-params/rotate"), size);
+                    if let Some(screen) = self.screen.as_ref().filter(|_| turn != Turn::Plane) {
+                        if turn == Turn::Never {
+                            self.mpv.command_now(&["stop"]);
+                            (self.current, self.ready) = (false, false);
+                            return Some(PlayerEvent::Unplayable);
+                        }
+                        screen.draw_on_gpu();
+                    }
                     return Some(PlayerEvent::Ready);
                 }
                 Happened::Finished { entry, failed } if entry == self.entry => {
@@ -412,6 +479,23 @@ impl Player for Video {
     }
 }
 
+/// Who shows a picture of this rotation and size.
+#[derive(Debug, PartialEq)]
+enum Turn {
+    Plane,
+    Gpu,
+    Never,
+}
+
+/// The video plane cannot turn a picture, and the GPU keeps up with a turned one up to 1080p only.
+fn turn(degrees: f64, (width, height): (u32, u32)) -> Turn {
+    match (degrees == 0.0, width * height <= 1920 * 1080) {
+        (true, _) => Turn::Plane,
+        (false, true) => Turn::Gpu,
+        (false, false) => Turn::Never,
+    }
+}
+
 impl Drop for Video {
     fn drop(&mut self) {
         if let Some(screen) = &self.screen {
@@ -423,6 +507,14 @@ impl Drop for Video {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_turned_film_leaves_the_plane() {
+        assert_eq!(turn(0.0, (3840, 2160)), Turn::Plane);
+        assert_eq!(turn(90.0, (1440, 1080)), Turn::Gpu);
+        assert_eq!(turn(180.0, (1920, 1080)), Turn::Gpu);
+        assert_eq!(turn(90.0, (3840, 2160)), Turn::Never);
+    }
 
     #[test]
     fn a_song_with_a_wrong_length_ends_where_it_stops_twice() {

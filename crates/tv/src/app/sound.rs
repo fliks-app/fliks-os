@@ -1,7 +1,7 @@
 //! Follows the sound outputs: which there are, which is used, and tells the player.
 
 use std::sync::Arc;
-use std::sync::mpsc::RecvTimeoutError;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::Duration;
 
@@ -15,9 +15,20 @@ const LOOK: Duration = Duration::from_secs(5);
 
 impl App {
     /// Reads the outputs, then again whenever one comes or goes.
-    pub fn watch_sound(&self) {
+    /// What is sent wakes it, with the HDMI port when a TV came.
+    pub fn watch_sound(&self) -> Sender<Option<u32>> {
         let (sys, hdmi) = (self.cx.sys.clone(), self.screen.as_ref().and_then(fliks_screen::Screen::hdmi_port));
-        thread::spawn(move || follow(sys, hdmi));
+        let (wake, woken) = mpsc::channel();
+        let (bus, told) = (sys.clone(), wake.clone());
+        thread::spawn(move || {
+            for _ in bus.output_changes().into_iter().flatten() {
+                if told.send(None).is_err() {
+                    break;
+                }
+            }
+        });
+        thread::spawn(move || follow(sys, hdmi, woken));
+        wake
     }
 
     fn outputs_found(&mut self, outputs: Vec<audio::Output>) {
@@ -41,17 +52,28 @@ impl App {
         }
     }
 
+    /// A TV came, went or changed its mode.
+    pub fn tv_changed(&mut self, display: fliks_screen::Display) {
+        if !display.plugged {
+            self.pause_tv_music();
+        }
+        self.video.display(display);
+        // Music on a headset is left alone.
+        if display.plugged && self.heard_on_tv() {
+            self.video.reload_sound();
+        }
+    }
+
     pub fn apply_sound(&mut self) {
         // The level first: the next output must not start at this one's.
         self.load_volume();
         if let Some(mix) = self.cx.sound.mix(&self.cx.prefs.settings.sound) {
-            self.video.set_sound(&mix);
+            self.video.set_sound(mix);
         }
     }
 }
 
-fn follow(sys: Arc<dyn System>, hdmi: Option<u32>) {
-    let changes = sys.output_changes();
+fn follow(sys: Arc<dyn System>, mut hdmi: Option<u32>, woken: Receiver<Option<u32>>) {
     let mut last = Vec::new();
     loop {
         let found = sys.outputs(hdmi);
@@ -62,10 +84,11 @@ fn follow(sys: Arc<dyn System>, hdmi: Option<u32>) {
                 last = found;
             }
         }
-        let waited = changes.as_ref().map(|c| c.recv_timeout(LOOK));
-        if matches!(waited, None | Some(Err(RecvTimeoutError::Disconnected))) {
-            thread::sleep(LOOK);
+        match woken.recv_timeout(LOOK) {
+            Ok(port) => hdmi = port.or(hdmi),
+            Err(RecvTimeoutError::Disconnected) => thread::sleep(LOOK),
+            Err(RecvTimeoutError::Timeout) => {}
         }
-        changes.iter().for_each(|c| c.try_iter().for_each(drop));
+        woken.try_iter().for_each(|port| hdmi = port.or(hdmi));
     }
 }

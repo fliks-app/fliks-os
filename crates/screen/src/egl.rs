@@ -1,5 +1,6 @@
 //! One OpenGL ES context on a GBM surface, shared by Slint and mpv.
 
+use std::cell::Cell;
 use std::ffi::{CStr, c_void};
 
 use gbm::AsRaw;
@@ -14,7 +15,8 @@ pub struct Egl {
     api: Instance,
     display: egl::Display,
     context: egl::Context,
-    surface: egl::Surface,
+    config: egl::Config,
+    surface: Cell<egl::Surface>,
 }
 
 impl Egl {
@@ -40,22 +42,34 @@ impl Egl {
         // ES 3, else 2: VideoCore IV stops at 2.
         let context_of = |version| api.create_context(display, config, None, &[egl::CONTEXT_CLIENT_VERSION, version, egl::NONE]);
         let context = context_of(3).or_else(|_| context_of(2)).context("OpenGL ES context")?;
-        // SAFETY: the GBM surface outlives the EGL surface.
-        let surface = unsafe { api.create_window_surface(display, config, output.surface().as_raw() as *mut c_void, None) }
-            .context("EGL window surface")?;
-        let this = Self { api, display, context, surface };
-        this.make_current()?;
-        // Page flips pace the frames, not the swap.
-        this.api.swap_interval(display, 0).context("EGL swap interval")?;
+        let surface = window_surface(&api, display, config, output)?;
+        let this = Self { api, display, context, config, surface: Cell::new(surface) };
+        this.ready()?;
         Ok(this)
     }
 
+    fn ready(&self) -> Result<()> {
+        self.make_current()?;
+        // Page flips pace the frames, not the swap.
+        self.api.swap_interval(self.display, 0).context("EGL swap interval")
+    }
+
+    /// Moves the context to a surface of another size; `resize` replaces the buffers in between.
+    pub fn resize(&self, output: &mut Output, resize: impl FnOnce(&mut Output) -> Result<()>) -> Result<()> {
+        self.api.make_current(self.display, None, None, None).context("EGL release")?;
+        self.api.destroy_surface(self.display, self.surface.get()).context("EGL destroy surface")?;
+        resize(output)?;
+        self.surface.set(window_surface(&self.api, self.display, self.config, output)?);
+        self.ready()
+    }
+
     pub fn make_current(&self) -> Result<()> {
-        self.api.make_current(self.display, Some(self.surface), Some(self.surface), Some(self.context)).context("EGL make current")
+        let surface = Some(self.surface.get());
+        self.api.make_current(self.display, surface, surface, Some(self.context)).context("EGL make current")
     }
 
     pub fn swap(&self) -> Result<()> {
-        self.api.swap_buffers(self.display, self.surface).context("EGL swap")
+        self.api.swap_buffers(self.display, self.surface.get()).context("EGL swap")
     }
 
     /// Fills the back buffer with transparent black.
@@ -79,10 +93,15 @@ impl Egl {
     }
 }
 
+fn window_surface(api: &Instance, display: egl::Display, config: egl::Config, output: &Output) -> Result<egl::Surface> {
+    // SAFETY: the GBM surface outlives the EGL surface.
+    unsafe { api.create_window_surface(display, config, output.surface().as_raw() as *mut c_void, None) }.context("EGL window surface")
+}
+
 impl Drop for Egl {
     fn drop(&mut self) {
         let _ = self.api.make_current(self.display, None, None, None);
-        let _ = self.api.destroy_surface(self.display, self.surface);
+        let _ = self.api.destroy_surface(self.display, self.surface.get());
         let _ = self.api.destroy_context(self.display, self.context);
         let _ = self.api.terminate(self.display);
     }
