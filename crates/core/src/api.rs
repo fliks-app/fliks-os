@@ -65,6 +65,8 @@ pub struct Client {
     file: PathBuf,
     session: Mutex<Session>,
     refreshing: Mutex<()>,
+    /// The name other devices command this one by, once registered.
+    target: Mutex<Option<String>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -88,11 +90,23 @@ impl Client {
             .http_status_as_error(false)
             .build()
             .into();
-        Ok(Self { agent, file, session: Mutex::new(session), refreshing: Mutex::new(()) })
+        Ok(Self { agent, file, session: Mutex::new(session), refreshing: Mutex::new(()), target: Mutex::new(None) })
     }
 
     pub fn server(&self) -> Option<String> {
         lock(&self.session).server.clone()
+    }
+
+    pub(crate) fn device_id(&self) -> String {
+        lock(&self.session).device_id.clone()
+    }
+
+    pub fn target(&self) -> Option<String> {
+        lock(&self.target).clone()
+    }
+
+    pub(crate) fn set_target(&self, target: Option<String>) {
+        *lock(&self.target) = target;
     }
 
     pub fn signed_in(&self) -> bool {
@@ -235,6 +249,10 @@ impl Client {
         check(&self.authed(method, path, Some(body))?)
     }
 
+    pub(crate) fn post<T: DeserializeOwned>(&self, path: &str, body: &Value) -> Result<T> {
+        read(&mut self.authed("POST", path, Some(body))?)
+    }
+
     pub fn bytes(&self, path: &str) -> Result<Vec<u8>> {
         let mut res = self.authed("GET", path, None)?;
         check(&res)?;
@@ -263,12 +281,17 @@ impl Client {
     /// The answer is not status-checked: callers do it.
     fn authed(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Response<ureq::Body>> {
         let url = self.url(path)?;
+        // Ties a playback to this device, for the apps that drive it.
+        let connection = self.target().map(|t| format!("polled:{t}"));
         let mut replayed = false;
         loop {
             let Some(token) = lock(&self.session).tokens.as_ref().map(|t| t.access_token.clone()) else {
                 return Err(Error::SignedOut);
             };
-            let res = self.send(method, &url, &[("Authorization", &format!("Bearer {token}"))], body)?;
+            let bearer = format!("Bearer {token}");
+            let mut headers = vec![("Authorization", bearer.as_str())];
+            headers.extend(connection.as_deref().map(|c| ("X-Fliks-Sse-Connection", c)));
+            let res = self.send(method, &url, &headers, body)?;
             if res.status() != 401 || replayed {
                 return Ok(res);
             }

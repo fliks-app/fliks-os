@@ -56,10 +56,15 @@ impl App {
     /// Acts on a volume button, wherever the user is; false for any other.
     pub fn volume_key(&mut self, key: Key) -> bool {
         let Some(level) = self.volume.level.after(key) else { return false };
+        self.set_level(level);
+        self.report();
+        true
+    }
+
+    pub fn set_level(&mut self, level: Level) {
         (self.volume.level, self.volume.shown) = (level, true);
         self.video.set_volume(level);
         self.volume.timer.start(TimerMode::SingleShot, SHOWN, || with(App::hide_volume));
-        true
     }
 
     /// Saved here rather than at each press, to spare the card.

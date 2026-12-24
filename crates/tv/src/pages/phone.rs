@@ -167,9 +167,7 @@ impl PhonePage {
                 cx.prefs.settings.language = Some(if chosen.lang.starts_with("fr") { "fr" } else { "en" }.into());
                 cx.prefs.settings.name = Some(chosen.name);
                 cx.prefs.apply_language();
-                if cx.prefs.save().is_err() {
-                    cx.cmds.push(Cmd::ActionFailed);
-                }
+                cx.save_prefs();
             }
         }
     }

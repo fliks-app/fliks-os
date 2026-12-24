@@ -7,6 +7,7 @@ use fliks_core::focus::Key;
 use fliks_core::models::Media;
 use fliks_core::playback::{Playback, Player};
 use fliks_core::profile::DeviceCaps;
+use fliks_core::remote::Load;
 use slint::{ComponentHandle, TimerMode};
 
 use super::preview::Sheet;
@@ -29,11 +30,19 @@ fn release(playback: Playback, then: impl FnOnce(&mut App) + Send + 'static) -> 
 
 impl App {
     pub fn play(&mut self, target: Target) {
+        self.launch(target, None, Load::default());
+    }
+
+    /// `asked` is the command of another app, which may come over a playback.
+    pub fn launch(&mut self, target: Target, asked: Option<String>, load: Load) {
+        if self.playing.is_some() {
+            return self.replace(target, asked, load);
+        }
         self.players += 1;
         let id = self.players;
         let mut session = Session::new(id, target);
         session.timer.start(TimerMode::Repeated, TICK, || app::with(App::player_tick));
-        session.start(self.cx.client.clone(), self.caps(), &self.memory, None);
+        session.start(self.cx.client.clone(), self.caps(), &self.memory, self.status(), asked, load);
         self.playing = Some(session);
         self.describe(id, target.media);
     }
@@ -86,24 +95,30 @@ impl App {
     }
 
     /// Another episode, or the same again after a failure: the old session goes first.
-    fn replace(&mut self, target: Target) {
+    fn replace(&mut self, target: Target, asked: Option<String>, mut load: Load) {
         let Some(old) = self.playing.as_mut() else { return };
         self.video.stop();
-        let again = old.target.episode == target.episode;
+        let again = old.target == target;
         let resume = (again && old.position.seconds >= 1.0).then_some(old.position.seconds);
+        load.at = load.at.or(resume);
         self.players += 1;
         let id = self.players;
         let playback = old.take();
         let mut session = Session::new(id, target);
         session.released = old.released;
-        session.title = old.title.take();
+        let known = old.target.media == target.media;
+        session.title = old.title.take().filter(|_| known);
         session.stats = old.stats;
         session.timer.start(TimerMode::Repeated, TICK, || app::with(App::player_tick));
         self.playing = Some(session);
+        if !known {
+            self.describe(id, target.media);
+        }
         let caps = self.caps();
         let start = move |a: &mut App| {
+            let status = a.status();
             if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
-                p.start(a.cx.client.clone(), caps, &a.memory, resume);
+                p.start(a.cx.client.clone(), caps, &a.memory, status, asked, load);
             }
         };
         match playback {
@@ -115,7 +130,7 @@ impl App {
     fn leave(&mut self, leave: Option<Leave>) {
         match leave {
             Some(Leave::Close) => self.close_player(),
-            Some(Leave::Next(target)) => self.replace(target),
+            Some(Leave::Next(target)) => self.replace(target, None, Load::default()),
             Some(Leave::SignIn) => {
                 self.close_player();
                 self.go_code();
@@ -128,6 +143,7 @@ impl App {
         let Some(session) = self.playing.as_mut() else { return };
         let mut sheet = None;
         let leave = session.tick(&mut self.video, &mut sheet);
+        let failed = session.unanswered();
         let (id, due) = (session.id, !session.released && session.picture_since.is_some_and(|at| at.elapsed() >= RELEASE));
         if let Some(file) = sheet {
             let client = self.cx.client.clone();
@@ -145,6 +161,9 @@ impl App {
         if due {
             session.released = true;
             self.release_pictures();
+        }
+        if let Some(id) = failed {
+            self.settle(id, Some("load_failed"));
         }
         self.leave(leave);
     }
