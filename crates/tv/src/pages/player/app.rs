@@ -156,6 +156,9 @@ impl App {
         let again = old.target == target;
         let resume = (again && old.position.seconds >= 1.0).then_some(old.position.seconds);
         load.at = load.at.or(resume);
+        // A retry keeps the version that was playing.
+        let playing = old.playback.as_ref().map(|p| p.info().file_id).filter(|&file| again && file > 0);
+        load.file = load.file.or(playing);
         self.players += 1;
         let id = self.players;
         let playback = old.take();

@@ -203,7 +203,9 @@ impl Session {
             next_episode: habits.next_episode,
             still_watching: habits.still_watching,
         };
-        self.playback = Some(Playback::start(client, caps, request));
+        let playback = Playback::start(client, caps, request);
+        playback.set_rate(SPEEDS[self.speed]);
+        self.playback = Some(playback);
     }
 
     pub fn report(&self, status: Status) {
@@ -431,6 +433,7 @@ impl Session {
             Action::Choose(Menu::Speed, row) => {
                 self.speed = row.min(SPEEDS.len() - 1);
                 video.set_speed(SPEEDS[self.speed]);
+                self.playback.iter().for_each(|p| p.set_rate(SPEEDS[self.speed]));
             }
             Action::Choose(Menu::Chapters, row) => {
                 let at = self.playback.as_ref()?.info().chapters.get(row)?.start_seconds;
