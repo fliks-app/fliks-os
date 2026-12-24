@@ -134,6 +134,8 @@ fn step(window: Weak<AppWindow>, mut steps: VecDeque<String>, after: Duration, s
             (_, Some(key)) => {
                 moved(&window);
                 app::with(|a| a.key(key));
+                // Handling the key can take long: the movement ends no sooner than after it.
+                moved(&window);
             }
             ("wait", _) => wait = Duration::from_millis(arg.parse().unwrap_or(500)),
             ("size", _) => {
