@@ -146,6 +146,15 @@ impl Video {
         self.mpv.command(&["set", "sub-delay", &format!("{seconds:.1}")]);
     }
 
+    pub fn set_speed(&self, speed: f64) {
+        self.mpv.command(&["set", "speed", &speed.to_string()]);
+    }
+
+    /// Crops the picture to fill the screen instead of leaving black bars.
+    pub fn set_zoom(&self, fill: bool) {
+        self.mpv.command(&["set", "panscan", if fill { "1" } else { "0" }]);
+    }
+
     pub fn on_box(&self) -> bool {
         self.screen.is_some()
     }

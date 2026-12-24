@@ -30,12 +30,31 @@ pub struct Settings {
     pub other: serde_json::Map<String, Value>,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Playback {
     /// Preferred languages, by [`fliks_core::api::Client::account`].
     pub languages: BTreeMap<String, tracks::Prefs>,
     pub subtitles: SubtitleStyle,
+    pub skip_intro: bool,
+    pub skip_credits: bool,
+    pub next_episode: bool,
+    /// Asks after episodes that chained with no key pressed.
+    pub still_watching: bool,
+}
+
+impl Default for Playback {
+    /// The web client's.
+    fn default() -> Self {
+        Self {
+            languages: BTreeMap::new(),
+            subtitles: SubtitleStyle::default(),
+            skip_intro: false,
+            skip_credits: false,
+            next_episode: true,
+            still_watching: true,
+        }
+    }
 }
 
 /// Places in the tables below.
@@ -56,7 +75,7 @@ impl Default for SubtitleStyle {
     }
 }
 
-pub const SIZES: [f32; 5] = [0.7, 0.85, 1.0, 1.15, 1.3];
+pub const SIZES: [f32; 7] = [0.7, 0.85, 1.0, 1.15, 1.3, 1.6, 1.9];
 pub const COLORS: [&str; 4] = ["#FFFFFF", "#FFFF00", "#00FF00", "#00FFFF"];
 pub const BACKGROUNDS: [&str; 3] = ["", "#80000000", "#E6000000"];
 pub const MARGIN_MAX: u32 = 20;
@@ -108,6 +127,12 @@ impl Prefs {
 
     pub fn time_zone(&self) -> &str {
         self.settings.time_zone.as_deref().unwrap_or_else(|| fliks_system::clock::guess(self.french()))
+    }
+
+    /// The account's preferred languages, else the app's.
+    pub fn tracks(&self, account: &str) -> tracks::Prefs {
+        let chosen = self.settings.playback.languages.get(account).cloned();
+        chosen.unwrap_or_else(|| tracks::Prefs::for_language(if self.french() { "fr" } else { "en" }))
     }
 
     pub fn apply_language(&self) {

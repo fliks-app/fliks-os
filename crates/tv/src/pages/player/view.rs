@@ -7,12 +7,17 @@ use fliks_core::tracks::{Subtitle, language};
 use slint::{ComponentHandle, ModelRc};
 
 use super::controls::Menu;
-use super::{STATS, Session, Trouble, stats};
+use super::{More, SPEEDS, STATS, Session, Trouble, stats};
 use crate::draw::{clock, scroll, sync};
 use crate::video::Video;
 use crate::{AppWindow, PlayerChoice, PlayerData};
 
 const MENU_ROWS: usize = 9;
+
+/// `1×`, `1.25×`.
+fn speed(speed: f64) -> String {
+    format!("{speed}×")
+}
 
 /// What a subtitle says about itself besides its language.
 fn flags(s: &Subtitle) -> i32 {
@@ -26,6 +31,7 @@ pub fn hidden(window: &AppWindow) {
     data.set_trouble(0);
     data.set_skip(false);
     data.set_next_in(-1);
+    data.set_next_waits(0);
     data.set_loading(false);
 }
 
@@ -60,7 +66,7 @@ impl Session {
                     current: info.subtitle_index == Some(i),
                     ..PlayerChoice::default()
                 });
-                let delay = self.delay_row().map(|_| PlayerChoice { delay: true, channels: self.delay, ..PlayerChoice::default() });
+                let delay = self.delay_row().map(|_| PlayerChoice { kind: 1, channels: self.delay, ..PlayerChoice::default() });
                 std::iter::once(off).chain(subs).chain(delay).collect()
             }
             Menu::Quality => {
@@ -73,6 +79,42 @@ impl Session {
                 });
                 std::iter::once(automatic).chain(rungs).collect()
             }
+            Menu::More => self
+                .more()
+                .into_iter()
+                .map(|item| match item {
+                    More::Speed => PlayerChoice { kind: 2, label: speed(SPEEDS[self.speed]).into(), ..PlayerChoice::default() },
+                    More::Zoom => PlayerChoice { kind: 3, current: self.zoom, ..PlayerChoice::default() },
+                    More::Chapters => PlayerChoice { kind: 4, ..PlayerChoice::default() },
+                    More::Versions => PlayerChoice { kind: 5, ..PlayerChoice::default() },
+                })
+                .collect(),
+            Menu::Speed => SPEEDS
+                .iter()
+                .enumerate()
+                .map(|(i, &s)| PlayerChoice { label: speed(s).into(), current: i == self.speed, ..PlayerChoice::default() })
+                .collect(),
+            Menu::Chapters => {
+                let at = self.context().position;
+                let playing = info.chapters.iter().rposition(|c| c.start_seconds <= at);
+                info.chapters
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| PlayerChoice {
+                        kind: 6,
+                        label: c.title.as_deref().unwrap_or_default().into(),
+                        channels: i as i32 + 1,
+                        flags: c.start_seconds as i32,
+                        current: playing == Some(i),
+                        ..PlayerChoice::default()
+                    })
+                    .collect()
+            }
+            Menu::Versions => info
+                .versions
+                .iter()
+                .map(|v| PlayerChoice { label: v.label.as_str().into(), current: v.file_id == info.file_id, ..PlayerChoice::default() })
+                .collect(),
         }
     }
 
@@ -84,7 +126,7 @@ impl Session {
         let picture = video.has_picture();
         let data = window.global::<PlayerData>();
         let trouble = self.trouble.as_ref();
-        data.set_loading(trouble.is_none() && (self.reopening || self.reconnecting || video.waiting()));
+        data.set_loading(trouble.is_none() && !self.ended && (self.reopening || self.reconnecting || video.waiting()));
         data.set_reconnecting(trouble.is_none() && self.reconnecting);
         data.set_trouble(match trouble {
             None => 0,
@@ -110,8 +152,10 @@ impl Session {
 
         let cx = self.context();
         let next = self.controls.countdown.seconds();
+        let offered = self.ended || self.controls.countdown.offered();
         data.set_next_in(next.map_or(-1, |s| s as i32));
-        data.set_skip(cx.skip && !self.controls.skip_dismissed() && next.is_none() && self.controls.menu.is_none());
+        data.set_next_waits(if offered { self.waits().unwrap_or(1) } else { 0 });
+        data.set_skip(cx.skip && !self.controls.skip_dismissed() && next.is_none() && !offered && self.controls.menu.is_none());
         data.set_shown(self.controls.shown && picture);
         let title = self.title.as_ref();
         data.set_title(title.map_or("", |t| t.title.as_str()).into());
@@ -153,6 +197,11 @@ impl Session {
         data.set_ends(clock((cx.duration - cx.position).max(0.0)).into());
         data.set_paused(self.position.paused);
         data.set_button(self.controls.button.map_or(-1, |b| b as i32));
+        let chapters = self.playback.as_ref().map(|p| p.info().chapters.as_slice()).unwrap_or_default();
+        let marks = chapters.iter().skip(1).map(|c| (c.start_seconds / duration) as f32).collect::<Vec<_>>();
+        sync(&self.marks, marks);
+        data.set_marks(ModelRc::from(self.marks.clone()));
+        data.set_has_next(cx.next);
         data.set_audio(self.current(Menu::Audio));
         data.set_subtitle(self.current(Menu::Subtitles));
         data.set_quality(self.current(Menu::Quality));

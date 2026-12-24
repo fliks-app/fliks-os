@@ -1,7 +1,7 @@
 //! The app's side of the player: getting in, getting out, and what arrives for it.
 
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fliks_core::focus::Key;
 use fliks_core::models::Media;
@@ -11,6 +11,7 @@ use fliks_core::remote::Load;
 use fliks_core::tracks::Prefs;
 use slint::{ComponentHandle, TimerMode};
 
+use super::controls::Watching;
 use super::preview::Sheet;
 use super::view;
 use super::{Leave, Session, Target};
@@ -45,8 +46,10 @@ impl App {
         session.timer.start(TimerMode::Repeated, TICK, || app::with(App::player_tick));
         self.video.set_subtitle_delay(0.0);
         self.video.set_subtitle_style(&self.cx.prefs.settings.playback.subtitles);
-        let prefs = self.tracks();
-        session.start(self.cx.client.clone(), self.caps(), prefs, &self.memory, self.status(), asked, load);
+        self.video.set_speed(1.0);
+        self.video.set_zoom(false);
+        let (prefs, habits) = (self.tracks(), &self.cx.prefs.settings.playback);
+        session.start(self.cx.client.clone(), self.caps(), prefs, habits, &self.memory, self.status(), asked, load);
         self.playing = Some(session);
         self.describe(id, target.media);
     }
@@ -59,8 +62,7 @@ impl App {
 
     /// The signed-in person's preferred languages.
     fn tracks(&self) -> Prefs {
-        let languages = &self.cx.prefs.settings.playback.languages;
-        languages.get(&self.cx.client.account()).cloned().unwrap_or_default()
+        self.cx.prefs.tracks(&self.cx.client.account())
     }
 
     fn describe(&self, id: u64, media: i64) {
@@ -127,7 +129,10 @@ impl App {
             self.video.set_subtitle_delay(0.0);
         }
         session.title = old.title.take().filter(|_| known);
-        session.stats = old.stats;
+        session.continues(old);
+        if asked.is_some() {
+            session.watching = Watching::new(Instant::now());
+        }
         session.timer.start(TimerMode::Repeated, TICK, || app::with(App::player_tick));
         self.playing = Some(session);
         if !known {
@@ -137,7 +142,7 @@ impl App {
         let start = move |a: &mut App| {
             let (status, prefs) = (a.status(), a.tracks());
             if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
-                p.start(a.cx.client.clone(), caps, prefs, &a.memory, status, asked, load);
+                p.start(a.cx.client.clone(), caps, prefs, &a.cx.prefs.settings.playback, &a.memory, status, asked, load);
             }
         };
         match playback {
@@ -153,6 +158,11 @@ impl App {
         match leave {
             Some(Leave::Close) => self.close_player(),
             Some(Leave::Next(target)) => self.replace(target, None, Load::default()),
+            Some(Leave::Version(file)) => {
+                if let Some(target) = self.playing.as_ref().map(|p| p.target) {
+                    self.replace(target, None, Load { file: Some(file), ..Load::default() });
+                }
+            }
             Some(Leave::SignIn) => {
                 self.close_player();
                 self.go_code();
@@ -227,6 +237,7 @@ impl App {
             || data.get_skip()
             || data.get_menu() != 0
             || data.get_next_in() >= 0
+            || data.get_next_waits() > 0
             || data.get_trouble() != 0
             || self.toast.1
             || self.volume.shown;
