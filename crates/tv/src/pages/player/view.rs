@@ -45,18 +45,17 @@ impl Session {
     fn list(&self, menu: Menu) -> Vec<PlayerChoice> {
         let Some(info) = self.playback.as_ref().map(Playback::info) else { return Vec::new() };
         match menu {
-            Menu::Audio => info
-                .audio
-                .iter()
-                .enumerate()
-                .map(|(i, a)| PlayerChoice {
+            Menu::Audio => {
+                let tracks = info.audio.iter().enumerate().map(|(i, a)| PlayerChoice {
                     language: language(a.language.as_deref()).unwrap_or_default().into(),
                     channels: a.channels.unwrap_or(0) as i32,
                     title: a.title.as_deref().unwrap_or_default().into(),
                     current: info.audio_index == Some(i),
                     ..PlayerChoice::default()
-                })
-                .collect(),
+                });
+                let delay = PlayerChoice { kind: 7, label: format!("{:+} ms", self.sound_delay).into(), ..PlayerChoice::default() };
+                tracks.chain([delay]).collect()
+            }
             Menu::Subtitles => {
                 let off = PlayerChoice { off: true, current: info.subtitle_index.is_none(), ..PlayerChoice::default() };
                 let subs = info.subtitles.iter().enumerate().map(|(i, s)| PlayerChoice {

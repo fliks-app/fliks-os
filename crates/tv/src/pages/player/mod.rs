@@ -19,6 +19,7 @@ use fliks_core::playback::{Notice, Playback, PlaybackError, Player, Position, Re
 use fliks_core::profile::DeviceCaps;
 use fliks_core::remote::{self, Asked, Load};
 use fliks_core::tracks::{remembered_audio, remembered_subtitle};
+use fliks_system::audio::DELAY_STEP;
 use slint::{Timer, VecModel};
 
 use crate::prefs;
@@ -41,6 +42,8 @@ pub enum Leave {
     /// Another file of the same title.
     Version(i64),
     SignIn,
+    /// Steps of the sound delay, which the app keeps by output.
+    SoundDelay(i32),
 }
 
 #[derive(Clone, Copy)]
@@ -113,6 +116,8 @@ pub struct Session {
     marks: Rc<VecModel<f32>>,
     /// Tenths of a second the subtitles are moved by.
     delay: i32,
+    /// Milliseconds the output in use holds the sound back.
+    pub sound_delay: i32,
     /// A place in [`SPEEDS`]; this and `zoom` carry over to the next episode, like the player's own state.
     speed: usize,
     zoom: bool,
@@ -153,6 +158,7 @@ impl Session {
             stat_lines: Rc::default(),
             marks: Rc::default(),
             delay: 0,
+            sound_delay: 0,
             speed: NORMAL,
             zoom: false,
             habits: Habits::default(),
@@ -448,8 +454,13 @@ impl Session {
                 self.shift_subtitles(video, -self.delay);
                 self.controls.menu = Some((menu, row));
             }
+            Action::Choose(menu, row) if self.is_sound_delay(menu, row) => {
+                self.controls.menu = Some((menu, row));
+                return Some(Leave::SoundDelay(-self.sound_delay / DELAY_STEP));
+            }
             Action::Choose(menu, row) => self.choose(menu, row, client, memory, video),
             Action::Adjust(menu, row, way) if self.is_delay(menu, row) => self.shift_subtitles(video, way),
+            Action::Adjust(menu, row, way) if self.is_sound_delay(menu, row) => return Some(Leave::SoundDelay(way)),
             Action::Adjust(..) => {}
         }
         None
@@ -464,6 +475,11 @@ impl Session {
 
     fn is_delay(&self, menu: Menu, row: usize) -> bool {
         menu == Menu::Subtitles && self.delay_row() == Some(row)
+    }
+
+    /// The row under the audio tracks.
+    fn is_sound_delay(&self, menu: Menu, row: usize) -> bool {
+        menu == Menu::Audio && self.playback.as_ref().is_some_and(|p| p.info().audio.len() == row)
     }
 
     /// `by` in tenths of a second.
