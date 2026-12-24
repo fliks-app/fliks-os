@@ -38,6 +38,7 @@ export component Tile inherits Rectangle {
             wrap: word-wrap;
             overflow: elide;
             horizontal-alignment: center;
+            vertical-alignment: self.preferred-height > self.height ? top : center;
             color: Theme.mu;
         }
     }
