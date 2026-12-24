@@ -1297,4 +1297,7 @@ msgid "Cast and crew"
 msgstr "Distribution"
 
 msgid "Remove from Continue watching?"
-msgstr "Retirer de « Reprendre » ?"
+msgstr "Retirer de « Reprendre la lecture » ?"
+
+msgid "The whole series, until you play it again"
+msgstr "Toute la série, jusqu’à la prochaine lecture"

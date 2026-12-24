@@ -163,6 +163,7 @@ pub fn start(
         freshener: Timer::default(),
         pressed: Instant::now(),
         confirm: None,
+        asked_title: String::new(),
         toast: (0, false),
         toast_timer: Timer::default(),
         volume,
@@ -176,7 +177,6 @@ pub fn start(
         players: 0,
         closing: Vec::new(),
         approval: None,
-        changed: false,
         visit: Rc::new(VecModel::default()),
         backdrop: Backdrop::default(),
         drives_keys,
@@ -266,6 +266,8 @@ pub enum Ask {
     Restart,
     /// A title leaves "Continue watching".
     Unresume,
+    /// The same for a series, which leaves whole.
+    UnresumeShow,
 }
 
 /// What the two backdrop layers hold.
@@ -295,6 +297,8 @@ pub struct App {
     /// When the last key came.
     pressed: Instant,
     confirm: Option<Question>,
+    /// The title the dialog asks about.
+    asked_title: String,
     /// Which message, and whether it is up.
     pub toast: (i32, bool),
     toast_timer: Timer,
@@ -315,8 +319,6 @@ pub struct App {
     pub closing: Vec<JoinHandle<()>>,
     /// An account approved during a playback, for when that one is over.
     pub approval: Option<Approval>,
-    /// A page changed something the root page shows.
-    pub changed: bool,
     visit: Rc<VecModel<i32>>,
     backdrop: Backdrop,
     /// The remote is read from its input devices, not from the window.
@@ -376,7 +378,6 @@ impl App {
         self.bar = None;
         self.cx.libraries.clear();
         self.dismiss();
-        self.changed = false;
         self.close_player();
         self.end_music();
         self.nav.reset(page);
@@ -412,11 +413,10 @@ impl App {
 
     /// Tells the page now on top that it is back.
     fn returned(&mut self) {
-        let changed = self.at_home() && std::mem::take(&mut self.changed);
         if let Some(entry) = self.nav.top_mut() {
             self.cx.id = entry.id;
             self.cx.top = entry.id;
-            let old = changed || stale(entry.read);
+            let old = stale(entry.read);
             if old {
                 entry.read = Some(Instant::now());
             }
@@ -445,11 +445,6 @@ impl App {
     /// A page with its own picture has its own transition.
     fn turn(&self, page: &dyn Page, title: Transition, other: Transition) -> Transition {
         if page.picture(self.cx.size()).is_some() { title } else { other }
-    }
-
-    /// Whether the home page has the screen.
-    pub fn at_home(&self) -> bool {
-        self.nav.top().is_some_and(|e| e.page.section() == Some(Section::Home))
     }
 
     fn unwind(&mut self) {
@@ -503,7 +498,7 @@ impl App {
             Ask::Reset | Ask::ResetAgain => return self.factory_reset(),
             Ask::Restart => return self.restart(),
             Ask::Replace => return,
-            Ask::Unresume => return self.chosen(0),
+            Ask::Unresume | Ask::UnresumeShow => return self.chosen(0),
             // The box erases and restarts by itself.
             Ask::Erase => self.cx.sys.storage().erase(),
         };
@@ -716,7 +711,7 @@ impl App {
                     Cmd::PhoneApproved(approval) => self.phone_approved(approval),
                     Cmd::Home => self.go_home(),
                     Cmd::ChangeServer => self.change_server(),
-                    Cmd::Changed => self.changed = true,
+                    Cmd::Changed => self.nav.due_again(self.cx.id),
                     Cmd::Play(target) => self.play(target),
                     Cmd::Listen(queue) => self.listen(queue),
                     Cmd::Music(act) => self.act(act),
@@ -761,7 +756,11 @@ impl App {
                     Cmd::Sound => self.apply_sound(),
                     Cmd::Standby => self.sleep_by_choice(),
                     Cmd::AskRestart => self.confirm = Some(Question { ask: Ask::Restart, account: None, yes: false }),
-                    Cmd::AskUnresume => self.confirm = Some(Question { ask: Ask::Unresume, account: None, yes: false }),
+                    Cmd::AskUnresume { name, series } => {
+                        self.asked_title = name;
+                        let ask = if series { Ask::UnresumeShow } else { Ask::Unresume };
+                        self.confirm = Some(Question { ask, account: None, yes: false });
+                    }
                 }
             }
         }
@@ -973,7 +972,8 @@ impl App {
             ui.set_ask(question.ask as i32);
             ui.set_confirm_remove(question.account.is_some());
             let user = question.account.as_ref().and_then(|a| a.user.as_ref());
-            ui.set_confirm_name(user.map(|u| u.name.as_str()).unwrap_or_default().into());
+            let name = user.map_or(self.asked_title.as_str(), |u| u.name.as_str());
+            ui.set_confirm_name(name.into());
         }
         ui.set_toast(self.toast.0);
         ui.set_toast_shown(self.toast.1);
@@ -1015,7 +1015,9 @@ impl App {
         let ui = window.global::<Ui>();
         let Some(entry) = self.nav.top_mut() else { return };
         self.cx.id = entry.id;
-        self.cx.focused = self.bar.is_none() && self.confirm.is_none();
+        // The card asked about keeps its ring: it says which one.
+        let about_a_card = |q: &Question| matches!(q.ask, Ask::Unresume | Ask::UnresumeShow);
+        self.cx.focused = self.bar.is_none() && self.confirm.as_ref().is_none_or(about_a_card);
         entry.page.render(window, &mut self.cx);
         ui.set_screen(entry.page.screen());
         ui.set_failure(entry.failure);

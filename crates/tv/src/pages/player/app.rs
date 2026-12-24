@@ -124,7 +124,7 @@ impl App {
         self.video.stop();
         // The music that may follow plays at its own pace.
         self.video.set_speed(1.0);
-        self.changed = true;
+        self.nav.due_again(0);
         if session.released {
             self.restore();
         }
@@ -154,11 +154,9 @@ impl App {
         if let Some(approval) = self.approval.take() {
             return self.approved(approval);
         }
-        if self.at_home() {
-            self.changed = false;
-        }
         if let Some(entry) = self.nav.top_mut() {
             self.cx.id = entry.id;
+            entry.read = Some(std::time::Instant::now());
             entry.page.returned(true, &mut self.cx);
         }
     }

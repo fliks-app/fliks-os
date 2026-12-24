@@ -138,6 +138,8 @@ impl View {
 /// A library, one of its parts at a time, or the titles of a `Set`.
 pub struct GridPage {
     library: i64,
+    /// What it holds; empty when not known.
+    kinds: Vec<Kind>,
     set: Option<Set>,
     heading: String,
     views: Vec<View>,
@@ -179,7 +181,7 @@ fn columns(room: f32, wanted: f32) -> (usize, f32) {
 
 impl GridPage {
     pub fn new(library: Library) -> Self {
-        Self::of(library.id, View::of(&library.media_types))
+        Self { kinds: library.media_types.clone(), ..Self::of(library.id, View::of(&library.media_types)) }
     }
 
     pub fn set(set: Set, name: String) -> Self {
@@ -190,6 +192,7 @@ impl GridPage {
         let view = views[0];
         Self {
             library,
+            kinds: Vec::new(),
             set: None,
             heading: String::new(),
             views,
@@ -248,7 +251,7 @@ impl GridPage {
             View::Playlists | View::Lists => "/api/playlists".into(),
             View::Collections => format!("/api/collections?libraryId={}", self.library),
             View::Favourites => format!("/api/likes?libraryId={}", self.library),
-            View::History => format!("/api/playback/history?limit={HISTORY}"),
+            View::History => format!("/api/playback/history?limit={HISTORY}&libraryId={}", self.library),
             View::Set => match self.set {
                 Some(Set::Collection(id)) => format!("/api/collections/{id}"),
                 Some(Set::Playlist(id)) => format!("/api/playlists/{id}/items"),
@@ -272,9 +275,9 @@ impl GridPage {
             return;
         }
         let path = self.path(1, self.pages * PAGE_SIZE);
-        let (asked, view, set) = (path.clone(), self.view, self.set);
+        let (asked, view, set, kinds) = (path.clone(), self.view, self.set, self.kinds.clone());
         cx.extra(
-            move |c| ask(c, view, set, &path),
+            move |c| ask(c, view, set, &kinds, &path),
             move |page: &mut Self, _, found| {
                 if !page.loading && page.view == view && page.path(1, page.pages * PAGE_SIZE) == asked {
                     page.replace(found);
@@ -557,6 +560,11 @@ fn unknown(items: Vec<Item>) -> (Vec<Item>, Option<usize>) {
     (items, more.then_some(usize::MAX))
 }
 
+/// A server without the library filter answers for all: at least the kind fits.
+fn fits(kinds: &[Kind], kind: Kind) -> bool {
+    kinds.is_empty() || kinds.contains(&kind)
+}
+
 /// Each title once, in the order met, as the whole list.
 fn titles(list: impl IntoIterator<Item = Media>) -> (Vec<Item>, Option<usize>) {
     let mut seen = HashSet::new();
@@ -593,13 +601,17 @@ fn members(c: &Client, set: Set, path: &str) -> Result<Vec<Media>> {
 }
 
 /// One page of a view, and how many items there are when it is known.
-fn ask(c: &Client, view: View, set: Option<Set>, path: &str) -> Result<(Vec<Item>, Option<usize>)> {
+fn ask(c: &Client, view: View, set: Option<Set>, kinds: &[Kind], path: &str) -> Result<(Vec<Item>, Option<usize>)> {
     Ok(match view {
         View::Set => match set {
             Some(set) => titles(members(c, set, path)?),
             None => whole(Vec::new()),
         },
-        View::Collections => sets(c.get_of::<List<Playlist>>(VIDEOS, path)?.0, Set::Collection),
+        // As the web: a saga with one film here is not worth a page.
+        View::Collections => {
+            let lists = c.get_of::<List<Playlist>>(VIDEOS, path)?.0;
+            sets(lists.into_iter().filter(|l| l.item_count > 1).collect(), Set::Collection)
+        }
         View::Lists => {
             let lists = c.get_of::<List<Playlist>>(VIDEOS, path)?.0;
             sets(lists.into_iter().filter(|l| l.item_count > 0).collect(), Set::Playlist)
@@ -608,7 +620,10 @@ fn ask(c: &Client, view: View, set: Option<Set>, path: &str) -> Result<(Vec<Item
             let liked = c.get_of::<List<Listed>>(VIDEOS, path)?.0;
             titles(liked.into_iter().filter(|l| l.season_id.is_none() && l.episode_id.is_none()).map(Media::from))
         }
-        View::History => titles(c.get_of::<Paged<Listed>>(VIDEOS, path)?.data.into_iter().map(Media::from)),
+        View::History => {
+            let played = c.get_of::<Paged<Listed>>(VIDEOS, path)?.data.into_iter().map(Media::from);
+            titles(played.filter(|m| fits(kinds, m.kind)))
+        }
         View::Artists => unknown(c.get::<List<Artist>>(path)?.0.into_iter().map(Item::Artist).collect()),
         View::Songs => unknown(c.get::<List<Track>>(path)?.0.into_iter().map(|t| Item::Song(Box::new(t))).collect()),
         View::Playlists => {
@@ -636,12 +651,13 @@ impl Page for GridPage {
         self.take_sort(cx.prefs.settings.sorts.get(&prefs::account(&cx.client)).copied().unwrap_or(0));
         self.loading = true;
         let path = self.query();
-        let (asked, view, set) = (path.clone(), self.view, self.set);
-        let work = move |c: &Client| ask(c, view, set, &path);
+        let (asked, view, set, kinds) = (path.clone(), self.view, self.set, self.kinds.clone());
+        let work = move |c: &Client| ask(c, view, set, &kinds, &path);
         // An answer to an older choice is stale.
         if self.pages == 0 {
             cx.fetch(work, move |page: &mut Self, _, found| {
-                if page.view == view && page.query() == asked {
+                // Two answers for a first page would list it twice.
+                if page.pages == 0 && page.view == view && page.query() == asked {
                     page.add(found);
                 }
             });
@@ -801,6 +817,11 @@ mod tests {
         let media = |id, kind| Media { id, kind, ..Media::default() };
         let (items, total) = titles([media(2, Kind::Series), media(1, Kind::Movie), media(2, Kind::Series), media(3, Kind::Album)]);
         assert_eq!((items.iter().map(Item::id).collect::<Vec<_>>(), total), (vec![2, 1], Some(2)));
+    }
+
+    #[test]
+    fn the_history_of_a_films_library_holds_no_series() {
+        assert!(fits(&[Kind::Movie], Kind::Movie) && !fits(&[Kind::Movie], Kind::Series) && fits(&[], Kind::Series));
     }
 
     #[test]

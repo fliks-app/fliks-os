@@ -1,4 +1,4 @@
-//! Who plays in a title and who directed it, listed by the Menu button of its page.
+//! Who plays in a title and who directed it, listed by a button of its page.
 
 use fliks_core::api::{Client, Result};
 use fliks_core::models::{Credit, List};
@@ -31,6 +31,10 @@ impl Cast {
             }
         }
         people
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.cast.is_empty() && self.directors.is_empty()
     }
 
     pub fn open(&self, cx: &mut Cx) {

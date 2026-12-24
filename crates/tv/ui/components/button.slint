@@ -95,3 +95,9 @@ export component LikeButton inherits Button {
     hint: liked ? @tr("Unlike") : @tr("Like");
     icon-color: liked ? Theme.pr : self.focused ? Theme.bg : Theme.tx;
 }
+
+export component CastButton inherits Button {
+    has-icon: true;
+    icon: @image-url("../icons/user.svg");
+    hint: @tr("Cast and crew");
+}

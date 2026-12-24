@@ -1,7 +1,7 @@
 import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
 import { Icon, Label, Progress, FocusRing } from "../components/basics.slint";
-import { Button, ButtonRow, LikeButton, RestartButton } from "../components/button.slint";
+import { Button, ButtonRow, LikeButton, RestartButton, CastButton } from "../components/button.slint";
 import { RowView, RowKind } from "../components/sheet.slint";
 import { Meta, TitleArt, MetaLine, Overview } from "../components/meta.slint";
 import { Reveal } from "../components/reveal.slint";
@@ -13,6 +13,8 @@ export struct EpisodeRow { number: int, title: string, overview: string, image: 
 export global SeriesData {
     in property <Meta> meta;
     in property <bool> loaded;
+    // Where its button is, -1 when there is none.
+    in property <int> cast-button: -1;
     in property <bool> liked;
     in property <int> resume-seconds;
     in property <int> resume-episode;
@@ -147,6 +149,7 @@ export component SeriesPage inherits Rectangle {
             }
             LikeButton { liked: SeriesData.liked; focused: SeriesData.button == 1; }
             if SeriesData.resume-seconds > 0: RestartButton { focused: SeriesData.button == 2; }
+            if SeriesData.cast-button >= 0: CastButton { focused: SeriesData.button == SeriesData.cast-button; }
         }
     }
     if SeriesData.loaded: Reveal {

@@ -31,6 +31,8 @@ pub struct FilmPage {
     shelf: Shelf,
     credits: Credits,
     cast: Cast,
+    /// "From the start" is among the buttons.
+    restart: bool,
     tags: ModelRc<SharedString>,
     loaded: bool,
 }
@@ -56,6 +58,7 @@ impl FilmPage {
             shelf: Shelf::default(),
             credits: Credits::default(),
             cast: Cast::default(),
+            restart: false,
             tags: ModelRc::default(),
             loaded: false,
         }
@@ -72,23 +75,31 @@ impl FilmPage {
         self.resume.as_ref().is_some_and(|r| r.position_seconds > 0.0)
     }
 
-    /// Play, like, watched, and "from the start" once there is a place to leave.
+    /// Play, like, watched, "from the start" once there is a place to leave, the cast once known.
     fn lay(&mut self) {
-        // The button under the focus goes: Play takes it, not the toggle beside.
-        if !self.resumes() && self.focus.col_of(0) == 3 {
+        let col = self.focus.col_of(0);
+        let (on_cast, gone) = (col == self.cast_at(), self.restart && !self.resumes() && col == 3);
+        self.restart = self.resumes();
+        self.focus.resize(&[3 + usize::from(self.restart) + usize::from(!self.cast.is_empty()), self.similar.len()]);
+        // The focus stays on the cast; a button that goes leaves it to Play, not to the toggle beside.
+        if on_cast || gone {
             let row = self.focus.row();
-            let col = self.focus.col_of(row);
-            self.focus.set(0, 0);
-            self.focus.set(row, if row == 0 { 0 } else { col });
+            self.focus.set(0, if on_cast { self.cast_at() } else { 0 });
+            self.focus.set(row, self.focus.col_of(row));
         }
-        self.focus.resize(&[3 + usize::from(self.resumes()), self.similar.len()]);
+    }
+
+    /// The cast comes last: what arrives late moves no other button.
+    fn cast_at(&self) -> usize {
+        3 + usize::from(self.restart)
     }
 
     fn button(&mut self, armed: Option<Instant>, cx: &mut Cx) {
         let id = self.media.id;
         match self.focus.col() {
             0 => cx.cmds.push(Cmd::Play(Target { media: id, episode: None })),
-            3 => cx.cmds.push(Cmd::Restart(Target { media: id, episode: None })),
+            3 if self.restart => cx.cmds.push(Cmd::Restart(Target { media: id, episode: None })),
+            3.. => self.cast.open(cx),
             1 => {
                 let Some(liked) = self.liked else {
                     cx.cmds.push(Cmd::ActionFailed);
@@ -156,6 +167,7 @@ impl FilmPage {
             |page: &mut Self, _, found| {
                 page.credits = Credits { cast: names(found.cast.iter(), 3).into(), directors: names(found.directors.iter(), 2).into() };
                 page.cast = found;
+                page.lay();
             },
         );
     }
@@ -199,7 +211,6 @@ impl Page for FilmPage {
         let armed = self.armed.take();
         match key {
             Key::Back => cx.cmds.push(Cmd::Back),
-            Key::Menu => self.cast.open(cx),
             Key::PlayPause => cx.cmds.push(Cmd::Play(Target { media: self.media.id, episode: None })),
             Key::Ok if self.focus.row() == 1 => {
                 if let Some(media) = self.similar.get(self.focus.col()) {
@@ -238,6 +249,7 @@ impl Page for FilmPage {
         data.set_caption(self.shelf.caption.clone());
         data.set_tags(self.tags.clone());
         data.set_cast(self.credits.cast.clone());
+        data.set_cast_button(if self.cast.is_empty() { -1 } else { self.cast_at() as i32 });
         data.set_directors(self.credits.directors.clone());
         data.set_liked(self.liked == Some(true));
         data.set_watched(self.watched == Some(true));
@@ -263,5 +275,19 @@ mod tests {
         page.resume = None;
         page.lay();
         assert_eq!((page.focus.row(), page.focus.col()), (0, 0));
+    }
+
+    #[test]
+    fn the_focus_stays_on_the_cast_when_from_the_start_arrives() {
+        let mut page = FilmPage::new(Media::default());
+        page.cast.cast = vec![serde_json::from_value(serde_json::json!({"person": {"name": "n"}})).unwrap()];
+        page.lay();
+        page.focus.set(0, 3);
+        page.resume = Some(Resume { episode_id: None, position_seconds: 10.0, duration_seconds: 100.0 });
+        page.lay();
+        assert_eq!(page.focus.col(), 4);
+        page.resume = None;
+        page.lay();
+        assert_eq!(page.focus.col(), 3);
     }
 }

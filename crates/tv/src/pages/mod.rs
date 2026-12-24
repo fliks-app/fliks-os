@@ -142,7 +142,10 @@ pub enum Cmd {
     Standby,
     AskRestart,
     /// Asks before a title leaves "Continue watching": the page on top is told with `chosen`.
-    AskUnresume,
+    AskUnresume {
+        name: String,
+        series: bool,
+    },
 }
 
 /// The music being looked up; whatever else is asked to play makes its answer late.

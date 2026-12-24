@@ -314,7 +314,8 @@ impl Page for HomePage {
 
     fn menu(&mut self, cx: &mut Cx) -> bool {
         self.leaving = self.removable();
-        cx.cmds.extend(self.leaving.map(|_| Cmd::AskUnresume));
+        let asked = self.leaving.and(self.item(self.at()));
+        cx.cmds.extend(asked.map(|i| Cmd::AskUnresume { name: i.media.title.clone(), series: i.media.kind == Kind::Series }));
         self.leaving.is_some()
     }
 
