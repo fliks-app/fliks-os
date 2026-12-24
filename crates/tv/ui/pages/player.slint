@@ -362,7 +362,8 @@ export component PlayerPage inherits Rectangle {
         Stats { x: 0; y: 0; }
     }
     Fading {
-        up: PlayerData.shown && StageState.player;
+        // Not over the subtitle being sized or delayed.
+        up: PlayerData.shown && StageState.player && PlayerData.menu != 2;
         Controls { }
     }
     Fading {
