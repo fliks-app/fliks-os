@@ -95,5 +95,13 @@ want "fliks-app in a crash loop" failed "$(systemctl is-failed fliks-app)"
 [ "$(systemctl show -P ExecMainStartTimestampMonotonic fliks-failed)" != 0 ] || fail "fliks-failed did not run"
 journalctl -b --no-pager -u fliks-failed | tail -5
 active fliks-retry.timer
+echo "=== a link where root is asked to write"
+systemctl stop fliks-fetch.path
+as "ln -sf /run/fliks-not-theirs /data/fliks/update/check"
+systemctl start fliks-failed; sleep 5
+[ ! -e /run/fliks-not-theirs ] || fail "root created the target of the app's link"
+as "rm /data/fliks/update/check"
+systemctl start fliks-failed; sleep 5
+want "the check, asked for as the app" fliks "$(ls -l /data/fliks/update/check | awk '{ print $3 }')"
 echo "=== journal"; journalctl --disk-usage; journalctl -b -p err --no-pager | tail -30
 echo "=== end: $failures failures"

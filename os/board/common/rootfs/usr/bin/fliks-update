@@ -38,6 +38,13 @@ settle() {
 		state result=returned "version=$version" "tries=$(val "$work/state" tries)"
 	fi
 }
+# The system's part for the box's server: its files mounted and systemd able to run it (200 and up: not).
+# Its health is never asked: slow or crashing, it does not send a system back.
+server_runs() { systemctl -q is-active run-hosting.mount && [ "$(systemctl show -P ExecMainStatus fliks-server)" -lt 200 ]; }
+# Unpacked, then on trial: a restart in either loses it.
+server_trying() { [ -e "$home/on" ] && { [ -e "$home/update/trial" ] || [ -e "${FLIKS_RUN:-/run}/fliks-server.installing" ]; }; }
+# A system on trial (0), or that cannot tell (2), may restart at any moment.
+until_confirmed() { until trial=0; "$boot" on-trial || trial=$?; [ $trial = 1 ]; do sleep 10; done; }
 network() { [ -n "$(ip route show default; ip -6 route show default)" ]; }
 app_pid() { systemctl show -P MainPID fliks-app; }
 
@@ -59,16 +66,18 @@ wait_working() {
 		new=$(mktemp "$work/writable.XXXXXX" 2>/dev/null) && rm -f "$new" || continue
 		[ "$(val "$work/state" net)" != 1 ] || network || continue
 		[ "$(val "$work/state" source)" != 1 ] || "$probe" || continue
+		# Turned off since, the box's server is not asked for.
+		[ "$(val "$work/state" server)" != 1 ] || [ ! -e "$home/on" ] || server_runs || continue
 		return 0
 	done
 }
 
-# Never cut what plays, on the TV or elsewhere. A server that always says so is not believed for more than a day.
+# Never cut what plays, on the TV or elsewhere, nor what $1 says: not for more than a day.
 wait_quiet() {
 	told=0
 	while :; do
 		if [ -e "$idle" ] || [ "$(app_pid)" = 0 ]; then
-			[ $told -lt "${FLIKS_DAY:-4320}" ] && $ask watched || return 0
+			[ $told -lt "${FLIKS_DAY:-4320}" ] && { $ask watched || "$1"; } || return 0
 			told=$((told + 1))
 		fi
 		sleep 10
@@ -133,8 +142,9 @@ count_try() {
 }
 
 install_bundle() {
+	# The other slot is the way back: wait, fliks-update.path starts this again after a restart.
+	until_confirmed
 	take "$1"
-	"$boot" on-trial && die "the running system is not confirmed yet"
 
 	accept os "$(val "$etc/fliks-device" model)" system
 	newer "$version" "$running" || die "version $version is not newer than $running"
@@ -168,12 +178,13 @@ install_bundle() {
 	sync
 
 	# Until then the state says failed, so a power cut here stays safe.
-	wait_quiet
+	wait_quiet server_trying
 
-	net=0 source=0
+	net=0 source=0 server=0
 	! network || net=1
 	! "$probe" || source=1
-	state "version=$version" "tries=$tries" "net=$net" "source=$source"
+	[ ! -e "$home/on" ] || ! server_runs || server=1
+	state "version=$version" "tries=$tries" "net=$net" "source=$source" "server=$server"
 	echo "fliks-update: $version written to slot $letter, trying it"
 	# One boot of the other slot; any reset before "confirm" comes back here.
 	"$boot" try-once "$slot"
@@ -226,7 +237,7 @@ install_server() {
 		keep_server
 		return
 	fi
-	wait_quiet
+	wait_quiet false
 	rm -f "$work/before.dump"
 	# Read again after a power cut, until the new one has answered or the old one is back.
 	{ printf 'version=%s\nold=%s\ntries=%s\n' "$version" "$current" "$tries"; dumps | sed 's/^/before /'; } > "$work/trial.new"
@@ -297,6 +308,8 @@ try_server() {
 case ${1:-} in
 server)
 	work=$home/update installing=${FLIKS_RUN:-/run}/fliks-server.installing
+	# No server is judged on a system that may restart.
+	until_confirmed
 	if [ -n "${2:-}" ]; then install_server "$2"; elif [ -e "$work/trial" ]; then try_server; fi ;;
 install) install_bundle "${2:?bundle}" ;;
 confirm)

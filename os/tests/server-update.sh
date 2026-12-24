@@ -5,6 +5,8 @@ os=$(cd "$(dirname "$0")/.." && pwd)
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 export FLIKS_KEY_PASS='' FLIKS_ETC="$t/box/etc" FLIKS_RUN="$t/box/run" FLIKS_SERVER="$t/box/server" FLIKS_WORK="$t/box/work"
+# The system on trial while the file is there.
+export FLIKS_BOOT="$t/bin/boot"
 for k in main spare other; do "$os/scripts/keygen.sh" "$t/$k" >/dev/null 2>&1; done
 mkdir -p "$t/bin" "$t/images"
 model=server-$(uname -m | sed s/aarch64/arm64/)
@@ -44,6 +46,7 @@ echo x >> "$t/box/looks"; "$t/bin/pass" 5
 EOF
 # The real one waits for every disk of the machine.
 printf '#!/bin/sh\n' > "$t/bin/sync"
+printf '#!/bin/sh\n[ ! -e "%s/box/cannot-tell" ] || exit 2\n[ -e "%s/box/trial-system" ]\n' "$t" "$t" > "$t/bin/boot"
 chmod +x "$t/bin/"*
 up() { PATH="$t/bin:$PATH" FLIKS_ASK="$t/bin/ask" FLIKS_UPTIME="$t/box/uptime" "$os/board/common/rootfs/usr/bin/fliks-update" "$@" 2>&1; }
 give() { cp "$t/b.tar" "$t/drop.tar"; : > "$t/box/looks"; up server "$t/drop.tar"; }
@@ -106,6 +109,18 @@ ok "a long migration is waited for" '[ "$(at)" = 7.1.0 ] && [ "$(wc -l < "$t/box
 reset; mv "$t/box/server" "$t/box/gone"; make 7.1.0 main ok; give >/dev/null
 ok "first install: in place, not started" '[ "$(at)" = 7.1.0 ] && [ ! -s "$t/box/calls" ]'
 reset; rm "$t/box/server/on"; make 7.1.0 main ok; refused "turned off: stays as it is" "the server is off"
+
+echo "--- the system is on trial"
+waited() { echo "[ \$(wc -l < \"$t/box/looks\") != $1 ] || { [ \"\$(basename \"\$(readlink \"$t/box/server/current.squashfs\")\")\" != $2.squashfs ] || : > \"$t/box/waited\"; rm -f \"$t/box/trial-system\" \"$t/box/cannot-tell\"; }" > "$t/box/then"; }
+reset; make 7.1.0 main ok; touch "$t/box/trial-system"; waited 40 7.0.0; give >/dev/null || true
+ok "a new one waits for the system to be confirmed, then installs" '[ -e "$t/box/waited" ] && [ "$(at)" = 7.1.0 ]'
+reset; echo "dead 7.1.0" > "$t/box/server/images/7.1.0.squashfs"; ln -sfn images/7.1.0.squashfs "$t/box/server/current.squashfs"
+mkdir -p "$t/box/server/update"; printf 'version=7.1.0\nold=7.0.0\ntries=1\n' > "$t/box/server/update/trial"
+touch "$t/box/trial-system"; waited 40 7.1.0; up server >/dev/null || true
+ok "a trial taken up again is not judged by a system on trial" '[ -e "$t/box/waited" ] && [ "$(at)" = 7.0.0 ]'
+
+reset; make 7.1.0 main ok; touch "$t/box/cannot-tell"; waited 40 7.0.0; give >/dev/null || true
+ok "cannot tell if the system is on trial: it waits too" '[ -e "$t/box/waited" ] && [ "$(at)" = 7.1.0 ]'
 
 echo "--- someone is watching"
 reset; make 7.1.0 main ok; touch "$t/box/watched"

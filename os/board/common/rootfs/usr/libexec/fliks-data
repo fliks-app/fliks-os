@@ -3,9 +3,13 @@
 set -e
 fpart=${FLIKS_PART:-/usr/libexec/fliks-part}
 status=${FLIKS_RUN:-/run}/fliks-data.state
+boot=${FLIKS_BOOT:-/usr/libexec/fliks-boot}
+# A system on trial, or one that cannot tell (2), never judges the card: the confirmed one does.
+leave_trial() { trial=0; "$boot" on-trial || trial=$?; case $trial in 0 | 2) systemctl reboot; exit 1 ;; esac; }
 
 if [ "${1:-}" = erase ]; then
 	rm -f /data/fliks/erase
+	leave_trial
 	grep -qsx state=damaged "$status" || exit 0
 	# A card that cannot even be formatted has to be replaced.
 	dev=$("$fpart" data) && mke2fs -F -q -t ext4 -L data "$dev" || { echo state=replace > "$status"; exit 1; }
@@ -38,7 +42,7 @@ if dev=$("$fpart" data); then
 	state=damaged
 	rc=0
 	e2fsck -p "$dev" || rc=$?
-	[ "$rc" -lt 4 ] || e2fsck -y "$dev" || true
+	[ "$rc" -lt 4 ] || { leave_trial; e2fsck -y "$dev" || true; }
 	if mount -t ext4 -o noatime,nosuid,nodev,errors=remount-ro "$dev" /data; then
 		resize2fs "$dev" || true
 		! setup || exit 0
@@ -48,6 +52,7 @@ if dev=$("$fpart" data); then
 		umount -l /data
 	fi
 fi
+leave_trial
 mount -t tmpfs -o size=50%,nosuid,nodev tmpfs /data
 echo "state=$state" > "$status"
 setup

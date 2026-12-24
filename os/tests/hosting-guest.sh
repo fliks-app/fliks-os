@@ -140,22 +140,96 @@ state() { tr '\n' ' ' < /data/server/update/state; }
 for d in /dev/vd?; do [ "$(head -c10 "$d" | tr -d '\000')" = update.pub ] && updates=$d; done
 mkdir -p /run/keys /data/fliks/server; cp -a /etc/fliks/. /run/keys/; tar -xOf "$updates" update.pub > /run/keys/update.pub
 mount --bind /run/keys /etc/fliks
-give() { tar -xOf "$updates" "$1" > /data/fliks/server/part; mv /data/fliks/server/part /data/fliks/server/bundle.tar; }
+give() { systemctl reset-failed fliks-server-update 2>/dev/null; tar -xOf "$updates" "$1" > /data/fliks/server/part; mv /data/fliks/server/part /data/fliks/server/bundle.tar; }
+# Waits $1 s for $2, or until the update's service fails, whose journal then says why.
+ends() {
+	until_ok "$1" "{ $2; } || systemctl -q is-failed fliks-server-update"
+	eval "$2" && return
+	journalctl -b --no-pager -o cat -u fliks-server-update | tail -20; logs 20
+	fail "the update did not get there"
+}
 # Nobody watches: the engine must say so, through the token.
 start=$(up); give good.tar
-until_ok 900 '[ "$(at)" = 1.1.0 ] && grep -q result=ok /data/server/update/state' || { journalctl -b --no-pager -o cat -u fliks-server-update | tail -20; logs 20; }
+ends 900 '[ "$(at)" = 1.1.0 ] && grep -q result=ok /data/server/update/state'
 want "a newer one" "result=ok version=1.1.0 tries=0 " "$(state)"
 echo "update: $(($(up) - start)) s"
 case $(account) in *oken*) echo "ok   the account is still there" ;; *) fail "the account is gone" ;; esac
 # It changes the database, then does not start.
 start=$(up); give broken.tar
-until_ok 1200 'grep -q result=returned /data/server/update/state' || { journalctl -b --no-pager -o cat -u fliks-server-update | tail -20; logs 20; }
+ends 1200 'grep -q result=returned /data/server/update/state'
 want "a broken one" "1.1.0 result=returned version=1.2.0 tries=1 " "$(at) $(state)"
 ready 600 || { fail "the old one does not start"; logs 40; }
 echo "return: $(($(up) - start)) s"
 case $(account) in *oken*) echo "ok   the account is back" ;; *) fail "the database was not put back"; logs 30 ;; esac
 want "nothing left behind" "1.0.0.squashfs 1.1.0.squashfs " "$(ls /data/server/images | tr '\n' ' ')"
 want "put back at the first try or the second" "" "$(cd /data/server/app && ls -d restore*.dump 2>/dev/null)"
+
+# A confirmation that never comes is ended: the image has no "timeout".
+confirmed() {
+	fliks-update confirm >/run/confirm.log 2>&1 &
+	confirm=$!
+	(sleep "$1" && kill $confirm) >/dev/null 2>&1 &
+	wait $confirm
+	ended=$?
+	kill $! 2>/dev/null
+	return $ended
+}
+
+echo "=== a system and a server update in the same minute"
+t=/run/both; mkdir -p $t/etc/fliks $t/dt $t/work
+(
+	cd $t || exit
+	openssl ecparam -name prime256v1 -genkey -noout -out key; openssl ec -in key -pubout -out etc/fliks/update.pub 2>/dev/null
+	cp /etc/fliks-device etc/; printf 'VERSION=0.1.0\nVARIANT=release\n' > etc/fliks/release
+	for f in boot-a.vfat boot-b.vfat root.squashfs; do head -c 3000000 /dev/urandom > $f; done
+	gzip boot-a.vfat boot-b.vfat
+	{ printf 'format=1\nkind=os\nvariant=release\nversion=0.2.0\n'; grep '^model=' etc/fliks-device; sha256sum boot-a.vfat.gz boot-b.vfat.gz root.squashfs; } > manifest
+	openssl dgst -sha256 -sign key -out manifest.sig manifest
+	tar -cf b.tar manifest manifest.sig boot-a.vfat.gz boot-b.vfat.gz root.squashfs
+)
+# The restart notes where the server stands when it is asked for.
+printf '#!/bin/sh\n{ cat /data/server/update/state; ls /data/server/update/trial /run/fliks-server.installing; } >/run/at-restart 2>/dev/null\ntrue\n' > $t/reboot
+chmod 755 $t/reboot
+dt() { printf "\000\000\000\00$1" > $t/dt/partition; printf "\000\000\000\00$2" > $t/dt/tryboot; }
+system() { FLIKS_ETC=$t/etc FLIKS_DT=$t/dt FLIKS_WORK=$t/work FLIKS_REBOOT=$t/reboot "$@"; }
+dt 2 0; give again.tar
+until_ok 120 '[ -e /run/fliks-server.installing ]' || fail "the server update did not start"
+system fliks-update install $t/b.tar || fail "the system update"
+want "restarted once the server is kept" "result=ok version=1.1.1 tries=0 " "$(tr '\n' ' ' </run/at-restart)"
+dt 3 1; system confirmed 240 || { fail "the system is not confirmed"; cat /run/confirm.log; }
+want "both kept" "result=ok version=0.1.0 tries=0  1.1.1" "$(tr '\n' ' ' <$t/work/state) $(at)"
+
+echo "=== what a system on trial reads of the server"
+# On trial for good, with nothing to write: only the judgement is real.
+printf '#!/bin/sh\n[ "$1" != booted ] || echo b\n' > /run/on-trial; chmod 755 /run/on-trial
+judged() {
+	printf 'version=0.2.0\ntries=1\nnet=0\nsource=0\nserver=1\n' > $t/work/state
+	FLIKS_BOOT=/run/on-trial FLIKS_WORK=$t/work confirmed 150
+}
+status() { echo "$(systemctl is-active run-hosting.mount) $(systemctl show -P ExecMainStatus fliks-server)"; }
+drop() { mkdir -p "/run/systemd/system/$1.d"; printf '[Service]\n%b\n' "$2" > "/run/systemd/system/$1.d/test.conf"; systemctl daemon-reload; }
+undrop() { rm -r "/run/systemd/system/$1.d"; systemctl daemon-reload; }
+again() { systemctl stop run-hosting.mount; systemctl reset-failed; systemctl start --no-block fliks-server; sleep 30; echo "server: $(status)"; }
+drop fliks-db.service 'ExecStartPre=/bin/sleep 600\nTimeoutStartSec=infinity'; again
+judged && echo "ok   a database long to recover keeps the system" || fail "a slow database sends the system back: $(status)"
+undrop fliks-db.service
+# The server's own program fails each time it is run.
+drop fliks-server.service 'ExecStart=\nExecStart=/usr/bin/sh -c "exit 1"'; again
+until_ok 120 '[ "$(systemctl show -P NRestarts fliks-server)" -ge 3 ]' || fail "no crash loop: $(status)"
+judged && echo "ok   a server that crashes in a loop keeps the system" || fail "a crashing server sends the system back: $(status)"
+echo "restarted $(systemctl show -P NRestarts fliks-server) times"
+undrop fliks-server.service
+drop fliks-server.service 'User=no-such-user'; again
+! judged && echo "ok   a server systemd cannot run: not confirmed" || fail "confirmed with $(status)"
+undrop fliks-server.service
+# Back to a sound server, or the status just left would explain the next refusal.
+again; ready 600 || { fail "the server is not back"; logs 30; }
+want "nothing left of it" 0 "$(systemctl show -P ExecMainStatus fliks-server)"
+file=/data/server/images/$(at).squashfs
+systemctl stop run-hosting.mount; mv "$file" "$file.aside"; head -c 1048576 /dev/urandom > "$file"; again
+! judged && [ "$(systemctl show -P ExecMainStatus fliks-server)" -lt 200 ] && echo "ok   files that do not mount: not confirmed" || fail "confirmed, or not for the mount: $(status)"
+systemctl stop run-hosting.mount; mv "$file.aside" "$file"; again
+ready 600 || { fail "the server is not back"; logs 30; }
 
 echo "=== deleted"
 touch /data/fliks/server/manifest
