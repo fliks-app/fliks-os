@@ -19,16 +19,17 @@ export global NowData {
     in property <bool> loaded;
     in property <bool> sign-focused;
     in property <bool> popup;
+    // One step of the bars.
+    in-out property <int> beat;
 }
 
-// Three bars that move while the music plays.
+// Three bars that move while the music plays, by steps: each one draws the whole screen again.
 export component Bars inherits Rectangle {
     in property <color> ink;
-    private property <float> beat: NowData.paused ? 0 : mod(animation-tick() / 1ms, 21600) / 1000;
     width: 28px;
     height: 26px;
-    for speed[i] in [400, 550, 350]: Rectangle {
-        private property <float> level: NowData.paused ? 0.3 : 0.62 + 0.38 * sin(root.beat * speed * 1deg);
+    for angle[i] in [50deg, 68.75deg, 43.75deg]: Rectangle {
+        private property <float> level: NowData.paused ? 0.3 : 0.62 + 0.38 * sin(NowData.beat * angle + i * 110deg);
         x: i * 10.5px;
         y: parent.height - self.height;
         width: 7px;
@@ -178,6 +179,12 @@ export component MusicSign inherits Rectangle {
 // What a playback button did, on the pages that do not show the music.
 export component MusicPopup inherits Rectangle {
     private property <bool> up: NowData.popup && !Ui.volume-shown;
+    Timer {
+        interval: 125ms;
+        running: NowData.there && !NowData.paused;
+        // Every bar is back where it started after 288 steps.
+        triggered => { NowData.beat = mod(NowData.beat + 1, 288); }
+    }
     Rectangle {
         x: parent.width - self.width - Theme.page-margin;
         y: root.up ? 18px : 18px - Motion.shift;

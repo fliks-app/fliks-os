@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -6,7 +7,7 @@ use fliks_core::models::Likes;
 use fliks_core::music;
 use fliks_core::music::lyrics::{self, Lyrics};
 use fliks_core::music::queue::Repeat;
-use slint::{ComponentHandle, Model, SharedString, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
 
 use super::{Cmd, Cx, Page};
 use crate::app::music::Do;
@@ -51,6 +52,8 @@ pub struct PlayingPage {
     rest: Timer,
     next: SongList,
     lines: Rc<VecModel<SharedString>>,
+    /// The words `lines` holds.
+    near: Range<usize>,
     visit: Rc<VecModel<i32>>,
 }
 
@@ -71,6 +74,7 @@ impl PlayingPage {
             rest: Timer::default(),
             next: SongList::default(),
             lines: Rc::default(),
+            near: 0..0,
             visit: Rc::default(),
         }
     }
@@ -126,7 +130,7 @@ impl PlayingPage {
             move |page: &mut Self, _, found| {
                 if page.item == Some(item) {
                     page.lyrics = found.ok().flatten();
-                    page.lines.set_vec(page.lyrics.iter().flat_map(|l| l.lines.iter().map(SharedString::from)).collect::<Vec<_>>());
+                    page.near = 0..0;
                 }
             },
         );
@@ -140,9 +144,21 @@ impl PlayingPage {
         );
     }
 
+    fn show_words(&mut self, line: usize) {
+        let Some(lyrics) = &self.lyrics else { return };
+        let near = around(&self.near, line, lyrics.lines.len());
+        let words = |range: Range<usize>| lyrics.lines[range].iter().map(SharedString::from).collect::<Vec<_>>();
+        if near.start != self.near.start || self.near.is_empty() {
+            self.lines.set_vec(words(near.clone()));
+        } else {
+            self.lines.extend(words(self.near.end..near.end));
+        }
+        self.near = near;
+    }
+
     fn move_to(&mut self, key: Key, waiting: usize) {
         let untimed = self.lyrics.as_ref().is_some_and(|l| !l.timed());
-        let last = self.lines.row_count().saturating_sub(1);
+        let last = self.lyrics.as_ref().map_or(0, |l| l.lines.len().saturating_sub(1));
         self.zone = match (self.zone, key) {
             (Zone::Controls, Key::Left) => {
                 self.button = self.button.saturating_sub(1);
@@ -183,6 +199,16 @@ impl PlayingPage {
             (zone, _) => zone,
         };
     }
+}
+
+/// The lines laid out around `line`, those on screen and a few more. Going down only adds some, so nothing moves.
+fn around(near: &Range<usize>, line: usize, count: usize) -> Range<usize> {
+    const ABOVE: usize = 5;
+    const BELOW: usize = 10;
+    let start =
+        if near.contains(&line) && (near.start == 0 || line >= near.start + ABOVE) { near.start } else { line.saturating_sub(ABOVE) };
+    let end = (line + BELOW).min(count);
+    start..if start == near.start { end.max(near.end) } else { end }
 }
 
 impl Page for PlayingPage {
@@ -272,7 +298,9 @@ impl Page for PlayingPage {
         let timed = self.lyrics.as_ref().is_some_and(Lyrics::timed);
         let line = self.lyrics.as_ref().filter(|_| timed).map(|l| l.line(now.seconds).map_or(-1, |i| i as i32));
         data.set_timed(timed);
-        data.set_line(line.unwrap_or(self.line as i32));
+        let line = line.unwrap_or(self.line as i32);
+        self.show_words(line.max(0) as usize);
+        data.set_line(line - self.near.start as i32);
         data.set_lyrics(self.lines.clone().into());
         data.set_next_count(waiting as i32);
         data.set_resting(self.resting);
@@ -288,6 +316,17 @@ impl Page for PlayingPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_words_near_the_line_are_laid_out() {
+        assert_eq!(around(&(0..0), 0, 60), 0..10);
+        assert_eq!(around(&(0..10), 7, 60), 0..17, "the ones above stay");
+        assert_eq!(around(&(0..17), 40, 60), 35..50);
+        assert_eq!(around(&(35..50), 38, 60), 33..48);
+        assert_eq!(around(&(35..50), 58, 60), 53..60);
+        assert_eq!(around(&(0..3), 2, 3), 0..3);
+        assert!(around(&(0..0), 0, 0).is_empty());
+    }
 
     #[test]
     fn what_comes_next_keeps_the_focus_when_the_next_song_has_words() {
