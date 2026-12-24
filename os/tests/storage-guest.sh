@@ -1,5 +1,5 @@
 # shellcheck shell=sh
-# Disks and network folders, run by qemu.sh with five USB disks and a NAS at 10.0.2.2.
+# Disks and network folders, run by qemu.sh with six USB disks and a NAS at 10.0.2.2.
 failures=0
 fail() { echo "FAIL: $*"; failures=$((failures + 1)); }
 want() { if [ "$2" = "$3" ]; then echo "ok   $1"; else fail "$1: '$3', not '$2'"; fi; }
@@ -22,7 +22,7 @@ case $(call AddShare ssssssb nas smb 10.0.2.2 films me right false) in *"no serv
 
 echo "=== disks"
 mkdir -m 755 /data/server
-until_ok 30 '[ "$(count)" = 4 ]' || fail "disks: $(ls /media/usb)"
+until_ok 30 '[ "$(count)" = 6 ]' || fail "disks: $(ls /media/usb)"
 systemctl is-active fliks-storage; ls -l /media/usb
 exfat=$(echo /media/usb/Elements-????????) ; set -- /media/usb/Elements-*
 want "two disks, one label, two folders" 2 $#
@@ -66,7 +66,7 @@ while [ $i -lt 20 ]; do
 	until_ok 15 "[ -s '$exfat/film' ]" || { lost=$((lost + 1)); echo "round $i: not back"; }
 done
 want "20 unplugs while it is read" 0 $lost
-want "the other disks did not move" 4 "$(count)"
+want "the other disks did not move" 6 "$(count)"
 [ -s "$ntfs/film" ] && [ -s "$ext4/film" ] || fail "another disk was lost"
 want "reader" active "$(systemctl is-active reader)"
 case $(at "$exfat") in *" rw,"*) echo "ok   still allowed to write" ;; *) fail "no longer writable: $(at "$exfat")" ;; esac
@@ -77,6 +77,15 @@ before=$(cpu); sleep 10; used=$((($(cpu) - before) / 1000000))
 [ $used -lt 200 ] && echo "ok   at rest: $used ms in 10 s" || fail "$used ms of processor in 10 s with nothing to do"
 
 echo "=== eject"
+a=$(echo /media/usb/PartA-*) b=$(echo /media/usb/PartB-*)
+for held in "$a" "$b"; do
+	exec 3< "$held"
+	case $(call Eject s "${a##*/}") in *busy*) ;; *) fail "ejected while ${held##*/} is read" ;; esac
+	exec 3<&-
+	[ -n "$(at "$a")" ] && [ -n "$(at "$b")" ] && echo "ok   ${held##*/} in use: both parts still there" || fail "${held##*/} in use: a part was lost"
+done
+want "eject both parts" "" "$(call Eject s "${b##*/}")"
+until_ok 10 "[ ! -e '$a' ] && [ ! -e '$b' ]" || fail "a part is still there"
 sh -c 'exec 3<"$1"; sleep 5' - "$ext4/film" &
 sleep 1
 case $(call Eject s "${ext4##*/}") in *busy*) echo "ok   not while it is read" ;; *) fail "ejected while it is read" ;; esac

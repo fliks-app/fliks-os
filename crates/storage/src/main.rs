@@ -238,6 +238,11 @@ impl Storage {
 
     /// Everything on that disk, not only this part of it: it can be unplugged afterwards.
     fn eject(&self, name: &str) -> Result<(), Error> {
+        // One part in use: the others, already let go, are mounted again.
+        self.let_go(name).inspect_err(|_| self.scan())
+    }
+
+    fn let_go(&self, name: &str) -> Result<(), Error> {
         let _work = lock(&self.usb.work);
         let disk = self.disk(name)?;
         let whole = disk.whole();

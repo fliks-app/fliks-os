@@ -38,7 +38,7 @@ truncate -s 1M "$q/guest.sh"
 docker build -q -t fliks-os-qemu:trixie - >/dev/null <<'DOCKER'
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends qemu-system-arm \
-	samba dosfstools exfatprogs ntfs-3g e2fsprogs netbase rpcbind nfs-ganesha nfs-ganesha-mem && rm -rf /var/lib/apt/lists/*
+	samba dosfstools exfatprogs ntfs-3g e2fsprogs fdisk netbase rpcbind nfs-ganesha nfs-ganesha-mem && rm -rf /var/lib/apt/lists/*
 DOCKER
 run_cmd() { # guest-side command finding and running the script, then the kernel command line
 	printf "root=PARTLABEL=rootA rootfstype=squashfs ro rootwait console=$1,115200 loglevel=4 panic=5 ${3:-} systemd.run=\"/bin/sh -c 'sleep 45; %s'\" systemd.run_success_action=poweroff systemd.run_failure_action=poweroff" \
