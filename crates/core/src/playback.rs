@@ -1166,6 +1166,7 @@ impl Machine {
         let subtitle = self.subtitle_source()?;
         let sources = self.info.subtitles.iter().map(|s| self.source_of(s)).collect::<Result<_, _>>()?;
         eprintln!("player: answer");
+        (self.down, self.waits) = (None, 0);
         self.update(Update::Open(Box::new(Opened { number: self.load, info: self.info.clone(), load, subtitle, sources })));
         Ok(())
     }
@@ -1506,9 +1507,8 @@ impl Machine {
             (self.position.paused, self.wanted_paused) = (true, None);
         }
         self.drop_load();
-        match self.open(Some(self.aim())) {
-            Ok(()) => (self.down, self.waits) = (None, 0),
-            Err(e) => self.retry(e, now),
+        if let Err(e) = self.open(Some(self.aim())) {
+            self.retry(e, now);
         }
     }
 

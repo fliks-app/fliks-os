@@ -776,6 +776,26 @@ fn a_film_paused_for_days_outlives_the_restarts_of_the_server() {
 }
 
 #[test]
+fn an_outage_over_is_forgotten_after_a_change_of_quality() {
+    let (server, client) = server("forgotten");
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    let t = Instant::now();
+    report(&mut m, 300.0, false, t);
+    *server.refuse.lock().unwrap() = Some((502, "{}"));
+    player_failed(&mut m, t);
+    *server.refuse.lock().unwrap() = None;
+    m.handle(Command::Quality(Some("720p".into())), t);
+    opened(&updates);
+    report(&mut m, 300.0, false, t);
+    *server.refuse.lock().unwrap() = Some((502, "{}"));
+    player_failed(&mut m, t + OUTAGE * 2);
+    assert!(!m.done, "a new outage is waited out");
+    assert!(updates.try_iter().any(|u| matches!(u, Update::Reconnecting)));
+    cleanup(&client);
+}
+
+#[test]
 fn an_outage_is_waited_out_and_the_position_kept() {
     let (server, client) = server("outage");
     let (mut m, updates) = machine(&client, film());
