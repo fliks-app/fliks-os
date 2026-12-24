@@ -1,0 +1,11 @@
+[Unit]
+Description=Updates: asked for in the settings
+After=fliks-data.service
+
+[Path]
+PathExists=/data/fliks/update/check
+PathExists=/data/fliks/update/now
+PathExists=/data/fliks/update/retry
+
+[Install]
+WantedBy=multi-user.target

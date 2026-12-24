@@ -1,0 +1,36 @@
+[Unit]
+Description=Fetch system updates
+After=fliks-data.service network.target
+Requires=fliks-data.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/fliks-fetch
+User=fliks
+Group=fliks
+RuntimeDirectory=fliks-fetch
+RuntimeDirectoryPreserve=yes
+# It runs every minute: only what matters reaches the journal.
+LogLevelMax=notice
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/data/fliks
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
