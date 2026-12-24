@@ -8,8 +8,11 @@ on:
       tag:
         type: string
         required: true
+  # Hours without a cache: only into main, where the plan branches land. By hand elsewhere.
   pull_request:
+    branches: [main]
     paths: [os/**, .github/workflows/image.yml]
+  workflow_dispatch:
   # Keeps the compiler cache of main warm, the only one a release can read.
   push:
     branches: [main]
