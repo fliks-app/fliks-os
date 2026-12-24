@@ -2,8 +2,7 @@
 Description=Data partition
 DefaultDependencies=no
 RequiresMountsFor=/var
-Wants=dev-disk-by\x2dpartlabel-data.device
-After=dev-disk-by\x2dpartlabel-data.device systemd-repart.service systemd-tmpfiles-setup.service
+After=systemd-repart.service systemd-tmpfiles-setup.service
 Before=sysinit.target systemd-timesyncd.service
 Conflicts=shutdown.target
 Before=shutdown.target
