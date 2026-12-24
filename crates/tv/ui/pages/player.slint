@@ -44,6 +44,8 @@ export global PlayerData {
     in property <float> preview-ratio: 0.5625;
     // 0 none, 1 audio, 2 subtitles, 3 quality, 4 more, 5 speed, 6 chapters, 7 version
     in property <int> menu;
+    // The list the panel shows: `menu`, kept while the panel fades out.
+    in property <int> menu-list;
     // Where the chapters start on the bar.
     in property <[float]> marks;
     in property <[PlayerChoice]> rows;
@@ -293,7 +295,7 @@ component Group inherits RowView {
 
 component Choices inherits Rectangle {
     // Audio and Subtitles: the tracks under one heading, their settings at the bottom.
-    private property <bool> grouped: PlayerData.menu == 1 || PlayerData.menu == 2;
+    private property <bool> grouped: PlayerData.menu-list == 1 || PlayerData.menu-list == 2;
     private property <length> settings-y: 724px - PlayerData.settings.length * 80px;
     // Grouped, the list ends halfway down the next track, which shows there are more.
     private property <length> list-height: PlayerData.menu-visible * 80px + (root.grouped ? 36px : -8px);
@@ -304,8 +306,8 @@ component Choices inherits Rectangle {
         x: 46px;
         y: 28px;
         height: 48px;
-        text: PlayerData.menu == 1 ? @tr("Audio") : PlayerData.menu == 2 ? @tr("Subtitles") : PlayerData.menu == 3 ? @tr("Quality")
-            : PlayerData.menu == 4 ? @tr("More") : PlayerData.menu == 5 ? @tr("Speed") : PlayerData.menu == 6 ? @tr("Chapters")
+        text: PlayerData.menu-list == 1 ? @tr("Audio") : PlayerData.menu-list == 2 ? @tr("Subtitles") : PlayerData.menu-list == 3 ? @tr("Quality")
+            : PlayerData.menu-list == 4 ? @tr("More") : PlayerData.menu-list == 5 ? @tr("Speed") : PlayerData.menu-list == 6 ? @tr("Chapters")
             : @tr("Version");
     }
     Rectangle {
@@ -338,6 +340,14 @@ component Choices inherits Rectangle {
                     at: i;
                 }
             }
+        }
+        // Over the cut track only: the last whole row ends above it.
+        if root.grouped && PlayerData.menu-first + PlayerData.menu-visible < PlayerData.rows.length: Rectangle {
+            x: 0;
+            y: 44px + root.list-height - self.height;
+            width: parent.width;
+            height: 40px;
+            background: @linear-gradient(180deg, Theme.s1.with-alpha(0) 0%, Theme.s1 100%);
         }
         if PlayerData.settings.length > 0: Rectangle {
             x: 30px;

@@ -59,6 +59,8 @@ pub struct Context {
     pub skip: bool,
     /// Another episode follows: the button for it is there.
     pub next: bool,
+    /// The open list ends with settings, which Up from its first row goes round to.
+    pub settings: bool,
 }
 
 #[derive(Default)]
@@ -167,13 +169,14 @@ impl Controls {
 
     /// `rows`: how many the open menu has.
     pub fn key(&mut self, key: Key, at: Instant, cx: Context, rows: usize) -> Option<Action> {
-        self.used = Some(at);
+        let before = self.used.replace(at);
         if let Some((menu, row)) = self.menu {
             match key {
                 Key::Up => {
-                    // From the first track round to the settings, past none of the others.
-                    let round = matches!(menu, Menu::Audio | Menu::Subtitles).then(|| rows.saturating_sub(1));
-                    self.menu = Some((menu, row.checked_sub(1).or(round).unwrap_or(0)));
+                    // A new press only: a held Up would otherwise never stop.
+                    let round = cx.settings && before.is_none_or(|then| at - then >= HELD);
+                    let up = row.checked_sub(1).or_else(|| round.then(|| rows.saturating_sub(1)));
+                    self.menu = Some((menu, up.unwrap_or(0)));
                 }
                 Key::Down => self.menu = Some((menu, (row + 1).min(rows.saturating_sub(1)))),
                 Key::Back => {
@@ -289,7 +292,7 @@ impl Controls {
 mod tests {
     use super::*;
 
-    const CX: Context = Context { position: 100.0, duration: 4000.0, skip: false, next: false };
+    const CX: Context = Context { position: 100.0, duration: 4000.0, skip: false, next: false, settings: false };
 
     fn ms(start: Instant, ms: u64) -> Instant {
         start + Duration::from_millis(ms)
@@ -347,9 +350,16 @@ mod tests {
         assert_eq!(c.key(Key::Left, start, CX, 4), Some(Action::Adjust(Menu::Subtitles, 3, -1)));
         assert_eq!(c.key(Key::Right, start, CX, 4), Some(Action::Adjust(Menu::Subtitles, 3, 1)));
         assert!(c.menu.is_some());
-        c.menu = Some((Menu::Subtitles, 0));
-        c.key(Key::Up, start, CX, 4);
-        assert_eq!(c.menu, Some((Menu::Subtitles, 3)));
+        let first = Some((Menu::Subtitles, 0));
+        let cx = Context { settings: true, ..CX };
+        c.menu = first;
+        c.key(Key::Up, ms(start, 500), cx, 4);
+        assert_eq!(c.menu, Some((Menu::Subtitles, 3)), "a new press goes round");
+        c.menu = first;
+        c.key(Key::Up, ms(start, 625), cx, 4);
+        assert_eq!(c.menu, first, "a held one stops at the top");
+        c.key(Key::Up, ms(start, 1500), CX, 4);
+        assert_eq!(c.menu, first, "a list without settings does not go round");
     }
 
     #[test]

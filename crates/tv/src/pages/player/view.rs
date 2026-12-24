@@ -16,7 +16,7 @@ use crate::{AppWindow, PlayerChoice, PlayerData, Title};
 const MENU_ROWS: usize = 9;
 
 /// How many setting rows end a list of tracks.
-fn settings(rows: &[PlayerChoice]) -> usize {
+pub(super) fn settings(rows: &[PlayerChoice]) -> usize {
     rows.iter().rev().take_while(|c| matches!(c.kind, 1 | 7 | 8 | 9)).count()
 }
 
@@ -27,6 +27,11 @@ fn visible(menu: Menu, settings: usize) -> usize {
         (Menu::Audio | Menu::Subtitles, n) => 7 - n,
         _ => MENU_ROWS,
     }
+}
+
+/// The row a list starts at; `first` is where the list before it was left.
+fn first_shown(first: usize, focus: usize, total: usize, visible: usize) -> usize {
+    scroll(first, focus, visible).min(total.saturating_sub(visible))
 }
 
 /// `1×`, `1.25×`.
@@ -251,7 +256,8 @@ impl Session {
             let visible = visible(menu, kept.len());
             // The focus on a setting leaves the tracks on their last ones.
             let focus = row.min(rows.len().saturating_sub(1));
-            let first = scroll((data.get_menu_first().max(0)) as usize, focus, visible);
+            let first = first_shown(data.get_menu_first().max(0) as usize, focus, rows.len(), visible);
+            data.set_menu_list(menu as i32 + 1);
             data.set_menu_visible(visible as i32);
             data.set_menu_first(first as i32);
             data.set_menu_row(row as i32);
@@ -273,6 +279,12 @@ mod tests {
         assert_eq!(settings(&kinds(&[0, 0, 7, 9])), 2);
         assert_eq!(settings(&kinds(&[0, 0])), 0);
         assert_eq!(settings(&kinds(&[2, 3, 4, 5])), 0);
+    }
+
+    #[test]
+    fn a_short_list_after_a_long_one_hides_no_row() {
+        assert_eq!(first_shown(6, 1, 2, 5), 0);
+        assert_eq!(first_shown(0, 9, 10, 5), 5);
     }
 
     #[test]

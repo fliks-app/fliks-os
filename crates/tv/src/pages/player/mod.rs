@@ -289,6 +289,7 @@ impl Session {
             skip: self.picture_since.is_some()
                 && info.and_then(|i| i.markers.intro).is_some_and(|m| at >= m.start_seconds && at < m.end_seconds),
             next: self.next().is_some(),
+            settings: false,
         }
     }
 
@@ -428,9 +429,9 @@ impl Session {
             return (key == Key::Back).then_some(Leave::Close);
         }
         self.position = video.position();
-        let cx = self.context();
-        let rows = self.choices().len();
-        match self.controls.key(key, Instant::now(), cx, rows)? {
+        let rows = self.choices();
+        let cx = Context { settings: view::settings(&rows) > 0, ..self.context() };
+        match self.controls.key(key, Instant::now(), cx, rows.len())? {
             Action::Close => return Some(Leave::Close),
             Action::Toggle => {
                 self.set_paused(video, !self.position.paused);
