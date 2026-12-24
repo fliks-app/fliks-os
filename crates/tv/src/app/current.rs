@@ -25,6 +25,8 @@ pub struct Watch {
     at: Option<String>,
     plugged: Option<Instant>,
     dropped: Option<Instant>,
+    /// The last drop already looked at.
+    seen: Option<Instant>,
     said_power: Option<Instant>,
     /// Kept while the screen is off or covered.
     pending: Option<Say>,
@@ -35,6 +37,8 @@ impl Watch {
         let plugged = found.disks.iter().any(|d| !self.disks.contains(d));
         let reset = found.reset.filter(|r| self.at.as_ref() != Some(&r.at));
         self.disks = found.disks;
+        let drop = found.dropped.filter(|&d| self.seen != Some(d));
+        self.seen = found.dropped;
         if let Some(reset) = &reset {
             self.at = Some(reset.at.clone());
         }
@@ -44,8 +48,8 @@ impl Watch {
         if plugged {
             self.plugged = Some(now);
         }
-        if found.weak {
-            self.dropped = Some(now);
+        if drop.is_some() {
+            self.dropped = drop;
         }
         let at_plug = self.plugged.zip(self.dropped).is_some_and(|(p, d)| p.max(d) - p.min(d) <= NEAR);
         if at_plug {
@@ -86,7 +90,7 @@ mod tests {
 
     fn found(weak: bool, disks: &[&str], reset: Option<(bool, bool, &str)>) -> Current {
         Current {
-            weak,
+            dropped: weak.then(Instant::now),
             disks: disks.iter().map(|d| d.to_string()).collect(),
             reset: reset.map(|(dead, power, at)| Reset { dead, power, at: at.into() }),
         }
@@ -95,8 +99,17 @@ mod tests {
     /// Each look, a second apart.
     fn said(looks: impl IntoIterator<Item = Current>) -> Vec<(usize, Say)> {
         let (mut watch, start) = (Watch::default(), Instant::now());
+        let mut last = None;
         let looks = looks.into_iter().enumerate();
-        looks.filter_map(|(i, c)| Some((i, watch.look(c, start + Duration::from_secs(i as u64))?))).collect()
+        looks
+            .filter_map(|(i, mut c)| {
+                let now = start + Duration::from_secs(i as u64);
+                // As the real one: the last drop stays there.
+                last = c.dropped.map(|_| now).or(last);
+                c.dropped = last;
+                Some((i, watch.look(c, now)?))
+            })
+            .collect()
     }
 
     #[test]
