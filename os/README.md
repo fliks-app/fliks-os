@@ -19,7 +19,7 @@ FLIKS_VERSION=0.1.0 \
 os/build.sh pi4 release
 ```
 
-- A release build fails without the app, both public keys or an `x.y.z` version.
+- A release build fails without the app, the fetcher, both public keys or an `x.y.z` version.
 - `keygen.sh` asks for a passphrase (`FLIKS_KEY_PASS` gives it; empty means none). Copy each key
   to two places. Either public key in the image accepts a bundle, so a lost key can be replaced.
 - The image is `~/.cache/fliks-os/buildroot/output-pi4-release/images/sdcard.img`.
@@ -125,6 +125,9 @@ system comes back.
 
 A board's boot chain is one script, `/usr/libexec/fliks-boot`: `booted`, `default`, `on-trial`,
 `set-default`, `try-once`.
+
+A release goes to the `beta` channel, and the `Stable` workflow moves `stable` to it. A box never
+installs an older version: a bad release is fixed by a newer one.
 
 ## Tests
 

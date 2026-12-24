@@ -70,6 +70,7 @@ jobs:
       # Both ways: the app that ships has no `dev` feature.
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo clippy --workspace --all-targets --features fliks-tv/dev --locked -- -D warnings
+      - run: cargo test --workspace --locked
       - run: cargo test --workspace --features fliks-tv/dev --locked
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
