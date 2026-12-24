@@ -34,8 +34,16 @@ done
 media=$(awk -F: '$1 == "fliks-media" { print $3 }' "$root/etc/group")
 [ "$media" = 972 ] || fail "the group of the disks is $media, their files belong to 972"
 
-owner=$(awk -F: '$1 == "fliks" { print $3 ":" $4 }' "$root/etc/passwd")
-[ "$owner" = 103:111 ] || fail "the app's user is $owner, /data/fliks belongs to 103:111"
+# Their files are on /data, whatever image comes next.
+while read -r name owner; do
+	found=$(awk -F: -v n="$name" '$1 == n { print $3 ":" $4 }' "$root/etc/passwd")
+	[ "$found" = "$owner" ] || fail "$name is $found, its files on /data belong to $owner"
+done <<END
+fliks 103:111
+systemd-timesync 102:105
+fliks-db 970:970
+fliks-server 971:971
+END
 
 found=$(find "$root/etc/avahi/services" -type f ! -name fliks.service 2>/dev/null | sed 's|.*/||' | tr '\n' ' ')
 [ -z "$found" ] || fail "announced on the network: $found"

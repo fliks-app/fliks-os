@@ -186,12 +186,14 @@ in_dumps() (
 	cd "$at" 2>/dev/null && [ "$(pwd -P)" = "$at" ] && "$@"
 )
 # The oldest first.
-dumps() { in_dumps sh -c 'ls -tr -- *.dump' 2>/dev/null || true; }
+dumps() { in_dumps sh -c 'ls -dtr -- *.dump' 2>/dev/null || true; }
 # The first one of the trial is the database as the old server left it; the server deletes some, this link stays.
 hold_dump() {
 	[ ! -e "$work/before.dump" ] || return 0
-	saved=$(dumps | while read -r d; do grep -qxF "before $d" "$work/trial" || echo "$d"; done | head -n 1)
-	[ -z "$saved" ] || in_dumps ln -- "$saved" "$work/before.dump"
+	# One that cannot be kept, whatever the server called it, leaves its turn to the next.
+	dumps | while IFS= read -r d; do
+		grep -qxF "before $d" "$work/trial" || ! in_dumps ln -- "$d" "$work/before.dump" 2>/dev/null || break
+	done
 }
 
 install_server() {
@@ -254,8 +256,8 @@ server_works() {
 		! $ask ready || return 0
 		# It answers this one during that work. Three minutes of silence in all: it does not start.
 		case $(systemctl is-active fliks-server) in
-		# Its turn comes after the database's.
-		inactive | deactivating) ;;
+		# Its turn comes after the database's, and never when its files cannot be mounted.
+		inactive | deactivating) ! systemctl -q is-failed run-hosting.mount || silent=$((silent + 1)) ;;
 		*) $ask liveness || silent=$((silent + 1)) ;;
 		esac
 		[ $silent -lt 36 ] || return 1

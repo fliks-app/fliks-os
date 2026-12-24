@@ -15,6 +15,7 @@ cat > "$t/bin/systemctl" <<EOF
 case "\$1 \$*" in
 show*) cat "$t/box/pid" ;;
 is-active*) cat "$t/box/active" ;;
+-q*) [ -e "$t/box/unmountable" ] ;;
 *) echo "\$* [\$(basename "\$(readlink "$t/box/server/current.squashfs")")]" >> "$t/box/calls"
 	# A server that changes the database saves it first.
 	case "\$*" in *start*) [ ! -e "$t/box/changes" ] || case \$(cat "$t/box/server/current.squashfs") in dead*)
@@ -127,6 +128,8 @@ for state in activating failed; do
 	reset; echo $state > "$t/box/active"; give >/dev/null 2>&1 || true
 	ok "in three minutes, $state" '[ "$(at)" = 7.0.0 ] && [ "$(wc -l < "$t/box/looks")" -lt 40 ]'
 done
+reset; echo inactive > "$t/box/active"; touch "$t/box/unmountable"; give >/dev/null 2>&1 || true
+ok "in three minutes, files that cannot be mounted" '[ "$(at)" = 7.0.0 ] && [ "$(wc -l < "$t/box/looks")" -lt 40 ]'
 reset; make 7.1.0 main hung; give >/dev/null 2>&1 || true
 ok "an hour, whatever its answers take" '[ "$(at)" = 7.0.0 ] && [ "$(wc -l < "$t/box/looks")" -lt 250 ]'
 reset; make 7.1.0 main dead; mkdir "$t/box/private"; echo secret > "$t/box/private/a.dump"
@@ -137,6 +140,14 @@ reset; touch "$t/box/changes"; mkdir "$t/box/private"; ln -s "$t/box/private" "$
 ok "a planted link leads nowhere" '[ -z "$(ls "$t/box/private")" ] && [ "$(cat "$t/box/server/app/restore.dump")" = two ]'
 reset; touch "$t/box/changes"; give >/dev/null 2>&1 || true
 ok "the first dump it made is put back" '[ "$(cat "$t/box/server/app/restore.dump")" = two ]'
+reset; touch "$t/box/changes"; cat > "$t/box/then" <<EOF
+cd "$t/box/server/app/data/backups/pre-migration"; mkdir -p folder.dump
+echo odd > "two
+lines.dump"; touch -d 2026-01-01 folder.dump "two
+lines.dump"
+EOF
+give >/dev/null 2>&1 || true
+ok "odd names do not stop the return" '[ "$(at)" = 7.0.0 ] && [ "$(cat "$t/box/server/app/restore.dump")" = two ]'
 
 reset; touch "$t/box/changes"; echo "[ \$(wc -l < \"$t/box/looks\") != 9 ] || rm \"$t/box/server/app/data/backups/pre-migration/two.dump\"" > "$t/box/then"
 give >/dev/null 2>&1 || true

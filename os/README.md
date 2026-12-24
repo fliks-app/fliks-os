@@ -176,6 +176,11 @@ stays silent for three minutes is replaced by the old one, which finds that save
 kept as `restore.failed.dump` if it cannot be put back.
 
 The `Server` workflow makes one from a Fliks release: `server-vX.Y.Z`, on `beta`. `Stable` moves it on.
+It signs, so it starts from a system release that holds this workflow, never from `main`:
+
+```sh
+gh workflow run server.yml --ref vX.Y.Z -f version=7.9.0
+```
 
 ## Updates
 
@@ -218,8 +223,10 @@ The owner creates these in the repository's settings before the signing key goes
 
 1. Environment `release`: a required reviewer, deployment limited to the tag rule `v*`.
 2. Branch ruleset on `main`: pull request and the status check `ci-ok` required.
-3. Tag ruleset on `v*`: updates and deletions restricted. Creation stays open, release-please
-   makes the tags, so whoever can push one can ask for a signature: the reviewer is what stops it.
+3. Tag ruleset on `v*` and `server-v*`: updates and deletions restricted. Creation stays open,
+   release-please and the `Server` workflow make the tags, so whoever can push a `v*` one can ask for
+   a signature: the reviewer is what stops it. A `server-v*` tag never gets one: the environment's rule
+   stays `v*` alone.
 4. Immutable releases.
 
 Then the secrets `UPDATE_SIGNING_KEY` and `UPDATE_SIGNING_KEY_PASS` in `release`, the public keys

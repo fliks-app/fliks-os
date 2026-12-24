@@ -8,9 +8,10 @@ define FLIKS_APP_INSTALL_TARGET_CMDS
 	$(if $(FLIKS_LICENSES),$(INSTALL) -D -m 0644 $(FLIKS_LICENSES) $(TARGET_DIR)/usr/share/fliks/licenses.txt)
 endef
 
-# Fixed: they own /data/fliks on the boxes in use, whatever users a later image adds.
+# Fixed: they own /data/fliks and /data/timesync on the boxes in use, whatever users a later image adds.
 define FLIKS_APP_USERS
 	fliks 103 fliks 111 * /data/fliks /bin/false video,render,input,audio,bluetooth Fliks
+	systemd-timesync 102 systemd-timesync 105 * - - - systemd Time Synchronization
 endef
 
 $(eval $(generic-package))

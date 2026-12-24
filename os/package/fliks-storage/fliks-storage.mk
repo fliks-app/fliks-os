@@ -8,6 +8,7 @@ define FLIKS_STORAGE_USERS
 	- - fliks-media 972 - - - - Reads the disks
 	fliks-db 970 fliks-db 970 * - - - Database of the server
 	fliks-server 971 fliks-server 971 * - - - Server
+	avahi 973 avahi 973 * - - - Announces the server
 endef
 
 ifneq ($(FLIKS_STORAGE_BINARY),)

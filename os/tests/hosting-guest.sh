@@ -68,7 +68,10 @@ as 'rm .setup-code && mkfifo .setup-code'; want "nor a pipe" "" "$(shown)"
 as 'rm .setup-code && ln -s /dev/zero .setup-code'; want "nor a device" "" "$(shown)"
 as 'rm .setup-code && mv kept .setup-code'; want "its code again" "$code" "$(shown)"
 /usr/libexec/fliks-fetch ask ready && ! /usr/libexec/fliks-fetch ask watched && echo "ok   it answers the updater" || fail "it does not answer the updater"
-su -s /bin/sh fliks-db -c 'rm -f /data/server/db-password' 2>/dev/null; [ -s /data/server/db-password ] || fail "the database can change its password file"
+su -s /bin/sh fliks-db -c 'rm -f /data/server/db-password' 2>/dev/null; [ -s /data/server/db-password ] || fail "the database can delete its password file"
+inside=/proc/$d/root/data/.db-password
+want "the database reads its password" "$(cat /data/server/db-password)" "$(su -s /bin/sh fliks-db -c "cat $inside")"
+su -s /bin/sh fliks-db -c "echo x > $inside" 2>/dev/null && fail "the database can change its password"
 rm /data/secret
 
 echo "=== the disks, seen by the real server"
