@@ -319,6 +319,8 @@ pub struct Surface {
     pub active: Cell<bool>,
     /// A subtitle is shown: mpv draws it with the UI, not on the video's plane.
     pub captions: Cell<bool>,
+    /// The UI's picture no longer fits the video: draw it again, in full.
+    pub stale: Cell<bool>,
     /// Start and end of every frame drawn, while the dev script measures.
     pub frames: RefCell<Option<Vec<(Instant, Instant)>>>,
 }

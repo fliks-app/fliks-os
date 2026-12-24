@@ -192,6 +192,9 @@ impl Loop {
                 self.redraw();
             }
             self.reconsider()?;
+            if self.shared.video.borrow().as_ref().is_some_and(|v| v.surface.stale.take()) {
+                self.shared.dirty.set(true);
+            }
             let video = self.shared.video.borrow().as_ref().and_then(|v| v.render.as_ref()).is_some_and(|render| render.has_frame());
             // Left set while a frame waits, so that no redraw asked for in between is lost.
             let shown = self.output.plugged() && !off && !self.dark;
@@ -203,7 +206,7 @@ impl Loop {
                         self.shared.dirty.set(false);
                         self.render()?
                     } else {
-                        self.move_planes()?
+                        self.move_planes(video)?
                     };
                     if self.flip_pending {
                         self.next = Some(frame);
@@ -345,21 +348,16 @@ impl Loop {
         Ok(self.shared.backdrop_visible.replace(visible) != visible)
     }
 
-    /// Whether the UI on screen still holds, so that only the planes under it move.
     fn planes_alone(&self, video: bool) -> bool {
         let surface = self.shared.video.borrow().as_ref().map(|v| v.surface.clone());
-        let filming = surface.as_ref().is_some_and(|s| s.active.get());
-        self.output.showing()
-            && !self.output.setting_mode()
-            // A refused plane is sorted out on a whole frame.
-            && !self.suspect
-            && filming == self.filming
-            // A video drawn by the GPU, or with subtitles, is part of the UI's picture.
-            && (!video || (self.overlaid && surface.is_some_and(|s| !s.captions.get())))
+        let same_film = surface.as_ref().is_some_and(|s| s.active.get()) == self.filming;
+        let captions = surface.is_some_and(|s| s.captions.get());
+        // A refused plane is sorted out on a whole frame.
+        !self.suspect && ui_holds(self.output.showing(), self.output.setting_mode(), same_film, video, self.overlaid, captions)
     }
 
     /// A frame that leaves the UI's picture as it is: the video's next image, the backdrop's next step.
-    fn move_planes(&mut self) -> Result<drm::Frame> {
+    fn move_planes(&mut self, video: bool) -> Result<drm::Frame> {
         let request = drm::Request::new()?;
         let surface = self.shared.video.borrow().as_ref().map(|v| v.surface.clone());
         surface.iter().for_each(|s| s.frame_start());
@@ -371,6 +369,10 @@ impl Loop {
         self.shared.draw_video();
         self.shared.request.set(std::ptr::null_mut());
         surface.iter().for_each(|s| s.frame_end());
+        // mpv added no plane: the video is now drawn into the UI's picture, as in software decoding.
+        if video && request.len() == planned {
+            return self.render();
+        }
         let film = request.len() > planned;
         let mut frame = drm::Frame::planes(request);
         frame.film = film;
@@ -502,6 +504,12 @@ impl Loop {
     }
 }
 
+/// Whether the UI on screen still holds, so that only the planes under it move. A video drawn by
+/// the GPU, or with subtitles, is part of the UI's picture.
+fn ui_holds(showing: bool, setting_mode: bool, same_film: bool, video: bool, overlaid: bool, captions: bool) -> bool {
+    showing && !setting_mode && same_film && (!video || (overlaid && !captions))
+}
+
 struct Single {
     adapter: Rc<Adapter>,
     proxy: Proxy,
@@ -596,5 +604,21 @@ pub fn block_signals() -> Result<OwnedFd> {
             return Err(error("signalfd failed"));
         }
         Ok(OwnedFd::from_raw_fd(fd))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ui_holds;
+
+    #[test]
+    fn the_ui_is_drawn_again_unless_only_planes_change() {
+        assert!(ui_holds(true, false, true, true, true, false));
+        assert!(ui_holds(true, false, true, false, false, true), "a backdrop step");
+        assert!(!ui_holds(false, false, true, false, false, false), "nothing on screen yet");
+        assert!(!ui_holds(true, true, true, false, false, false), "a new mode");
+        assert!(!ui_holds(true, false, false, false, false, false), "a film came or went");
+        assert!(!ui_holds(true, false, true, true, false, false), "video drawn by the GPU");
+        assert!(!ui_holds(true, false, true, true, true, true), "subtitles");
     }
 }

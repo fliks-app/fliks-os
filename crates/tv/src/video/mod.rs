@@ -34,7 +34,10 @@ const RECONNECT: &str =
 /// Observation groups: what the player follows, and what the statistics panel shows.
 const PLAYBACK: u64 = 1;
 const HEALTH: u64 = 2;
-const FOLLOWED: [&str; 5] = ["time-pos", "duration", "pause", "seeking", "paused-for-cache"];
+const FOLLOWED: [&str; 9] =
+    ["time-pos", "duration", "pause", "seeking", "paused-for-cache", "sid", "video-params/dw", "video-params/dh", "panscan"];
+/// What the UI's picture is drawn around: the subtitles, then the video's shape.
+const AROUND: [&str; 4] = ["sid", "video-params/dw", "video-params/dh", "panscan"];
 const SHOWN: [&str; 8] = [
     "video-params/w",
     "video-params/h",
@@ -53,6 +56,8 @@ const RESYNC: Duration = Duration::from_secs(2);
 pub struct Video {
     mpv: Rc<Mpv>,
     surface: Rc<Surface>,
+    /// The last values of [`AROUND`].
+    around: RefCell<[Option<String>; 4]>,
     /// The box's display; `None` in a window.
     screen: Option<Screen>,
     hide: Timer,
@@ -155,6 +160,7 @@ impl Video {
             watching,
             margin,
             spdif,
+            around: RefCell::default(),
             resampled,
             filters: RefCell::default(),
             music: Cell::new(false),
@@ -278,7 +284,16 @@ impl Video {
 
     /// Takes in mpv's news; true when the player has events to act on.
     pub fn drain(&self) -> bool {
-        self.mpv.drain()
+        let happened = self.mpv.drain();
+        let around = AROUND.map(|name| self.mpv.get(name));
+        if *self.around.borrow() != around {
+            if let Some(sid) = &around[0] {
+                self.surface.captions.set(sid != "no");
+            }
+            self.surface.stale.set(true);
+            *self.around.borrow_mut() = around;
+        }
+        happened
     }
 
     /// Whether anything is drawn over the video: the box stops drawing the UI once it has faded.
@@ -393,7 +408,6 @@ impl Player for Video {
         (self.current, self.ready) = (false, false);
         self.last = Position { seconds: load.start, duration: 0.0, paused };
         self.surface.active.set(load.music.is_none());
-        self.surface.captions.set(false);
     }
 
     fn line_up(&mut self, load: Option<&Load>) {
@@ -443,7 +457,10 @@ impl Player for Video {
         // Sticky: styled text and pictures stay where their author put them.
         let margin = if plain { self.margin.get().min(MARGIN_MAX) } else { 0 };
         self.mpv.command(&["set", "sub-pos", &(100 - margin).to_string()]);
-        self.surface.captions.set(source.is_some());
+        // Off is taken from mpv, once the line is gone.
+        if source.is_some() {
+            self.surface.captions.set(true);
+        }
         match source {
             None => self.mpv.command(&["set", "sid", "no"]),
             Some(SubtitleSource::Url(url)) => self.mpv.command(&["sub-add", url, "select"]),
