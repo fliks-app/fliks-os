@@ -271,6 +271,8 @@ pub enum PlaybackError {
         limit: u32,
         sessions: Vec<Busy>,
     },
+    /// The server cannot, or was told not to, convert this video.
+    ConversionOff,
     /// No playback node can run it.
     NoNode,
     /// The streaming engine is down or not ready.
@@ -837,6 +839,7 @@ fn refusal(status: u16, body: &[u8]) -> PlaybackError {
             let transcode = code.starts_with("transcode");
             PlaybackError::Capacity { transcode, limit: r.limit, sessions: r.sessions }
         }
+        (409, Some("video_conversion_off")) => PlaybackError::ConversionOff,
         (503, Some("playback_node_unavailable")) => PlaybackError::NoNode,
         (503, _) => PlaybackError::Unavailable,
         _ => PlaybackError::Server(status),
