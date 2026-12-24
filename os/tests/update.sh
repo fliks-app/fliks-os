@@ -332,6 +332,9 @@ data
 ok "sound partition: mounted, nothing said" 'called "mount -t ext4" && ! called mke2fs && [ ! -e "$t/fliks-data.state" ]'
 ok "a damaged file system turns read-only" 'called "mount -t ext4 -o [a-z,]*errors=remount-ro,resgid=111 /dev/card-data"'
 ok "a gigabyte only root and the app can use" 'grep -q "^mount -t ext4 -o .*resgid=111" "$t/calls" && called "tune2fs -r 262144"'
+cp "$t/databin/tune2fs" "$t/databin/tune2fs.4k"; sed -i '2i [ "$1" != -l ] || echo "Block size:               1024"' "$t/databin/tune2fs"
+data; ok "on a card with small blocks too" 'called "tune2fs -r 1048576"'
+mv "$t/databin/tune2fs.4k" "$t/databin/tune2fs"
 data erase
 ok "sound partition: never erased" '! called mke2fs'
 touch "$t/broken"; data

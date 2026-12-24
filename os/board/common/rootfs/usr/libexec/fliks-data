@@ -46,7 +46,9 @@ if dev=$("$fpart" data); then
 	# The last gigabyte is for root and the app's group: whatever the box's own server writes, an update still fits.
 	if mount -t ext4 -o "noatime,nosuid,nodev,errors=remount-ro,resgid=$(id -g fliks)" "$dev" /data; then
 		resize2fs "$dev" || true
-		tune2fs -r 262144 "$dev" || true
+		# Counted in blocks, of 1 KiB on the first cards.
+		block=$(tune2fs -l "$dev" | sed -n 's/^Block size: *//p')
+		tune2fs -r $((1073741824 / ${block:-4096})) "$dev" || true
 		! setup || exit 0
 		for target in /etc/NetworkManager/system-connections /var/lib/NetworkManager /var/lib/bluetooth /var/lib/systemd/timesync; do
 			umount "$target" 2>/dev/null || true
