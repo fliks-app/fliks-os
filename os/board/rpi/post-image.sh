@@ -4,7 +4,8 @@ board=$(dirname "$0")
 cd "$BINARIES_DIR"
 cp "$TARGET_DIR/etc/fliks-device" "$TARGET_DIR/etc/fliks/release" .
 printf '[all]\ntryboot_a_b=1\nboot_partition=2\n[tryboot]\nboot_partition=3\n' > autoboot.txt
-for s in a b; do sed "s/@SLOT@/${s^^}/" "$board/cmdline.txt" > cmdline-$s.txt; done
+# rootA and rootB by their number on the card: a name could be another disk's.
+for s in a:4 b:5; do sed "s/@PART@/${s#*:}/" "$board/cmdline.txt" > "cmdline-${s%:*}.txt"; done
 if [ -e "$TARGET_DIR/usr/bin/dropbear" ]; then
 	sed -i 's/console=tty3/console=serial0,115200 console=tty3/' cmdline-[ab].txt
 	grep -q '^enable_uart=1' rpi-firmware/config.txt || echo enable_uart=1 >> rpi-firmware/config.txt

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Fails on any development access in a finished image: release.sh IMAGES_DIR UPDATE_PUB SPARE_PUB
-# Needs unsquashfs and mtools.
+# Needs unsquashfs, mtools and sfdisk.
 set -eu
 images=$1 key=$2 spare=$3
 t=$(mktemp -d)
@@ -81,9 +81,13 @@ grep -qx VARIANT=release "$root/etc/fliks/release" || fail "VARIANT is not relea
 cmp -s "$key" "$root/etc/fliks/update.pub" || fail "update key is not the release one"
 cmp -s "$spare" "$root/etc/fliks/update-spare.pub" || fail "spare key is not the release one"
 
-for slot in a b; do
+table=$(sfdisk -d "$images/sdcard.img") || fail "no partition table"
+for slot in a:A b:B; do
+	n=$(echo "$table" | sed -n "s/^[^:]*[^0-9: ]\([0-9]\{1,\}\) *:.*name=\"root${slot#*:}\".*/\1/p")
+	slot=${slot%:*}
 	mkdir "$t/$slot"
 	mcopy -s -n -i "$images/boot-$slot.vfat" '::*' "$t/$slot/"
+	grep -Eq "(^| )root=/dev/mmcblk0p$n( |\$)" "$t/$slot/cmdline.txt" || fail "boot $slot does not start root$(echo "$slot" | tr ab AB)"
 	grep -Eq 'console=(serial|ttyS|ttyAMA)|debug_shell' "$t/$slot/cmdline.txt" && fail "serial console or shell, boot $slot"
 	grep -Eqs '^enable_uart=1|^dtoverlay=dwc2' "$t/$slot/config.txt" && fail "serial port or USB gadget, boot $slot"
 	grep -Eq 'modules-load=[^ ]*(g_|libcomposite)' "$t/$slot/cmdline.txt" && fail "USB gadget, boot $slot"

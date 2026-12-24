@@ -1,14 +1,14 @@
 #!/bin/sh
 # Mounts /data: repaired, else kept untouched while the box runs from memory. "erase": the user's choice.
 set -e
-dev=/dev/disk/by-partlabel/data
+fpart=${FLIKS_PART:-/usr/libexec/fliks-part}
 status=${FLIKS_RUN:-/run}/fliks-data.state
 
 if [ "${1:-}" = erase ]; then
 	rm -f /data/fliks/erase
 	grep -qsx state=damaged "$status" || exit 0
 	# A card that cannot even be formatted has to be replaced.
-	mke2fs -F -q -t ext4 -L data "$dev" || { echo state=replace > "$status"; exit 1; }
+	dev=$("$fpart" data) && mke2fs -F -q -t ext4 -L data "$dev" || { echo state=replace > "$status"; exit 1; }
 	exec systemctl reboot
 fi
 
@@ -32,17 +32,22 @@ setup() {
 	bind /data/timesync /var/lib/systemd/timesync
 }
 
-rc=0
-e2fsck -p "$dev" || rc=$?
-[ "$rc" -lt 4 ] || e2fsck -y "$dev" || true
-if mount -t ext4 -o noatime,nosuid,nodev "$dev" /data; then
-	resize2fs "$dev" || true
-	! setup || exit 0
-	for target in /etc/NetworkManager/system-connections /var/lib/NetworkManager /var/lib/bluetooth /var/lib/systemd/timesync; do
-		umount "$target" 2>/dev/null || true
-	done
-	umount -l /data
+# Without a partition it can name, nothing on the disk is touched, nor offered to be erased.
+state=replace
+if dev=$("$fpart" data); then
+	state=damaged
+	rc=0
+	e2fsck -p "$dev" || rc=$?
+	[ "$rc" -lt 4 ] || e2fsck -y "$dev" || true
+	if mount -t ext4 -o noatime,nosuid,nodev,errors=remount-ro "$dev" /data; then
+		resize2fs "$dev" || true
+		! setup || exit 0
+		for target in /etc/NetworkManager/system-connections /var/lib/NetworkManager /var/lib/bluetooth /var/lib/systemd/timesync; do
+			umount "$target" 2>/dev/null || true
+		done
+		umount -l /data
+	fi
 fi
 mount -t tmpfs -o size=50%,nosuid,nodev tmpfs /data
-echo state=damaged > "$status"
+echo "state=$state" > "$status"
 setup

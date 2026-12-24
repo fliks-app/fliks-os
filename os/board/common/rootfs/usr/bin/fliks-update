@@ -3,7 +3,7 @@
 # The box's own server: fliks-update server [BUNDLE]; without one, a trial that a power cut stopped goes on.
 set -eu
 etc=${FLIKS_ETC:-/etc}
-parts=${FLIKS_PARTS:-/dev/disk/by-partlabel}
+fpart=${FLIKS_PART:-/usr/libexec/fliks-part}
 work=${FLIKS_WORK:-/data/update}
 boot=${FLIKS_BOOT:-/usr/libexec/fliks-boot}
 probe=${FLIKS_PROBE:-/usr/libexec/fliks-probe}
@@ -152,12 +152,12 @@ install_bundle() {
 
 	# Everything fits before anything is written.
 	for pair in "boot.vfat:boot$letter" "root.squashfs:root$letter"; do
-		part=$parts/${pair#*:}
-		[ -e "$part" ] || die "no partition ${pair#*:}"
+		part=$("$fpart" "${pair#*:}") || die "no partition ${pair#*:}"
 		[ "$(wc -c < "$tmp/${pair%:*}")" -le "$(room "$part")" ] || die "${pair%:*} does not fit"
 	done
 	for pair in "boot.vfat:boot$letter" "root.squashfs:root$letter"; do
-		image=$tmp/${pair%:*} part=$parts/${pair#*:}
+		image=$tmp/${pair%:*}
+		part=$("$fpart" "${pair#*:}") || die "no partition ${pair#*:}"
 		dd if="$image" of="$part" bs=1M conv=notrunc,fsync 2>/dev/null
 		echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
 		[ "$(head -c "$(wc -c < "$image")" "$part" | sha256sum)" = "$(sha256sum < "$image")" ] || die "bad write on ${pair#*:}"

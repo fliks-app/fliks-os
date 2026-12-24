@@ -80,11 +80,16 @@ Never give a dev image to anyone.
 
 These sizes never change once a box has left.
 
+The box only touches the disk it started from: the kernel names the root by its number on the card
+(`/dev/mmcblk0p4` or `p5`), and `/usr/libexec/fliks-part NAME` finds the others on the disk that
+holds `/`. A USB disk with the same names is left alone.
+
 `/data` holds the session (`fliks/`), networks (`nm/`), Bluetooth pairings, the last known time
 and downloaded updates. It is repaired at boot. If it cannot be, it is left as it is: the box runs
 from memory, `/run/fliks-data.state` says `state=damaged`, no update is installed or confirmed,
 and it is formatted only when `/data/fliks/erase` is created. A partition that mounts but cannot be
-written counts as damaged; `state=replace` means formatting failed too.
+written counts as damaged; `state=replace` means formatting failed too, or the partition could not be
+found. A file system error turns `/data` read-only until the next start repairs it.
 
 ## What the app gets
 
@@ -245,6 +250,8 @@ Both take a board, `pi4` by default.
   start, open ports, what it can read, killed, off and on, updated, and back from a version that changed its
   database before it failed. Half an hour. Needs squashfs-tools.
 - `os/tests/server-update.sh`: the same installer with a scripted server.
+- `os/tests/qemu.sh pi4 own-disk`, `own-disk-first`: an SD card and its twin on USB; update, erase and
+  a damaged `/data` stay on the card.
 - `os/tests/qemu.sh pi4 storage`: disks unplugged while they are read, wrong password, a NAS that goes silent.
 - `os/tests/hybrid.sh`: growing `/data` keeps a Pi 3 image's MBR entry (after a release build).
 - `os/tests/media/make-clips.sh`: short clips in many formats (ffmpeg), in `~/.cache/fliks-os/media/bench`.

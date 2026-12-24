@@ -30,7 +30,10 @@ EOF2
 printf '#!/bin/sh\n[ -f "%s/source" ]\n' "$t" > "$t/probe"
 chmod +x "$t/bin/"* "$t/probe"
 
-export FLIKS_ETC="$t/etc" FLIKS_PARTS="$t/parts" FLIKS_DT="$t/dt" FLIKS_WORK="$t/work"
+# The partitions of the disk, as fliks-part names them.
+printf '#!/bin/sh\n[ -e "%s/parts/$1" ] && echo "%s/parts/$1"\n' "$t" "$t" > "$t/bin/part"
+chmod +x "$t/bin/part"
+export FLIKS_ETC="$t/etc" FLIKS_PART="$t/bin/part" FLIKS_DT="$t/dt" FLIKS_WORK="$t/work"
 export FLIKS_RUN="$t" FLIKS_BOOT="$os/board/rpi/rootfs/usr/libexec/fliks-boot" FLIKS_PROBE="$t/probe" FLIKS_REBOOT="echo REBOOT"
 up() { PATH="$t/bin:$PATH" "$os/board/common/rootfs/usr/bin/fliks-update" "$@" 2>&1; }
 install() { cp "$t/b.tar" "$t/drop.tar"; up install "$t/drop.tar"; } # the updater consumes what it is given
@@ -42,7 +45,7 @@ reset() { # a box freshly written with 1.0.0, running slot A
 	{ head -c 4096 /dev/zero
 	  printf '[all]\ntryboot_a_b=1\nboot_partition=2\n[tryboot]\nboot_partition=3\n'
 	  head -c 4096 /dev/zero; } > "$t/parts/select"
-	dt partition 2; dt tryboot 0
+	dt partition 2; dt tryboot 0; rm -f "$t/dt/boot-mode"
 	rm -rf "$t/work" "$t/then" "$t/minutes" "$t/source" "$t/fliks-data.state" "$t/fliks-update.installing"
 	echo 100 > "$t/pid"; echo default > "$t/route"
 	mkdir -p "$t/fliks"; : > "$t/fliks/idle"
@@ -100,7 +103,15 @@ refused "link in the bundle: not followed" "corrupted"
 reset; bundle 1.1.0 main; echo state=damaged > "$t/fliks-data.state"; refused "damaged data partition: no install" "data partition is damaged"
 ok "a refused bundle is gone" '[ ! -e "$t/drop.tar" ] && [ ! -e "$t/work/bundle.tar" ]'
 
+reset; dt boot-mode 4; bundle 1.1.0 main; refused "kernel from a USB disk" "kernel not from the card"
+reset; rm "$t/parts/select"; bundle 1.1.0 main; refused "card without its select partition" "not running the default system"
+reset; rm "$t/parts/bootB"; bundle 1.1.0 main; out=$(install) && code=0 || code=$?
+ok "a partition that cannot be told: nothing written" '[ $code != 0 ] && echo "$out" | grep -q "no partition bootB" && blank rootB && blank bootA && blank rootA'
+
 echo "--- accepted bundles"
+reset; dt boot-mode 1; bundle 1.1.0 main; out=$(install) || true
+ok "kernel from the card" 'echo "$out" | grep -q REBOOT'
+
 reset; FLIKS_MIN_SERVER=4.2.0 bundle 1.1.0 main; tar -C "$t" -xf "$t/b.tar" manifest
 ok "manifest holds its keys" 'for k in format=1 kind=os variant=release model=$board version=1.1.0 min_server=4.2.0 url=https://example.org/b.tar "size=$(stat -c %s "$t/b.tar")"; do grep -qx "$k" "$t/manifest" || exit 1; done'
 forge 's/^format=1/&\nsomething=new/'; out=$(install) || true
@@ -246,10 +257,12 @@ for c in e2fsck mke2fs resize2fs mount umount install chmod mkdir rm touch; do
 done
 mkdir "$t/databin"; for c in "$t"/data-*; do mv "$c" "$t/databin/${c##*data-}"; done
 cp "$t/bin/systemctl" "$t/databin/"; chmod +x "$t/databin/"*
-data() { : > "$t/calls"; PATH="$t/databin:$PATH" FLIKS_RUN="$t" sh "$os/board/common/rootfs/usr/libexec/fliks-data" "$@"; }
+printf '#!/bin/sh\n[ ! -f "%s/unknown" ] && echo /dev/card-data\n' "$t" > "$t/databin/part"; chmod +x "$t/databin/part"
+data() { : > "$t/calls"; PATH="$t/databin:$PATH" FLIKS_RUN="$t" FLIKS_PART="$t/databin/part" sh "$os/board/common/rootfs/usr/libexec/fliks-data" "$@"; }
 called() { grep -q "^$1" "$t/calls"; }
 data
 ok "sound partition: mounted, nothing said" 'called "mount -t ext4" && ! called mke2fs && [ ! -e "$t/fliks-data.state" ]'
+ok "a damaged file system turns read-only" 'called "mount -t ext4 -o [a-z,]*errors=remount-ro /dev/card-data"'
 data erase
 ok "sound partition: never erased" '! called mke2fs'
 touch "$t/broken"; data
@@ -263,5 +276,39 @@ rm "$t/broken" "$t/fliks-data.state"
 printf '#!/bin/sh\necho "install $*" >> "%s/calls"\ngrep -q "^mount -t tmpfs" "%s/calls"\n' "$t" "$t" > "$t/databin/install"
 data
 ok "mounts but does not work: runs from memory" 'called "umount -l /data" && called "mount -t tmpfs" && grep -qx state=damaged "$t/fliks-data.state" && called "mount --bind /data/timesync"'
+
+rm "$t/fliks-data.state"; touch "$t/unknown"; data
+ok "data cannot be told: left alone, runs from memory" '! grep -qE "^(e2fsck|mke2fs|resize2fs|mount -t ext4)" "$t/calls" && called "mount -t tmpfs" && grep -qx state=replace "$t/fliks-data.state"'
+data erase || true
+ok "data cannot be told: never erased" '! called mke2fs'
+echo state=damaged > "$t/fliks-data.state"; data erase || true
+ok "told no more at the erase: nothing formatted" '! called mke2fs && grep -qx state=replace "$t/fliks-data.state"'
+
+echo "--- the partitions of the disk that holds /"
+# disk <name> <dev> <partition names...>, as the kernel lists them.
+disk() {
+	d=$t/sys/devices/$1 n=0 maj=$2
+	shift 2
+	mkdir -p "$d" "$t/sys/dev/block"
+	for name; do
+		n=$((n + 1))
+		mkdir "$d/${d##*/}$n"; echo "$n" > "$d/${d##*/}$n/partition"
+		printf 'MAJOR=%s\nPARTNAME=%s\n' "$maj" "$name" > "$d/${d##*/}$n/uevent"
+		ln -s "../../devices/${d##*/}/${d##*/}$n" "$t/sys/dev/block/$maj:$n"
+	done
+}
+# part <dev of /> <name>
+part() {
+	printf '1 0 0:2 / / rw - rootfs rootfs rw\n2 1 %s / / ro - squashfs /dev/root ro\n3 2 0:5 / /dev rw - devtmpfs d rw\n' "$1" > "$t/mounts"
+	out=$(FLIKS_SYS="$t/sys" FLIKS_MOUNTS="$t/mounts" sh "$os/board/common/rootfs/usr/libexec/fliks-part" "$2" 2>&1) && code=0 || code=$?
+}
+disk mmcblk0 179 select bootA bootB rootA rootB spare data
+disk sda 8 select bootA bootB rootA rootB spare data extra
+disk sdb 9 data data rootA
+part 179:4 data; ok "found, on the disk of /" '[ $code = 0 ] && [ "$out" = /dev/mmcblk07 ]'
+part 8:4 data; ok "the same names on a second disk" '[ "$out" = /dev/sda7 ]'
+part 179:4 extra; ok "absent here, there on another disk" '[ $code != 0 ] && echo "$out" | grep -q "no single"'
+part 9:3 data; ok "there twice" '[ $code != 0 ] && echo "$out" | grep -q "no single"'
+part 0:30 data; ok "/ not on a partition" '[ $code != 0 ] && echo "$out" | grep -q "not on a partition"'
 
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

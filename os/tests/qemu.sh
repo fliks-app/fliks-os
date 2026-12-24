@@ -1,7 +1,10 @@
 #!/bin/sh
-# Boots a release image in QEMU and runs a test in it: qemu.sh [BOARD] [guest|storage|hosting]. Needs a finished release build.
+# Boots a release image in QEMU and runs a test in it: qemu.sh [BOARD] [SUITE], where SUITE is
+# guest, storage, hosting, own-disk or own-disk-first. Needs a finished release build.
 # storage: tests/storage-guest.sh, with USB disks and a NAS (not on pi3).
 # hosting: tests/hosting-guest.sh, with the server file named by FLIKS_SERVER_FILE (not on pi3).
+# own-disk: tests/own-disk-guest.sh, the card as an SD card and its twin on USB (not on pi3);
+# own-disk-first: the same on the partitions of the first cards.
 # pi3 boots its own kernel on QEMU's raspi3b, the others a generic one. Not a test of the hardware:
 # no firmware, display, Wi-Fi or Bluetooth here.
 set -eu
@@ -12,7 +15,7 @@ q=$cache/qemu
 images=${IMAGES:-$cache/output-$board-release/images}
 mkdir -p "$q"
 options="-e SQUASHFS -e SQUASHFS_ZSTD -e EXT4_FS -e VIRTIO_BLK -e VIRTIO_MMIO -e VIRTIO_PCI -e VIRTIO_NET
-	-e USB_XHCI_HCD -e USB_STORAGE -e VFAT_FS -e EXFAT_FS -e NTFS3_FS -e NLS_UTF8 -e CIFS -d CIFS_ALLOW_INSECURE_LEGACY
+	-e MMC -e MMC_BLOCK -e MMC_SDHCI -e MMC_SDHCI_PCI -e USB_XHCI_HCD -e USB_STORAGE -e VFAT_FS -e EXFAT_FS -e NTFS3_FS -e NLS_UTF8 -e CIFS -d CIFS_ALLOW_INSECURE_LEGACY
 	-e NFS_FS -e NFS_V3 -e NFS_V4 -e NFS_V4_1 -e NFS_V4_2 -d ROOT_NFS -d DEBUG_INFO -d NETFILTER -d WLAN -d BT -d SOUND -d DRM"
 kernel=Image-$(echo "$options" | cksum | cut -d' ' -f1)
 if [ "$board" != pi3 ] && [ ! -f "$q/$kernel" ]; then
@@ -33,8 +36,18 @@ if [ "$board" != pi3 ] && [ ! -f "$q/$kernel" ]; then
 fi
 cp "$images/sdcard.img" "$q/disk.img"
 truncate -s 4G "$q/disk.img"   # a bigger card: the data partition must grow
-(echo "#guest"; cat "$os/tests/$([ "$suite" = guest ] || echo "$suite-")guest.sh") > "$q/guest.sh"
-truncate -s 1M "$q/guest.sh"
+# The guest script, after the lines given.
+guest_disk() {
+	name=${suite%-first}
+	{
+		echo "#guest"
+		printf '%s\n' "$@"
+		case $name in guest | own-disk) cat "$os/tests/update-guest.sh" ;; esac
+		cat "$os/tests/$([ "$name" = guest ] || echo "$name-")guest.sh"
+	} > "$q/guest.sh"
+	truncate -s 1M "$q/guest.sh"
+}
+guest_disk
 docker build -q -t fliks-os-qemu:trixie - >/dev/null <<'DOCKER'
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends qemu-system-arm \
@@ -59,6 +72,57 @@ else
 	set -- -M virt -cpu cortex-a72 -smp 4 -m 2048 -kernel "/q/$kernel" \
 		-drive if=none,file=/q/disk.img,format=raw,id=d0 -device virtio-blk-device,drive=d0 \
 		-drive if=none,file=/q/guest.sh,format=raw,id=d1,readonly=on -device virtio-blk-device,drive=d1
+fi
+if [ "${suite%-first}" = own-disk ]; then
+	if [ "$suite" = own-disk-first ]; then
+		# The first cards: smaller slots and no spare, so data is number 6.
+		rm "$q/disk.img"
+		truncate -s 720M "$q/disk.img"
+		sfdisk -q "$q/disk.img" <<-TABLE
+			label: gpt
+			size=8M, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7, name=select
+			size=64M, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7, name=bootA
+			size=64M, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7, name=bootB
+			size=256M, type=linux, name=rootA
+			size=256M, type=linux, name=rootB
+			size=64M, type=ec3c1b3d-4593-4fdb-ba48-4f7bea50d2fb, name=data
+		TABLE
+	fi
+	start() { sfdisk -d "$q/disk.img" | sed -n "s/.*start= *\([0-9]*\),.*name=\"$1\".*/\1/p"; }
+	if [ "$suite" = own-disk-first ]; then
+		for p in select:select.vfat bootA:boot-a.vfat bootB:boot-b.vfat rootA:rootfs.squashfs data:data.ext4; do
+			dd if="$images/${p#*:}" of="$q/disk.img" bs=512 seek="$(start "${p%:*}")" conv=notrunc 2>/dev/null
+		done
+	else
+		cp "$images/sdcard.img" "$q/disk.img"
+	fi
+	cp "$q/disk.img" "$q/twin.img"
+	cp "$q/disk.img" "$q/twin.orig"
+	truncate -s 4G "$q/disk.img" # a power of two, as QEMU wants of an SD card
+	# The image's own root=, which no other suite tries.
+	root=$(grep -o 'root=[^ ]*' "$images/cmdline-a.txt")
+	cmd=$(printf %s "$cmd" | sed "s|^root=[^ ]*|$root|")" usb-storage.delay_use=0"
+	set -- -M virt -cpu cortex-a72 -smp 4 -m 2048 -kernel "/q/$kernel" -nic none \
+		-device sdhci-pci -drive if=none,file=/q/disk.img,format=raw,id=d0 -device sd-card,drive=d0 \
+		-drive if=none,file=/q/guest.sh,format=raw,id=d1,readonly=on -device virtio-blk-device,drive=d1 \
+		-device qemu-xhci -drive if=none,file=/q/twin.img,format=raw,id=t -device usb-storage,drive=t
+	for phase in 1 2 3; do
+		guest_disk "phase=$phase"
+		if [ $phase = 3 ]; then
+			# Both superblocks e2fsck can find: the first, and the copy 128 MB further.
+			at=$(($(start data) / 2048))
+			for mb in $at $((at + 128)); do dd if=/dev/zero of="$q/disk.img" bs=1M seek=$mb count=1 conv=notrunc 2>/dev/null; done
+		fi
+		docker run --rm --name fliks-os-qemu --user "$(id -u):$(id -g)" -v "$q:/q" fliks-os-qemu:trixie \
+			timeout 1500 qemu-system-aarch64 "$@" -nographic -no-reboot -append "$cmd" | tee "$q/boot-$suite-$phase.log"
+		grep -q "=== end: 0 failures" "$q/boot-$suite-$phase.log"
+		cmp "$q/twin.img" "$q/twin.orig" || { echo "FAIL: the USB disk was written (phase $phase)"; exit 1; }
+	done
+	# ext4's magic number: the card was formatted again.
+	magic=$(od -An -tx1 -j$(($(start data) * 512 + 1080)) -N2 "$q/disk.img" | tr -d ' ')
+	[ "$magic" = 53ef ] || { echo "FAIL: the card's data was not erased"; exit 1; }
+	echo "$suite: ok"
+	exit
 fi
 if [ "$suite" = storage ]; then
 	# Root in the container for the NAS, whose folders are in memory.
