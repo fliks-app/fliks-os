@@ -28,6 +28,8 @@ struct Server {
     signed_out: AtomicBool,
     /// The state and token routes answer as a server that is away.
     away: AtomicBool,
+    /// The resume place is not answered in time.
+    slow: AtomicBool,
 }
 
 impl Server {
@@ -66,6 +68,11 @@ fn server(name: &str) -> (Arc<Server>, Arc<Client>) {
             "/api/auth/stream-token" if state.away.load(Ordering::SeqCst) => (502, "{}".into()),
             "/api/auth/stream-token" => (201, r#"{"streamToken":"st","expiresAt":1}"#.into()),
             "/api/playback/media/5/state" if state.away.load(Ordering::SeqCst) => (502, "{}".into()),
+            "/api/playback/media/5/state" if target.starts_with("GET ") && state.slow.load(Ordering::SeqCst) => {
+                std::thread::sleep(Duration::from_secs(5));
+                (200, String::new())
+            }
+            "/api/playback/media/5/state" if target.starts_with("GET ") => (200, r#"{"positionSeconds":125.4,"completed":false}"#.into()),
             "/api/playback/media/5/state" => {
                 let lost = state.lost.swap(false, Ordering::SeqCst);
                 let superseded = state.superseded.load(Ordering::SeqCst);
@@ -156,7 +163,7 @@ fn it_opens_where_the_server_says_and_beats_on_time_and_on_changes() {
     assert_eq!(load.start, 115.4, "10 s before the kept place");
     assert!(load.url.ends_with("/api/stream/9?token=st&sid=s1"), "direct url");
     let info = server.last("POST /api/stream/9/playback-info").0;
-    assert!(!info.contains("startAt") && info.contains("audioStreamIndex=0"));
+    assert!(info.contains("&startAt=115&") && info.contains("audioStreamIndex=0"), "one conversion");
 
     let t = Instant::now();
     let secs = |s| t + Duration::from_secs(s);
@@ -461,6 +468,7 @@ struct FakePlayer {
     calls: Vec<String>,
     position: Position,
     seeking: bool,
+    subtitle: Option<SubtitleSource>,
 }
 
 impl Player for FakePlayer {
@@ -483,6 +491,7 @@ impl Player for FakePlayer {
         self.calls.push(format!("audio {index}"));
     }
     fn set_subtitle(&mut self, source: Option<&SubtitleSource>, _plain: bool) {
+        self.subtitle = source.cloned();
         self.calls.push(format!("subtitle {}", source.is_some()));
     }
     fn position(&self) -> Position {
@@ -601,6 +610,8 @@ fn detached() -> (Playback, Receiver<Command>, Sender<Update>) {
         worker,
         info,
         subtitle: None,
+        sources: Vec::new(),
+        prefs: Prefs::default(),
         ready: false,
         paused: None,
         number: 0,
@@ -653,7 +664,7 @@ fn a_track_picked_while_the_session_reopens_is_kept() {
     let open = |number| {
         let info = Info { audio: vec![AudioTrack::default(); 2], audio_index: Some(0), ..Default::default() };
         let load = Load { url: String::new(), start: 0.0, paused: false, audio_language: None, music: None, direct: false };
-        out.send(Update::Open(Box::new(Opened { number, info, load, subtitle: None }))).unwrap();
+        out.send(Update::Open(Box::new(Opened { number, info, load, subtitle: None, sources: Vec::new() }))).unwrap();
     };
     open(1);
     playback.sync(&mut player);
@@ -780,7 +791,7 @@ fn an_end_far_from_the_server_duration_is_a_broken_stream() {
     let mut player = FakePlayer::default();
     let info = Info { duration: 600.0, ..Default::default() };
     let load = Load { url: String::new(), start: 100.0, paused: false, audio_language: None, music: None, direct: false };
-    out.send(Update::Open(Box::new(Opened { number: 1, info, load, subtitle: None }))).unwrap();
+    out.send(Update::Open(Box::new(Opened { number: 1, info, load, subtitle: None, sources: Vec::new() }))).unwrap();
     playback.sync(&mut player);
     player.position.duration = 0.0;
     playback.sync(&mut player);
@@ -795,7 +806,7 @@ fn a_seek_made_while_the_session_reopens_is_kept() {
     let mut player = FakePlayer::default();
     let open = |number| {
         let load = Load { url: String::new(), start: 100.0, paused: false, audio_language: None, music: None, direct: false };
-        out.send(Update::Open(Box::new(Opened { number, info: Info::default(), load, subtitle: None }))).unwrap();
+        out.send(Update::Open(Box::new(Opened { number, info: Info::default(), load, subtitle: None, sources: Vec::new() }))).unwrap();
     };
     open(1);
     playback.sync(&mut player);
@@ -814,7 +825,7 @@ fn a_pause_asked_while_the_session_reopens_holds_for_the_next_file() {
     let mut player = FakePlayer::default();
     let open = |number| {
         let load = Load { url: String::new(), start: 0.0, paused: false, audio_language: None, music: None, direct: false };
-        out.send(Update::Open(Box::new(Opened { number, info: Info::default(), load, subtitle: None }))).unwrap();
+        out.send(Update::Open(Box::new(Opened { number, info: Info::default(), load, subtitle: None, sources: Vec::new() }))).unwrap();
     };
     open(1);
     playback.sync(&mut player);
@@ -1033,17 +1044,43 @@ fn leaving_a_resumed_film_at_once_keeps_its_place() {
     let (mut m, updates) = machine(&client, film());
     opened(&updates);
     report(&mut m, 115.4, false, t);
-    assert_eq!(server.beat()["positionSeconds"], 125.4);
+    assert_eq!(server.beat()["positionSeconds"], 115.4, "what shows");
+    m.finish();
+    assert_eq!(server.beat()["positionSeconds"], 125.4, "the kept place is saved");
+    assert!(server.beat()["playedAt"].is_u64());
+
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    report(&mut m, 115.4, false, t);
     report(&mut m, 126.0, false, t + Duration::from_secs(11));
     report(&mut m, 20.0, false, t + Duration::from_secs(12));
+    m.finish();
     assert_eq!(server.beat()["positionSeconds"], 20.0, "once passed, what shows");
 
     let (mut m, updates) = machine(&client, film());
     opened(&updates);
     report(&mut m, 115.4, false, t);
     m.handle(Command::Seek(20.0), t);
+    m.handle(Command::Forget, t);
     report(&mut m, 20.0, false, t);
+    m.finish();
     assert_eq!(server.beat()["positionSeconds"], 20.0, "the viewer went back");
+
+    // Another version, or a retry, takes the kept place over.
+    let (mut m, updates) = machine(&client, Request { start_at: Some(115.4), kept: Some(125.4), ..film() });
+    assert_eq!(opened(&updates).load.start, 115.4);
+    report(&mut m, 118.0, false, t);
+    m.finish();
+    assert_eq!(server.beat()["positionSeconds"], 125.4);
+
+    // A jump that is not the viewer's, the step back after a pause, keeps it.
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    report(&mut m, 118.0, false, t);
+    m.handle(Command::Seek(113.0), t);
+    report(&mut m, 113.0, false, t);
+    m.finish();
+    assert_eq!(server.beat()["positionSeconds"], 125.4);
 
     let (mut m, updates) = machine(&client, Request { start_at: Some(300.0), ..film() });
     assert_eq!(opened(&updates).load.start, 300.0, "a place given is that place");
@@ -1066,4 +1103,38 @@ fn a_step_back_stops_at_what_was_skipped() {
     assert_eq!(stepped_back(125.0, 10.0, markers), 115.0);
     assert_eq!(stepped_back(4.0, 10.0, markers), 0.0);
     assert_eq!(stepped_back(0.0, 10.0, Markers::default()), 0.0);
+}
+
+#[test]
+fn a_replay_shows_a_track_the_viewer_never_picked() {
+    let (server, client) = server("replay");
+    let prefs = Prefs { subtitle_mode: SubtitleMode::Off, subtitle_language: Some("fr".into()), ..Default::default() };
+    let mut playback = Playback::start(client.clone(), caps(), Request { prefs, ..film() });
+    let mut player = FakePlayer::default();
+    assert_eq!(playback.show_replay(&mut player), None, "nothing open");
+    drive(&mut playback, &mut player, |_| server.beats() == 1);
+    assert!(player.subtitle.is_none());
+
+    // The sound is English and has no track: the account's French, the file beside the film.
+    assert!(playback.show_replay(&mut player).is_some());
+    assert!(matches!(&player.subtitle, Some(SubtitleSource::Url(url)) if url.contains("/subtitles/41/download")));
+    assert_eq!(playback.info().subtitle_index, None, "the list still says off");
+    playback.end_replay(&mut player);
+    assert!(player.subtitle.is_none());
+    playback.show_replay(&mut player);
+    drop(playback.leave().join());
+    assert_eq!(server.beat()["subtitleId"], Value::Null);
+    cleanup(&client);
+}
+
+#[test]
+fn a_slow_resume_place_does_not_hold_the_start() {
+    let (server, client) = server("slow-place");
+    server.slow.store(true, Ordering::SeqCst);
+    let asked = Instant::now();
+    let (_m, updates) = machine(&client, film());
+    assert_eq!(opened(&updates).load.start, 125.4, "the server's own place");
+    assert!(asked.elapsed() < Duration::from_secs(3));
+    assert!(!server.last("POST /api/stream/9/playback-info").0.contains("startAt"));
+    cleanup(&client);
 }

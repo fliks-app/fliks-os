@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use fliks_core::playback::{Player, stepped_back};
 
-use super::Session;
+use super::{Session, credits_start};
 
 /// A shorter pause is not stepped back from: the jump itself costs a second on the box.
 const LONG_PAUSE: Duration = Duration::from_secs(30);
@@ -24,9 +24,16 @@ impl Session {
             }
         } else if self.paused_at.take().is_some_and(|at| at.elapsed() >= LONG_PAUSE) {
             let markers = self.playback.as_ref().map(|p| p.info().markers).unwrap_or_default();
-            let to = stepped_back(self.position.seconds, RECAP, markers);
-            if to < self.position.seconds {
-                self.seek(player, to);
+            let at = self.position.seconds;
+            let mut to = stepped_back(at, RECAP, markers);
+            // Back before the credits would offer again a next episode the viewer refused.
+            let (duration, credits) = (self.context().duration, credits_start(markers.outro, self.context().duration));
+            if duration > 0.0 && at >= credits {
+                to = to.max(credits);
+            }
+            // Exact: a keyframe may fall before a marker, or land in an intro.
+            if to < at {
+                self.step_back(player, to);
             }
         }
         match &mut self.playback {
@@ -36,6 +43,13 @@ impl Session {
         self.position.paused = paused;
         // With no session yet, `start` asks for it.
         self.held = paused && self.playback.is_none();
+    }
+
+    /// Not the viewer's move: the kept place of a resume still holds.
+    fn step_back(&mut self, player: &mut dyn Player, to: f64) {
+        self.leaves_replay(player, to);
+        player.seek_exact(to);
+        self.moved(to);
     }
 
     /// Paused where it is, even if it is still loading, and no next episode by itself.
@@ -55,6 +69,9 @@ mod tests {
     #[derive(Default)]
     struct Paused(bool, Vec<f64>);
 
+    /// A seek that may land on a keyframe is told apart: negative.
+    const ROUGH: f64 = -1.0;
+
     impl Player for Paused {
         fn load(&mut self, _: &Load) {}
         fn line_up(&mut self, _: Option<&Load>) {}
@@ -62,7 +79,9 @@ mod tests {
             self.0 = paused;
         }
         fn seek(&mut self, to: f64) {
-            assert!(self.0, "before it plays again");
+            self.1.push(to * ROUGH);
+        }
+        fn seek_exact(&mut self, to: f64) {
             self.1.push(to);
         }
         fn stop(&mut self) {}
@@ -109,6 +128,45 @@ mod tests {
         assert_eq!(replayed(31, 3.0, false), [0.0]);
         assert_eq!(replayed(31, 0.0, false), [0.0; 0]);
         assert_eq!(replayed(31, 100.0, true), [0.0; 0], "the viewer moved");
+    }
+
+    #[test]
+    fn a_step_back_stays_in_the_credits() {
+        let at = |seconds| {
+            let mut session = Session::new(1, Target { media: 1, episode: Some(2) });
+            let mut player = Paused::default();
+            session.picture_since = Some(Instant::now());
+            (session.position.seconds, session.position.duration) = (seconds, 600.0);
+            session.set_paused(&mut player, true);
+            session.paused_at = Instant::now().checked_sub(LONG_PAUSE);
+            session.set_paused(&mut player, false);
+            player.1
+        };
+        assert_eq!(at(592.0), [590.0]);
+        assert_eq!(at(597.0), [592.0], "exact: a keyframe could fall before the credits");
+        assert_eq!(at(589.0), [584.0], "not reached yet");
+    }
+
+    #[test]
+    fn a_chapter_is_exact_and_keeps_no_place() {
+        let mut session = Session::new(1, Target { media: 1, episode: None });
+        let mut player = Paused::default();
+        session.kept = Some(125.0);
+        session.seek_chapter(&mut player, 70.0);
+        session.viewer_seek(&mut player, 40.0);
+        assert_eq!((player.1, session.kept), (vec![70.0, 40.0 * ROUGH], None));
+    }
+
+    #[test]
+    fn a_step_back_keeps_the_place_of_a_resume() {
+        let mut session = Session::new(1, Target { media: 1, episode: None });
+        let mut player = Paused::default();
+        session.picture_since = Some(Instant::now());
+        (session.position.seconds, session.kept) = (117.0, Some(125.0));
+        session.set_paused(&mut player, true);
+        session.paused_at = Instant::now().checked_sub(LONG_PAUSE);
+        session.set_paused(&mut player, false);
+        assert_eq!((player.1, session.kept), (vec![112.0], Some(125.0)));
     }
 
     #[test]
