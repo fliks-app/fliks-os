@@ -6,7 +6,8 @@ Type=oneshot
 # An update on trial goes back at once.
 ExecStart=/usr/bin/fliks-update check-trial
 # Wakes the fetcher: a newer version may hold the fix.
-ExecStart=-/bin/touch /data/fliks/update/check
+# With the app's rights: a link left there gets root to write nothing.
+ExecStart=-/usr/bin/systemd-run --uid=fliks /bin/touch /data/fliks/update/check
 # The screen asks to leave the box on: try the app again, past its crash limit.
 ExecStart=-/usr/bin/systemd-run --on-active=10min --unit=fliks-retry /bin/sh -c 'systemctl reset-failed fliks-app; systemctl start fliks-app'
 ExecStart=/bin/sh -c 'printf "\033c\n\n\n   Un problème est survenu.\n   Something went wrong.\n\n   Réparation en cours, laissez la box branchée.\n   Repairing, leave the box plugged in.\n" > /dev/tty1'

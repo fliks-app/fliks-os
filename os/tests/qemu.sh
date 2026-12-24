@@ -1,10 +1,11 @@
 #!/bin/sh
 # Boots a release image in QEMU and runs a test in it: qemu.sh [BOARD] [SUITE], where SUITE is
-# guest, storage, hosting, own-disk or own-disk-first. Needs a finished release build.
+# guest, storage, hosting, own-disk, own-disk-first or trial-data. Needs a finished release build.
 # storage: tests/storage-guest.sh, with USB disks and a NAS (not on pi3).
 # hosting: tests/hosting-guest.sh, with the server file named by FLIKS_SERVER_FILE (not on pi3).
 # own-disk: tests/own-disk-guest.sh, the card as an SD card and its twin on USB (not on pi3);
 # own-disk-first: the same on the partitions of the first cards.
+# trial-data: a system on trial whose /data does not mount restarts without touching it (not on pi3).
 # pi3 boots its own kernel on QEMU's raspi3b, the others a generic one. Not a test of the hardware:
 # no firmware, display, Wi-Fi or Bluetooth here.
 set -eu
@@ -124,6 +125,21 @@ if [ "${suite%-first}" = own-disk ]; then
 	echo "$suite: ok"
 	exit
 fi
+if [ "$suite" = trial-data ]; then
+	data=$(($(sfdisk -d "$q/disk.img" | sed -n 's/.*start= *\([0-9]*\),.*name="data".*/\1/p') * 512))
+	# No superblock left, and the box told it is on trial.
+	dd if=/dev/zero of="$q/disk.img" bs=1 seek=$((data + 1024)) count=1024 conv=notrunc 2>/dev/null
+	cp "$q/disk.img" "$q/disk.orig"
+	docker run --rm --name fliks-os-qemu --user "$(id -u):$(id -g)" -v "$q:/q" fliks-os-qemu:trixie \
+		timeout 600 qemu-system-aarch64 "$@" -nic none -nographic -no-reboot -append "$cmd systemd.setenv=FLIKS_BOOT=/bin/true" |
+		tee "$q/boot-trial-data.log"
+	grep -q "Restarting system" "$q/boot-trial-data.log" || { echo "FAIL: no restart"; exit 1; }
+	! grep -q "=== " "$q/boot-trial-data.log" || { echo "FAIL: the start went on"; exit 1; }
+	cmp -n 67108864 -i "$data" "$q/disk.img" "$q/disk.orig" || { echo "FAIL: the data partition was written"; exit 1; }
+	rm "$q/disk.orig"
+	echo "trial-data: ok"
+	exit
+fi
 if [ "$suite" = storage ]; then
 	# Root in the container for the NAS, whose folders are in memory.
 	docker run --rm --name fliks-os-qemu-storage --tmpfs /nas \
@@ -137,7 +153,7 @@ if [ "$suite" = hosting ]; then
 	# A port of its own and a stick, so that what the server shows and reads can be looked at.
 	log=$q/boot-hosting.log name=fliks-os-qemu-hosting
 	file=$(realpath "${FLIKS_SERVER_FILE:?the server file, a squashfs}")
-	"$os/tests/hosting-updates.sh" "$file" "$q/updates.img"
+	"$os/tests/hosting-updates.sh" "$file" "$images" "$q/updates.img"
 	truncate -s 64M "$q/stick.img"
 	docker run --rm --user "$(id -u):$(id -g)" -v "$q:/q" fliks-os-qemu:trixie sh -c '/sbin/mkfs.vfat -F 32 -n STICK /q/stick.img >/dev/null'
 	set -- "$@" -drive if=none,file=/server.squashfs,format=raw,id=d2,readonly=on -device virtio-blk-device,drive=d2 \
