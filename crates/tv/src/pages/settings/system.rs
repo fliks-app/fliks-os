@@ -126,7 +126,7 @@ impl Pane for System {
     fn refresh(&mut self, _tick: u32, cx: &mut Cx) {
         self.update = cx.sys.updates().read();
         self.weak_power = health::weak_power();
-        self.cursor.set(items(&self.update), Vec::new());
+        self.cursor.set_back(items(&self.update));
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) -> bool {

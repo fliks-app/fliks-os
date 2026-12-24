@@ -102,7 +102,7 @@ pub enum Cmd {
     Sound,
     AskReset,
     Standby,
-    Restart,
+    AskRestart,
 }
 
 /// What a page works with.

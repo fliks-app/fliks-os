@@ -941,6 +941,15 @@ msgstr "Redémarrer"
 
 # system
 
+msgid "Reset not finished"
+msgstr "Réinitialisation incomplète"
+
+msgid "Some data could not be erased"
+msgstr "Des données n’ont pas été effacées"
+
+msgid "Restart the box?"
+msgstr "Redémarrer la box ?"
+
 msgid "OK"
 msgstr "OK"
 

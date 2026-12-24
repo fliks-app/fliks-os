@@ -79,7 +79,7 @@ impl Pane for Power {
                 return true;
             }
             Item::Standby => cx.cmds.push(Cmd::Standby),
-            Item::Restart => cx.cmds.push(Cmd::Restart),
+            Item::Restart => cx.cmds.push(Cmd::AskRestart),
             Item::PauseWithTv => power.pause_with_tv = !power.pause_with_tv,
             Item::WakeTv => power.wake_tv = !power.wake_tv,
             Item::TvVolume => power.tv_volume = !power.tv_volume,
