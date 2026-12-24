@@ -2,7 +2,7 @@
 set -e
 board=$(dirname "$0")
 cd "$BINARIES_DIR"
-cp "$TARGET_DIR/etc/fliks-device" .
+cp "$TARGET_DIR/etc/fliks-device" "$TARGET_DIR/etc/fliks/release" .
 printf '[all]\ntryboot_a_b=1\nboot_partition=2\n[tryboot]\nboot_partition=3\n' > autoboot.txt
 for s in a b; do sed "s/@SLOT@/${s^^}/" "$board/cmdline.txt" > cmdline-$s.txt; done
 if [ -e "$TARGET_DIR/usr/bin/dropbear" ]; then
