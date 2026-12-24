@@ -129,6 +129,24 @@ const FADE: Duration = Duration::from_millis(600);
 /// What a TV stays black for after its rate changed: the film waits for it.
 const RESYNC: Duration = Duration::from_secs(2);
 
+/// A file's place in mpv's playlist.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Entry {
+    /// Its `loadfile` is still queued, under this number.
+    Asked(u64),
+    Id(i64),
+}
+
+impl Entry {
+    const NONE: Self = Self::Id(-1);
+
+    fn answer(&mut self, request: u64, id: i64) {
+        if *self == Self::Asked(request) {
+            *self = Self::Id(id);
+        }
+    }
+}
+
 pub struct Video {
     mpv: Rc<Mpv>,
     surface: Rc<Surface>,
@@ -157,10 +175,10 @@ pub struct Video {
     /// What mpv was last told: telling it again would cut the sound.
     mix: RefCell<Option<Mix>>,
     jumps: Jumps,
-    /// mpv's playlist entry of the last `load`; events of any other are dropped.
-    entry: i64,
+    /// The last `load`'s; events of any other are dropped.
+    entry: Entry,
     /// The entry chained behind it.
-    chained: Option<i64>,
+    chained: Option<Entry>,
     /// Where the file last broke off.
     broke: Option<f64>,
     current: bool,
@@ -257,7 +275,7 @@ impl Video {
             music: Cell::new(false),
             mix: RefCell::default(),
             jumps: Jumps::default(),
-            entry: -1,
+            entry: Entry::NONE,
             chained: None,
             broke: None,
             current: false,
@@ -299,7 +317,7 @@ impl Video {
     }
 
     fn forget(&mut self) {
-        (self.entry, self.chained, self.current, self.ready, self.broke) = (-1, None, false, false, None);
+        (self.entry, self.chained, self.current, self.ready, self.broke) = (Entry::NONE, None, false, false, None);
         self.loaded = None;
         self.jumps.cancel();
         self.away.stop();
@@ -610,9 +628,9 @@ impl Player for Video {
         self.filter();
         self.loaded = Some(load.clone());
         let paused = self.away.load(load.music.is_none(), load.paused);
-        self.mpv.command_now(&["loadfile", &load.url, "replace", "-1", &options(&Load { paused, ..load.clone() })]);
+        let options = options(&Load { paused, ..load.clone() });
+        self.entry = Entry::Asked(self.mpv.load(&["loadfile", &load.url, "replace", "-1", &options]));
         self.chained = None;
-        self.entry = self.mpv.ask("playlist/0/id").and_then(|id| id.parse().ok()).unwrap_or(-1);
         (self.current, self.ready, self.sought) = (false, false, true);
         self.jumps = Jumps::default();
         self.last = Position { seconds: load.start, duration: 0.0, paused };
@@ -621,12 +639,8 @@ impl Player for Video {
 
     fn line_up(&mut self, load: Option<&Load>) {
         // Keeps the current file only.
-        self.mpv.command_now(&["playlist-clear"]);
-        self.chained = load.and_then(|load| {
-            self.mpv.command_now(&["loadfile", &load.url, "append-play", "-1", &options(load)]);
-            let count: usize = self.mpv.ask("playlist-count")?.parse().ok()?;
-            self.mpv.ask(&format!("playlist/{}/id", count.checked_sub(1)?))?.parse().ok()
-        });
+        self.mpv.command(&["playlist-clear"]);
+        self.chained = load.map(|load| Entry::Asked(self.mpv.load(&["loadfile", &load.url, "append-play", "-1", &options(load)])));
     }
 
     /// With no TV the film stays paused: this then says whether it plays once the TV is back.
@@ -709,7 +723,11 @@ impl Player for Video {
         }
         while let Some(happened) = self.mpv.next() {
             match happened {
-                Happened::Started(entry) => self.current = entry == self.entry,
+                Happened::Loaded { request, entry } => {
+                    self.entry.answer(request, entry);
+                    self.chained.iter_mut().for_each(|c| c.answer(request, entry));
+                }
+                Happened::Started(entry) => self.current = self.entry == Entry::Id(entry),
                 Happened::Restarted if self.current => {
                     let seeking = self.mpv.ask("seeking");
                     let at = self.mpv.ask("time-pos").and_then(|v| v.parse().ok());
@@ -734,7 +752,7 @@ impl Player for Video {
                     let turn = turn(number("video-params/rotate"), size);
                     if let Some(screen) = self.screen.as_ref().filter(|_| turn != Turn::Plane) {
                         if turn == Turn::Never {
-                            self.mpv.command_now(&["stop"]);
+                            self.mpv.command(&["stop"]);
                             (self.current, self.ready) = (false, false);
                             return Some(PlayerEvent::Unplayable);
                         }
@@ -743,7 +761,7 @@ impl Player for Video {
                     self.match_rate();
                     return Some(PlayerEvent::Ready);
                 }
-                Happened::Finished { entry, failed, left } if entry == self.entry => {
+                Happened::Finished { entry, failed, left } if self.entry == Entry::Id(entry) => {
                     self.jumps = Jumps::default();
                     let cut = broke_off(self.last, !self.surface.active.get(), self.broke);
                     self.broke = cut.then_some(self.last.seconds);
@@ -754,7 +772,7 @@ impl Player for Video {
                     let end = ending(self.surface.active.get(), failed, opened, unshown, cut, left);
                     if end != PlayerEvent::Ended {
                         // The session opens this file again: the chained one must not start.
-                        next.inspect(|_| self.mpv.command_now(&["stop"]));
+                        next.inspect(|_| self.mpv.command(&["stop"]));
                         return Some(end);
                     }
                     if let Some(next) = next {
@@ -860,7 +878,7 @@ mod tests {
         if old {
             command.remove(3);
         }
-        mpv.command_now(&command);
+        mpv.load(&command);
         mpv
     }
 

@@ -76,6 +76,25 @@ struct EndFile {
 }
 
 #[repr(C)]
+union NodeValue {
+    int64: i64,
+    list: *const NodeList,
+}
+
+#[repr(C)]
+struct Node {
+    value: NodeValue,
+    format: c_int,
+}
+
+#[repr(C)]
+struct NodeList {
+    num: c_int,
+    values: *const Node,
+    keys: *const *const c_char,
+}
+
+#[repr(C)]
 struct Hook {
     name: *const c_char,
     id: u64,
@@ -89,7 +108,6 @@ unsafe extern "C" {
     fn mpv_set_option_string(mpv: *mut c_void, name: *const c_char, value: *const c_char) -> c_int;
     fn mpv_initialize(mpv: *mut c_void) -> c_int;
     fn mpv_terminate_destroy(mpv: *mut c_void);
-    fn mpv_command(mpv: *mut c_void, args: *const *const c_char) -> c_int;
     fn mpv_command_async(mpv: *mut c_void, reply: u64, args: *const *const c_char) -> c_int;
     fn mpv_observe_property(mpv: *mut c_void, group: u64, name: *const c_char, format: c_int) -> c_int;
     fn mpv_unobserve_property(mpv: *mut c_void, group: u64) -> c_int;
@@ -114,11 +132,18 @@ unsafe extern "C" {
 }
 const LC_NUMERIC: c_int = 1;
 const FORMAT_STRING: c_int = 1;
+const FORMAT_INT64: c_int = 4;
+const FORMAT_NODE_MAP: c_int = 8;
 const OPTION_NOT_FOUND: c_int = -5;
 const UPDATE_FRAME: u64 = 1;
 
 /// What `next` hands back.
 pub enum Happened {
+    /// The playlist entry of the `load` that returned `request`; -1 when it failed.
+    Loaded {
+        request: u64,
+        entry: i64,
+    },
     Started(i64),
     Restarted,
     /// `eof` or a failure; a stop or a replacement says nothing.
@@ -182,6 +207,7 @@ pub struct Mpv {
     values: RefCell<HashMap<String, String>>,
     happened: RefCell<VecDeque<Happened>>,
     left: Cell<Left>,
+    requests: Cell<u64>,
 }
 
 impl Mpv {
@@ -195,7 +221,7 @@ impl Mpv {
         if raw.is_null() {
             return Err("mpv_create failed".into());
         }
-        let mpv = Self { raw, values: RefCell::default(), happened: RefCell::default(), left: Cell::default() };
+        let mpv = Self { raw, values: RefCell::default(), happened: RefCell::default(), left: Cell::default(), requests: Cell::default() };
         for (name, value) in options {
             let (n, v) = (CString::new(*name).unwrap_or_default(), CString::new(*value).unwrap_or_default());
             // SAFETY: live handle and C strings.
@@ -224,22 +250,24 @@ impl Mpv {
         unsafe { mpv_set_wakeup_callback(self.raw, Some(wakeup), Box::into_raw(Box::new(notify)).cast()) }
     }
 
-    /// Does not wait for the player, which may itself be waiting for this thread to draw.
+    /// Queued, so in the order given. No call that waits: it runs ahead of the queue, and the player
+    /// may itself be waiting for this thread to draw.
     pub fn command(&self, args: &[&str]) {
-        let Some(owned) = c_strings(args) else { return };
-        // SAFETY: a NULL-terminated array of C strings, which mpv copies.
-        let code = unsafe { mpv_command_async(self.raw, 0, pointers(&owned).as_mut_ptr()) };
-        // Never says what the arguments were: a URL holds a token.
-        if let Err(e) = check(code, args.first().unwrap_or(&"")) {
-            eprintln!("{e}");
-        }
+        self.queue(0, args);
     }
 
-    /// Waits until the command has run; not for anything done while a picture is moving.
-    pub fn command_now(&self, args: &[&str]) {
+    /// A `loadfile`, whose playlist entry comes as [`Happened::Loaded`] with the number returned.
+    pub fn load(&self, args: &[&str]) -> u64 {
+        self.requests.set(self.requests.get() + 1);
+        self.queue(self.requests.get(), args);
+        self.requests.get()
+    }
+
+    fn queue(&self, request: u64, args: &[&str]) {
         let Some(owned) = c_strings(args) else { return };
-        // SAFETY: a NULL-terminated array of C strings.
-        let code = unsafe { mpv_command(self.raw, pointers(&owned).as_mut_ptr()) };
+        // SAFETY: a NULL-terminated array of C strings, which mpv copies.
+        let code = unsafe { mpv_command_async(self.raw, request, pointers(&owned).as_mut_ptr()) };
+        // Never says what the arguments were: a URL holds a token.
         if let Err(e) = check(code, args.first().unwrap_or(&"")) {
             eprintln!("{e}");
         }
@@ -304,6 +332,13 @@ impl Mpv {
                         let s = |p| CStr::from_ptr(p).to_string_lossy();
                         eprint!("mpv {} [{}] {}", s(m.level), s(m.prefix), redact(&s(m.text)));
                         continue;
+                    }
+                    5 if event.userdata != 0 => {
+                        if let Err(e) = check(event.error, "loadfile") {
+                            eprintln!("{e}");
+                        }
+                        let entry = if event.error < 0 { None } else { entry_of(&*event.data.cast::<Node>()) };
+                        Happened::Loaded { request: event.userdata, entry: entry.unwrap_or(-1) }
                     }
                     6 => Happened::Started((*event.data.cast::<StartFile>()).entry),
                     7 => {
@@ -537,6 +572,23 @@ impl Drop for Render {
     }
 }
 
+/// `playlist_entry_id` of what `loadfile` answers.
+///
+/// # Safety
+/// `result` is a node as mpv built it, still valid.
+unsafe fn entry_of(result: &Node) -> Option<i64> {
+    if result.format != FORMAT_NODE_MAP {
+        return None;
+    }
+    // SAFETY: a map holds `num` keys and as many values.
+    unsafe {
+        let list = &*result.value.list;
+        let at = (0..list.num.max(0) as usize).find(|&i| CStr::from_ptr(*list.keys.add(i)) == c"playlist_entry_id");
+        let value = &*list.values.add(at?);
+        if value.format == FORMAT_INT64 { Some(value.value.int64) } else { None }
+    }
+}
+
 /// The largest `cache-end` of the state: `demuxer-cache-time` is that of the stream with the least.
 fn last_data(state: &str) -> Option<f64> {
     let ends = state.split("\"cache-end\":").skip(1);
@@ -545,6 +597,37 @@ fn last_data(state: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_file_loaded_behind_a_stop_still_plays() {
+        let film = std::env::temp_dir().join(format!("fliks-order-{}.wav", std::process::id()));
+        let mut wav = b"RIFF\xa4\x38\x01\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\x80\x38\x01\0".to_vec();
+        wav.resize(wav.len() + 80_000, 128);
+        std::fs::write(&film, wav).unwrap();
+        let mpv = super::Mpv::new(&[("config", "no"), ("vo", "null"), ("ao", "null")]).unwrap();
+        // The core is busy with what is queued: a call that waits for it would run ahead of the stop.
+        let list = film.with_extension("m3u");
+        std::fs::write(&list, "a.wav\n".repeat(20_000)).unwrap();
+        mpv.command(&["loadlist", &list.to_string_lossy(), "append"]);
+        (0..200).for_each(|_| mpv.command(&["playlist-shuffle"]));
+        mpv.command(&["stop"]);
+        let request = mpv.load(&["loadfile", &film.to_string_lossy()]);
+        let (mut asked, mut started) = (None, None);
+        for _ in 0..40 {
+            while let Some(happened) = mpv.next() {
+                match happened {
+                    super::Happened::Loaded { request: r, entry } if r == request => asked = Some(entry),
+                    super::Happened::Started(entry) => started = Some(entry),
+                    _ => {}
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(mpv.ask("path").is_some(), "the late stop closed the new file");
+        assert!(asked.is_some() && asked == started, "{asked:?} {started:?}");
+        std::fs::remove_file(&list).unwrap();
+        std::fs::remove_file(&film).unwrap();
+    }
+
     #[test]
     fn a_change_over_the_film_is_drawn_with_the_next_two_images() {
         let surface = super::Surface::default();
