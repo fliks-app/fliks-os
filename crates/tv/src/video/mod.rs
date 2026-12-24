@@ -242,9 +242,9 @@ impl Video {
     /// Asks the screen for the film's rate and HDR signal, and holds the film while it changes.
     fn match_rate(&mut self) {
         let Some(screen) = &self.screen else { return };
-        // Asked of mpv: they are not among the followed values.
+        // Asked of mpv: they are not among the followed values. "out" is after the filters.
         let rate = self.mpv.ask("container-fps").and_then(|v| v.parse().ok());
-        let transfer = match self.mpv.ask("video-params/gamma").as_deref() {
+        let transfer = match self.mpv.ask("video-out-params/gamma").as_deref() {
             Some("pq") => Some(Transfer::Pq),
             Some("hlg") => Some(Transfer::Hlg),
             _ => None,
@@ -686,7 +686,8 @@ impl Drop for Video {
 
 /// The film's mastering values as [`Signal::light`] takes them.
 fn light(value: impl Fn(&str) -> Option<f64>) -> [u16; 4] {
-    let [max, min, cll, fall] = ["max-luma", "min-luma", "max-cll", "max-fall"].map(|n| value(&format!("video-params/{n}")).unwrap_or(0.0));
+    let [max, min, cll, fall] =
+        ["max-luma", "min-luma", "max-cll", "max-fall"].map(|n| value(&format!("video-out-params/{n}")).unwrap_or(0.0));
     // mpv puts PQ's own ceiling where the film says nothing.
     let max = if max < 9999.0 { max } else { 0.0 };
     [max, min * 10000.0, cll, fall].map(|v| v.round() as u16)
