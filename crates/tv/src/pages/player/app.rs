@@ -163,6 +163,11 @@ impl App {
                     self.replace(target, None, Load { file: Some(file), ..Load::default() });
                 }
             }
+            Some(Leave::SoundDelay(steps)) => {
+                self.cx.sound.shift_delay(steps, &mut self.cx.prefs.settings.sound);
+                self.cx.save_prefs();
+                self.apply_sound();
+            }
             Some(Leave::SignIn) => {
                 self.close_player();
                 self.go_code();
@@ -174,6 +179,7 @@ impl App {
     pub fn player_tick(&mut self) {
         let Some(session) = self.playing.as_mut() else { return };
         let mut sheet = None;
+        session.sound_delay = self.cx.sound.delay(&self.cx.prefs.settings.sound);
         let leave = session.tick(&mut self.video, &mut sheet);
         let failed = session.unanswered();
         let (id, due) = (session.id, !session.released && session.picture_since.is_some_and(|at| at.elapsed() >= RELEASE));

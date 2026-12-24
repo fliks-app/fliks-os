@@ -12,7 +12,6 @@ enum Item {
     Output(String),
     Channels,
     Passthrough,
-    Delay,
     Night,
     Voices,
     Level,
@@ -28,7 +27,7 @@ pub struct Sound {
 /// The rows under the outputs.
 fn settings(cx: &Cx) -> Vec<Item> {
     let passthrough = cx.sound.passes_through().then_some(Item::Passthrough);
-    let rest = [Item::Delay, Item::Night, Item::Voices, Item::Level];
+    let rest = [Item::Night, Item::Voices, Item::Level];
     [Item::Channels].into_iter().chain(passthrough).chain(rest).collect()
 }
 
@@ -40,10 +39,6 @@ fn setting_row(item: &Item, cx: &Cx) -> Row {
         Item::Night => switch(Title::Night, choice.night),
         Item::Voices => switch(Title::Voices, choice.voices),
         Item::Level => switch(Title::Level, choice.level),
-        Item::Delay => {
-            let value = format!("{:+} ms", cx.sound.delay(choice));
-            Row { title: Title::Delay, stepper: true, value_text: value.into(), ..row() }
-        }
         _ => choice_row(Title::Speakers, &options(cx)),
     }
 }
@@ -92,16 +87,6 @@ impl Pane for Sound {
 
     fn key(&mut self, key: Key, cx: &mut Cx) -> bool {
         self.follow(cx);
-        let step = match key {
-            Key::Left => -1,
-            Key::Right => 1,
-            _ => 0,
-        };
-        if step != 0 && self.cursor.current() == Some(&Item::Delay) {
-            cx.sound.shift_delay(step, &mut cx.prefs.settings.sound);
-            Self::changed(cx);
-            return true;
-        }
         if key != Key::Ok {
             return self.cursor.press(key);
         }
@@ -128,7 +113,7 @@ impl Pane for Sound {
                 choice.level ^= true;
                 Self::changed(cx);
             }
-            Some(Item::Delay) | None => {}
+            None => {}
         }
         true
     }

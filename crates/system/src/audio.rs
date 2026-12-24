@@ -81,7 +81,8 @@ pub struct Mix {
     pub filters: String,
 }
 
-const DELAY_STEP: i32 = 25;
+/// What one press moves the delay by, in milliseconds.
+pub const DELAY_STEP: i32 = 25;
 const DELAY_MOST: i32 = 1000;
 
 /// FFmpeg's filters for the comfort choices, in the order the sound goes through them.

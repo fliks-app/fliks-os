@@ -83,7 +83,7 @@ global Format {
         return (t < 0 ? "−" : t > 0 ? "+" : "") + @tr("{}.{}", floor(abs(t) / 10), mod(abs(t), 10)) + " s";
     }
     public pure function choice(c: PlayerChoice) -> string {
-        return c.kind == 1 ? @tr("Delay") : c.kind == 2 ? @tr("Speed: {}", c.label)
+        return c.kind == 1 || c.kind == 7 ? @tr("Delay") : c.kind == 2 ? @tr("Speed: {}", c.label)
             : c.kind == 3 ? @tr("Zoom to fill") : c.kind == 4 ? @tr("Chapters") : c.kind == 5 ? @tr("Version")
             : c.kind == 6 ? Format.time(c.flags) + "  " + (c.label != "" ? c.label : @tr("Chapter {}", c.channels))
             : c.off ? @tr("Off") : c.automatic ? @tr("Automatic") : c.label != "" ? c.label + (c.eco ? " · " + @tr("Slow connection") : "")
@@ -296,8 +296,8 @@ component Choices inherits Rectangle {
                     check: row.current,
                     focused: PlayerData.menu-row == i,
                     text: Format.choice(row) + (row.title != "" && row.label == "" && !row.off ? " · " + row.title : ""),
-                    stepper: row.kind == 1,
-                    value-text: row.kind == 1 ? Format.seconds(row.channels) : "",
+                    stepper: row.kind == 1 || row.kind == 7,
+                    value-text: row.kind == 1 ? Format.seconds(row.channels) : row.kind == 7 ? row.label : "",
                 };
             }
         }
