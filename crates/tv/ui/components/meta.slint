@@ -12,6 +12,7 @@ export component TitleArt inherits Rectangle {
     out property <float> logo-ratio: meta.logo.width > 0 ? meta.logo.height / meta.logo.width : 0;
     // Measures the name, for a caller that stacks things under it.
     name := Text {
+        max-lines: 2;
         width: root.width;
         text: root.meta.title;
         font-size: root.title-size;
@@ -28,6 +29,7 @@ export component TitleArt inherits Rectangle {
         vertical-alignment: root.from-top ? top : bottom;
     }
     if meta.show-title: Label {
+        max-lines: 2;
         width: parent.width;
         height: parent.height;
         vertical-alignment: root.from-top ? top : bottom;
