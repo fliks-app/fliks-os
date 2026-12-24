@@ -109,6 +109,11 @@ impl UserMaps {
         codes.filter(move |(_, l)| l.0 == key).map(|(&code, _)| code)
     }
 
+    /// Whether any remote, connected or not, was taught `key`.
+    pub fn anyone_taught(&self, key: Key) -> bool {
+        self.0.values().flat_map(BTreeMap::values).any(|l| l.0 == key)
+    }
+
     pub fn reset(&mut self, id: DeviceId) {
         self.0.remove(&id.to_string());
     }

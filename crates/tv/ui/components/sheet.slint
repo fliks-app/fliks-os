@@ -255,7 +255,7 @@ export component RowView inherits Rectangle {
         : data.sub == Sub.going-back ? @tr("Going back in {} s", data.text)
         : data.sub == Sub.replay ? @tr("Even when off, shown after going back up to 30 s")
         : data.sub == Sub.hides-spoilers ? @tr("For films and episodes not watched yet, on all your devices")
-        : data.sub == Sub.set-on ? @tr("Set on “{}”", data.text)
+        : data.sub == Sub.set-on ? data.text == "" ? @tr("Set on a remote that is off") : @tr("Set on “{}”", data.text)
         : data.sub == Sub.asks-then-sleeps ? @tr("After 3 episodes or 4 h without a button. With no answer, the box turns off later")
         : data.sub == Sub.asks-then-stops ? @tr("After 3 episodes or 4 h without a button. With no answer, playback stops")
         : "";

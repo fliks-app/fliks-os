@@ -1537,3 +1537,6 @@ msgstr "Rien n’a été enregistré"
 
 msgid "“{}” would have no button left"
 msgstr "« {} » n’aurait plus aucune touche"
+
+msgid "Set on a remote that is off"
+msgstr "Réglée sur une télécommande éteinte"

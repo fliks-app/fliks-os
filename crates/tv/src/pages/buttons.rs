@@ -61,7 +61,7 @@ pub fn name_of<'a>(remotes: &'a [Remote], id: DeviceId, tv: &'a str) -> Option<&
     remotes.iter().find(|r| r.0 == id).map(|r| r.1.as_deref().unwrap_or(tv))
 }
 
-/// Whose buttons were taught `key`.
+/// Whose buttons were taught `key`, among the connected remotes.
 fn taught_on(maps: &UserMaps, remotes: &[Remote], key: Key, tv: &str) -> String {
     let taught = remotes.iter().filter(|r| maps.taught(r.0, key).next().is_some());
     taught.filter_map(|r| name_of(remotes, r.0, tv)).collect::<Vec<_>>().join(", ")
@@ -160,7 +160,8 @@ impl Page for ButtonsPage {
         let tv = window.global::<WelcomeData>().get_tv_remote();
         let rows = KEYS.iter().map(|&key| {
             let on = taught_on(&maps, &self.remotes, key, &tv);
-            let sub = if on.is_empty() { Sub::None } else { Sub::SetOn };
+            // A remote asleep has no name, but what it was taught still holds.
+            let sub = if maps.anyone_taught(key) { Sub::SetOn } else { Sub::None };
             Row { key: remote_key(key), sub, text: on.into(), chevron: true, ..row() }
         });
         let focus = match current {
@@ -193,6 +194,8 @@ mod tests {
         maps.learn(A, 400, Key::Menu);
         maps.learn(B, 401, Key::Menu);
         assert_eq!(taught_on(&maps, &remotes, Key::Menu, "TV"), "A, TV");
+        assert_eq!(taught_on(&maps, &[], Key::Menu, "TV"), "");
+        assert!(maps.anyone_taught(Key::Menu) && !maps.anyone_taught(Key::Home));
     }
 
     #[test]
