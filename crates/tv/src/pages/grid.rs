@@ -41,6 +41,7 @@ pub enum Set {
 #[derive(Clone, PartialEq)]
 enum Pick {
     View(View),
+    Unwatched,
     Genre(Option<String>),
     Sort(Title),
 }
@@ -152,6 +153,8 @@ pub struct GridPage {
     total: usize,
     pages: usize,
     loading: bool,
+    /// Re-reads of the list not answered yet: a next page asked then would have them thrown away.
+    refreshing: usize,
     loaded: bool,
     focus: Focus,
     follow: Follow,
@@ -160,6 +163,8 @@ pub struct GridPage {
     width: f32,
     genres: Vec<String>,
     genre: Option<String>,
+    /// Only what was not watched; films and shows.
+    unwatched: bool,
     sort: Title,
     zone: Zone,
     /// The list of the views, or that of "Sort and filter", is open.
@@ -204,6 +209,7 @@ impl GridPage {
             total: 0,
             pages: 0,
             loading: false,
+            refreshing: 0,
             loaded: false,
             focus: Focus::grid(0, 1),
             follow: Follow::default(),
@@ -211,6 +217,7 @@ impl GridPage {
             width: 1.0,
             genres: Vec::new(),
             genre: None,
+            unwatched: false,
             sort: view.sorts().first().copied().unwrap_or(Title::None),
             zone: Zone::Items,
             picking: false,
@@ -239,8 +246,9 @@ impl GridPage {
             _ => ("added", "DESC"),
         };
         let genre = self.genre.as_deref().map(|g| format!("&genre={}", encode(g))).unwrap_or_default();
+        let unwatched = if self.unwatched { "&excludeWatched=true" } else { "" };
         let range = format!("libraryId={}&limit={limit}&page={page}", self.library);
-        let titles = |kind: &str| format!("/api/media?{range}{kind}&sortBy={sort}&sortOrder={order}{genre}");
+        let titles = |kind: &str| format!("/api/media?{range}{kind}&sortBy={sort}&sortOrder={order}{genre}{unwatched}");
         match self.view {
             View::Titles => titles(""),
             View::Movies => titles("&type=movie"),
@@ -276,14 +284,44 @@ impl GridPage {
         }
         let path = self.path(1, self.pages * PAGE_SIZE);
         let (asked, view, set, kinds) = (path.clone(), self.view, self.set, self.kinds.clone());
-        cx.extra(
+        self.refreshing += 1;
+        cx.spawn(
             move |c| ask(c, view, set, &kinds, &path),
-            move |page: &mut Self, _, found| {
-                if !page.loading && page.view == view && page.path(1, page.pages * PAGE_SIZE) == asked {
-                    page.replace(found);
-                }
+            move |page: &mut Self, cx, found| {
+                let found = match found {
+                    Ok(found) => Some(found),
+                    Err(Error::SignedOut) => {
+                        cx.cmds.push(Cmd::SignIn);
+                        None
+                    }
+                    Err(e) => {
+                        if e.passes() {
+                            cx.cmds.push(Cmd::Partial);
+                        }
+                        None
+                    }
+                };
+                page.refreshed(view, &asked, found);
             },
         );
+    }
+
+    /// The list read again, `None` when it could not be had.
+    fn refreshed(&mut self, view: View, asked: &str, found: Option<(Vec<Item>, Option<usize>)>) {
+        self.refreshing -= 1;
+        if let Some(found) = found
+            && !self.loading
+            && self.view == view
+            && self.path(1, self.pages * PAGE_SIZE) == asked
+        {
+            self.replace(found);
+        }
+    }
+
+    /// The focus is near the last title read, and the next page can be asked.
+    fn wants_more(&self) -> bool {
+        let near_end = (self.focus.row() + 8) * self.cols >= self.items.len();
+        near_end && !self.loading && self.refreshing == 0 && self.items.len() < self.total
     }
 
     fn replace(&mut self, (items, total): (Vec<Item>, Option<usize>)) {
@@ -354,6 +392,7 @@ impl GridPage {
             page.view = view;
             page.sort = view.sorts().first().copied().unwrap_or(Title::None);
             page.genre = None;
+            page.unwatched = false;
             page.items.clear();
             (page.pages, page.total, page.loaded) = (0, 0, false);
             (page.focus, page.cols) = (Focus::grid(0, 1), 1);
@@ -398,6 +437,7 @@ impl GridPage {
     fn pick(&mut self, cx: &mut Cx) {
         match self.picks.current().cloned() {
             Some(Pick::View(view)) => return self.show(view, cx),
+            Some(Pick::Unwatched) => self.unwatched = !self.unwatched,
             Some(Pick::Genre(genre)) => self.genre = genre,
             Some(Pick::Sort(sort)) => {
                 self.sort = sort;
@@ -460,16 +500,19 @@ impl GridPage {
         let narrows = !self.genres.is_empty() && !matches!(self.view, View::Songs | View::Artists | View::Playlists);
         let picks: Vec<Pick> = match zone {
             Zone::View => self.views.iter().copied().map(Pick::View).collect(),
-            Zone::Filter => self.view.sorts().iter().copied().map(Pick::Sort).chain(genres.filter(|_| narrows)).collect(),
+            Zone::Filter => {
+                let unwatched = self.view.video().then_some(Pick::Unwatched).into_iter();
+                unwatched.chain(self.view.sorts().iter().copied().map(Pick::Sort)).chain(genres.filter(|_| narrows)).collect()
+            }
             _ => return,
         };
         self.picks.set(picks.clone(), Vec::new());
         let head = |head| Row { kind: RowKind::Header, head, ..row() };
         let (mut rows, mut focus) = (Vec::new(), None);
-        for (i, pick) in picks.iter().enumerate() {
+        for pick in &picks {
             match pick {
                 Pick::Genre(None) => rows.push(head(Head::Genre)),
-                Pick::Sort(_) if i == 0 => rows.push(head(Head::Sort)),
+                Pick::Sort(sort) if self.view.sorts().first() == Some(sort) => rows.push(head(Head::Sort)),
                 _ => {}
             }
             if self.picking && self.picks.current() == Some(pick) {
@@ -480,6 +523,7 @@ impl GridPage {
                     let (title, icon) = self.named(*view);
                     Row { title, icon, check: self.coming.unwrap_or(self.view) == *view, ..row() }
                 }
+                Pick::Unwatched => Row { title: Title::Unwatched, switch: true, on: self.unwatched, ..row() },
                 Pick::Genre(None) => Row { title: Title::EveryGenre, check: self.genre.is_none(), ..row() },
                 Pick::Genre(Some(g)) => Row { text: g.as_str().into(), check: self.genre.as_ref() == Some(g), ..row() },
                 Pick::Sort(sort) => Row { title: *sort, check: self.sort == *sort, ..row() },
@@ -537,7 +581,7 @@ impl GridPage {
             let (thing, kind) = match item {
                 Item::Title(media) | Item::Set(_, media) if media.kind != Kind::Album => {
                     let (image, loaded) = draw::ready(&mut cx.images, draw::poster(media, width.round() as u32));
-                    cells.push(Card { title: media.title.as_str().into(), image, loaded, x, row, shown: true, focused, ..Card::default() });
+                    cells.push(Card { image, loaded, x, row, focused, ..poster(media) });
                     continue;
                 }
                 Item::Title(media) | Item::Set(_, media) => (Thing::from(&**media), CoverKind::Cover),
@@ -591,13 +635,28 @@ fn members(c: &Client, set: Set, path: &str) -> Result<Vec<Media>> {
     let of = |entries: Vec<Entry>| entries.into_iter().map(|e| e.media);
     Ok(match set {
         Set::Collection(_) => of(c.get::<Collection>(path)?.entries).collect(),
-        Set::Playlist(_) => of(c.get_of::<List<Entry>>(VIDEOS, path)?.0).collect(),
+        Set::Playlist(_) => c.get_of::<List<Entry>>(VIDEOS, path)?.0.into_iter().map(listed).collect(),
         Set::Person(_) => {
             let work = c.get::<Filmography>(path)?;
             let directed = work.crew.into_iter().filter(|e| e.job.as_deref().is_some_and(|j| j.eq_ignore_ascii_case("director")));
             of(work.cast).chain(directed.map(|e| e.media)).collect()
         }
     })
+}
+
+/// A film of a playlist, with what its item says; a show's item says it of one episode.
+fn listed(entry: Entry) -> Media {
+    let Entry { mut media, watched, progress_percent, .. } = entry;
+    if media.kind == Kind::Movie {
+        (media.watched, media.progress_percent) = (watched, progress_percent);
+    }
+    media
+}
+
+/// A title's poster, with how far it was watched.
+fn poster(media: &Media) -> Card {
+    let progress = if media.progress_percent < 100.0 { media.progress_percent / 100.0 } else { 0.0 };
+    Card { title: media.title.as_str().into(), watched: media.watched, progress, shown: true, ..Card::default() }
 }
 
 /// One page of a view, and how many items there are when it is known.
@@ -702,8 +761,7 @@ impl Page for GridPage {
                 if self.focus.press(key) || matches!(key, Key::Rewind | Key::Forward) && self.jump(key) {
                     self.follow.moved(cx, |page: &mut Self, _| page.follow.settle());
                 }
-                let near_end = (self.focus.row() + 8) * self.cols >= self.items.len();
-                if near_end && !self.loading && self.items.len() < self.total {
+                if self.wants_more() {
                     self.load(cx);
                 }
             }
@@ -741,6 +799,7 @@ impl Page for GridPage {
         data.set_heading(self.heading.as_str().into());
         data.set_count(if self.view == View::Titles { self.total } else { self.items.len() } as i32);
         data.set_genre(self.genre.as_deref().unwrap_or_default().into());
+        data.set_unwatched(self.unwatched);
         data.set_sort(self.sort);
         data.set_sorted(self.view.sorts().first().is_some_and(|&first| first != self.sort));
         data.set_view(self.view);
@@ -814,6 +873,20 @@ mod tests {
     }
 
     #[test]
+    fn no_next_page_is_asked_while_the_list_is_read_again() {
+        let ids: Vec<i64> = (1..=60).collect();
+        let mut page = page();
+        page.cols = 8;
+        page.add((films(&ids).0, Some(100)));
+        assert!(page.wants_more());
+        page.refreshing = 1;
+        assert!(!page.wants_more());
+        let asked = page.path(1, PAGE_SIZE);
+        page.refreshed(View::Titles, &asked, Some((films(&ids[1..]).0, Some(99))));
+        assert!(page.wants_more() && page.items.len() == 59);
+    }
+
+    #[test]
     fn a_list_shows_each_title_once_and_no_album() {
         let media = |id, kind| Media { id, kind, ..Media::default() };
         let (items, total) = titles([media(2, Kind::Series), media(1, Kind::Movie), media(2, Kind::Series), media(3, Kind::Album)]);
@@ -858,5 +931,29 @@ mod tests {
         assert_eq!(View::of(&[]), [View::Titles]);
         assert_eq!(View::of(&[Kind::Album]), [View::Albums, View::Artists, View::Songs, View::Playlists]);
         assert_eq!(View::of(&[Kind::Album, Kind::Movie])[..2], [View::Movies, View::Albums]);
+    }
+
+    #[test]
+    fn not_watched_is_asked_of_the_server_for_films_and_shows() {
+        let mut page = page();
+        assert!(!page.query().contains("excludeWatched"));
+        page.unwatched = true;
+        assert!(page.query().ends_with("&excludeWatched=true"));
+    }
+
+    #[test]
+    fn a_poster_says_what_was_watched_and_how_far() {
+        let film = |json: &str| poster(&serde_json::from_str::<Media>(json).unwrap());
+        let seen = film(r#"{"id":1,"title":"A","watched":true,"progressPercent":100}"#);
+        assert!(seen.watched && seen.progress == 0.0);
+        let started = film(r#"{"id":2,"title":"B","watched":false,"progressPercent":40}"#);
+        assert!(!started.watched && started.progress == 0.4);
+    }
+
+    #[test]
+    fn a_playlist_marks_its_films_and_no_show_for_one_episode() {
+        let item = |kind: &str| format!(r#"{{"media":{{"id":1,"title":"A","type":"{kind}"}},"watched":true,"progressPercent":100}}"#);
+        let film = |kind| listed(serde_json::from_str::<Entry>(&item(kind)).unwrap()).watched;
+        assert!(film("movie") && !film("series"));
     }
 }

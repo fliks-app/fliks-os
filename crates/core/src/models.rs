@@ -97,6 +97,11 @@ pub struct Media {
     #[serde(default, deserialize_with = "lossy")]
     pub files: Vec<File>,
     pub album: Option<Album>,
+    /// Sent with the lists only, for the account asking.
+    #[serde(default)]
+    pub watched: bool,
+    #[serde(default)]
+    pub progress_percent: f32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -220,9 +225,15 @@ impl From<Listed> for Media {
 
 /// A row that carries its title: a collection's entry, a person's credit, a playlist's item.
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Entry {
     pub media: Media,
     pub job: Option<String>,
+    /// A playlist's item says it here, not on its title.
+    #[serde(default)]
+    pub watched: bool,
+    #[serde(default)]
+    pub progress_percent: f32,
 }
 
 #[derive(Debug, Deserialize)]
