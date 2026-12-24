@@ -138,6 +138,7 @@ impl Session {
                 PlaybackError::NoNode => 5,
                 PlaybackError::Unavailable => 6,
                 PlaybackError::Lost => 7,
+                PlaybackError::Truncated => 10,
                 PlaybackError::SignedOut | PlaybackError::Server(_) => 9,
             },
         });

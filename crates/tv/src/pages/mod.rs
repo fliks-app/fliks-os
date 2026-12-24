@@ -230,6 +230,10 @@ pub struct Cx {
     /// The libraries the top bar shows, as the home page last read them.
     pub libraries: Vec<Library>,
     pub cmds: Vec<Cmd>,
+    /// A phone's sign-in is on its way.
+    pub signing_in: bool,
+    /// A film or music plays.
+    pub plays: bool,
     /// The music that plays; a page changes it with `Cmd::Music`.
     pub music: Option<music::Playing>,
     pub sought: Sought,

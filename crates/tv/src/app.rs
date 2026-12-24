@@ -140,6 +140,8 @@ pub fn start(
         running: false,
         libraries: Vec::new(),
         cmds: Vec::new(),
+        signing_in: false,
+        plays: false,
         music: None,
         sought: Sought::default(),
         sys,
@@ -575,11 +577,18 @@ impl App {
         }
         self.adopt_choices();
         self.end_music();
+        self.cx.signing_in = true;
         let (client, closing) = (self.cx.client.clone(), std::mem::take(&mut self.closing));
         after_release(closing, move || {
-            if client.sign_in(approval).is_err() {
-                let _ = slint::invoke_from_event_loop(|| with(|a| a.show_toast(2)));
-            }
+            let failed = client.sign_in(approval).is_err();
+            let _ = slint::invoke_from_event_loop(move || {
+                with(|a| {
+                    a.cx.signing_in = false;
+                    if failed {
+                        a.show_toast(2);
+                    }
+                });
+            });
         });
     }
 

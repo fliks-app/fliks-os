@@ -329,3 +329,14 @@ fn a_queue_of_another_app_starts_where_and_as_it_was() {
     assert_eq!((new[0]["positionSeconds"].clone(), new[0]["queue"]["repeat"].clone()), (json!(61.5), json!("off")));
     s.done();
 }
+
+#[test]
+fn a_jump_survives_a_reopened_stream() {
+    let mut s = Stage::new("jump", 0);
+    s.deck.events.push_back(PlayerEvent::Failed);
+    s.music.tick(&mut s.deck);
+    assert!(s.music.waiting());
+    s.music.seek(&mut s.deck, 60.0);
+    s.until(|s| !s.music.waiting() && s.deck.position.seconds == 60.0);
+    s.done();
+}

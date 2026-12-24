@@ -517,6 +517,9 @@ msgstr "La lecture s’est interrompue"
 msgid "Playing on another device"
 msgstr "Lecture reprise sur un autre appareil"
 
+msgid "This file is incomplete"
+msgstr "Ce fichier est incomplet"
+
 msgid "In use on {}"
 msgstr "En cours sur {}"
 
@@ -995,6 +998,9 @@ msgstr "OK"
 
 msgid "Installing, the box restarts"
 msgstr "Installation, la box redémarre"
+
+msgid "Restarts after playback"
+msgstr "Redémarre après la lecture"
 
 msgid "The memory card is damaged"
 msgstr "La carte mémoire est abîmée"
