@@ -20,6 +20,8 @@ use crate::prefs;
 use crate::{PlayerData, Screen, StageState, Transition, Ui};
 
 const TICK: Duration = Duration::from_millis(250);
+/// Presses further apart than this are over: what they moved is written.
+const QUIET: Duration = Duration::from_secs(1);
 /// The backdrop has faded into the picture by then.
 const RELEASE: Duration = Duration::from_millis(500);
 
@@ -120,6 +122,7 @@ impl App {
     /// `then` runs once the server has released the session, at once without one.
     pub fn close_player_then(&mut self, then: impl FnOnce(&mut App) + Send + 'static) {
         let Some(mut session) = self.playing.take() else { return then(self) };
+        self.write_choices(Duration::ZERO);
         self.cx.sought.give_up(session.asked.take());
         self.video.stop();
         // The music that may follow plays at its own pace.
@@ -179,12 +182,7 @@ impl App {
         session.asked = asked;
         session.released = old.released;
         let known = old.target.media == target.media;
-        // The delay is the title's: the next episode and a retry keep it.
-        if known {
-            session.delay = old.delay;
-        } else {
-            self.video.set_subtitle_delay(0.0);
-        }
+        self.video.set_subtitle_delay(0.0);
         session.title = old.title.take().filter(|_| known);
         session.continues(old);
         if session.asked.is_some() {
@@ -230,6 +228,17 @@ impl App {
                 self.cx.prefs.settings.playback.quality = quality;
                 self.cx.save_prefs();
             }
+            Some(Leave::SubtitleSize(size)) => {
+                let style = &mut self.cx.prefs.settings.playback.subtitles;
+                style.size = size;
+                self.video.set_subtitle_style(style);
+                self.cx.save_prefs();
+            }
+            Some(Leave::Night) => {
+                self.cx.prefs.settings.sound.night ^= true;
+                self.cx.save_prefs();
+                self.apply_sound();
+            }
             Some(Leave::SignIn) => self.expired(),
             None => {}
         }
@@ -239,7 +248,10 @@ impl App {
         let Some(session) = self.playing.as_mut() else { return };
         let mut sheet = None;
         session.sound_delay = self.cx.sound.delay(&self.cx.prefs.settings.sound);
+        session.size = self.cx.prefs.settings.playback.subtitles.size;
+        session.night = self.cx.prefs.settings.sound.night;
         let leave = session.tick(&mut self.video, &mut sheet);
+        session.follow_delay(&self.cx.client, &self.memory, &self.video);
         let failed = session.unanswered();
         let (id, due) = (session.id, !session.released && session.picture_since.is_some_and(|at| at.elapsed() >= RELEASE));
         if let Some(file) = sheet.filter(|_| self.cx.sys.abilities().seek_pictures) {
@@ -262,7 +274,14 @@ impl App {
         if let Some(id) = failed {
             self.settle(id, Some("load_failed"));
         }
+        self.write_choices(QUIET);
         self.leave(leave);
+    }
+
+    fn write_choices(&mut self, quiet: Duration) {
+        if let Err(e) = self.memory.settle(quiet) {
+            eprintln!("cannot keep the choices: {e}");
+        }
     }
 
     pub fn player_key(&mut self, key: Key) {
@@ -317,6 +336,7 @@ impl App {
             playback.shutdown();
         }
         self.end_music();
+        self.write_choices(Duration::ZERO);
         for release in self.closing.drain(..) {
             let _ = release.join();
         }

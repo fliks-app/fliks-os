@@ -179,7 +179,8 @@ pub struct Info {
 }
 
 impl Info {
-    fn plain_subtitle(&self) -> bool {
+    /// Text the player draws in its own style.
+    pub fn plain_subtitle(&self) -> bool {
         let sub = self.subtitle_index.and_then(|i| self.subtitles.get(i));
         sub.is_some_and(|s| !s.image && !s.styled && !matches!(s.codec.as_str(), "ass" | "ssa"))
     }
