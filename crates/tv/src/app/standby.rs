@@ -148,6 +148,11 @@ fn warning(since: Option<Instant>, due: bool, now: Instant) -> (Option<Instant>,
     }
 }
 
+/// Power or Sleep under the notice or the saver sends the box to sleep instead of waking it.
+fn asks_sleep(asleep: bool, key: Option<Key>, code: u16) -> bool {
+    !asleep && (key == Some(Key::Power) || code == SLEEP)
+}
+
 /// An asleep box sends no order: the TV may show something else by now.
 fn turns_tv_off(was_asleep: bool, wake_tv: bool) -> bool {
     wake_tv && !was_asleep
@@ -328,7 +333,7 @@ impl App {
     }
 
     /// Takes the buttons that only wake the box.
-    pub(super) fn stirs(&mut self, device: DeviceId, code: u16, action: Action) -> bool {
+    pub(super) fn stirs(&mut self, device: DeviceId, code: u16, key: Option<Key>, action: Action) -> bool {
         // "Sleep", which a TV also sends as "power off", never wakes.
         if code == SLEEP && self.standby.asleep {
             return true;
@@ -347,7 +352,12 @@ impl App {
             return false;
         }
         if action == Action::Press {
-            self.wake();
+            if asks_sleep(self.standby.asleep, key, code) {
+                self.used();
+                self.sleep_by_choice();
+            } else {
+                self.wake();
+            }
             self.standby.waking = Some((device, code));
         }
         true
@@ -441,6 +451,13 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn power_and_sleep_do_not_call_the_sleep_off() {
+        assert!(asks_sleep(false, Some(Key::Power), 116) && asks_sleep(false, None, SLEEP));
+        assert!(!asks_sleep(false, Some(Key::Ok), 28));
+        assert!(!asks_sleep(true, Some(Key::Power), 116), "asleep, Power wakes");
+    }
 
     #[test]
     fn an_idle_box_says_so_thirty_seconds_before_it_sleeps() {

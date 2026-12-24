@@ -898,7 +898,7 @@ impl App {
         // A keyboard's Backspace deletes while typing.
         let back = key == Some(Key::Back) && !(code == 14 && self.typing());
         self.hold_back((device, code), back, action);
-        if self.stirs(device, code, action) {
+        if self.stirs(device, code, key, action) {
             return;
         }
         if !self.cx.heard.contains(&device) {
@@ -950,11 +950,13 @@ impl App {
     pub fn key(&mut self, key: Key) {
         self.cx.running = self.pressed.elapsed() < HELD;
         self.pressed = Instant::now();
+        // Before `wake`, which would spend it on the screen saver or the sleep notice.
+        if key == Key::Power && !self.asleep() {
+            self.used();
+            return self.sleep_by_choice();
+        }
         if self.wake() {
             return;
-        }
-        if key == Key::Power {
-            return self.sleep_by_choice();
         }
         if self.volume_key(key) || self.separate_key(key) {
             return;
