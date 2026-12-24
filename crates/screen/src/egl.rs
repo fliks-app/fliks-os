@@ -19,8 +19,8 @@ pub struct Egl {
     surface: Cell<egl::Surface>,
     /// The HDR signal the UI is drawn into, none for SDR.
     signal: Cell<Option<Transfer>>,
-    /// The program and texture of [`Egl::convert`], 0 until first used.
-    converter: Cell<(u32, u32)>,
+    /// The program of [`Egl::convert`], 0 until first used.
+    converter: Cell<u32>,
 }
 
 impl Egl {
@@ -47,8 +47,7 @@ impl Egl {
         let context_of = |version| api.create_context(display, config, None, &[egl::CONTEXT_CLIENT_VERSION, version, egl::NONE]);
         let context = context_of(3).or_else(|_| context_of(2)).context("OpenGL ES context")?;
         let surface = window_surface(&api, display, config, output)?;
-        let this =
-            Self { api, display, context, config, surface: Cell::new(surface), signal: Cell::new(None), converter: Cell::new((0, 0)) };
+        let this = Self { api, display, context, config, surface: Cell::new(surface), signal: Cell::new(None), converter: Cell::new(0) };
         this.ready()?;
         Ok(this)
     }
@@ -114,11 +113,9 @@ impl Egl {
         const FLOAT: u32 = 0x1406;
         const TRIANGLES: u32 = 0x0004;
         const ARRAY_BUFFER: u32 = 0x8892;
-        const TEXTURE_2D: u32 = 0x0DE1;
-        const RGBA: u32 = 0x1908;
         let size = |of| self.api.query_surface(self.display, self.surface.get(), of).context("EGL surface size");
         let (width, height) = (size(egl::WIDTH)?, size(egl::HEIGHT)?);
-        let (mut program, mut texture) = self.converter.get();
+        let mut program = self.converter.get();
         if program == 0 {
             program = gl!(c"glCreateProgram", fn() -> u32)();
             for (kind, source) in [(0x8B31, VERTEX), (0x8B30, FRAGMENT)] {
@@ -135,16 +132,8 @@ impl Egl {
             if linked == 0 {
                 return Err(error("the HDR conversion shader does not link"));
             }
-            gl!(c"glGenTextures", fn(i32, *mut u32))(1, &mut texture);
-            self.converter.set((program, texture));
+            self.converter.set(program);
         }
-        gl!(c"glActiveTexture", fn(u32))(0x84C0);
-        gl!(c"glBindTexture", fn(u32, u32))(TEXTURE_2D, texture);
-        // Nearest and clamped: the only way ES 2 reads a texture of any size.
-        for (name, value) in [(0x2801, 0x2600), (0x2800, 0x2600), (0x2802, 0x812F), (0x2803, 0x812F)] {
-            gl!(c"glTexParameteri", fn(u32, u32, i32))(TEXTURE_2D, name, value);
-        }
-        gl!(c"glCopyTexImage2D", fn(u32, i32, u32, i32, i32, i32, i32, i32))(TEXTURE_2D, 0, RGBA, 0, 0, width, height, 0);
         gl!(c"glViewport", fn(i32, i32, i32, i32))(0, 0, width, height);
         // Both renderers set their own state again at each frame.
         let bind_array = self.proc_address(c"glBindVertexArray");
@@ -177,18 +166,18 @@ impl Egl {
     }
 }
 
-const VERTEX: &CStr = c"attribute vec2 p; varying vec2 at; void main() { at = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }";
+const VERTEX: &CStr = c"attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }";
 
 // BT.2408: SDR white at 203 nits, PQ (of 10000 nits) or HLG (inverse OOTF of a 1000 nit screen).
-const FRAGMENT: &CStr = c"
+// Read in place: a copy of the picture costs more than a frame of a 4K60 film.
+const FRAGMENT: &CStr = c"#extension GL_EXT_shader_framebuffer_fetch : require
 precision highp float;
-uniform sampler2D ui;
 uniform bool hlg;
-varying vec2 at;
 const mat3 TO_2020 = mat3(0.627404, 0.069097, 0.016391, 0.329283, 0.919540, 0.088013, 0.043313, 0.011362, 0.895595);
 void main() {
-    vec4 c = texture2D(ui, at);
-    if (c.a == 0.0) discard;
+    vec4 c = gl_LastFragData[0];
+    gl_FragColor = c;
+    if (c.a == 0.0) return;
     vec3 light = TO_2020 * pow(min(c.rgb / c.a, 1.0), vec3(2.2)) * 0.203;
     vec3 v;
     if (hlg) {
