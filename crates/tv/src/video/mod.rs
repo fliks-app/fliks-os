@@ -90,10 +90,22 @@ const RECONNECT: &str =
 /// Observation groups: what the player follows, and what the statistics panel shows.
 const PLAYBACK: u64 = 1;
 const HEALTH: u64 = 2;
-const FOLLOWED: [&str; 9] =
-    ["time-pos", "duration", "pause", "seeking", "paused-for-cache", "sid", "video-params/dw", "video-params/dh", "panscan"];
+const FOLLOWED: [&str; 5] = ["time-pos", "duration", "pause", "seeking", "paused-for-cache"];
 /// What the UI's picture is drawn around: the subtitles, then the video's shape.
-const AROUND: [&str; 4] = ["sid", "video-params/dw", "video-params/dh", "panscan"];
+const AROUND: [&str; 12] = [
+    "sid",
+    "current-tracks/sub/codec",
+    "sub-start",
+    "sub-end",
+    "sub-text",
+    "sub-pos",
+    "sub-font-size",
+    "sub-color",
+    "sub-back-color",
+    "video-params/dw",
+    "video-params/dh",
+    "panscan",
+];
 const SHOWN: [&str; 8] = [
     "video-params/w",
     "video-params/h",
@@ -113,7 +125,7 @@ pub struct Video {
     mpv: Rc<Mpv>,
     surface: Rc<Surface>,
     /// The last values of [`AROUND`].
-    around: RefCell<[Option<String>; 4]>,
+    around: RefCell<[Option<String>; AROUND.len()]>,
     /// The box's display; `None` in a window.
     screen: Option<Screen>,
     hide: Timer,
@@ -203,7 +215,7 @@ impl Video {
         options.extend(socket.as_deref().map(|path| ("input-ipc-server", path)));
         let mpv = Rc::new(Mpv::new(&options)?);
         mpv.on_wakeup(notify);
-        FOLLOWED.iter().for_each(|name| mpv.observe(PLAYBACK, name));
+        FOLLOWED.iter().chain(&AROUND).for_each(|name| mpv.observe(PLAYBACK, name));
         let surface = match &screen {
             Some(screen) => screen.show_video(mpv.clone()).map_err(|e| e.to_string())?,
             None => underlay::attach(window, mpv.clone())?,
@@ -384,7 +396,7 @@ impl Video {
         let around = AROUND.map(|name| self.mpv.get(name));
         if *self.around.borrow() != around {
             if let Some(sid) = &around[0] {
-                self.surface.captions.set(sid != "no");
+                self.surface.captions.set(moving_subtitle(sid, around[1].as_deref()));
             }
             self.surface.stale.set(true);
             *self.around.borrow_mut() = around;
@@ -693,9 +705,23 @@ fn light(value: impl Fn(&str) -> Option<f64>) -> [u16; 4] {
     [max, min * 10000.0, cll, fall].map(|v| v.round() as u16)
 }
 
+/// Styled text moves within a line; the other kinds change only when mpv says so.
+fn moving_subtitle(sid: &str, codec: Option<&str>) -> bool {
+    sid != "no" && matches!(codec, None | Some("ass" | "ssa"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_subtitle_that_may_move_is_drawn_at_each_frame() {
+        assert!(moving_subtitle("1", Some("ass")));
+        assert!(moving_subtitle("1", None), "not known yet");
+        assert!(!moving_subtitle("1", Some("subrip")));
+        assert!(!moving_subtitle("1", Some("hdmv_pgs_subtitle")));
+        assert!(!moving_subtitle("no", Some("ass")));
+    }
 
     #[test]
     fn a_film_that_says_nothing_of_its_light_gets_none_made_up() {
