@@ -41,12 +41,12 @@ impl Default for Power {
     }
 }
 
-fn minutes(all: &[u32], current: u32) -> Vec<Row> {
+fn minutes(all: &[u32], current: u32, none: Title) -> Vec<Row> {
     all.iter()
         .map(|&m| {
             let check = m == current;
             match m {
-                0 => Row { title: Title::Off, check, ..row() },
+                0 => Row { title: none, check, ..row() },
                 _ => Row { text: format!("{m} min").into(), check, ..row() },
             }
         })
@@ -55,9 +55,9 @@ fn minutes(all: &[u32], current: u32) -> Vec<Row> {
 
 fn options(item: Item, cx: &Cx) -> Vec<Row> {
     match item {
-        Item::Sleep => minutes(&SLEEP, cx.sleep.map_or(0, |s| s.0)),
-        Item::Idle => minutes(&IDLE, cx.prefs.settings.power.sleep_idle),
-        _ => minutes(&SAVER, cx.prefs.settings.power.saver),
+        Item::Sleep => minutes(&SLEEP, cx.sleep.map_or(0, |s| s.0), Title::Off),
+        Item::Idle => minutes(&IDLE, cx.prefs.settings.power.sleep_idle, Title::Never),
+        _ => minutes(&SAVER, cx.prefs.settings.power.saver, Title::Off),
     }
 }
 
@@ -125,7 +125,7 @@ impl Pane for Power {
         ];
         rows.insert(3, Row { kind: RowKind::Header, head: Head::Tv, ..row() });
         let focus = LIST.iter().position(|&i| current == Some(i)).map(|i| if i < 3 { i } else { i + 1 });
-        sheet.list(rows, focus, 6, &mut 0.0);
+        sheet.list(rows, focus, 7, &mut 0.0);
         let button = match current {
             Some(Item::Standby) => Some(Btn::Standby),
             Some(Item::Restart) => Some(Btn::Restart),

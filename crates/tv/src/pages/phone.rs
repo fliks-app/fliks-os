@@ -278,8 +278,8 @@ impl Page for PhonePage {
     }
 
     fn input(&mut self, event: &Event, cx: &mut Cx) -> bool {
-        // Only on the first start: later, the remote in hand works.
-        !self.again && teach_unknown(event, cx)
+        // Only on the first start, and never over a phone that is setting up.
+        !self.again && matches!(self.status.step, Step::Waiting | Step::Stopped) && teach_unknown(event, cx)
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {

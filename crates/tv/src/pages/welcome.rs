@@ -73,13 +73,15 @@ impl Page for WelcomePage {
 
     fn load(&mut self, cx: &mut Cx) {
         self.search.note = Note::Searching;
+        self.search.keyboards = true;
         self.since = Some(Instant::now());
         cx.after(&self.timer, TimerMode::Repeated, Duration::from_secs(1), Self::poll);
         self.poll(cx);
     }
 
     fn input(&mut self, event: &Event, cx: &mut Cx) -> bool {
-        teach_unknown(event, cx)
+        // Not on the lost remote page, where any button is meant to close it.
+        !self.again && teach_unknown(event, cx)
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {

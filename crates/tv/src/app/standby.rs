@@ -48,6 +48,8 @@ pub struct Standby {
     saver: bool,
     /// The last button, command or second of playback.
     busy: Instant,
+    /// The last second of a film or of music.
+    played: Instant,
     /// What the idle file says.
     told: Instant,
     idle_file: PathBuf,
@@ -76,7 +78,8 @@ impl Standby {
         // Kept from before: an app that crashes in a loop must still look idle.
         let _ = OpenOptions::new().write(true).create_new(true).open(&idle_file);
         let (asleep, by_tv, saver, waking, refused, place) = (false, false, false, None, false, 0);
-        Self { cec, asleep, by_tv, saver, busy: now, told: now, idle_file, waking, refused, place, moved: now, _timer: timer }
+        let (played, busy, told, moved) = (now, now, now, now);
+        Self { cec, asleep, by_tv, saver, played, busy, told, idle_file, waking, refused, place, moved, _timer: timer }
     }
 }
 
@@ -121,6 +124,11 @@ fn setting_up(server: bool, top: Option<Screen>) -> bool {
     !server || matches!(top, Some(Screen::Welcome | Screen::Phone))
 }
 
+/// Since the last button, or since what played stopped.
+fn quiet(now: Instant, busy: Instant, played: Instant) -> Duration {
+    now.saturating_duration_since(busy.max(played))
+}
+
 /// A film left paused does not keep the box up.
 fn sleep_due(minutes: u32, plays: bool, idle: Duration) -> bool {
     minutes > 0 && !plays && idle >= Duration::from_secs(u64::from(minutes) * 60)
@@ -144,6 +152,9 @@ impl App {
         if film {
             standby.busy = now;
         }
+        if plays {
+            standby.played = now;
+        }
         if plays != self.cx.plays || standby.busy > standby.told {
             (self.cx.plays, standby.told) = (plays, standby.busy);
             say_idle(&standby.idle_file, plays);
@@ -153,10 +164,10 @@ impl App {
             return true;
         }
         if !self.standby.asleep
-            && sleep_due(self.cx.prefs.settings.power.sleep_idle, plays, now.saturating_duration_since(self.standby.busy))
+            && sleep_due(self.cx.prefs.settings.power.sleep_idle, plays, quiet(now, self.standby.busy, self.standby.played))
             && !self.stays_up()
         {
-            self.sleep_by_choice();
+            self.sleep_by_itself();
             return true;
         }
         let standby = &mut self.standby;
@@ -204,7 +215,7 @@ impl App {
     /// The dev script's: as if two hours had gone by, short of the sleep when idle.
     #[cfg(feature = "dev")]
     pub fn pretend_idle(&mut self) {
-        self.idle(Instant::now() + Duration::from_secs(7_199));
+        self.idle(self.standby.busy.max(self.standby.played) + Duration::from_secs(7_199));
     }
 
     /// Screen off and nothing plays on; what was there stays.
@@ -241,6 +252,14 @@ impl App {
         self.sleep();
         if self.standby.asleep && self.cx.prefs.settings.power.wake_tv {
             self.standby.cec.off();
+        }
+    }
+
+    /// Nobody asked: the TV is told to go off only if it said it shows the box.
+    fn sleep_by_itself(&mut self) {
+        self.sleep();
+        if self.standby.asleep && self.cx.prefs.settings.power.wake_tv {
+            self.standby.cec.off_if_shown();
         }
     }
 
@@ -432,6 +451,14 @@ mod tests {
         assert!(!sleep_due(0, false, minutes(600)), "never");
         let chosen: Power = serde_json::from_str(r#"{"sleep_idle":0}"#).unwrap();
         assert_eq!(chosen.sleep_idle, 0);
+    }
+
+    #[test]
+    fn the_idle_time_starts_again_when_music_stops() {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(10_000);
+        assert_eq!(quiet(later, now, later - Duration::from_secs(5)), Duration::from_secs(5));
+        assert_eq!(quiet(later, later, now), Duration::ZERO);
     }
 
     #[test]

@@ -72,6 +72,13 @@ export component WelcomePage inherits Rectangle {
         color: Theme.mu;
         text: @tr("No such button? Wait");
     }
+    if WelcomeData.learning: Label {
+        x: Theme.page-margin;
+        y: 596px;
+        height: 40px;
+        color: Theme.mu;
+        text: @tr("Hold a button to leave");
+    }
     Rectangle {
         x: Theme.page-margin;
         y: 668px;
