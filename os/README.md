@@ -82,7 +82,8 @@ These sizes never change once a box has left.
 
 The box only touches the disk it started from: the kernel names the root by its number on the card
 (`/dev/mmcblk0p4` or `p5`), and `/usr/libexec/fliks-part NAME` finds the others on the disk that
-holds `/`. A USB disk with the same names is left alone.
+holds `/`. A USB disk with the same names is left alone, and if `/` is on a USB or NVMe disk, or the
+kernel did not come from the card, the box neither updates nor confirms.
 
 `/data` holds the session (`fliks/`), networks (`nm/`), Bluetooth pairings, the last known time
 and downloaded updates. It is repaired at boot. If it cannot be, it is left as it is: the box runs
@@ -218,7 +219,7 @@ has been up for a minute and, if they worked before the update, the network and 
 system comes back.
 
 A board's boot chain is one script, `/usr/libexec/fliks-boot`: `booted`, `default`, `on-trial`,
-`set-default`, `try-once`.
+`set-default`, `try-once`. `on-trial` exits 2 when it cannot tell: the trial is then not confirmed.
 
 A release goes to the `beta` channel, and the `Stable` workflow moves `stable` to it. A box never
 installs an older version: a bad release is fixed by a newer one.

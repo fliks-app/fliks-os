@@ -1,5 +1,6 @@
 #!/bin/sh
 # Raspberry Pi boot slots (autoboot.txt, tryboot): booted | default | on-trial | set-default SLOT | try-once SLOT
+# on-trial: 0 yes, 1 no, 2 cannot tell.
 set -eu
 fpart=${FLIKS_PART:-/usr/libexec/fliks-part}
 dt=${FLIKS_DT:-/proc/device-tree/chosen/bootloader}
@@ -11,9 +12,15 @@ dtval() { od -An -tu1 "$dt/$1" 2>/dev/null | awk '{ v = 0; for (i = 1; i <= NF; 
 slot() { case $1 in 2) echo a ;; 3) echo b ;; *) die "unknown boot partition '$1'" ;; esac; }
 autoboot_at() { grep -abo -m1 '\[all\]' "$select" | cut -d: -f1; }
 booted() {
-	# 1 is the card. A kernel from another disk neither updates nor confirms.
+	# BOOT_ORDER's sources: 1 is the card, 2 to 7 are network, USB, NVMe and HTTP.
 	mode=$(dtval boot-mode)
-	[ "${mode:-1}" = 1 ] || die "kernel not from the card (boot mode $mode)"
+	case $mode in
+	'' | 1) ;;
+	[2-7]) die "kernel not from the card (boot mode $mode)" ;;
+	*) echo "fliks-boot: unknown boot mode $mode, taken as the card" >&2 ;;
+	esac
+	# fliks-part finds nothing when / is not on the card.
+	"$fpart" select >/dev/null || die "/ is not on the card"
 	slot "$(dtval partition)"
 }
 default() {
@@ -27,7 +34,8 @@ booted) booted ;;
 default) default ;;
 on-trial)
 	[ "$(dtval tryboot)" = 1 ] || exit 1
-	now=$(booted) && kept=$(default) && [ "$now" != "$kept" ] ;;
+	now=$(booted) && kept=$(default) || exit 2
+	[ "$now" != "$kept" ] ;;
 set-default)
 	case $2 in a) n=2 ;; b) n=3 ;; *) die "slot a or b" ;; esac
 	select=$("$fpart" select)

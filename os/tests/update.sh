@@ -45,7 +45,7 @@ reset() { # a box freshly written with 1.0.0, running slot A
 	{ head -c 4096 /dev/zero
 	  printf '[all]\ntryboot_a_b=1\nboot_partition=2\n[tryboot]\nboot_partition=3\n'
 	  head -c 4096 /dev/zero; } > "$t/parts/select"
-	dt partition 2; dt tryboot 0; rm -f "$t/dt/boot-mode"
+	dt partition 2; dt tryboot 0; dt boot-mode 1
 	rm -rf "$t/work" "$t/then" "$t/minutes" "$t/source" "$t/fliks-data.state" "$t/fliks-update.installing"
 	echo 100 > "$t/pid"; echo default > "$t/route"
 	mkdir -p "$t/fliks"; : > "$t/fliks/idle"
@@ -104,13 +104,19 @@ reset; bundle 1.1.0 main; echo state=damaged > "$t/fliks-data.state"; refused "d
 ok "a refused bundle is gone" '[ ! -e "$t/drop.tar" ] && [ ! -e "$t/work/bundle.tar" ]'
 
 reset; dt boot-mode 4; bundle 1.1.0 main; refused "kernel from a USB disk" "kernel not from the card"
-reset; rm "$t/parts/select"; bundle 1.1.0 main; refused "card without its select partition" "not running the default system"
+reset; rm "$t/parts/select"; bundle 1.1.0 main; refused "card without its select partition" "not on the card"
 reset; rm "$t/parts/bootB"; bundle 1.1.0 main; out=$(install) && code=0 || code=$?
 ok "a partition that cannot be told: nothing written" '[ $code != 0 ] && echo "$out" | grep -q "no partition bootB" && blank rootB && blank bootA && blank rootA'
 
 echo "--- accepted bundles"
-reset; dt boot-mode 1; bundle 1.1.0 main; out=$(install) || true
-ok "kernel from the card" 'echo "$out" | grep -q REBOOT'
+reset; rm "$t/dt/boot-mode"; bundle 1.1.0 main; out=$(install) || true
+ok "no boot mode published" 'echo "$out" | grep -q REBOOT'
+reset; dt boot-mode 0; bundle 1.1.0 main; out=$(install) || true
+ok "unknown boot mode: accepted, and said" 'echo "$out" | grep -q "unknown boot mode 0" && echo "$out" | grep -q REBOOT'
+for mode in 2 4 6 7; do
+	reset; dt boot-mode $mode; bundle 1.1.0 main; install >/dev/null || true
+	ok "boot mode $mode: refused, and counted so it is not fetched for ever" 'untouched && [ "$(state)" = "result=failed version=1.1.0 tries=1 " ]'
+done
 
 reset; FLIKS_MIN_SERVER=4.2.0 bundle 1.1.0 main; tar -C "$t" -xf "$t/b.tar" manifest
 ok "manifest holds its keys" 'for k in format=1 kind=os variant=release model=$board version=1.1.0 min_server=4.2.0 url=https://example.org/b.tar "size=$(stat -c %s "$t/b.tar")"; do grep -qx "$k" "$t/manifest" || exit 1; done'
@@ -187,6 +193,22 @@ ok "something plays after the start: confirmed" '[ "$(default)" = 3 ]'
 reset; trial; rm "$t/fliks/idle"; echo "[ \$(wc -l < \"$t/minutes\") != 2 ] || : > \"$t/fliks/idle\"" > "$t/then"
 up confirm >/dev/null
 ok "idle said later: confirmed" '[ "$(default)" = 3 ]'
+
+echo "--- cannot tell, on trial"
+unsure() { # name, the change that hides the answer
+	reset; trial; eval "$2"
+	size=$(cat "$t/work/state")
+	ok "$1: the 5-minute check restarts" '[ "$(up check-trial | tail -n 1)" = REBOOT ]'
+	out=$(up confirm) && code=0 || code=$?
+	ok "$1: confirm leaves the state alone" '[ $code != 0 ] && [ "$(cat "$t/work/state")" = "$size" ]'
+}
+unsure "kernel from USB" 'dt boot-mode 4'
+unsure "no select partition" 'rm "$t/parts/select"'
+reset; trial; chmod 500 "$t/work"
+if [ "$(id -u)" != 0 ]; then
+	ok "read-only /data: not confirmed" 'not_confirmed'
+fi
+chmod 700 "$t/work"
 
 back() { dt partition 2; dt tryboot 0; image 1.0.0; }
 reset; trial; back; up check-trial >/dev/null
@@ -287,14 +309,14 @@ ok "told no more at the erase: nothing formatted" '! called mke2fs && grep -qx s
 echo "--- the partitions of the disk that holds /"
 # disk <name> <dev> <partition names...>, as the kernel lists them.
 disk() {
-	d=$t/sys/devices/$1 n=0 maj=$2
+	d=$t/sys/devices/$1 n=0 maj=$2 at=$1
 	shift 2
 	mkdir -p "$d" "$t/sys/dev/block"
 	for name; do
 		n=$((n + 1))
 		mkdir "$d/${d##*/}$n"; echo "$n" > "$d/${d##*/}$n/partition"
 		printf 'MAJOR=%s\nPARTNAME=%s\n' "$maj" "$name" > "$d/${d##*/}$n/uevent"
-		ln -s "../../devices/${d##*/}/${d##*/}$n" "$t/sys/dev/block/$maj:$n"
+		ln -s "../../devices/$at/${d##*/}$n" "$t/sys/dev/block/$maj:$n"
 	done
 }
 # part <dev of /> <name>
@@ -303,12 +325,23 @@ part() {
 	out=$(FLIKS_SYS="$t/sys" FLIKS_MOUNTS="$t/mounts" sh "$os/board/common/rootfs/usr/libexec/fliks-part" "$2" 2>&1) && code=0 || code=$?
 }
 disk mmcblk0 179 select bootA bootB rootA rootB spare data
+disk usb1/1-1/sdc 7 select bootA bootB rootA rootB spare data
 disk sda 8 select bootA bootB rootA rootB spare data extra
 disk sdb 9 data data rootA
 part 179:4 data; ok "found, on the disk of /" '[ $code = 0 ] && [ "$out" = /dev/mmcblk07 ]'
 part 8:4 data; ok "the same names on a second disk" '[ "$out" = /dev/sda7 ]'
 part 179:4 extra; ok "absent here, there on another disk" '[ $code != 0 ] && echo "$out" | grep -q "no single"'
 part 9:3 data; ok "there twice" '[ $code != 0 ] && echo "$out" | grep -q "no single"'
+part 7:4 data; ok "/ on a USB disk: nothing is its own" '[ $code != 0 ] && echo "$out" | grep -q "not on the card"'
+# As read on a real Pi 4: boot-mode 1, partition 3, tryboot 0, / 179:5.
+reset; dt partition 3
+boot() {
+	printf '2 1 %s / / ro - squashfs /dev/root ro\n' "$1" > "$t/mounts"
+	out=$(FLIKS_PART="$os/board/common/rootfs/usr/libexec/fliks-part" FLIKS_SYS="$t/sys" FLIKS_MOUNTS="$t/mounts" \
+		"$FLIKS_BOOT" booted 2>&1) && code=0 || code=$?
+}
+boot 179:5; ok "a real Pi 4: slot b" '[ "$out" = b ]'
+boot 7:5; ok "card kernel but / on USB: no slot" '[ $code != 0 ] && echo "$out" | grep -q "not on the card"'
 part 0:30 data; ok "/ not on a partition" '[ $code != 0 ] && echo "$out" | grep -q "not on a partition"'
 
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
