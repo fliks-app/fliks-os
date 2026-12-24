@@ -23,7 +23,7 @@ impl App {
         }
     }
 
-    fn apply_sound(&self) {
+    pub fn apply_sound(&self) {
         if let Some(mix) = self.cx.sound.mix(&self.cx.prefs.settings.sound) {
             self.video.set_sound(&mix);
         }

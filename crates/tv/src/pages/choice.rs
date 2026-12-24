@@ -9,7 +9,6 @@ use crate::sheet::{Sheet, row};
 use crate::{AppWindow, Row, Screen, Title};
 
 /// The row that opens a `ChoicePage`: it shows the checked option.
-#[allow(dead_code)] // For the settings sections to come.
 pub fn choice(title: Title, options: &[Row]) -> Row {
     let current = options.iter().find(|o| o.check).cloned().unwrap_or_default();
     Row { title, value: current.title, value_text: current.text, chevron: true, ..row() }
@@ -25,7 +24,6 @@ pub struct ChoicePage {
 }
 
 impl ChoicePage {
-    #[allow(dead_code)] // For the settings sections to come.
     pub fn new(title: Title, options: Vec<Row>) -> Self {
         let mut cursor = Cursor::default();
         cursor.set((0..options.len()).collect(), Vec::new());

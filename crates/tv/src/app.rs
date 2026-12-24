@@ -428,6 +428,7 @@ impl App {
                         }
                     }
                     Cmd::AskSignOut => self.confirm = Some(false),
+                    Cmd::Sound => self.apply_sound(),
                 }
             }
         }

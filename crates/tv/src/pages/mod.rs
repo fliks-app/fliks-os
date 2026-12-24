@@ -39,7 +39,6 @@ use fliks_system::remotes::{DeviceId, UserMaps};
 use slint::{ComponentHandle, Timer, TimerMode, Weak};
 
 pub use address::AddressPage;
-#[allow(unused_imports)] // For the settings sections to come.
 pub use choice::{ChoicePage, choice};
 pub use code::CodePage;
 pub use grid::GridPage;
@@ -91,9 +90,10 @@ pub enum Cmd {
     /// What the entry page on top typed, for the page below.
     Entered(String),
     /// What the choice page on top picked, for the page below.
-    #[allow(dead_code)] // Built by `ChoicePage`, unused until a section opens one.
     Chosen(usize),
     AskSignOut,
+    /// The output of the sound, or how it is mixed, changed.
+    Sound,
 }
 
 /// What a page works with.
