@@ -1,0 +1,93 @@
+From: Fliks <noreply@fliks.media>
+Subject: [PATCH] avcodec/v4l2_m2m_dec: skip non-reference H.264 pictures when asked
+
+The hardware decodes everything it is given, so skip_frame had no effect and an exact seek decoded
+every frame from the keyframe to the target, at about 69 frames a second in 1080p.
+
+With skip_frame >= AVDISCARD_NONREF, a packet whose slices all have nal_ref_idc 0 is not queued.
+Only for progressive streams (frame_mbs_only_flag), and never one that carries parameter sets.
+
+Not upstream (FFmpeg master) nor in the Raspberry Pi tree (test/7.1.6/main, test/8.1.2/main).
+
+---
+--- a/libavcodec/v4l2_m2m.h
++++ b/libavcodec/v4l2_m2m.h
+@@ -117,6 +117,9 @@
+     int req_pkt;
+     int reorder_size;
+ 
++    /* Progressive H.264: a non-reference picture is a whole frame */
++    int may_skip;
++
+     /* Ext data sent */
+     int extdata_sent;
+     /* Ext data sent in packet - overrides ctx */
+--- a/libavcodec/v4l2_m2m_dec.c
++++ b/libavcodec/v4l2_m2m_dec.c
+@@ -39,6 +39,7 @@
+ 
+ #include "libavcodec/hwaccels.h"
+ #include "libavcodec/internal.h"
++#include "libavcodec/startcode.h"
+ #include "libavcodec/hwconfig.h"
+ 
+ #include "v4l2_context.h"
+@@ -454,6 +455,31 @@
+ #define TRY_DQ(nq_status) ((nq_status) >= NQ_OK && (nq_status) <= NQ_DRAINING)
+ #define RETRY_NQ(nq_status) ((nq_status) == NQ_Q_FULL || (nq_status) == NQ_NONE)
+ 
++#if CONFIG_H264_DECODER
++// Whether an Annex B H.264 packet holds only pictures nothing is predicted from.
++static int h264_only_nonref(const uint8_t * p, const uint8_t * const end)
++{
++    uint32_t state = -1;
++    int slices = 0;
++
++    while (p < end) {
++        p = avpriv_find_start_code(p, end, &state);
++        if ((state & 0xffffff00) != 0x100)
++            break;
++        switch (state & 0x1f) {
++            case 1: case 2: case 3: case 4: case 5:  // slices
++                if (state & 0x60)  // nal_ref_idc
++                    return 0;
++                slices = 1;
++                break;
++            case 7: case 8:  // parameter sets must reach the decoder
++                return 0;
++        }
++    }
++    return slices;
++}
++#endif
++
+ // do_not_get      If true then no new packet will be got but status will
+ //                  be set appropriately
+ 
+@@ -491,8 +517,18 @@
+                 if ((ret = copy_extradata(avctx, side_data, (int)side_size, &s->extdata_data, &s->extdata_size)) < 0)
+                     av_log(avctx, AV_LOG_WARNING, "Failed to copy new extra data: %s\n", av_err2str(ret));
+                 s->extdata_sent = 0;
++                s->may_skip = 0;
+             }
+ 
++#if CONFIG_H264_DECODER
++            // Skipped before the hardware: it decodes all it is given.
++            if (s->buf_pkt.size != 0 && s->may_skip && avctx->skip_frame >= AVDISCARD_NONREF &&
++                stream_started(s) && h264_only_nonref(s->buf_pkt.data, s->buf_pkt.data + s->buf_pkt.size)) {
++                av_packet_unref(&s->buf_pkt);
++                return NQ_NONE;
++            }
++#endif
++
+             if (s->buf_pkt.size != 0)
+                 break;
+ 
+@@ -1098,6 +1134,7 @@
+                     avctx->profile = ff_h264_get_profile(sps);
+                     avctx->level = sps->level_idc;
+                     s->reorder_size = sps->num_reorder_frames;
++                    s->may_skip = sps->frame_mbs_only_flag;
+                 }
+             }
+             ff_h264_ps_uninit(&ps);
