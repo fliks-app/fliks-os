@@ -1,5 +1,9 @@
 [Unit]
 Description=Give up on an update that does not work
+# Runs even when the start never gets past its first units.
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
 
 [Timer]
 OnBootSec=5min
