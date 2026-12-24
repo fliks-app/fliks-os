@@ -71,7 +71,7 @@ export component Toast inherits Rectangle {
             height: parent.height;
             color: Theme.bg;
             font-weight: 600;
-            text: Ui.toast == 1 ? @tr("Remote connected") : Ui.toast == 3 ? @tr("Session expired") : Ui.toast == 5 ? @tr("Remote battery low") : @tr("That did not work");
+            text: Ui.toast == 1 ? @tr("Remote connected") : Ui.toast == 3 ? @tr("Session expired") : Ui.toast == 5 ? @tr("Remote battery low") : @tr("It failed. Try again");
         }
     }
 }

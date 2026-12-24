@@ -11,7 +11,7 @@ use super::{Cmd, Cx, Page};
 use crate::cursor::Cursor;
 use crate::first_start::Step;
 use crate::sheet::{Sheet, row};
-use crate::{AppWindow, Btn, Row, RowIcon, Screen, Title};
+use crate::{AppWindow, Btn, Note, Row, RowIcon, Screen, Title};
 
 #[derive(Default)]
 pub struct LanguagePage {
@@ -159,7 +159,10 @@ impl Page for NetworkStep {
 
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let mut sheet = Sheet::new(ListView::WIDTH);
-        let note = self.pane.draw(&mut sheet, false, cx.focused, 5);
+        let mut note = self.pane.draw(&mut sheet, false, cx.focused, 5);
+        if note == Note::None && self.pane.online() == Some(false) {
+            note = Note::Cable;
+        }
         self.pane.buttons(&mut sheet, self.buttons(), cx.focused);
         let waiting = self.pane.waiting();
         self.view.draw(window, Head { title: Title::Network, note, logo: true, waiting, ..Head::default() }, sheet);
