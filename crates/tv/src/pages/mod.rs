@@ -55,6 +55,7 @@ pub use grid::GridPage;
 pub use home::HomePage;
 pub use phone::PhonePage;
 pub use playing::PlayingPage;
+pub use remote_search::known as known_remote;
 pub use search::SearchPage;
 pub use settings::SettingsPage;
 pub use steps::{LanguagePage, NetworkStep};

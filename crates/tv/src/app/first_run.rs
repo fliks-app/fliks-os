@@ -2,13 +2,12 @@
 
 use std::time::Duration;
 
-use fliks_system::bluetooth as bt;
 use fliks_system::remotes::DeviceId;
 use slint::Timer;
 
 use super::{App, with};
 use crate::first_start::{self, Facts, Step};
-use crate::pages::{AddressPage, CodePage, LanguagePage, NetworkStep, Page, PhonePage, WelcomePage};
+use crate::pages::{AddressPage, CodePage, LanguagePage, NetworkStep, Page, PhonePage, WelcomePage, known_remote};
 use crate::system::controls;
 use crate::{Screen, Transition};
 
@@ -46,7 +45,7 @@ impl App {
             if !controls(&devices, &sys.inputs(), &heard).is_empty() {
                 return;
             }
-            let paired = devices.iter().any(|d| d.paired && d.kind == bt::Kind::Remote);
+            let paired = known_remote(&devices);
             let _ = slint::invoke_from_event_loop(move || {
                 with(move |a| {
                     let waiting = |s| matches!(s, Screen::Welcome | Screen::Phone);

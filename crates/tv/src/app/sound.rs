@@ -46,10 +46,7 @@ impl App {
     /// Also pauses what is still on its way.
     fn pause(&mut self) {
         self.pause_music();
-        if let Some(session) = &mut self.playing {
-            session.hold(&mut self.video);
-            self.player_tick();
-        }
+        self.hold_film();
     }
 
     /// A TV came, went or changed its mode.

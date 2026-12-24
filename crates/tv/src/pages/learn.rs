@@ -30,6 +30,22 @@ pub struct LearnPage {
     note: Note,
 }
 
+/// "Power on", which a TV may send by itself.
+const POWER_ON: u16 = 143;
+
+fn unknown(event: &Event) -> bool {
+    matches!(event, Event::Button { key: None, action: Action::Press, code, .. } if *code != POWER_ON)
+}
+
+/// A button nobody knows, during the first setup: teaching the buttons gives this remote its OK.
+pub fn teach_unknown(event: &Event, cx: &mut Cx) -> bool {
+    let teach = unknown(event);
+    if teach {
+        cx.cmds.push(Cmd::Open(Box::new(LearnPage::default())));
+    }
+    teach
+}
+
 impl LearnPage {
     fn wait(&mut self, cx: &mut Cx) {
         cx.after(&self.timer, TimerMode::SingleShot, IDLE, Self::skip);
@@ -143,6 +159,14 @@ impl Page for LearnPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_press_nobody_knows_opens_it() {
+        let press = |code, key, action| Event::Button { device: DeviceId { vendor: 1, product: 2 }, code, key, action };
+        assert!(unknown(&press(400, None, Action::Press)));
+        assert!(!unknown(&press(POWER_ON, None, Action::Press)), "a TV coming on");
+        assert!(!unknown(&press(103, Some(Key::Up), Action::Press)) && !unknown(&press(400, None, Action::Release)));
+    }
 
     #[test]
     fn a_mapping_that_loses_ok_or_an_arrow_is_refused() {
