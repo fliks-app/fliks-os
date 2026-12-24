@@ -103,7 +103,14 @@ mod tests {
                 used(&path, texts);
             } else if path.extension().is_some_and(|e| e == "slint") {
                 let file = std::fs::read_to_string(path).unwrap();
-                texts.extend(file.split("@tr(\"").skip(1).map(|at| at.split('"').next().unwrap().to_string()));
+                texts.extend(file.split("@tr(\"").skip(1).map(|at| {
+                    let (first, rest) = at.split_once('"').unwrap();
+                    // `"context" => "text"` has its French under that context.
+                    match rest.strip_prefix(" => \"") {
+                        Some(text) => format!("msgctxt \"{first}\"\nmsgid \"{}\"\n", text.split('"').next().unwrap()),
+                        None => format!("msgid \"{first}\"\n"),
+                    }
+                }));
             }
         }
     }
@@ -114,7 +121,7 @@ mod tests {
         let french = std::fs::read_to_string(ui.join("lang/fr/LC_MESSAGES/fliks-tv.po")).unwrap();
         let mut texts = Vec::new();
         used(&ui, &mut texts);
-        texts.retain(|text| !french.contains(&format!("msgid \"{text}\"\n")));
+        texts.retain(|entry| !french.contains(entry.as_str()));
         assert!(texts.is_empty(), "no French for {texts:?}");
     }
 }
