@@ -19,6 +19,10 @@ use crate::tracks::{self, AudioTrack, Prefs, Subtitle, SubtitleRow, SubtitleStre
 const BEAT: Duration = Duration::from_secs(10);
 const ATTEMPTS: u32 = 3;
 const BACKOFF: Duration = Duration::from_secs(2);
+/// A server out of reach is tried again for this long, every 10 s at most.
+const OUTAGE: Duration = Duration::from_secs(600);
+/// Without the player's own duration, an end this far before the server's is a broken stream.
+const CUT_SHORT: f64 = 30.0;
 /// Seconds played past a load's start that earn fresh recovery attempts.
 const HEALTHY: f64 = 5.0;
 /// A position this far from where playing would have led is a seek.
@@ -205,6 +209,11 @@ pub enum PlaybackError {
 }
 
 impl PlaybackError {
+    /// The server is away or starting: worth waiting for.
+    fn outage(&self) -> bool {
+        matches!(self, Self::Offline | Self::Unavailable | Self::Server(502..=504))
+    }
+
     fn may_pass(&self) -> bool {
         matches!(self, Self::Offline | Self::Unavailable | Self::Server(_))
     }
@@ -222,6 +231,8 @@ impl From<Error> for PlaybackError {
 }
 
 pub enum Notice {
+    /// The server is out of reach: the player is paused until it answers.
+    Reconnecting,
     /// A load was handed to the player; [`Playback::info`] is fresh.
     Loading,
     /// Played to the end; [`Info::next`] says what follows.
@@ -287,6 +298,7 @@ enum Update {
     /// The session of the current load is going away.
     Reopening,
     Open(Box<Opened>),
+    Reconnecting,
     Subtitle(Option<SubtitleSource>, Option<usize>),
     Failed(PlaybackError),
     Superseded,
@@ -304,6 +316,7 @@ pub struct Playback {
     /// Between a release and the next load: the player still plays the old one.
     stale: bool,
     sent: Option<(Position, Instant)>,
+    seek_to: Option<f64>,
 }
 
 impl Playback {
@@ -311,7 +324,18 @@ impl Playback {
         let (commands, inbox) = channel();
         let (out, updates) = channel();
         let worker = std::thread::spawn(move || work(Machine::new(client, caps, request, out), inbox));
-        Self { commands, updates, worker, info: Info::default(), subtitle: None, ready: false, number: 0, stale: false, sent: None }
+        Self {
+            commands,
+            updates,
+            worker,
+            info: Info::default(),
+            subtitle: None,
+            ready: false,
+            number: 0,
+            stale: false,
+            sent: None,
+            seek_to: None,
+        }
     }
 
     pub fn info(&self) -> &Info {
@@ -353,6 +377,10 @@ impl Playback {
                     player.load(&opened.load);
                     notices.push(Notice::Loading);
                 }
+                Update::Reconnecting => {
+                    player.set_paused(true);
+                    notices.push(Notice::Reconnecting);
+                }
                 Update::Subtitle(source, index) => {
                     self.info.subtitle_index = index;
                     self.subtitle = source;
@@ -380,10 +408,17 @@ impl Playback {
             match event {
                 PlayerEvent::Ready => {
                     self.ready = true;
+                    if let Some(to) = self.seek_to.take() {
+                        player.seek(to);
+                    }
                     if let Some(index) = self.info.audio_index {
                         player.set_audio(index);
                     }
                     player.set_subtitle(self.subtitle.as_ref(), self.info.plain_subtitle());
+                }
+                PlayerEvent::Ended if self.cut_short() => {
+                    self.ready = false;
+                    self.send(Command::PlayerFailed { load });
                 }
                 PlayerEvent::Ended => {
                     self.ready = false;
@@ -407,6 +442,17 @@ impl Playback {
             }
         }
         notices
+    }
+
+    fn cut_short(&self) -> bool {
+        self.sent.is_some_and(|(last, _)| last.duration <= 0.0 && self.info.duration - last.seconds > CUT_SHORT)
+    }
+
+    /// A seek made while the session reopens: the new load would undo it.
+    pub fn seeked(&mut self, seconds: f64) {
+        if self.stale {
+            self.seek_to = Some(seconds);
+        }
     }
 
     pub fn select_audio(&mut self, player: &mut dyn Player, index: usize) {
@@ -576,6 +622,9 @@ struct Machine {
     attempts: u32,
     loaded_at: f64,
     retry_at: Option<Instant>,
+    /// Since when the server has been out of reach, and how long the next wait is.
+    down: Option<Instant>,
+    waits: u32,
     done: bool,
 }
 
@@ -598,6 +647,8 @@ impl Machine {
             beaten: None,
             due: false,
             attempts: 0,
+            down: None,
+            waits: 0,
             loaded_at: 0.0,
             retry_at: None,
             done: false,
@@ -830,7 +881,7 @@ impl Machine {
         if self.done {
         } else if self.retry_at.is_some_and(|at| now >= at) {
             self.retry_at = None;
-            self.recover(now);
+            self.again(now);
         } else if self.seen.is_some() && (self.due || self.beaten.is_none_or(|at| now - at >= BEAT)) {
             self.beat(now);
         }
@@ -841,7 +892,7 @@ impl Machine {
         let Some(sid) = self.sid.clone() else { return };
         self.beaten = Some(now);
         self.due = false;
-        match self.send_beat(&sid) {
+        match self.send_beat(Some(&sid)) {
             Ok(answer) if answer["superseded"] == true => self.superseded(),
             Ok(answer) if answer["sessionLost"] == true => self.recover(now),
             Err(PlaybackError::SignedOut) => self.fail(PlaybackError::SignedOut),
@@ -852,11 +903,13 @@ impl Machine {
 
     fn superseded(&mut self) {
         self.release();
+        // Another device owns the position now.
+        self.beaten = None;
         self.done = true;
         self.update(Update::Superseded);
     }
 
-    fn send_beat(&self, sid: &str) -> Result<Value, PlaybackError> {
+    fn send_beat(&self, sid: Option<&str>) -> Result<Value, PlaybackError> {
         let Status { volume, muted, answer } = &self.request.status;
         let rung = |q: &Quality| json!({"id": q.id, "label": q.label, "lowBandwidth": q.low_bandwidth == Some(true)});
         let automatic = json!({"id": "auto", "label": "Auto"});
@@ -917,17 +970,28 @@ impl Machine {
             return self.fail(PlaybackError::Lost);
         }
         self.attempts += 1;
+        self.again(now);
+    }
+
+    /// A new session for the same playback.
+    fn again(&mut self, now: Instant) {
         self.drop_load();
-        if let Err(e) = self.open(Some(self.position.seconds)) {
-            self.retry(e, now);
+        match self.open(Some(self.position.seconds)) {
+            Ok(()) => (self.down, self.waits) = (None, 0),
+            Err(e) => self.retry(e, now),
         }
     }
 
     fn retry(&mut self, e: PlaybackError, now: Instant) {
         // A session may have opened before the failure.
         self.release();
-        if e.may_pass() && self.attempts < ATTEMPTS {
-            self.retry_at = Some(now + BACKOFF * self.attempts.max(1));
+        if e.outage() && now - *self.down.get_or_insert(now) < OUTAGE {
+            self.waits = (self.waits + 1).min(5);
+            self.retry_at = Some(now + BACKOFF * self.waits);
+            self.update(Update::Reconnecting);
+        } else if !e.outage() && e.may_pass() && self.attempts < ATTEMPTS {
+            self.attempts += 1;
+            self.retry_at = Some(now + BACKOFF * self.attempts);
         } else {
             self.fail(e);
         }
@@ -941,11 +1005,10 @@ impl Machine {
 
     /// The last position, then the release.
     fn finish(&mut self) {
-        if let Some(sid) = self.sid.clone()
-            && self.beaten.is_some()
-        {
+        // Also after a failed stretch, without a session.
+        if self.beaten.is_some() {
             self.position.paused = true;
-            let _ = self.send_beat(&sid);
+            let _ = self.send_beat(self.sid.as_deref());
         }
         self.release();
     }

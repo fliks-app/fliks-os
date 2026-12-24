@@ -776,6 +776,9 @@ msgstr "Volume égal"
 
 # playback
 
+msgid "Reconnecting"
+msgstr "Reconnexion"
+
 msgid "Delay"
 msgstr "Décalage"
 
