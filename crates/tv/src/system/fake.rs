@@ -314,6 +314,7 @@ impl System for Fake {
         (rx, false)
     }
 
+    #[cfg(feature = "dev")]
     fn command(&self, command: &str, arg: &str) {
         match command {
             "cable" => self.lock().cable = arg == "on",

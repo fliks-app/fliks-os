@@ -31,4 +31,18 @@ BOX_OWNER=other sent sh uptime || fail "an expired reservation"
 
 # A caller that holds the lock does not wait for itself.
 [ "$(timeout 5 flock "$tmp/.cache/fliks-box.lock" "$box" sh uptime)" = sent ] || fail "under flock"
+
+# Every failing way out of `run` puts the app back, the log command failing included.
+mkdir -p "$tmp/cross/target/aarch64-unknown-linux-gnu/box"
+: >"$tmp/cross/target/aarch64-unknown-linux-gnu/box/fliks-tv"
+printf '#!/bin/sh\n' >"$tmp/bin/docker"
+printf '#!/bin/sh\n' >"$tmp/bin/fliks-heavy"
+cat >"$tmp/bin/ssh" <<'SSH'
+#!/bin/sh
+echo "$*" >>"$HOME/sent"
+case $* in *"seq 60"* | *journalctl*) exit 1 ;; esac
+SSH
+chmod +x "$tmp/bin/docker" "$tmp/bin/fliks-heavy"
+! CROSS_CACHE="$tmp/cross" "$box" run >/dev/null 2>&1 || fail "a run without a first screen succeeds"
+grep -q 'rm -rf /run/systemd/system/fliks-app.service.d/zzzz-box-tool.conf' "$tmp/sent" || fail "no restore after a failed run"
 echo ok

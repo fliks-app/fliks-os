@@ -122,6 +122,10 @@ run() {
     # What `restore` must bring back: the app running before the first run.
     r "mkdir -p $dir; now=\$($running); [ \"\$now\" = $dir/fliks-tv ] || [ -e $dir/before ] || echo \"\${now% (deleted)}\" > $dir/before"
     r "mkdir -p $dir ${dropin%/*} && cat > $dir/next && chmod 755 $dir/next && mv $dir/next $dir/fliks-tv" <"$bin"
+    # From here on the box is changed: any way out but success puts the app back.
+    changed=1
+    trap '[ -z "$changed" ] || { changed=""; restore; } || true' EXIT
+    trap 'exit 130' INT TERM HUP
     close_tunnel
     r "rm -rf $settings"
     if [ -n "$env" ]; then
@@ -135,11 +139,11 @@ run() {
         for i in \$(seq 60); do [ -e /run/fliks/healthy ] && break; sleep 0.5; done
         sleep 1
         [ -e /run/fliks/healthy ] && [ \"\$(readlink /proc/\$(systemctl show -P MainPID fliks-app)/exe)\" = $dir/fliks-tv ]"; then
+        changed=''
         echo "running ($profile)"
     else
-        r "journalctl -u fliks-app --since -40s --no-pager -o cat | tail -60" >&2
-        restore
-        die "no first screen; the previous app is back"
+        r "journalctl -u fliks-app --since -40s --no-pager -o cat | tail -60" >&2 || true
+        die "no first screen, putting the previous app back"
     fi
 }
 

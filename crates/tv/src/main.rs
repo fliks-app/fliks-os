@@ -1,6 +1,3 @@
-// Some pages have levers only the dev script pulls.
-#![cfg_attr(not(feature = "dev"), allow(dead_code))]
-
 mod app;
 mod cursor;
 mod draw;

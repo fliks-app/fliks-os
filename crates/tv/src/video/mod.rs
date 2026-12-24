@@ -196,6 +196,7 @@ impl Video {
     }
 
     /// Start and end of the frames drawn since the last call, for the dev script; the first call starts the record.
+    #[cfg(feature = "dev")]
     pub fn frames(&self) -> Vec<(Instant, Instant)> {
         self.surface.frames.replace(Some(Vec::new())).unwrap_or_default()
     }
