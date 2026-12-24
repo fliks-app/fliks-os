@@ -27,6 +27,8 @@ pub struct Abilities {
     pub small_pictures: bool,
     /// Downloaded picture files kept, for the way back from a film.
     pub file_bytes: usize,
+    /// A picture that decodes to more than this is left out.
+    pub decoded_bytes: u64,
     /// What the network carries, told to the server; 0 is no limit.
     pub max_bitrate: u64,
     /// Pictures while seeking: their whole sheet is decoded at once, 100 MiB and more for a long film.
@@ -48,6 +50,7 @@ impl Default for Abilities {
             small_pictures: false,
             file_bytes: 4 * MIB,
             max_bitrate: 0,
+            decoded_bytes: 64 * MIB as u64,
         }
     }
 }
@@ -83,6 +86,8 @@ impl Abilities {
         self.demuxer = ("24MiB", "8MiB");
         self.seek_pictures = false;
         self.small_pictures = true;
+        // A 4K original still passes.
+        self.decoded_bytes = 32 * MIB as u64;
         self.file_bytes = 2 * MIB;
         // 100 Mb/s Ethernet and 2.4 GHz Wi-Fi.
         self.max_bitrate = 20_000_000;
