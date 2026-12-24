@@ -152,7 +152,8 @@ mod tests {
         std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             BufReader::new(&stream).lines().map_while(|l| l.ok().filter(|l| !l.is_empty())).for_each(drop);
-            write!(stream, "HTTP/1.1 404 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            write!(stream, "HTTP/1.1 404 X\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}")
+                .unwrap();
         });
         // The server in use answers nothing: asking it would fail.
         let dir = std::env::temp_dir().join(format!("fliks-tv-{}-code", std::process::id()));
