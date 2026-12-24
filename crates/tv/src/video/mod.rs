@@ -788,7 +788,14 @@ mod tests {
         .unwrap();
         let url = format!("http://{at}/film");
         let load = Load { url, start: 0.0, paused: false, audio_language: None, music: None, direct };
-        mpv.command_now(&["loadfile", &load.url, "replace", "-1", &options(&load)]);
+        // CI's libmpv predates the index argument of the box's.
+        let old = mpv.ask("mpv-version").is_some_and(|v| v.split('.').nth(1).is_some_and(|minor| minor < "38"));
+        let options = options(&load);
+        let mut command = vec!["loadfile", &load.url, "replace", "-1", &options];
+        if old {
+            command.remove(3);
+        }
+        mpv.command_now(&command);
         // Drained as the app does: mpv holds each file open until then.
         for _ in 0..40 {
             mpv.drain();
