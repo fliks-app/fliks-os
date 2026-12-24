@@ -76,6 +76,7 @@ impl App {
     }
 
     /// Dev script only: the fake backend's levers and the phone screens.
+    #[cfg(feature = "dev")]
     pub fn dev(&mut self, command: &str, arg: &str) {
         if command != "phone" {
             return self.cx.sys.command(command, arg);
