@@ -23,6 +23,14 @@ for s in FLIKS_TV_SCRIPT SLINT_MCP_PORT; do
 	! grep -aqF "$s" "$app" || fail "$s in the app"
 done
 
+# A box without it never updates again.
+[ "$(head -c 4 "$root/usr/libexec/fliks-fetch" 2>/dev/null | tail -c 3)" = ELF ] || fail "no fetcher"
+[ "$(readlink "$root/usr/libexec/fliks-probe")" = fliks-fetch ] || fail "fliks-probe is not the fetcher's"
+for u in timer path; do
+	found=$(find "$root/etc/systemd" "$root/usr/lib/systemd" -path "*.wants/fliks-fetch.$u")
+	[ -n "$found" ] || fail "fliks-fetch.$u is not enabled"
+done
+
 open=$(awk -F: '$2 !~ /^[*!]/ { print $1 }' "$root/etc/shadow" | tr '\n' ' ')
 [ -z "$open" ] || fail "accounts with a password or none: $open"
 for u in getty@ serial-getty@ autovt@; do
