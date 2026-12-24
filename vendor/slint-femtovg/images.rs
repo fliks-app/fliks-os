@@ -1,12 +1,14 @@
 // Copyright © SixtyFPS GmbH <info@slint.dev>
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use i_slint_core::graphics::BorrowedOpenGLTexture;
 #[cfg(feature = "image-pixel-format-rgb565")]
 use i_slint_core::graphics::Rgb8Pixel;
+use i_slint_core::graphics::Rgba8Pixel;
 use i_slint_core::graphics::euclid;
 use i_slint_core::graphics::{ImageCacheKey, IntSize, SharedImageBuffer, SharedPixelBuffer};
 use i_slint_core::items::ImageTiling;
@@ -265,15 +267,103 @@ impl TextureCacheKey {
     }
 }
 
+/// How much of the unused textures each of the two caches below keeps, five times a 21:9 screen.
+const SPARE: usize = 64 * 1024 * 1024;
+
+/// Drops the unused textures above the limit; the least recently used ones come first.
+fn trim<T, R: femtovg::Renderer + TextureImporter>(
+    kept: &mut Vec<T>,
+    texture: impl Fn(&T) -> &Rc<Texture<R>>,
+) {
+    let mut spare = 0;
+    for at in (0..kept.len()).rev() {
+        let texture = texture(&kept[at]);
+        if Rc::strong_count(texture) == 1 {
+            let size = texture.size().unwrap_or_default();
+            spare += size.width as usize * size.height as usize * 4;
+            if spare > SPARE {
+                kept.remove(at);
+            }
+        }
+    }
+}
+
+/// Whether a layer of this size can be drawn in a texture, without clearing far more than it needs.
+pub(crate) fn fits(texture: IntSize, width: u32, height: u32) -> bool {
+    let area = |width: u32, height: u32| u64::from(width) * u64::from(height);
+    texture.width >= width
+        && texture.height >= height
+        && area(texture.width, texture.height) <= 2 * area(width, height)
+}
+
+#[test]
+fn a_layer_takes_a_texture_a_little_larger() {
+    let texture = IntSize::new(2688, 1152);
+    assert!(fits(texture, 2688, 1152));
+    assert!(fits(texture, 2560, 896));
+    assert!(!fits(texture, 2816, 896));
+    assert!(!fits(texture, 2560, 512));
+}
+
+/// The textures of the layers, used again from one layer to the next: femtovg fills a new one from
+/// the CPU, 20 ms for the size of the screen on the Pi.
+pub struct LayerPool<R: femtovg::Renderer + TextureImporter>(RefCell<Vec<Rc<Texture<R>>>>);
+
+impl<R: femtovg::Renderer + TextureImporter> Default for LayerPool<R> {
+    fn default() -> Self {
+        Self(Default::default())
+    }
+}
+
+impl<R: femtovg::Renderer + TextureImporter> LayerPool<R> {
+    /// A texture nothing else uses, and whether it is new.
+    pub(crate) fn take(
+        &self,
+        canvas: &CanvasRc<R>,
+        width: u32,
+        height: u32,
+    ) -> Option<(Rc<Texture<R>>, bool)> {
+        let mut pool = self.0.borrow_mut();
+        let free = pool.iter().position(|texture| {
+            Rc::strong_count(texture) == 1
+                && texture.size().is_some_and(|size| fits(size, width, height))
+        });
+        let (texture, new) = match free {
+            Some(at) => (pool.remove(at), false),
+            None => (Texture::new_empty_on_gpu(canvas, width, height)?, true),
+        };
+        pool.push(texture.clone());
+        Some((texture, new))
+    }
+
+    pub(crate) fn trim(&self) {
+        trim(&mut self.0.borrow_mut(), |texture| texture);
+    }
+
+    pub(crate) fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+}
+
+/// The texture of pixels the app gave, which have no cache key: the buffer held here keeps its
+/// address from being given to other pixels.
+struct PixelTexture<R: femtovg::Renderer + TextureImporter> {
+    buffer: SharedPixelBuffer<Rgba8Pixel>,
+    rendering: ImageRendering,
+    tiling: (ImageTiling, ImageTiling),
+    texture: Rc<Texture<R>>,
+}
+
 // Cache used to avoid repeatedly decoding images from disk. Entries with a count
 // of 1 are drained after flushing the renderer commands to the screen.
 pub struct TextureCache<R: femtovg::Renderer + TextureImporter>(
     HashMap<TextureCacheKey, Rc<Texture<R>>>,
+    Vec<PixelTexture<R>>,
 );
 
 impl<R: femtovg::Renderer + TextureImporter> Default for TextureCache<R> {
     fn default() -> Self {
-        Self(Default::default())
+        Self(Default::default(), Default::default())
     }
 }
 
@@ -297,7 +387,39 @@ impl<R: femtovg::Renderer + TextureImporter> TextureCache<R> {
         })
     }
 
+    /// The same for an image without a key; its texture outlives the page that shows it.
+    pub(crate) fn lookup_pixels_or_create(
+        &mut self,
+        image: &ImageInner,
+        rendering: ImageRendering,
+        tiling: (ImageTiling, ImageTiling),
+        image_create_fn: impl Fn() -> Option<Rc<Texture<R>>>,
+    ) -> Option<Rc<Texture<R>>> {
+        let ImageInner::EmbeddedImage { buffer: SharedImageBuffer::RGBA8(buffer), .. } = image else {
+            return image_create_fn();
+        };
+        let address = buffer.as_slice().as_ptr();
+        let known = self.1.iter().position(|known| {
+            known.buffer.as_slice().as_ptr() == address
+                && known.rendering == rendering
+                && known.tiling == tiling
+        });
+        let entry = match known {
+            Some(at) => self.1.remove(at),
+            None => PixelTexture {
+                buffer: buffer.clone(),
+                rendering,
+                tiling,
+                texture: image_create_fn()?,
+            },
+        };
+        let texture = entry.texture.clone();
+        self.1.push(entry);
+        Some(texture)
+    }
+
     pub(crate) fn drain(&mut self) {
+        trim(&mut self.1, |known| &known.texture);
         self.0.retain(|_, cached_image| {
             // * Retain images that are used by elements, so that they can be effectively
             // shared (one image element refers to foo.png, another element is created
@@ -313,6 +435,7 @@ impl<R: femtovg::Renderer + TextureImporter> TextureCache<R> {
 
     pub(crate) fn clear(&mut self) {
         self.0.clear();
+        self.1.clear();
     }
 }
 

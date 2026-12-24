@@ -1,0 +1,16 @@
+import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
+import { Reveal } from "reveal.slint";
+import { Meta, TitleArt, MetaLine, Overview } from "meta.slint";
+
+// A title beside its own picture: logo or name, facts, a few lines about it. `base` is where the logo stands.
+export component Hero inherits Rectangle {
+    in property <Meta> meta;
+    in property <length> base: 210px;
+    in property <int> lines: 2;
+    in property <[string]> tags;
+    in property <bool> with-minutes: true;
+    Reveal { aside: Motion.aside; TitleArt { x: 0; y: root.base - 140px; width: 720px; height: 140px; meta: root.meta; title-size: Theme.title; } }
+    Reveal { aside: Motion.aside; index: 1; MetaLine { x: 0; y: root.base + 26px; width: 1100px; meta: root.meta; tags: root.tags; with-minutes: root.with-minutes; } }
+    Reveal { aside: Motion.aside; index: 2; Overview { x: 0; y: root.base + 74px; width: 860px; height: root.lines * 40px; text: root.meta.overview; } }
+}

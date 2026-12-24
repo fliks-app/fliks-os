@@ -1,0 +1,118 @@
+//! The top bar.
+
+use std::time::Duration;
+
+use fliks_core::focus::Key;
+use slint::{ComponentHandle, ModelRc, SharedString, TimerMode, VecModel};
+
+use super::{App, with};
+use crate::Ui;
+use crate::draw::clock;
+use crate::pages::Section;
+
+/// The icons on the right, after the tabs.
+const TOOLS: [Section; 3] = [Section::Search, Section::Settings, Section::Account];
+/// How long focus rests on a tab before its page comes.
+const REST: Duration = Duration::from_millis(200);
+
+impl App {
+    /// Everything the bar leads to, from left to right.
+    pub(super) fn sections(&self) -> Vec<Section> {
+        let libraries = self.cx.libraries.iter().map(|l| Section::Library(l.id));
+        std::iter::once(Section::Home).chain(libraries).chain(TOOLS).collect()
+    }
+
+    fn position(&self, section: Section) -> Option<usize> {
+        self.sections().iter().position(|&s| s == section)
+    }
+
+    /// Where the page on screen is in the bar.
+    fn place(&self) -> Option<usize> {
+        self.position(self.nav.root()?.page.section()?)
+    }
+
+    pub(super) fn open_bar(&mut self) {
+        self.bar = self.place().map(|at| self.sections()[at]);
+    }
+
+    pub(super) fn bar_key(&mut self, focus: Section, key: Key) {
+        let sections = self.sections();
+        let (count, tabs) = (sections.len(), sections.len() - TOOLS.len());
+        // A library that is gone leaves the focus on Home.
+        let at = self.position(focus).unwrap_or(0);
+        match key {
+            Key::Left | Key::Right => {
+                let to = if key == Key::Left { (at + count - 1) % count } else { (at + 1) % count };
+                // A held arrow stops at the ends.
+                if self.cx.running && at.abs_diff(to) > 1 {
+                    return;
+                }
+                self.bar = Some(sections[to]);
+                if to < tabs {
+                    self.tab_timer.start(TimerMode::SingleShot, REST, || with(App::follow_tab));
+                } else if at < tabs {
+                    self.tab_timer.stop();
+                    self.section(sections[at]);
+                }
+            }
+            Key::Down | Key::Menu | Key::Ok if at < tabs => {
+                self.bar = None;
+                self.tab_timer.stop();
+                self.section(sections[at]);
+            }
+            Key::Ok if sections[at] == Section::Account => self.confirm = Some(false),
+            Key::Ok => {
+                self.bar = None;
+                self.section(sections[at]);
+            }
+            Key::Down | Key::Menu => self.bar = None,
+            Key::Back if self.place() == Some(0) && at == 0 => self.bar = None,
+            Key::Back => {
+                self.bar = Some(Section::Home);
+                self.section(Section::Home);
+            }
+            _ => {}
+        }
+    }
+
+    fn follow_tab(&mut self) {
+        if let Some(section) = self.bar.filter(|s| !TOOLS.contains(s)) {
+            self.section(section);
+        }
+    }
+
+    pub(super) fn show_bar(&self, ui: &Ui) {
+        let place = self.place();
+        let top = self.nav.top().filter(|e| place.is_some() && e.page.section().is_some());
+        ui.set_bar_shown(top.is_some_and(|e| self.bar.is_some() || e.failure != 0 || e.page.at_top()));
+        let names = std::iter::once("").chain(self.cx.libraries.iter().map(|l| l.name.as_str()));
+        let tabs: Vec<SharedString> = names.map(SharedString::from).collect();
+        let count = tabs.len();
+        // Rebuilt only when the libraries change: the tabs keep living.
+        if !slint::Model::iter(&ui.get_tabs()).eq(tabs.iter().cloned()) {
+            ui.set_tabs(ModelRc::new(VecModel::from(tabs)));
+        }
+        let split = |at: Option<usize>| {
+            let tab = at.filter(|&at| at < count).map_or(-1, |at| at as i32);
+            let tool = at.and_then(|at| at.checked_sub(count)).map_or(-1, |at| at as i32);
+            (tab, tool)
+        };
+        let (tab, tool) = split(place);
+        ui.set_tab(tab);
+        ui.set_tool(tool);
+        let (tab, tool) = split(self.bar.map(|s| self.position(s).unwrap_or(0)));
+        ui.set_tab_focus(tab);
+        ui.set_tool_focus(tool);
+    }
+
+    pub(super) fn start_clock(&mut self) {
+        let window = self.cx.window.clone();
+        let tell = move || {
+            if let Some(window) = window.upgrade() {
+                window.global::<Ui>().set_clock(clock(0.0).into());
+            }
+        };
+        tell();
+        self.clock.start(TimerMode::Repeated, Duration::from_secs(2), tell);
+    }
+}

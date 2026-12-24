@@ -7,7 +7,6 @@ use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
 
 use super::{Cmd, Cx, Page};
 use crate::draw::{minutes, sync};
-use crate::images::Spec;
 use crate::{AppWindow, CodeData, Screen};
 
 /// Quick sign-in: a code to approve on another device.
@@ -77,7 +76,7 @@ impl Page for CodePage {
         }
     }
 
-    fn render(&mut self, window: &AppWindow, cx: &mut Cx) -> Option<Spec> {
+    fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let data = window.global::<CodeData>();
         let code = self.code().unwrap_or_default();
         sync(&self.digits, code.chars().map(|d| d.to_string().into()).collect());
@@ -85,7 +84,6 @@ impl Page for CodePage {
         let left = self.pairing.as_ref().map_or(0.0, |(_, end)| end.saturating_duration_since(Instant::now()).as_secs_f64());
         data.set_minutes(minutes(left));
         data.set_name(cx.prefs.name().into());
-        None
     }
 
     fn code(&self) -> Option<&str> {

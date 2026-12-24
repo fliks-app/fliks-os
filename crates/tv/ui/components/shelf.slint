@@ -1,36 +1,72 @@
 import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
-import { Card, CardCell, Captions } from "tile.slint";
+import { Label } from "basics.slint";
+import { Card, Tile } from "tile.slint";
+import { Meta, MetaLine } from "meta.slint";
 
-// One horizontal row of cards that slides so the focused one stays visible.
+// What is written under the focused card. It keeps its text and place while it fades.
+export struct Caption { meta: Meta, label: string, minutes: int, x: length, shown: bool }
+
+// One row of posters that slides under the focused one, which opens into its wide picture.
 export component Shelf inherits Rectangle {
     in property <[Card]> cards;
-    in property <int> first;
-    in property <length> card-width: 220px;
-    in property <length> tile-height: 330px;
-    in property <length> gap: 30px;
-    in property <length> radius: Theme.radius-poster;
-    in property <Captions> captions;
+    in property <length> scroll;
+    // How much of the row the screen shows.
+    in property <length> room;
+    in property <Caption> caption;
+    in property <float> strength: 1;
     width: 0;
-    height: tile-height;
+    height: 300px;
     Rectangle {
-        x: -root.first * (root.card-width + root.gap);
+        x: -root.scroll;
         y: 0;
         width: 0;
-        height: root.tile-height;
+        height: parent.height;
         animate x { duration: Motion.base; easing: Motion.enter; }
-        for card in root.cards: CardCell {
-            x: card.col * (root.card-width + root.gap);
+        for card in root.cards: Tile {
+            x: card.x;
             y: 0;
-            width: root.card-width;
-            height: root.tile-height + 90px;
-            tile-height: root.tile-height;
-            radius: root.radius;
-            captions: root.captions;
+            width: card.open ? 533px : 200px;
+            height: 300px;
+            lift: false;
+            cut: self.width > 200px;
             card: card;
-            opacity: card.col < root.first ? 0 : 1;
+            strength: root.strength;
+            animate x, width { duration: Motion.base; easing: Motion.enter; }
+        }
+        // Under its card, or as far left as its first line needs to stay on screen.
+        Rectangle {
+            private property <length> left: root.scroll + root.room - root.caption.x;
+            x: root.caption.x + min(0px, self.left - facts.preferred-width);
+            y: 322px;
+            width: max(self.left, facts.preferred-width);
+            height: 80px;
+            private property <float> shown: root.caption.shown ? 1 : 0;
+            opacity: shown * root.strength;
             visible: self.opacity > 0;
-            animate opacity { duration: Motion.base; easing: Motion.enter; }
+            animate shown { duration: root.caption.shown ? Motion.base : Motion.quick; easing: Motion.enter; }
+            facts := HorizontalLayout {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: 40px;
+                alignment: start;
+                spacing: Theme.gap;
+                Label { text: root.caption.meta.title; font-size: 32px; font-weight: 700; max-width: 700px; overflow: elide; }
+                if root.caption.label != "": Label { text: root.caption.label; color: Theme.mu; }
+                if root.caption.minutes > 0: Label { text: @tr("{} min left", root.caption.minutes); color: Theme.mu; }
+                if root.caption.minutes == 0: MetaLine { height: parent.height; meta: root.caption.meta; ink: Theme.mu; }
+            }
+            Label {
+                x: 0;
+                y: 44px;
+                width: min(1100px, parent.width);
+                height: 34px;
+                font-size: Theme.small;
+                color: Theme.mu;
+                overflow: elide;
+                text: root.caption.meta.overview;
+            }
         }
     }
 }

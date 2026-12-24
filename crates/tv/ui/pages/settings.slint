@@ -20,7 +20,7 @@ export global SettingsData {
 }
 
 export component SettingsPage inherits Rectangle {
-    Heading { x: 96px; y: 84px; height: 64px; font-size: Theme.display; text: @tr("Settings"); }
+    Heading { x: Theme.page-margin; y: Theme.page-top; height: 64px; font-size: Theme.display; text: @tr("Settings"); }
     for item[i] in [
         { icon: @image-url("../icons/network.svg"), name: @tr("Network") },
         { icon: @image-url("../icons/bluetooth.svg"), name: @tr("Bluetooth devices") },
@@ -28,7 +28,7 @@ export component SettingsPage inherits Rectangle {
         { icon: @image-url("../icons/settings.svg"), name: @tr("General") },
     ]: Rectangle {
         x: 68px;
-        y: 182px + i * 90px;
+        y: Theme.page-top + 98px + i * 90px;
         width: 480px;
         height: 80px;
         border-radius: Theme.radius-key;
@@ -52,17 +52,17 @@ export component SettingsPage inherits Rectangle {
     }
     Sheet {
         x: 640px;
-        y: 96px;
-        width: 1184px;
+        y: Theme.page-top;
+        width: root.width - 736px;
         rows: SettingsData.rows;
         buttons: SettingsData.buttons;
         buttons-y: SettingsData.buttons-y;
     }
-    if SettingsData.waiting: Spinner { x: 640px + (1184px - self.width) / 2; y: 504px; }
-    StatusLine { x: 640px; y: 992px; width: 1184px; note: SettingsData.note; }
+    if SettingsData.waiting: Spinner { x: 640px + (root.width - 736px - self.width) / 2; y: Theme.page-top + 408px; }
+    StatusLine { x: 640px; y: 1024px; width: root.width - 736px; note: SettingsData.note; }
     if SettingsData.section == 1: Rectangle {
-        x: 1396px;
-        y: 96px;
+        x: root.width - 524px;
+        y: Theme.page-top;
         width: 428px;
         height: 830px;
         border-radius: Theme.radius-field;

@@ -9,7 +9,6 @@ use fliks_system::network::{self as net, Nearby, Security};
 use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
 
 use super::{Cmd, Cx, Page};
-use crate::images::Spec;
 use crate::{AppWindow, EntryData, KeyboardData, Note, Screen, Title, draw, notes};
 
 pub struct JoinPage {
@@ -166,7 +165,7 @@ impl Page for JoinPage {
         }
     }
 
-    fn render(&mut self, window: &AppWindow, cx: &mut Cx) -> Option<Spec> {
+    fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let typing = !self.direct && !self.joining;
         draw::keyboard(window, &self.chars, &self.keyboard, cx.focused && !self.on_reveal);
         let secret = !self.naming;
@@ -191,7 +190,6 @@ impl Page for JoinPage {
             1
         });
         data.set_note(self.note);
-        None
     }
 }
 

@@ -24,14 +24,14 @@ impl App {
         };
         match action {
             Action::Load(load) => {
-                (self.rail, self.confirm) = (None, None);
+                (self.bar, self.confirm) = (None, None);
                 self.begin(id, Target { media: load.media, episode: load.episode }, load);
             }
             // Never over a player; the sender does not wait for an answer.
             Action::Browse { media, series } => {
                 if self.playing.is_none() && self.confirm.is_none() && self.signed_in() {
                     let kind = if series { Kind::Series } else { Kind::Movie };
-                    self.rail = None;
+                    self.bar = None;
                     self.nav.unwind();
                     self.open(title(Media { id: media, kind, ..Media::default() }), Transition::Forward);
                 }

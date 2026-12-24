@@ -51,8 +51,8 @@ pub struct ContinueItem {
     pub media_type: Kind,
     pub episode_id: Option<i64>,
     pub episode_label: Option<String>,
+    pub poster_url: Option<String>,
     pub fanart_url: Option<String>,
-    pub still_url: Option<String>,
     #[serde(default)]
     pub position_seconds: f64,
     #[serde(default)]
@@ -66,6 +66,11 @@ pub struct Library {
     pub name: String,
     #[serde(default, deserialize_with = "lossy")]
     pub media_types: Vec<Kind>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Genre {
+    pub genre: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -86,6 +91,73 @@ pub struct Media {
     pub logo_url: Option<String>,
     #[serde(default, deserialize_with = "lossy")]
     pub seasons: Vec<Season>,
+    #[serde(default, deserialize_with = "lossy")]
+    pub files: Vec<File>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct File {
+    pub stream_info: Option<Streams>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Streams {
+    #[serde(default, deserialize_with = "lossy")]
+    pub video: Vec<Video>,
+    #[serde(default, deserialize_with = "lossy")]
+    pub audio: Vec<Audio>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Video {
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub hdr_format: Option<String>,
+    pub dv_profile: Option<i32>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Audio {
+    pub channels: Option<u32>,
+}
+
+impl Media {
+    /// What its first file offers, in the words written on boxes: 4K, HDR10, 5.1.
+    pub fn tags(&self) -> Vec<String> {
+        let Some(streams) = self.files.first().and_then(|f| f.stream_info.as_ref()) else { return Vec::new() };
+        let video = streams.video.first().cloned().unwrap_or_default();
+        // Either side: a wide film has fewer lines, an old one fewer columns.
+        let size = |w, h| video.width.unwrap_or(0) >= w || video.height.unwrap_or(0) >= h;
+        let picture = if size(3200, 1800) {
+            Some("4K")
+        } else if size(1800, 1000) {
+            Some("1080p")
+        } else {
+            None
+        };
+        let range = if video.dv_profile.is_some() { Some("Dolby Vision".into()) } else { video.hdr_format };
+        let sound = match streams.audio.iter().filter_map(|a| a.channels).max() {
+            Some(8..) => Some("7.1"),
+            Some(6..) => Some("5.1"),
+            _ => None,
+        };
+        picture.map(String::from).into_iter().chain(range).chain(sound.map(String::from)).collect()
+    }
+}
+
+/// Someone who made or plays in a title.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Credit {
+    pub person: Person,
+    /// Only for those behind the camera.
+    pub job: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Person {
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -142,5 +214,19 @@ mod tests {
         assert_eq!(page.data.iter().map(|m| m.kind).collect::<Vec<_>>(), [Kind::Movie, Kind::Other, Kind::Series]);
         assert_eq!(page.data[0].genres, ["Drama"]);
         assert_eq!(page.data[2].seasons[0].episodes.len(), 1);
+    }
+
+    #[test]
+    fn tags_come_from_the_first_file() {
+        let media = |streams: &str| -> Media {
+            serde_json::from_str(&format!(r#"{{"id": 1, "title": "Film A", "files": [{{"streamInfo": {streams}}}]}}"#)).unwrap()
+        };
+        let wide = r#"{"video": [{"width": 3840, "height": 1600, "hdrFormat": "HDR10", "dvProfile": 8}], "audio": [{"channels": 2}, {"channels": 8}]}"#;
+        assert_eq!(media(wide).tags(), ["4K", "Dolby Vision", "7.1"]);
+        assert_eq!(
+            media(r#"{"video": [{"width": 1440, "height": 1080, "hdrFormat": null}], "audio": [{"channels": 6}]}"#).tags(),
+            ["1080p", "5.1"]
+        );
+        assert!(media(r#"{"video": [{"width": 720, "height": 576}]}"#).tags().is_empty() && media("null").tags().is_empty());
     }
 }

@@ -11,7 +11,6 @@ use super::bluetooth::icon;
 use super::list::{Head, ListView};
 use super::{Cmd, Cx, Page};
 use crate::cursor::Cursor;
-use crate::images::Spec;
 use crate::sheet::{Sheet, row};
 use crate::{AppWindow, Btn, Note, Row, Screen, Title, notes};
 
@@ -242,7 +241,7 @@ impl Page for AddPage {
         }
     }
 
-    fn render(&mut self, window: &AppWindow, cx: &mut Cx) -> Option<Spec> {
+    fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let mut sheet = Sheet::new(ListView::WIDTH);
         let current = self.cursor.current().filter(|_| cx.focused);
         let entry = |d: &Device| Row { icon: icon(d.kind), text: d.name.as_str().into(), ..row() };
@@ -264,7 +263,6 @@ impl Page for AddPage {
             _ => (Title::AddDevice, ""),
         };
         self.view.draw(window, Head { title, name, note: self.note, code: &self.code, waiting, ..Head::default() }, sheet);
-        None
     }
 }
 

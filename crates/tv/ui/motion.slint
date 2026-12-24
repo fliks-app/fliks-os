@@ -8,12 +8,16 @@ export global Motion {
     out property <easing> leave: ease-in;
     out property <length> rise: 16px;
     out property <length> shift: 32px;
+    out property <length> slide: 96px;
+    out property <length> aside: 46px;
+    out property <length> sink: 24px;
     out property <float> depth: 0.04;
     out property <float> zoom: 0.12;
     out property <float> focus: 0.06;
 }
 
-export enum Transition { fade, forward, back, section-down, section-up }
+// `open` and `close`: a title's page, whose parts arrive one after the other.
+export enum Transition { fade, forward, back, open, close, section-right, section-left }
 
 export global StageState {
     // The page on screen is gone.

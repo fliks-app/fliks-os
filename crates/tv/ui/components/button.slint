@@ -7,16 +7,25 @@ export component Button inherits Rectangle {
     in property <image> icon;
     in property <bool> has-icon;
     in property <bool> focused;
-    in property <color> icon-color: focused ? Theme.bg : Theme.tx;
+    // Plain words, which grow from their right edge with focus.
+    in property <bool> quiet;
+    // What a button with only an icon does, written under it while it has focus.
+    in property <string> hint;
+    private property <bool> lit: focused && !quiet;
+    private property <length> inset: text == "" || quiet ? 0px : 34px;
+    in property <color> icon-color: lit ? Theme.bg : Theme.tx;
     width: text == "" ? self.height : row.preferred-width;
     height: 76px;
     border-radius: self.height / 2;
-    background: focused ? Theme.tx : Theme.s2;
-    animate background { duration: Motion.quick; easing: Motion.enter; }
+    background: quiet ? transparent : focused ? Theme.tx : Theme.s2;
+    opacity: quiet && !focused ? 0.7 : 1;
+    transform-origin: { x: self.width, y: self.height / 2 };
+    transform-scale: quiet && focused ? 1.1 : 1;
+    animate background, opacity, transform-scale { duration: Motion.quick; easing: Motion.enter; }
     row := HorizontalLayout {
         alignment: center;
-        padding-left: root.text == "" ? 0px : 34px;
-        padding-right: root.text == "" ? 0px : 34px;
+        padding-left: root.inset;
+        padding-right: root.inset;
         spacing: Theme.gap-s;
         if root.has-icon: VerticalLayout {
             alignment: center;
@@ -25,8 +34,18 @@ export component Button inherits Rectangle {
         if root.text != "": Label {
             text: root.text;
             font-weight: 600;
-            color: root.focused ? Theme.bg : Theme.tx;
+            color: root.lit ? Theme.bg : Theme.tx;
         }
+    }
+    if hint != "": Label {
+        x: (parent.width - self.width) / 2;
+        y: parent.height + 8px;
+        height: 32px;
+        font-size: Theme.caption;
+        font-weight: 600;
+        text: root.hint;
+        opacity: root.focused ? 1 : 0;
+        animate opacity { duration: Motion.quick; easing: Motion.enter; }
     }
 }
 
@@ -34,4 +53,21 @@ export component ButtonRow inherits HorizontalLayout {
     height: 76px;
     width: self.preferred-width;
     spacing: 20px;
+}
+
+export component PlayButton inherits Button {
+    in property <int> seconds;
+    private property <string> time: (seconds >= 3600 ? floor(seconds / 3600) + ":" + (mod(floor(seconds / 60), 60) < 10 ? "0" : "") : "")
+        + mod(floor(seconds / 60), 60) + ":" + (mod(seconds, 60) < 10 ? "0" : "") + mod(seconds, 60);
+    has-icon: true;
+    icon: @image-url("../icons/play.svg");
+    text: seconds > 0 ? @tr("Resume at {}", time) : @tr("Play");
+}
+
+export component LikeButton inherits Button {
+    in property <bool> liked;
+    has-icon: true;
+    icon: @image-url("../icons/heart.svg");
+    hint: liked ? @tr("Liked") : @tr("Like");
+    icon-color: liked ? Theme.pr : self.focused ? Theme.bg : Theme.tx;
 }

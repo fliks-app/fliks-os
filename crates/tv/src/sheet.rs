@@ -70,6 +70,10 @@ impl Sheet {
         self.y = top + height;
     }
 
+    pub fn height(&self) -> f32 {
+        self.y
+    }
+
     pub fn gap(&mut self) {
         self.y += 24.0;
     }

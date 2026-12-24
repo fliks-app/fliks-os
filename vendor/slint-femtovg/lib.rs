@@ -126,11 +126,13 @@ pub struct FemtoVGRenderer<B: GraphicsBackend> {
     canvas: RefCell<Option<CanvasRc<B::Renderer>>>,
     graphics_cache: itemrenderer::ItemGraphicsCache<B::Renderer>,
     layer_cache: itemrenderer::LayerCache<B::Renderer>,
+    layer_pool: images::LayerPool<B::Renderer>,
     texture_cache: RefCell<images::TextureCache<B::Renderer>>,
     box_shadow_cache: itemrenderer::FemtovgBoxShadowCache<B::Renderer>,
     text_layout_cache: sharedparley::TextLayoutCache,
     rendering_metrics_collector: RefCell<Option<Rc<RenderingMetricsCollector>>>,
     rendering_first_time: Cell<bool>,
+    nothing_below: Cell<bool>,
     // Last field, so that it's dropped last and for example the OpenGL context exists and is current when destroying the FemtoVG canvas
     graphics_backend: B,
 }
@@ -144,13 +146,20 @@ impl<B: GraphicsBackend> FemtoVGRenderer<B> {
             canvas: RefCell::new(None),
             graphics_cache: Default::default(),
             layer_cache: Default::default(),
+            layer_pool: Default::default(),
             texture_cache: Default::default(),
             box_shadow_cache: Default::default(),
             text_layout_cache: Default::default(),
             rendering_metrics_collector: Default::default(),
             rendering_first_time: Cell::new(true),
+            nothing_below: Cell::new(false),
             graphics_backend,
         }
+    }
+
+    /// Whether the rendering notifier leaves the target as it was cleared: a fade then needs no layer.
+    pub fn set_nothing_below(&self, nothing: bool) {
+        self.nothing_below.set(nothing);
     }
 
     /// Render the scene using OpenGL.
@@ -268,6 +277,7 @@ impl<B: GraphicsBackend> FemtoVGRenderer<B> {
                     &canvas,
                     &self.graphics_cache,
                     &self.layer_cache,
+                    &self.layer_pool,
                     &self.texture_cache,
                     &self.box_shadow_cache,
                     &self.text_layout_cache,
@@ -275,6 +285,8 @@ impl<B: GraphicsBackend> FemtoVGRenderer<B> {
                     window_size.width,
                     window_size.height,
                     render_target,
+                    self.nothing_below.get()
+                        && matches!(&window_background_brush, Some(Brush::SolidColor(c)) if c.alpha() == 0),
                 );
 
                 if let Some(window_item_rc) = window_inner.window_item_rc() {
@@ -319,6 +331,7 @@ impl<B: GraphicsBackend> FemtoVGRenderer<B> {
                 // Delete any images and layer images (and their FBOs) before making the context not current anymore, to
                 // avoid GPU memory leaks.
                 self.texture_cache.borrow_mut().drain();
+                self.layer_pool.trim();
                 drop(item_renderer);
                 Ok(())
             })
@@ -392,6 +405,7 @@ impl<B: GraphicsBackend> RendererSealed for FemtoVGRenderer<B> {
             .with_graphics_api(|_| {
                 self.graphics_cache.clear_all();
                 self.layer_cache.clear_all();
+                self.layer_pool.clear();
                 self.texture_cache.borrow_mut().clear();
                 self.box_shadow_cache.clear();
             })
@@ -479,11 +493,13 @@ impl<B: GraphicsBackend> FemtoVGRendererExt for FemtoVGRenderer<B> {
             canvas: RefCell::new(None),
             graphics_cache: Default::default(),
             layer_cache: Default::default(),
+            layer_pool: Default::default(),
             texture_cache: Default::default(),
             box_shadow_cache: Default::default(),
             text_layout_cache: Default::default(),
             rendering_metrics_collector: Default::default(),
             rendering_first_time: Cell::new(true),
+            nothing_below: Cell::new(false),
             graphics_backend: B::new_suspended(),
         }
     }
@@ -504,6 +520,7 @@ impl<B: GraphicsBackend> FemtoVGRendererExt for FemtoVGRenderer<B> {
 
             self.graphics_cache.clear_all();
             self.layer_cache.clear_all();
+            self.layer_pool.clear();
             self.texture_cache.borrow_mut().clear();
             self.box_shadow_cache.clear();
         })?;

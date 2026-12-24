@@ -14,7 +14,6 @@ use super::remote_search::{RemoteSearch, Searches};
 use super::{Cmd, Cx, Page};
 use crate::draw::sync;
 use crate::first_start::Step as FirstStep;
-use crate::images::Spec;
 use crate::system::System;
 use crate::{AppWindow, PhoneData, PhoneFault, PhoneLine, PhoneView, Screen};
 
@@ -262,7 +261,7 @@ impl Page for PhonePage {
         }
     }
 
-    fn render(&mut self, window: &AppWindow, cx: &mut Cx) -> Option<Spec> {
+    fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let data = window.global::<PhoneData>();
         let status = &self.status;
         let code = match &status.step {
@@ -294,6 +293,5 @@ impl Page for PhonePage {
         data.set_restart(self.can_restart());
         data.set_pair_hint(self.remote.wanted);
         data.set_at(self.at as i32);
-        None
     }
 }

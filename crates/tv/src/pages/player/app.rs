@@ -84,8 +84,7 @@ impl App {
         if self.playing.is_some() {
             return;
         }
-        let at_root = self.nav.top().map(|e| e.id) == self.nav.root().map(|e| e.id);
-        if at_root {
+        if self.at_home() {
             self.changed = false;
         }
         if let Some(entry) = self.nav.top_mut() {

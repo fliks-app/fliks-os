@@ -10,7 +10,6 @@ use super::network::{self, Item, NetworkPane, Snapshot};
 use super::{Cmd, Cx, Page};
 use crate::cursor::Cursor;
 use crate::first_start::Step;
-use crate::images::Spec;
 use crate::sheet::{Sheet, row};
 use crate::{AppWindow, Btn, Row, RowIcon, Screen, Title};
 
@@ -45,13 +44,12 @@ impl Page for LanguagePage {
         }
     }
 
-    fn render(&mut self, window: &AppWindow, _cx: &mut Cx) -> Option<Spec> {
+    fn render(&mut self, window: &AppWindow, _cx: &mut Cx) {
         let rows = ["Français", "English"].map(|name| Row { icon: RowIcon::Language, text: name.into(), ..row() });
         let mut sheet = Sheet::new(ListView::WIDTH);
         let focus = usize::from(self.cursor.current() == Some(&"en"));
         sheet.list(rows.into(), Some(focus), 2, &mut 0.0);
         self.view.draw(window, Head { title: Title::ChooseLanguage, logo: true, ..Head::default() }, sheet);
-        None
     }
 }
 
@@ -154,13 +152,12 @@ impl Page for NetworkStep {
         }
     }
 
-    fn render(&mut self, window: &AppWindow, cx: &mut Cx) -> Option<Spec> {
+    fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let mut sheet = Sheet::new(ListView::WIDTH);
         let note = self.pane.draw(&mut sheet, false, cx.focused, 5);
         self.pane.buttons(&mut sheet, self.buttons(), cx.focused);
         let waiting = self.pane.waiting();
         self.view.draw(window, Head { title: Title::Network, note, logo: true, waiting, ..Head::default() }, sheet);
-        None
     }
 }
 

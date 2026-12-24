@@ -6,7 +6,6 @@ use fliks_core::keyboard::{Event, Keyboard};
 use slint::{ComponentHandle, SharedString, VecModel};
 
 use super::{Cmd, Cx, Page};
-use crate::images::Spec;
 use crate::{AddressData, AppWindow, Screen, draw};
 
 pub struct AddressPage {
@@ -77,10 +76,9 @@ impl Page for AddressPage {
         }
     }
 
-    fn render(&mut self, window: &AppWindow, cx: &mut Cx) -> Option<Spec> {
+    fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         draw::keyboard(window, &self.chars, &self.keyboard, cx.focused);
         window.global::<AddressData>().set_state(self.state);
-        None
     }
 
     fn keyboard(&mut self) -> Option<&mut Keyboard> {

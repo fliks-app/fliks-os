@@ -20,9 +20,15 @@ export global Ui {
     in property <int> volume;
     in property <bool> volume-muted;
     in property <bool> volume-shown;
-    in property <bool> rail-shown;
-    in property <int> rail-section;
-    in property <int> rail-focus: -1;
+    in property <bool> bar-shown;
+    // The first one, empty, is home.
+    in property <[string]> tabs;
+    // The section on screen is a tab or a tool, the other one is -1; so is the focus.
+    in property <int> tab: -1;
+    in property <int> tool: -1;
+    in property <int> tab-focus: -1;
+    in property <int> tool-focus: -1;
+    in property <string> clock;
 
     in property <image> backdrop-a;
     in property <image> backdrop-b;

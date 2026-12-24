@@ -1,80 +1,89 @@
 import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
 import { Heading, Label } from "../components/basics.slint";
-import { Button, ButtonRow } from "../components/button.slint";
+import { Button, ButtonRow, PlayButton, LikeButton } from "../components/button.slint";
 import { Card } from "../components/tile.slint";
-import { Shelf } from "../components/shelf.slint";
-import { Meta, TitleArt, MetaLine, Overview } from "../components/meta.slint";
+import { Shelf, Caption } from "../components/shelf.slint";
+import { Meta } from "../components/meta.slint";
+import { Hero } from "../components/hero.slint";
 import { Reveal } from "../components/reveal.slint";
 
 export global FilmData {
     in property <Meta> meta;
+    in property <[string]> tags;
+    in property <string> cast;
+    in property <string> directors;
     in property <bool> liked;
     in property <bool> watched;
     in property <int> resume-seconds;
     // -1 when focus is elsewhere
     in property <int> button: -1;
+    // Focus is on the similar films: the page moves up by this much.
+    in property <length> raised;
     in property <[Card]> similar;
-    in property <int> first;
+    in property <length> scroll;
+    in property <Caption> caption;
 }
 
+// The text on the left, its picture on the right, the similar films under both.
 export component FilmPage inherits Rectangle {
-    TitleArt {
-        x: Theme.page-margin;
-        y: 96px;
-        width: FilmData.meta.has-logo ? 460px : 1100px;
-        height: 130px;
-        meta: FilmData.meta;
-    }
-    MetaLine { x: Theme.page-margin; y: 254px; meta: FilmData.meta; }
-    Overview { x: Theme.page-margin; y: 318px; width: 820px; height: 150px; text: FilmData.meta.overview; }
-    ButtonRow {
-        x: Theme.page-margin;
-        y: 500px;
-        Button {
-            property <int> s: FilmData.resume-seconds;
-            property <string> time: (s >= 3600 ? floor(s / 3600) + ":" + (mod(floor(s / 60), 60) < 10 ? "0" : "") : "")
-                + mod(floor(s / 60), 60) + ":" + (mod(s, 60) < 10 ? "0" : "") + mod(s, 60);
-            has-icon: true;
-            icon: @image-url("../icons/play.svg");
-            text: s > 0 ? @tr("Resume at {}", time) : @tr("Play");
-            focused: FilmData.button == 0;
+    Rectangle {
+        y: -FilmData.raised;
+        width: parent.width;
+        height: parent.height;
+        animate y { duration: Motion.base; easing: Motion.enter; }
+        Rectangle {
+            x: Theme.page-margin;
+            y: 0;
+            width: 900px;
+            height: 620px;
+            opacity: FilmData.raised > 0px ? Theme.dim : 1;
+            animate opacity { duration: Motion.base; easing: Motion.enter; }
+            Hero { x: 0; y: 0; lines: 3; meta: FilmData.meta; tags: FilmData.tags; }
+            if FilmData.cast + FilmData.directors != "": Reveal {
+                aside: Motion.aside;
+                index: 3;
+                HorizontalLayout {
+                    x: 0;
+                    y: 418px;
+                    width: 860px;
+                    height: 36px;
+                    alignment: start;
+                    spacing: 10px;
+                    if FilmData.cast != "": Label { font-size: Theme.small; color: Theme.mu; text: @tr("Starring"); }
+                    if FilmData.cast != "": Label { font-size: Theme.small; text: FilmData.cast; overflow: elide; min-width: 0px; }
+                    if FilmData.cast != "" && FilmData.directors != "": Rectangle { width: 14px; }
+                    if FilmData.directors != "": Label { font-size: Theme.small; color: Theme.mu; text: @tr("Directed by"); }
+                    if FilmData.directors != "": Label { font-size: Theme.small; text: FilmData.directors; }
+                }
+            }
+            Reveal {
+                aside: Motion.aside;
+                index: 4;
+                ButtonRow {
+                    x: 0;
+                    y: 482px;
+                    PlayButton { seconds: FilmData.resume-seconds; focused: FilmData.button == 0; }
+                    LikeButton { liked: FilmData.liked; focused: FilmData.button == 1; }
+                    Button {
+                        has-icon: true;
+                        icon: @image-url("../icons/check.svg");
+                        hint: FilmData.watched ? @tr("Watched") : @tr("Mark as watched");
+                        focused: FilmData.button == 2;
+                        icon-color: FilmData.watched ? Theme.ok : self.focused ? Theme.bg : Theme.tx;
+                    }
+                }
+            }
         }
-        Button {
-            has-icon: true;
-            icon: @image-url("../icons/heart.svg");
-            focused: FilmData.button == 1;
-            icon-color: FilmData.liked ? Theme.pr : self.focused ? Theme.bg : Theme.tx;
-        }
-        Button {
-            has-icon: true;
-            icon: @image-url("../icons/check.svg");
-            focused: FilmData.button == 2;
-            icon-color: FilmData.watched ? Theme.ok : self.focused ? Theme.bg : Theme.tx;
-        }
-    }
-    Label {
-        x: Theme.page-margin;
-        y: 586px;
-        height: 34px;
-        font-size: Theme.caption;
-        color: Theme.mu;
-        text: FilmData.button == 1 ? (FilmData.liked ? @tr("Remove from likes") : @tr("Like"))
-            : FilmData.button == 2 ? (FilmData.watched ? @tr("Mark as unwatched") : @tr("Mark as watched")) : "";
-    }
-    if FilmData.similar.length > 0: Reveal {
-        x: Theme.page-margin;
-        y: 650px;
-        width: root.width - Theme.page-margin;
-        height: 370px;
-        Heading { x: 0; y: 0; height: 44px; text: @tr("Similar movies"); }
-        Shelf {
-            x: 0;
-            y: 68px;
-            card-width: 194px;
-            tile-height: 291px;
-            gap: 25px;
-            cards: FilmData.similar;
-            first: FilmData.first;
+        if FilmData.similar.length > 0: Reveal {
+            index: 5;
+            rise: 90px;
+            x: Theme.page-margin;
+            y: 616px;
+            width: root.width - Theme.page-margin;
+            height: 360px;
+            Heading { x: 0; y: 0; height: 44px; text: @tr("Similar movies"); }
+            Shelf { x: 0; y: 60px; cards: FilmData.similar; scroll: FilmData.scroll; room: root.width - 2 * Theme.page-margin; caption: FilmData.caption; }
         }
     }
 }

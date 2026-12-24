@@ -9,6 +9,7 @@ mod pages;
 mod prefs;
 mod script;
 mod sheet;
+mod shelf;
 mod system;
 mod video;
 

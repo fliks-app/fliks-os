@@ -9,7 +9,6 @@ use super::entry::EntryPage;
 use super::list::{Head, ListView};
 use super::{Cmd, Cx, Page};
 use crate::cursor::Cursor;
-use crate::images::Spec;
 use crate::sheet::{Sheet, row};
 use crate::{AppWindow, Btn, Note, Row, RowIcon, Screen, Sub, Title, notes};
 
@@ -154,7 +153,7 @@ impl Page for AddressingPage {
         }
     }
 
-    fn render(&mut self, window: &AppWindow, cx: &mut Cx) -> Option<Spec> {
+    fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let current = self.cursor.current().copied().filter(|_| cx.focused);
         let value = |icon, title, text: &str| Row { icon, title, detail: text.into(), chevron: true, ..row() };
         let sub = if self.fixed { Sub::Fixed } else { Sub::Auto };
@@ -171,7 +170,6 @@ impl Page for AddressingPage {
         sheet.buttons(&[Btn::Apply], (current == Some(Item::Apply)).then_some(Btn::Apply));
         let name = if self.link == Link::Wifi { "Wi-Fi" } else { "Ethernet" };
         self.view.draw(window, Head { title: Title::Addressing, subtitle: name, note: self.note, ..Head::default() }, sheet);
-        None
     }
 }
 

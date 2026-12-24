@@ -1,11 +1,11 @@
 //! What the pages share: models, cards, the title block and the keyboard.
 
 use fliks_core::keyboard::{Keyboard, LAYERS};
-use fliks_core::models::Media;
+use fliks_core::models::{Kind, Media};
 use slint::{ComponentHandle, Image, Model, SharedString, VecModel};
 
-use crate::images::{Fit, Images, Shade, Spec};
-use crate::{AppWindow, Card, KeyboardData, Meta};
+use crate::images::{Fit, Images, Spec};
+use crate::{AppWindow, KeyboardData, Meta};
 
 /// Changes a model's rows in place, so their elements keep living and can animate.
 pub fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
@@ -37,34 +37,24 @@ pub fn slots(first: usize, total: usize, slots: usize) -> Vec<Option<usize>> {
     cells
 }
 
-/// Whether a card of a row is close enough to the `visible` ones for its picture to be worth asking for.
-pub fn near(col: usize, first: usize, visible: usize) -> bool {
-    col + visible > first && col < first + visible + 5
-}
-
-/// How many cards fit whole in `room`.
-pub fn across(room: f32, card: f32, gap: f32) -> usize {
-    (((room + gap) / (card + gap)) as usize).max(1)
-}
-
 pub fn minutes(seconds: f64) -> i32 {
     (seconds / 60.0).ceil().max(0.0) as i32
 }
 
-pub fn card(images: &mut Images, url: Option<&str>, width: u32, height: u32, radius: u32) -> (Image, bool) {
-    let image = url.and_then(|u| images.get(Spec::new(u, width, height, Fit::Cover(radius))));
+/// The picture, and whether it is there.
+pub fn ready(images: &mut Images, spec: Option<Spec>) -> (Image, bool) {
+    let image = spec.and_then(|spec| images.get(spec));
     let loaded = image.is_some();
     (image.unwrap_or_default(), loaded)
 }
 
-pub fn poster(images: &mut Images, media: &Media, col: usize, near: bool, width: u32, focused: bool) -> Card {
-    let url = media.poster_url.as_deref().filter(|_| near);
-    let (image, loaded) = card(images, url, width, width * 3 / 2, 14);
-    Card { title: media.title.as_str().into(), image, loaded, col: col as i32, shown: true, focused, ..Card::default() }
+/// The poster of a title; `None` when it has none.
+pub fn poster(media: &Media, width: u32) -> Option<Spec> {
+    media.poster_url.as_deref().map(|u| Spec::new(u, width, width * 3 / 2, Fit::Cover(14)))
 }
 
 pub fn meta(images: &mut Images, media: &Media) -> Meta {
-    let logo = media.logo_url.as_deref().map(|u| Spec::new(u, 520, 130, Fit::Contain));
+    let logo = logo(media);
     let image = logo.clone().and_then(|spec| images.get(spec));
     let show_title = logo.as_ref().is_none_or(|spec| images.failed(spec));
     Meta {
@@ -80,9 +70,34 @@ pub fn meta(images: &mut Images, media: &Media) -> Meta {
     }
 }
 
-/// The picture behind a page, in the shape of the screen.
-pub fn backdrop(media: &Media, shade: Shade, (width, height): (f32, f32)) -> Option<Spec> {
-    media.fanart_url.as_deref().map(|u| Spec::new(u, 1920, (1920.0 * height / width).round() as u32, Fit::Backdrop(shade)))
+pub fn logo(media: &Media) -> Option<Spec> {
+    media.logo_url.as_deref().map(|u| Spec::new(u, 560, 170, Fit::Contain))
+}
+
+/// The picture beside the words about a title, in the shape of the screen.
+pub fn backdrop(media: &Media, size: (f32, f32)) -> Option<Spec> {
+    screen(media, size, Fit::Backdrop)
+}
+
+/// The picture behind the page of a title: faint under the episodes of a series.
+pub fn behind(media: &Media, size: (f32, f32)) -> Option<Spec> {
+    screen(media, size, if media.kind == Kind::Series { Fit::Faint } else { Fit::Backdrop })
+}
+
+fn screen(media: &Media, (width, height): (f32, f32), fit: Fit) -> Option<Spec> {
+    media.fanart_url.as_deref().map(|u| Spec::new(u, 1920, (1920.0 * height / width).round() as u32, fit))
+}
+
+/// The local time of day, `seconds` from now.
+pub fn clock(seconds: f64) -> String {
+    // SAFETY: `localtime_r` fills the zeroed struct it is given.
+    let tm = unsafe {
+        let at = libc::time(std::ptr::null_mut()) + seconds as libc::time_t;
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&at, &mut tm);
+        tm
+    };
+    format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)
 }
 
 pub fn keyboard(window: &AppWindow, chars: &std::rc::Rc<VecModel<SharedString>>, keyboard: &Keyboard, focused: bool) {
@@ -98,14 +113,6 @@ pub fn keyboard(window: &AppWindow, chars: &std::rc::Rc<VecModel<SharedString>>,
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_wider_screen_shows_more_cards() {
-        let counts = |w: f32| {
-            [across(w - 284.0, 380.0, 36.0), across(w - 284.0, 220.0, 30.0), across(w - 192.0, 194.0, 25.0), across(w - 216.0, 216.0, 32.0)]
-        };
-        assert_eq!([counts(1920.0), counts(2580.0)], [[4, 6, 8, 7], [5, 9, 11, 9]]);
-    }
 
     #[test]
     fn a_recycled_cell_keeps_its_item_while_it_stays_in_the_window() {

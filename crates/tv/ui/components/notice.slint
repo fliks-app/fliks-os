@@ -17,8 +17,8 @@ export component Notice inherits Rectangle {
     ButtonRow {
         x: (parent.width - self.width) / 2;
         y: 540px;
-        Button { text: @tr("Retry"); focused: Ui.failure-focus == 0 && Ui.rail-focus < 0; }
-        Button { text: @tr("Network"); focused: Ui.failure-focus == 1 && Ui.rail-focus < 0; }
-        Button { text: @tr("Change server"); focused: Ui.failure-focus == 2 && Ui.rail-focus < 0; }
+        Button { text: @tr("Retry"); focused: Ui.failure-focus == 0 && Ui.tab-focus < 0 && Ui.tool-focus < 0; }
+        Button { text: @tr("Network"); focused: Ui.failure-focus == 1 && Ui.tab-focus < 0 && Ui.tool-focus < 0; }
+        Button { text: @tr("Change server"); focused: Ui.failure-focus == 2 && Ui.tab-focus < 0 && Ui.tool-focus < 0; }
     }
 }

@@ -14,7 +14,6 @@ use super::network::{self, Item as Net, NetworkPane};
 use super::{AddressPage, Cmd, Cx, Page, Section};
 use crate::cursor::Cursor;
 use crate::draw::sync;
-use crate::images::Spec;
 use crate::sheet::{Sheet, row};
 use crate::{AppWindow, Btn, Head, Note, Row, RowIcon, Screen, SettingsData, SheetButton, Title};
 
@@ -191,7 +190,7 @@ impl Page for SettingsPage {
     }
 
     fn section(&self) -> Option<Section> {
-        None
+        Some(Section::Settings)
     }
 
     fn load(&mut self, cx: &mut Cx) {
@@ -205,6 +204,7 @@ impl Page for SettingsPage {
         if !self.inside {
             match key {
                 Key::Up if self.section > NETWORK => self.show(self.section - 1, cx),
+                Key::Up => cx.cmds.push(Cmd::OpenBar),
                 Key::Down if self.section < GENERAL => self.show(self.section + 1, cx),
                 Key::Right | Key::Ok => self.inside = true,
                 Key::Back => cx.cmds.push(Cmd::Back),
@@ -234,9 +234,9 @@ impl Page for SettingsPage {
         cx.save_prefs();
     }
 
-    fn render(&mut self, window: &AppWindow, cx: &mut Cx) -> Option<Spec> {
+    fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let focused = self.inside && cx.focused;
-        let mut sheet = Sheet::new(if self.section == BLUETOOTH { 700.0 } else { 1184.0 });
+        let mut sheet = Sheet::new(cx.size().0 - if self.section == BLUETOOTH { 1192.0 } else { 736.0 });
         let note = match self.section {
             NETWORK => {
                 let note = self.network.draw(&mut sheet, true, focused, 4);
@@ -268,6 +268,5 @@ impl Page for SettingsPage {
             _ => false,
         });
         data.set_last_key(cx.last);
-        None
     }
 }
