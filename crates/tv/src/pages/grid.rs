@@ -41,6 +41,7 @@ pub enum Set {
 #[derive(Clone, PartialEq)]
 enum Pick {
     View(View),
+    Unwatched,
     Genre(Option<String>),
     Sort(Title),
 }
@@ -160,6 +161,8 @@ pub struct GridPage {
     width: f32,
     genres: Vec<String>,
     genre: Option<String>,
+    /// Only what was not watched; films and shows.
+    unwatched: bool,
     sort: Title,
     zone: Zone,
     /// The list of the views, or that of "Sort and filter", is open.
@@ -211,6 +214,7 @@ impl GridPage {
             width: 1.0,
             genres: Vec::new(),
             genre: None,
+            unwatched: false,
             sort: view.sorts().first().copied().unwrap_or(Title::None),
             zone: Zone::Items,
             picking: false,
@@ -239,8 +243,9 @@ impl GridPage {
             _ => ("added", "DESC"),
         };
         let genre = self.genre.as_deref().map(|g| format!("&genre={}", encode(g))).unwrap_or_default();
+        let unwatched = if self.unwatched { "&excludeWatched=true" } else { "" };
         let range = format!("libraryId={}&limit={limit}&page={page}", self.library);
-        let titles = |kind: &str| format!("/api/media?{range}{kind}&sortBy={sort}&sortOrder={order}{genre}");
+        let titles = |kind: &str| format!("/api/media?{range}{kind}&sortBy={sort}&sortOrder={order}{genre}{unwatched}");
         match self.view {
             View::Titles => titles(""),
             View::Movies => titles("&type=movie"),
@@ -354,6 +359,7 @@ impl GridPage {
             page.view = view;
             page.sort = view.sorts().first().copied().unwrap_or(Title::None);
             page.genre = None;
+            page.unwatched = false;
             page.items.clear();
             (page.pages, page.total, page.loaded) = (0, 0, false);
             (page.focus, page.cols) = (Focus::grid(0, 1), 1);
@@ -398,6 +404,7 @@ impl GridPage {
     fn pick(&mut self, cx: &mut Cx) {
         match self.picks.current().cloned() {
             Some(Pick::View(view)) => return self.show(view, cx),
+            Some(Pick::Unwatched) => self.unwatched = !self.unwatched,
             Some(Pick::Genre(genre)) => self.genre = genre,
             Some(Pick::Sort(sort)) => {
                 self.sort = sort;
@@ -460,16 +467,19 @@ impl GridPage {
         let narrows = !self.genres.is_empty() && !matches!(self.view, View::Songs | View::Artists | View::Playlists);
         let picks: Vec<Pick> = match zone {
             Zone::View => self.views.iter().copied().map(Pick::View).collect(),
-            Zone::Filter => self.view.sorts().iter().copied().map(Pick::Sort).chain(genres.filter(|_| narrows)).collect(),
+            Zone::Filter => {
+                let unwatched = self.view.video().then_some(Pick::Unwatched).into_iter();
+                unwatched.chain(self.view.sorts().iter().copied().map(Pick::Sort)).chain(genres.filter(|_| narrows)).collect()
+            }
             _ => return,
         };
         self.picks.set(picks.clone(), Vec::new());
         let head = |head| Row { kind: RowKind::Header, head, ..row() };
         let (mut rows, mut focus) = (Vec::new(), None);
-        for (i, pick) in picks.iter().enumerate() {
+        for pick in &picks {
             match pick {
                 Pick::Genre(None) => rows.push(head(Head::Genre)),
-                Pick::Sort(_) if i == 0 => rows.push(head(Head::Sort)),
+                Pick::Sort(sort) if self.view.sorts().first() == Some(sort) => rows.push(head(Head::Sort)),
                 _ => {}
             }
             if self.picking && self.picks.current() == Some(pick) {
@@ -480,6 +490,7 @@ impl GridPage {
                     let (title, icon) = self.named(*view);
                     Row { title, icon, check: self.coming.unwrap_or(self.view) == *view, ..row() }
                 }
+                Pick::Unwatched => Row { title: Title::Unwatched, switch: true, on: self.unwatched, ..row() },
                 Pick::Genre(None) => Row { title: Title::EveryGenre, check: self.genre.is_none(), ..row() },
                 Pick::Genre(Some(g)) => Row { text: g.as_str().into(), check: self.genre.as_ref() == Some(g), ..row() },
                 Pick::Sort(sort) => Row { title: *sort, check: self.sort == *sort, ..row() },
@@ -741,6 +752,7 @@ impl Page for GridPage {
         data.set_heading(self.heading.as_str().into());
         data.set_count(if self.view == View::Titles { self.total } else { self.items.len() } as i32);
         data.set_genre(self.genre.as_deref().unwrap_or_default().into());
+        data.set_unwatched(self.unwatched);
         data.set_sort(self.sort);
         data.set_sorted(self.view.sorts().first().is_some_and(|&first| first != self.sort));
         data.set_view(self.view);
@@ -858,5 +870,13 @@ mod tests {
         assert_eq!(View::of(&[]), [View::Titles]);
         assert_eq!(View::of(&[Kind::Album]), [View::Albums, View::Artists, View::Songs, View::Playlists]);
         assert_eq!(View::of(&[Kind::Album, Kind::Movie])[..2], [View::Movies, View::Albums]);
+    }
+
+    #[test]
+    fn not_watched_is_asked_of_the_server_for_films_and_shows() {
+        let mut page = page();
+        assert!(!page.query().contains("excludeWatched"));
+        page.unwatched = true;
+        assert!(page.query().ends_with("&excludeWatched=true"));
     }
 }

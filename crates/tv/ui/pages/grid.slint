@@ -25,6 +25,7 @@ export global GridData {
     in property <bool> under-bar;
     // What the library is narrowed to and sorted by.
     in property <string> genre;
+    in property <bool> unwatched;
     in property <Title> sort;
     in property <bool> sorted;
     in property <bool> can-sort;
@@ -178,7 +179,7 @@ export component GridPage inherits Rectangle {
             y: 266px;
             height: 64px;
             color: Theme.mu;
-            text: @tr("Nothing here yet");
+            text: GridData.unwatched ? @tr("All watched") : @tr("Nothing here yet");
         }
     }
     Rectangle {
@@ -213,7 +214,7 @@ export component GridPage inherits Rectangle {
             x: GridData.heading == "" ? 0px : parent.width - self.width;
             height: 64px;
             color: Theme.mu;
-            text: GridData.count == 0 ? @tr("Nothing here yet") : @tr("{n} title" | "{n} titles" % GridData.count);
+            text: GridData.count == 0 ? (GridData.unwatched ? @tr("All watched") : @tr("Nothing here yet")) : @tr("{n} title" | "{n} titles" % GridData.count);
         }
         if root.several || GridData.loaded: HorizontalLayout {
             x: parent.width - self.width;
@@ -231,13 +232,15 @@ export component GridPage inherits Rectangle {
             }
             if GridData.can-sort: Button {
                 private property <string> order: TitleText.of(GridData.sort, "");
+                private property <string> narrowed: !GridData.unwatched ? GridData.genre
+                    : GridData.genre == "" ? @tr("Not watched") : @tr("Not watched") + " · " + GridData.genre;
                 height: 64px;
                 has-icon: true;
                 quiet: true;
                 icon: @image-url("../icons/sliders-horizontal.svg");
                 focused: GridData.filter-focused;
-                text: GridData.genre == "" ? (GridData.sorted ? self.order : @tr("Sort and filter"))
-                    : GridData.sorted ? GridData.genre + " · " + self.order : GridData.genre;
+                text: self.narrowed == "" ? (GridData.sorted ? self.order : @tr("Sort and filter"))
+                    : GridData.sorted ? self.narrowed + " · " + self.order : self.narrowed;
             }
         }
     }
