@@ -202,7 +202,8 @@ impl Loop {
                 let ui = self.shared.ui_visible.get() && (self.adapter.redraw.replace(false) | self.adapter.window.has_active_animations());
                 let moves = video || self.moving;
                 if ui || self.shared.dirty.get() || moves {
-                    let frame = if ui || self.shared.dirty.get() || !self.planes_alone(video) {
+                    let owed = video && self.shared.video.borrow().as_ref().is_some_and(|v| v.surface.redraws());
+                    let frame = if ui || owed || self.shared.dirty.get() || !self.planes_alone(video) {
                         self.shared.dirty.set(false);
                         self.render()?
                     } else {

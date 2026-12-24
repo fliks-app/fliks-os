@@ -352,12 +352,27 @@ pub struct Surface {
     /// A subtitle that may move is shown: mpv draws it with the UI, again at each frame.
     pub captions: Cell<bool>,
     /// The UI's picture no longer fits the video: draw it again, in full.
-    pub stale: Cell<bool>,
+    pub(crate) stale: Cell<bool>,
+    /// Film images still to be drawn with the whole picture.
+    owed: Cell<u8>,
     /// Start and end of every frame drawn, while the dev script measures.
     pub frames: RefCell<Option<Vec<(Instant, Instant)>>>,
 }
 
 impl Surface {
+    /// What is drawn over the film changed: mpv says so up to two images before the one that shows it.
+    pub fn changed(&self) {
+        self.stale.set(true);
+        self.owed.set(2);
+    }
+
+    /// Whether this film image is drawn with the whole picture.
+    pub(crate) fn redraws(&self) -> bool {
+        let owed = self.owed.get();
+        self.owed.set(owed.saturating_sub(1));
+        owed > 0
+    }
+
     pub fn frame_start(&self) {
         if let Some(frames) = &mut *self.frames.borrow_mut() {
             let now = Instant::now();
@@ -521,6 +536,15 @@ fn last_data(state: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_change_over_the_film_is_drawn_with_the_next_two_images() {
+        let surface = super::Surface::default();
+        assert!(!surface.redraws());
+        surface.changed();
+        assert!(surface.stale.take());
+        assert_eq!([surface.redraws(), surface.redraws(), surface.redraws()], [true, true, false]);
+    }
+
     #[test]
     fn the_last_data_is_the_furthest_of_the_streams() {
         let state =

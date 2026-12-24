@@ -398,7 +398,7 @@ impl Video {
             if let Some(sid) = &around[0] {
                 self.surface.captions.set(moving_subtitle(sid, around[1].as_deref()));
             }
-            self.surface.stale.set(true);
+            self.surface.changed();
             *self.around.borrow_mut() = around;
         }
         happened
