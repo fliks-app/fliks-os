@@ -26,6 +26,8 @@ pub enum Fit {
     Backdrop,
     /// The size of the screen, dark enough to read a list on.
     Faint,
+    /// A cover blurred to its colours, dark on the left and at the bottom.
+    Glow,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -177,9 +179,23 @@ impl Images {
 }
 
 fn load(client: &Client, spec: &Spec) -> Option<Pixels> {
-    let bytes = client.image(&spec.url, spec.size()).ok()?;
-    let source = image::load_from_memory(&bytes).ok()?;
+    let one = |url| image::load_from_memory(&client.image(url, spec.size()).ok()?).ok();
+    let source = match spec.url.split('\n').collect::<Vec<_>>()[..] {
+        [a, b, c, d] => four([one(a)?, one(b)?, one(c)?, one(d)?]),
+        _ => one(&spec.url)?,
+    };
     Some(process(source, spec))
+}
+
+/// Four covers in a square, for a playlist: their addresses are the lines of the `url`.
+fn four(covers: [DynamicImage; 4]) -> DynamicImage {
+    const SIDE: u32 = 300;
+    let mut out = RgbaImage::new(2 * SIDE, 2 * SIDE);
+    for (i, cover) in (0..).zip(covers) {
+        let cover = cover.resize_to_fill(SIDE, SIDE, FilterType::Triangle).into_rgba8();
+        image::imageops::replace(&mut out, &cover, i64::from(i % 2 * SIDE), i64::from(i / 2 * SIDE));
+    }
+    out.into()
 }
 
 fn process(source: DynamicImage, spec: &Spec) -> Pixels {
@@ -195,6 +211,22 @@ fn process(source: DynamicImage, spec: &Spec) -> Pixels {
             let mut out = source.resize_to_fill(w, h, FilterType::Triangle).into_rgba8();
             darken(&mut out, |_, y| 0.75 * ramp(y, 0.45, 1.0));
             round_corners(&mut out, radius);
+            rgba(&out)
+        }
+        Fit::Glow => {
+            // Blurred small, then grown, in decimals: whole levels would show as stripes in such a soft picture.
+            let small = image::imageops::fast_blur(&source.resize_to_fill(w / 8, h / 8, FilterType::Triangle).into_rgb32f(), 7.0);
+            let light = image::imageops::resize(&small, w, h, FilterType::CatmullRom);
+            let out = RgbaImage::from_fn(w, h, |x, y| {
+                let (across, down) = (x as f32 / w as f32, y as f32 / h as f32);
+                let kept = (0.2 + 0.35 * smooth(ramp(across, 0.1, 0.9))) * (1.0 - 0.9 * smooth(ramp(down, 0.2, 1.0)));
+                let grain = (52.982_918 * (0.067_110_56 * x as f32 + 0.005_837_15 * y as f32).fract()).fract();
+                let level = |c: usize| {
+                    let ground = f32::from(BG[c]);
+                    (ground + (light.get_pixel(x, y)[c] * 255.0 - ground) * kept + grain) as u8
+                };
+                image::Rgba([level(0), level(1), level(2), 255])
+            });
             rgba(&out)
         }
         Fit::Faint => {

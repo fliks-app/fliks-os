@@ -113,6 +113,10 @@ impl Page for FilmPage {
         }
     }
 
+    fn plays(&self) -> bool {
+        true
+    }
+
     fn key(&mut self, key: Key, cx: &mut Cx) {
         match key {
             Key::Back => cx.cmds.push(Cmd::Back),

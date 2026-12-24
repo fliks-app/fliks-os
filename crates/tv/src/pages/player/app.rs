@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use fliks_core::focus::Key;
 use fliks_core::models::Media;
-use fliks_core::playback::{Playback, Player};
+use fliks_core::playback::Player;
 use fliks_core::profile::DeviceCaps;
 use fliks_core::remote::Load;
 use slint::{ComponentHandle, TimerMode};
@@ -21,9 +21,9 @@ const TICK: Duration = Duration::from_millis(250);
 const RELEASE: Duration = Duration::from_millis(500);
 
 /// Releases a session off the UI thread, then says so.
-fn release(playback: Playback, then: impl FnOnce(&mut App) + Send + 'static) -> JoinHandle<()> {
+fn release(end: impl FnOnce() + Send + 'static, then: impl FnOnce(&mut App) + Send + 'static) -> JoinHandle<()> {
     std::thread::spawn(move || {
-        playback.shutdown();
+        end();
         let _ = slint::invoke_from_event_loop(move || app::with(then));
     })
 }
@@ -35,17 +35,29 @@ impl App {
 
     /// `asked` is the command of another app, which may come over a playback.
     pub fn launch(&mut self, target: Target, asked: Option<String>, load: Load) {
+        self.cx.sought.forget();
         if self.playing.is_some() {
             return self.replace(target, asked, load);
         }
         self.adopt_choices();
         self.players += 1;
         let id = self.players;
-        let mut session = Session::new(id, target);
+        let session = Session::new(id, target);
         session.timer.start(TimerMode::Repeated, TICK, || app::with(App::player_tick));
-        session.start(self.cx.client.clone(), self.caps(), &self.memory, self.status(), asked, load);
         self.playing = Some(session);
         self.describe(id, target.media);
+        let caps = self.caps();
+        let start = move |a: &mut App| {
+            let status = a.status();
+            if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
+                p.start(a.cx.client.clone(), caps, &a.memory, status, asked, load);
+            }
+        };
+        // A film ends the music for good, like in every Fliks app.
+        match self.take_music() {
+            Some(music) => self.closing.push(release(move || music.shutdown(), start)),
+            None => start(self),
+        }
     }
 
     /// The picks of before the accounts belong to the only one there is.
@@ -57,7 +69,7 @@ impl App {
         }
     }
 
-    fn caps(&self) -> DeviceCaps {
+    pub fn caps(&self) -> DeviceCaps {
         // ponytail: no HDR until the screen says what the TV takes.
         DeviceCaps { name: self.cx.prefs.name().into(), hdr10: false, h264_4k: self.cx.sys.h264_4k() }
     }
@@ -84,7 +96,7 @@ impl App {
             self.restore();
         }
         match session.take() {
-            Some(playback) => self.closing.push(release(playback, App::returned_from_player)),
+            Some(playback) => self.closing.push(release(|| playback.shutdown(), App::returned_from_player)),
             None => self.returned_from_player(),
         }
     }
@@ -134,7 +146,7 @@ impl App {
             }
         };
         match playback {
-            Some(playback) => self.closing.push(release(playback, start)),
+            Some(playback) => self.closing.push(release(|| playback.shutdown(), start)),
             None => start(self),
         }
     }
@@ -227,6 +239,7 @@ impl App {
         if let Some(playback) = self.playing.take().and_then(|mut s| s.take()) {
             playback.shutdown();
         }
+        self.end_music();
         for release in self.closing.drain(..) {
             let _ = release.join();
         }

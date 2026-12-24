@@ -75,7 +75,7 @@ fn server(name: &str) -> (Arc<Server>, Arc<Client>) {
                     false => ("DirectPlay", format!("/api/stream/{file}?sid=s{n}")),
                 };
                 let answer = json!({"sessionId": format!("s{n}"), "playMethod": method, "playUrl": url,
-                    "startAtSeconds": 125.4, "durationSeconds": 600.0, "quality": "original", "surprise": [],
+                    "startAtSeconds": 125.4, "durationSeconds": 600.0, "quality": "original", "surprise": [], "mediaFileId": 9,
                     "markers": {"intro": {"startSeconds": 10, "endSeconds": 70}}});
                 (201, answer.to_string())
             }
@@ -322,6 +322,7 @@ impl Player for FakePlayer {
         self.calls.push("load".into());
         self.events.push_back(PlayerEvent::Ready);
     }
+    fn line_up(&mut self, _: Option<&Load>) {}
     fn set_paused(&mut self, paused: bool) {
         self.position.paused = paused;
     }
@@ -424,13 +425,28 @@ fn what_the_player_says_about_a_replaced_load_is_ignored() {
     cleanup(&client);
 }
 
+#[test]
+fn a_converted_track_keeps_the_address_the_server_gives() {
+    let (server, client) = server("converted");
+    server.transcode.store(true, Ordering::SeqCst);
+    let track = Some(Track { item_id: 77, level: -3.0 });
+    let (_m, updates) = machine(&client, Request { track, start_at: Some(0.0), ..film() });
+    let load = opened(&updates).load;
+    assert!(load.url.ends_with("/master.m3u8?token=st&sid=s0"), "nothing a film adds");
+    assert_eq!((load.start, load.music), (0.0, Some(-3.0)));
+    assert_eq!(server.last("POST /api/auth/stream-token").1, r#"{"mediaFileId":9}"#);
+    assert_eq!((server.count("POST /api/items/77/"), server.count("GET ")), (1, 0));
+    cleanup(&client);
+}
+
 /// A handle with no worker: the test plays its part.
 fn detached() -> (Playback, Receiver<Command>, Sender<Update>) {
     let (commands, inbox) = channel();
     let (out, updates) = channel();
     let worker = std::thread::spawn(|| {});
     let info = Info::default();
-    let playback = Playback { commands, updates, worker, info, subtitle: None, ready: false, number: 0, stale: false, sent: None };
+    let playback =
+        Playback { commands, updates, worker, info, subtitle: None, ready: false, paused: None, number: 0, stale: false, sent: None };
     (playback, inbox, out)
 }
 
@@ -465,7 +481,7 @@ fn a_track_picked_while_the_session_reopens_is_kept() {
     let mut player = FakePlayer::default();
     let open = |number| {
         let info = Info { audio: vec![AudioTrack::default(); 2], audio_index: Some(0), ..Default::default() };
-        let load = Load { url: String::new(), start: 0.0, paused: false, audio_language: None };
+        let load = Load { url: String::new(), start: 0.0, paused: false, audio_language: None, music: None };
         out.send(Update::Open(Box::new(Opened { number, info, load, subtitle: None }))).unwrap();
     };
     open(1);

@@ -1,36 +1,111 @@
 use std::rc::Rc;
+use std::time::Duration;
 
-use fliks_core::api::encode;
+use fliks_core::api::{Client, MUSIC, Result, encode};
 use fliks_core::focus::{Focus, Key};
-use fliks_core::models::{Genre, List, Media, Page as Paged};
-use slint::{ComponentHandle, VecModel};
+use fliks_core::models::{Genre, Kind, Library, List, Media, Page as Paged};
+use fliks_core::music::queue::Queue;
+use fliks_core::music::{self, Artist, Playlist, Track, by};
+use slint::{ComponentHandle, Model, Timer, TimerMode, VecModel};
 
-use super::{Cmd, Cx, MARGIN, Page, Section, title};
+use super::{Cmd, Cx, MARGIN, Page, Section, artist::ArtistPage, disc::DiscPage, title};
+use crate::covers::{Thing, cover};
 use crate::cursor::Cursor;
 use crate::draw::{self, slots, sync};
 use crate::sheet::{Sheet, row};
 use crate::shelf::Follow;
-use crate::{AppWindow, Card, GridData, Head, Row, RowKind, Screen, Title};
+use crate::songs::{Line, SongList};
+use crate::{AppWindow, Card, Cover, CoverKind, GridData, Head, Row, RowIcon, RowKind, Screen, Title, View};
 
 /// Rows of cells kept alive: those in view and one before, one after.
 const ROWS: usize = 5;
 const PAGE_SIZE: usize = 60;
 const GAP: f32 = 28.0;
-/// The title under a poster.
-const CAPTION: f32 = 56.0;
+/// The old view has left after this long, `Motion.quick`.
+const LEAVE: Duration = Duration::from_millis(130);
 /// How much of the screen the rows have, under the first line of the page.
 const VIEW: f32 = 784.0;
 
 #[derive(Clone, PartialEq)]
 enum Pick {
+    View(View),
     Genre(Option<String>),
     Sort(Title),
 }
 
-/// Every title of a library.
+enum Item {
+    Title(Box<Media>),
+    Artist(Artist),
+    Song(Box<Track>),
+    Playlist(Playlist),
+}
+
+/// What has focus: an item, or a control above them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Zone {
+    Items,
+    View,
+    Shuffle,
+    Filter,
+}
+
+impl View {
+    /// The parts a library has; only `Titles` when there is no music in it.
+    fn of(kinds: &[Kind]) -> Vec<Self> {
+        if !kinds.contains(&Kind::Album) {
+            return vec![Self::Titles];
+        }
+        let videos = [(Kind::Movie, Self::Movies), (Kind::Series, Self::Shows)];
+        let videos = videos.into_iter().filter(|(kind, _)| kinds.contains(kind)).map(|(_, view)| view);
+        videos.chain([Self::Albums, Self::Artists, Self::Songs, Self::Playlists]).collect()
+    }
+
+    fn named(self) -> (Title, RowIcon) {
+        match self {
+            Self::Titles => (Title::None, RowIcon::None),
+            Self::Movies => (Title::Movies, RowIcon::Film),
+            Self::Shows => (Title::Shows, RowIcon::Show),
+            Self::Albums => (Title::Albums, RowIcon::Disc),
+            Self::Artists => (Title::Artists, RowIcon::Account),
+            Self::Songs => (Title::Songs, RowIcon::Song),
+            Self::Playlists => (Title::Playlists, RowIcon::Playlist),
+        }
+    }
+
+    /// The first is how it opens.
+    fn sorts(self) -> &'static [Title] {
+        match self {
+            Self::Titles | Self::Movies | Self::Shows => &[Title::ByAdded, Title::ByTitle, Title::ByYear],
+            Self::Albums => &[Title::ByAdded, Title::ByTitle, Title::ByArtist, Title::ByYear],
+            Self::Songs => &[Title::ByTitle, Title::ByAlbum, Title::ByAdded, Title::ByPlays, Title::ByPlayed],
+            Self::Artists | Self::Playlists => &[],
+        }
+    }
+
+    fn music(self) -> bool {
+        matches!(self, Self::Albums | Self::Artists | Self::Songs | Self::Playlists)
+    }
+
+    /// The width of a column, about, how much taller than wide a picture is, and the text under it.
+    fn shape(self) -> (f32, f32, f32) {
+        match self {
+            Self::Titles | Self::Movies | Self::Shows => (250.0, 1.5, 56.0),
+            Self::Artists => (250.0, 1.0, 48.0),
+            _ => (300.0, 1.0, 76.0),
+        }
+    }
+}
+
+/// A library: all its titles, or one kind of them at a time when it has music.
 pub struct GridPage {
     library: i64,
-    items: Vec<Media>,
+    views: Vec<View>,
+    view: View,
+    /// The view just picked, while the old one leaves.
+    coming: Option<View>,
+    leave: Timer,
+    turn: Rc<VecModel<i32>>,
+    items: Vec<Item>,
     total: usize,
     pages: usize,
     loading: bool,
@@ -43,25 +118,35 @@ pub struct GridPage {
     genres: Vec<String>,
     genre: Option<String>,
     sort: Title,
-    /// Focus is on "Sort and filter", or in its list.
-    on_filter: bool,
+    zone: Zone,
+    /// The list of the views, or that of "Sort and filter", is open.
     picking: bool,
     picks: Cursor<Pick>,
     offset: f32,
     cells: Rc<VecModel<Card>>,
+    covers: Rc<VecModel<Cover>>,
+    songs: SongList,
     choices: Rc<VecModel<Row>>,
+    names: Rc<VecModel<Row>>,
 }
 
-/// How many columns fit the page, and how wide they are.
-fn columns(room: f32) -> (usize, f32) {
-    let cols = ((room + GAP) / 250.0).round().max(1.0);
+/// How many columns of about `wanted` fit the page, and how wide they are.
+fn columns(room: f32, wanted: f32) -> (usize, f32) {
+    let cols = ((room + GAP) / wanted).round().max(1.0);
     (cols as usize, (room - (cols - 1.0) * GAP) / cols)
 }
 
 impl GridPage {
-    pub fn new(library: i64) -> Self {
+    pub fn new(library: Library) -> Self {
+        let views = View::of(&library.media_types);
+        let view = views[0];
         Self {
-            library,
+            library: library.id,
+            views,
+            view,
+            coming: None,
+            leave: Timer::default(),
+            turn: Rc::new(vec![0].into()),
             items: Vec::new(),
             total: 0,
             pages: 0,
@@ -73,37 +158,103 @@ impl GridPage {
             width: 1.0,
             genres: Vec::new(),
             genre: None,
-            sort: Title::ByAdded,
-            on_filter: false,
+            sort: view.sorts()[0],
+            zone: Zone::Items,
             picking: false,
             picks: Cursor::default(),
             offset: 0.0,
             cells: Rc::default(),
+            covers: Rc::default(),
+            songs: SongList::default(),
             choices: Rc::default(),
+            names: Rc::default(),
         }
     }
 
     fn query(&self) -> String {
-        let order = match self.sort {
-            Title::ByTitle => "sortBy=title&sortOrder=ASC",
-            Title::ByYear => "sortBy=year&sortOrder=DESC",
-            _ => "sortBy=added&sortOrder=DESC",
+        let (sort, order) = match self.sort {
+            Title::ByTitle => ("title", "ASC"),
+            Title::ByAlbum => ("album", "ASC"),
+            Title::ByArtist => ("author", "ASC"),
+            Title::ByYear => ("year", "DESC"),
+            Title::ByPlays => ("plays", "DESC"),
+            Title::ByPlayed => ("played", "DESC"),
+            _ => ("added", "DESC"),
         };
         let genre = self.genre.as_deref().map(|g| format!("&genre={}", encode(g))).unwrap_or_default();
-        format!("/api/media?libraryId={}&{order}{genre}&limit={PAGE_SIZE}&page={}", self.library, self.pages + 1)
+        let range = format!("libraryId={}&limit={PAGE_SIZE}&page={}", self.library, self.pages + 1);
+        let titles = |kind: &str| format!("/api/media?{range}{kind}&sortBy={sort}&sortOrder={order}{genre}");
+        match self.view {
+            View::Titles => titles(""),
+            View::Movies => titles("&type=movie"),
+            View::Shows => titles("&type=series"),
+            View::Albums => titles("&type=album"),
+            View::Artists => format!("/api/persons?{range}&role=artist&sortBy=name"),
+            View::Songs => format!("/api/tracks?{range}&sortBy={sort}&sortOrder={order}"),
+            View::Playlists => "/api/playlists".into(),
+        }
     }
 
-    fn add(&mut self, page: Paged<Media>) {
+    fn add(&mut self, (items, total): (Vec<Item>, Option<usize>)) {
         if self.pages == 0 {
             self.items.clear();
             self.focus = Focus::grid(0, 1);
         }
-        self.items.extend(page.data.iter().filter(|m| m.kind.supported()).cloned());
-        self.total = if page.data.is_empty() { self.items.len() } else { page.total };
+        let known = self.items.len() + items.len();
+        self.items.extend(items);
+        self.total = total.unwrap_or(known);
         self.pages += 1;
         self.loading = false;
         self.loaded = true;
         self.focus.resize_grid(self.items.len(), self.cols);
+    }
+
+    /// What is above the items, from left to right.
+    fn controls(&self) -> Vec<Zone> {
+        let view = self.coming.unwrap_or(self.view);
+        let all = [(Zone::View, self.views.len() > 1), (Zone::Shuffle, view.music()), (Zone::Filter, !view.sorts().is_empty())];
+        all.into_iter().filter(|(_, there)| *there).map(|(zone, _)| zone).collect()
+    }
+
+    fn zone(&self) -> Zone {
+        if self.zone == Zone::Items && self.items.is_empty() { self.controls()[0] } else { self.zone }
+    }
+
+    /// The old items leave, then those of `view` come.
+    fn show(&mut self, view: View, cx: &Cx) {
+        self.picking = false;
+        if self.coming.unwrap_or(self.view) == view {
+            return;
+        }
+        self.coming = Some(view);
+        cx.after(&self.leave, TimerMode::SingleShot, LEAVE, |page: &mut Self, cx| {
+            let Some(view) = page.coming.take() else { return };
+            page.view = view;
+            page.sort = view.sorts().first().copied().unwrap_or(Title::None);
+            page.genre = None;
+            page.items.clear();
+            (page.pages, page.total, page.loaded) = (0, 0, false);
+            (page.focus, page.cols) = (Focus::grid(0, 1), 1);
+            let turn = page.turn.row_data(0).unwrap_or(0) + 1;
+            page.turn.set_vec(vec![turn]);
+            page.load(cx);
+        });
+    }
+
+    fn open(&self, cx: &mut Cx) {
+        let page: Box<dyn Page> = match self.items.get(self.at()) {
+            Some(Item::Title(media)) => title((**media).clone()),
+            Some(Item::Artist(artist)) => Box::new(ArtistPage::new(artist.clone())),
+            Some(Item::Playlist(list)) => Box::new(DiscPage::playlist(list.clone())),
+            Some(Item::Song(track)) if track.playable() => {
+                let songs =
+                    |items: &[Item]| items.iter().filter_map(|i| if let Item::Song(t) = i { t.song() } else { None }).collect::<Vec<_>>();
+                let before = songs(&self.items[..self.at()]).len();
+                return cx.cmds.push(Cmd::Listen(Queue::new(songs(&self.items), before)));
+            }
+            _ => return,
+        };
+        cx.cmds.push(Cmd::Open(page));
     }
 
     fn at(&self) -> usize {
@@ -111,7 +262,8 @@ impl GridPage {
     }
 
     fn pitch(&self) -> f32 {
-        self.width * 1.5 + CAPTION + GAP
+        let (_, tall, caption) = self.view.shape();
+        self.width * tall + caption + GAP
     }
 
     /// The focused row is the first whole one, down to the end of the list.
@@ -122,6 +274,7 @@ impl GridPage {
 
     fn pick(&mut self, cx: &mut Cx) {
         match self.picks.current().cloned() {
+            Some(Pick::View(view)) => return self.show(view, cx),
             Some(Pick::Genre(genre)) => self.genre = genre,
             Some(Pick::Sort(sort)) => self.sort = sort,
             None => return,
@@ -131,11 +284,18 @@ impl GridPage {
     }
 
     /// Not before the first titles: they would take the keys from the list.
-    fn open_picks(&mut self) {
-        (self.on_filter, self.picking) = (self.loaded, self.loaded);
+    fn open_picks(&mut self, zone: Zone) {
+        if !self.loaded {
+            return;
+        }
+        self.picking = true;
+        self.picks = Cursor::default();
+        self.picks.set(self.views.iter().copied().map(Pick::View).filter(|_| zone == Zone::View).collect(), Vec::new());
+        self.picks.focus(&Pick::View(self.view));
+        self.offset = 0.0;
     }
 
-    fn filter_key(&mut self, key: Key, cx: &mut Cx) {
+    fn control_key(&mut self, key: Key, zone: Zone, cx: &mut Cx) {
         if self.picking {
             match key {
                 Key::Ok => self.pick(cx),
@@ -144,11 +304,19 @@ impl GridPage {
             }
             return;
         }
+        let controls = self.controls();
+        let at = controls.iter().position(|&c| c == zone).unwrap_or(0);
         match key {
-            Key::Ok => self.open_picks(),
+            Key::Ok if zone == Zone::Shuffle => {
+                let library = self.library;
+                cx.listen::<Self>(true, move |c| music::any(c, library));
+            }
+            Key::Ok => self.open_picks(zone),
+            Key::Left => self.zone = controls[at.saturating_sub(1)],
+            Key::Right => self.zone = controls[(at + 1).min(controls.len() - 1)],
             Key::Up => cx.cmds.push(Cmd::OpenBar),
             Key::Down if !self.items.is_empty() => {
-                self.on_filter = false;
+                self.zone = Zone::Items;
                 self.follow.moved(cx, |page: &mut Self, _| page.follow.settle());
             }
             Key::Back => cx.cmds.push(Cmd::Back),
@@ -156,24 +324,32 @@ impl GridPage {
         }
     }
 
-    /// The list under "Sort and filter".
-    fn draw_choices(&mut self, data: &GridData) {
+    /// The list of the views, or the one under "Sort and filter".
+    fn draw_choices(&mut self, data: &GridData, zone: Zone) {
         let genres = std::iter::once(None).chain(self.genres.iter().cloned().map(Some)).map(Pick::Genre);
-        let sorts = [Title::ByAdded, Title::ByTitle, Title::ByYear].map(Pick::Sort);
-        let picks: Vec<Pick> = sorts.into_iter().chain(genres.filter(|_| !self.genres.is_empty())).collect();
+        let narrows = !self.genres.is_empty() && !matches!(self.view, View::Songs | View::Artists | View::Playlists);
+        let picks: Vec<Pick> = match zone {
+            Zone::View => self.views.iter().copied().map(Pick::View).collect(),
+            Zone::Filter => self.view.sorts().iter().copied().map(Pick::Sort).chain(genres.filter(|_| narrows)).collect(),
+            _ => return,
+        };
         self.picks.set(picks.clone(), Vec::new());
         let head = |head| Row { kind: RowKind::Header, head, ..row() };
         let (mut rows, mut focus) = (Vec::new(), None);
-        for pick in &picks {
+        for (i, pick) in picks.iter().enumerate() {
             match pick {
                 Pick::Genre(None) => rows.push(head(Head::Genre)),
-                Pick::Sort(Title::ByAdded) => rows.push(head(Head::Sort)),
+                Pick::Sort(_) if i == 0 => rows.push(head(Head::Sort)),
                 _ => {}
             }
             if self.picking && self.picks.current() == Some(pick) {
                 focus = Some(rows.len());
             }
             rows.push(match pick {
+                Pick::View(view) => {
+                    let (title, icon) = view.named();
+                    Row { title, icon, check: self.coming.unwrap_or(self.view) == *view, ..row() }
+                }
                 Pick::Genre(None) => Row { title: Title::EveryGenre, check: self.genre.is_none(), ..row() },
                 Pick::Genre(Some(g)) => Row { text: g.as_str().into(), check: self.genre.as_ref() == Some(g), ..row() },
                 Pick::Sort(sort) => Row { title: *sort, check: self.sort == *sort, ..row() },
@@ -181,10 +357,94 @@ impl GridPage {
         }
         let mut sheet = Sheet::new(480.0);
         sheet.list(rows, focus, 7, &mut self.offset);
-        data.set_choices_height(sheet.height());
-        sync(&self.choices, sheet.rows);
+        // Each list keeps its rows while it fades.
+        if zone == Zone::View {
+            data.set_views_height(sheet.height());
+            sync(&self.names, sheet.rows);
+        } else {
+            data.set_choices_height(sheet.height());
+            sync(&self.choices, sheet.rows);
+        }
+        data.set_views(self.names.clone().into());
         data.set_choices(self.choices.clone().into());
     }
+
+    fn draw_items(&mut self, data: &GridData, cx: &mut Cx, focused: bool) {
+        let (cols, width, at) = (self.cols, self.width, self.at());
+        let now = cx.song().map(|s| s.item);
+        if self.view == View::Songs {
+            let line = |i: usize| match self.items.get(i) {
+                Some(Item::Song(t)) => Line {
+                    item: t.item_id,
+                    title: &t.title,
+                    by: by(&t.artists),
+                    album: t.album_title.as_deref().unwrap_or_default(),
+                    cover: t.poster_url.as_deref(),
+                    seconds: t.duration_seconds.unwrap_or(0.0),
+                    missing: !t.playable(),
+                    ..Line::default()
+                },
+                _ => Line::default(),
+            };
+            self.songs.draw(&mut cx.images, self.items.len(), line, &[], (at, focused), VIEW, true, now);
+            data.set_songs(self.songs.songs.clone().into());
+            data.set_songs_scroll(self.songs.scroll);
+        }
+        let place = |i: usize| ((i % cols) as f32 * (width + GAP), (i / cols) as i32);
+        let first = self.focus.row().saturating_sub(2) * cols;
+        let (mut cells, mut covers) = (Vec::new(), Vec::new());
+        for index in slots(first, self.items.len(), ROWS * cols) {
+            let Some((i, item)) = index.and_then(|i| Some((i, self.items.get(i)?))) else {
+                // Its place is kept: the others stay in theirs.
+                if self.view.shape().1 > 1.0 {
+                    cells.push(Card::default())
+                } else {
+                    covers.push(Cover::default())
+                }
+                continue;
+            };
+            let ((x, row), focused) = (place(i), focused && i == at);
+            let (thing, kind) = match item {
+                Item::Title(media) if media.kind != Kind::Album => {
+                    let (image, loaded) = draw::ready(&mut cx.images, draw::poster(media, width.round() as u32));
+                    cells.push(Card { title: media.title.as_str().into(), image, loaded, x, row, shown: true, focused, ..Card::default() });
+                    continue;
+                }
+                Item::Title(media) => (Thing::from(&**media), CoverKind::Cover),
+                Item::Artist(artist) => (Thing::from(artist), CoverKind::Round),
+                Item::Playlist(list) => (Thing::from(list), CoverKind::Cover),
+                Item::Song(_) => continue,
+            };
+            covers.push(Cover { x, row, focused, ..cover(&mut cx.images, thing, kind, width) });
+        }
+        sync(&self.cells, cells);
+        sync(&self.covers, covers);
+        data.set_cells(self.cells.clone().into());
+        data.set_covers(self.covers.clone().into());
+    }
+}
+
+/// The server does not say how many there are: a full page may have a next one.
+fn unknown(items: Vec<Item>) -> (Vec<Item>, Option<usize>) {
+    let more = items.len() == PAGE_SIZE;
+    (items, more.then_some(usize::MAX))
+}
+
+/// One page of a view, and how many items there are when it is known.
+fn ask(c: &Client, view: View, path: &str) -> Result<(Vec<Item>, Option<usize>)> {
+    Ok(match view {
+        View::Artists => unknown(c.get::<List<Artist>>(path)?.0.into_iter().map(Item::Artist).collect()),
+        View::Songs => unknown(c.get::<List<Track>>(path)?.0.into_iter().map(|t| Item::Song(Box::new(t))).collect()),
+        View::Playlists => {
+            let lists = c.get_of::<List<Playlist>>(MUSIC, path)?.0.into_iter().filter(|l| l.item_count > 0);
+            (lists.map(Item::Playlist).collect(), None)
+        }
+        _ => {
+            let page = c.get::<Paged<Media>>(path)?;
+            let total = (!page.data.is_empty()).then_some(page.total);
+            (page.data.into_iter().filter(|m| m.kind.supported()).map(|m| Item::Title(Box::new(m))).collect(), total)
+        }
+    })
 }
 
 impl Page for GridPage {
@@ -199,9 +459,9 @@ impl Page for GridPage {
     fn load(&mut self, cx: &mut Cx) {
         self.loading = true;
         let path = self.query();
-        let asked = path.clone();
+        let (asked, view) = (path.clone(), self.view);
         cx.fetch(
-            move |c| c.get::<Paged<Media>>(&path),
+            move |c| ask(c, view, &path),
             move |page: &mut Self, _, found| {
                 // An answer to an older choice is stale.
                 if page.query() == asked {
@@ -219,18 +479,14 @@ impl Page for GridPage {
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
-        if self.on_filter || self.items.is_empty() {
-            return self.filter_key(key, cx);
+        if self.zone() != Zone::Items {
+            return self.control_key(key, self.zone(), cx);
         }
         match key {
-            Key::Ok => {
-                if let Some(media) = self.items.get(self.at()) {
-                    cx.cmds.push(Cmd::Open(title(media.clone())));
-                }
-            }
+            Key::Ok => self.open(cx),
             Key::Back if self.focus.row() > 0 => self.focus.set(0, 0),
             Key::Back => cx.cmds.push(Cmd::Back),
-            Key::Up if self.focus.row() == 0 => self.on_filter = true,
+            Key::Up if self.focus.row() == 0 => self.zone = self.controls()[0],
             _ => {
                 if self.focus.press(key) {
                     self.follow.moved(cx, |page: &mut Self, _| page.follow.settle());
@@ -244,52 +500,50 @@ impl Page for GridPage {
     }
 
     fn at_top(&self) -> bool {
-        self.focus.row() == 0
+        // The songs scroll under the controls, which stay.
+        self.view == View::Songs || self.focus.row() == 0
     }
 
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let data = window.global::<GridData>();
-        let (cols, width) = columns(cx.size().0 - 2.0 * MARGIN);
+        let room = cx.size().0 - 2.0 * MARGIN;
+        let (cols, width) = if self.view == View::Songs { (1, room) } else { columns(room, self.view.shape().0) };
         self.width = width;
         if cols != self.cols {
             self.cols = cols;
             self.focus.resize_grid(self.items.len(), cols);
         }
-        let on_filter = self.on_filter || self.items.is_empty();
-        let at = self.at();
+        let zone = self.zone();
         if self.follow.rested()
-            && let Some(media) = self.items.get(at)
+            && let Some(Item::Title(media)) = self.items.get(self.at())
         {
             // Ready when its page opens.
             draw::behind(media, cx.size()).and_then(|spec| cx.images.get(spec));
         }
-        let first = self.focus.row().saturating_sub(2) * cols;
-        let cells = slots(first, self.items.len(), ROWS * cols).into_iter().map(|index| {
-            let Some((i, media)) = index.and_then(|i| Some((i, self.items.get(i)?))) else { return Card::default() };
-            let (image, loaded) = draw::ready(&mut cx.images, draw::poster(media, width.round() as u32));
-            Card {
-                title: media.title.as_str().into(),
-                image,
-                loaded,
-                x: (i % cols) as f32 * (width + GAP),
-                row: (i / cols) as i32,
-                shown: true,
-                focused: cx.focused && !on_filter && i == at,
-                ..Card::default()
-            }
-        });
-        sync(&self.cells, cells.collect());
-        data.set_cells(self.cells.clone().into());
+        self.draw_items(&data, cx, cx.focused && zone == Zone::Items);
+        let on = |control| cx.focused && !self.picking && zone == control;
         data.set_cell_width(width);
         data.set_pitch_y(self.pitch());
-        data.set_scroll(self.scroll());
+        data.set_scroll(if self.view == View::Songs { 0.0 } else { self.scroll() });
         data.set_loaded(self.loaded);
-        data.set_count(self.total as i32);
+        data.set_count(if self.view == View::Titles { self.total } else { self.items.len() } as i32);
         data.set_genre(self.genre.as_deref().unwrap_or_default().into());
         data.set_sort(self.sort);
-        data.set_filter_focused(on_filter && cx.focused && !self.picking);
-        data.set_picking(self.picking);
-        self.draw_choices(&data);
+        data.set_sorted(self.view.sorts().first().is_some_and(|&first| first != self.sort));
+        data.set_view(self.view);
+        data.set_name(self.coming.unwrap_or(self.view).named().0);
+        data.set_turn(self.turn.clone().into());
+        data.set_leaving(self.coming.is_some());
+        let controls = self.controls();
+        data.set_can_shuffle(controls.contains(&Zone::Shuffle));
+        data.set_can_sort(controls.contains(&Zone::Filter));
+        data.set_view_focused(on(Zone::View));
+        data.set_shuffling(cx.sought.by(cx.id));
+        data.set_shuffle_focused(on(Zone::Shuffle));
+        data.set_filter_focused(on(Zone::Filter));
+        data.set_view_picking(self.picking && zone == Zone::View);
+        data.set_picking(self.picking && zone == Zone::Filter);
+        self.draw_choices(&data, zone);
     }
 }
 
@@ -299,8 +553,8 @@ mod tests {
 
     #[test]
     fn the_columns_fill_the_page() {
-        for (room, count) in [(1728.0, 7), (2388.0, 10)] {
-            let (cols, width) = columns(room);
+        for (room, wanted, count) in [(1728.0, 250.0, 7), (2388.0, 250.0, 10), (1728.0, 300.0, 6)] {
+            let (cols, width) = columns(room, wanted);
             assert_eq!(cols, count);
             assert!((cols as f32 * (width + GAP) - GAP - room).abs() < 0.01);
         }
@@ -308,11 +562,19 @@ mod tests {
 
     #[test]
     fn the_sort_list_waits_for_the_first_titles() {
-        let mut page = GridPage::new(1);
-        page.open_picks();
-        assert!(!page.picking && !page.on_filter);
-        page.add(Paged { data: Vec::new(), total: 0 });
-        page.open_picks();
-        assert!(page.picking && page.on_filter);
+        let mut page = GridPage::new(Library { id: 1, name: String::new(), media_types: Vec::new() });
+        page.open_picks(Zone::Filter);
+        assert!(!page.picking);
+        page.add((Vec::new(), Some(0)));
+        page.open_picks(Zone::Filter);
+        assert!(page.picking);
+    }
+
+    #[test]
+    fn only_a_library_with_music_has_views() {
+        assert_eq!(View::of(&[Kind::Movie, Kind::Series]), [View::Titles]);
+        assert_eq!(View::of(&[]), [View::Titles]);
+        assert_eq!(View::of(&[Kind::Album]), [View::Albums, View::Artists, View::Songs, View::Playlists]);
+        assert_eq!(View::of(&[Kind::Album, Kind::Movie])[..2], [View::Movies, View::Albums]);
     }
 }

@@ -1,4 +1,5 @@
 mod app;
+mod covers;
 mod cursor;
 mod draw;
 mod first_start;
@@ -10,6 +11,7 @@ mod prefs;
 mod script;
 mod sheet;
 mod shelf;
+mod songs;
 mod system;
 mod video;
 

@@ -1,12 +1,15 @@
 import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
 import { Icon, Label } from "basics.slint";
+import { Spinner } from "spinner.slint";
 
 export component Button inherits Rectangle {
     in property <string> text;
     in property <image> icon;
     in property <bool> has-icon;
     in property <bool> focused;
+    // What it does is on its way.
+    in property <bool> busy;
     // Plain words, which grow from their right edge with focus.
     in property <bool> quiet;
     // What a button with only an icon does, written under it while it has focus.
@@ -29,7 +32,18 @@ export component Button inherits Rectangle {
         spacing: Theme.gap-s;
         if root.has-icon: VerticalLayout {
             alignment: center;
-            Icon { size: 34px; source: root.icon; colorize: root.icon-color; }
+            Rectangle {
+                width: 34px;
+                height: 34px;
+                Icon {
+                    size: 34px;
+                    source: root.icon;
+                    colorize: root.icon-color;
+                    opacity: root.busy ? 0 : 1;
+                    animate opacity { duration: Motion.quick; delay: root.busy ? Motion.base : 0ms; }
+                }
+                if root.busy: Spinner { size: 34px; ink: root.icon-color; }
+            }
         }
         if root.text != "": Label {
             text: root.text;

@@ -4,13 +4,14 @@ import { Heading } from "../components/basics.slint";
 import { Button, ButtonRow, PlayButton } from "../components/button.slint";
 import { Spinner } from "../components/spinner.slint";
 import { Card } from "../components/tile.slint";
+import { Cover, CoverKind, CoverRow } from "../components/covers.slint";
 import { Shelf, Caption } from "../components/shelf.slint";
 import { Meta } from "../components/meta.slint";
 import { Hero } from "../components/hero.slint";
 import { Reveal } from "../components/reveal.slint";
 
-// kind: 0 continue watching, 1 recently added, 2 a library
-export struct HomeRow { kind: int, name: string, cards: [Card], scroll: length, y: length, shown: bool, dim: bool, caption: Caption }
+// kind: 0 continue watching, 1 recently added, 2 a library, 3 recently listened, 4 the albums of a library that has more
+export struct HomeRow { kind: int, name: string, cards: [Card], covers: [Cover], scroll: length, y: length, shown: bool, dim: bool, caption: Caption }
 
 export global HomeData {
     in property <bool> loaded;
@@ -67,9 +68,11 @@ export component HomePage inherits Rectangle {
                 y: 0;
                 height: 44px;
                 opacity: strength;
-                text: row.kind == 0 ? @tr("Continue watching") : row.kind == 1 ? @tr("Recently added") : row.name;
+                text: row.kind == 0 ? @tr("Continue watching") : row.kind == 1 ? @tr("Recently added")
+                    : row.kind == 3 ? @tr("Recently listened") : row.kind == 4 ? row.name + " · " + @tr("Albums") : row.name;
             }
-            Shelf { x: 0; y: 60px; cards: row.cards; scroll: row.scroll; room: root.width - 2 * Theme.page-margin; caption: row.caption; strength: strength; }
+            if row.covers.length > 0: CoverRow { x: 0; y: 70px; kind: CoverKind.cover; covers: row.covers; scroll: row.scroll; strength: strength; }
+            if row.covers.length == 0: Shelf { x: 0; y: 60px; cards: row.cards; scroll: row.scroll; room: root.width - 2 * Theme.page-margin; caption: row.caption; strength: strength; }
         }
     }
 }

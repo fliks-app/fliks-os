@@ -43,8 +43,8 @@ msgstr "Reste {} min"
 msgid "Nothing here yet"
 msgstr "Rien ici pour l’instant"
 
-msgid "Movie or show title"
-msgstr "Titre d’un film ou d’une série"
+msgid "Movie, show or music"
+msgstr "Film, série ou musique"
 
 msgid "No results"
 msgstr "Aucun résultat"
@@ -754,3 +754,95 @@ msgstr "Avec"
 
 msgid "Directed by"
 msgstr "De"
+
+msgid "Artist"
+msgstr "Artiste"
+
+msgid "Album"
+msgstr "Album"
+
+msgid "Most played"
+msgstr "Les plus écoutés"
+
+msgid "Recently played"
+msgstr "Écoutés récemment"
+
+msgid "Movies"
+msgstr "Films"
+
+msgid "Shows"
+msgstr "Séries"
+
+msgid "Albums"
+msgstr "Albums"
+
+msgid "Artists"
+msgstr "Artistes"
+
+msgid "Songs"
+msgstr "Titres"
+
+msgid "Playlists"
+msgstr "Playlists"
+
+msgid "Disc {}"
+msgstr "Disque {}"
+
+msgid "Playlist"
+msgstr "Playlist"
+
+msgid "Shuffle"
+msgstr "Aléatoire"
+
+msgid "Movies and shows"
+msgstr "Films et séries"
+
+msgid "Recently listened"
+msgstr "Écoutés récemment"
+
+msgid "Lyrics"
+msgstr "Paroles"
+
+msgid "Up next"
+msgstr "À suivre"
+
+msgid "Nothing after this song"
+msgstr "Rien après ce titre"
+
+msgid "Popular songs"
+msgstr "Titres populaires"
+
+msgid "Singles and EPs"
+msgstr "Singles et EP"
+
+msgid "Compilations"
+msgstr "Compilations"
+
+msgid "Others"
+msgstr "Autres"
+
+msgid "{n} album"
+msgid_plural "{n} albums"
+msgstr[0] "{n} album"
+msgstr[1] "{n} albums"
+
+msgid "Previous"
+msgstr "Précédent"
+
+msgid "Pause"
+msgstr "Pause"
+
+msgid "Next"
+msgstr "Suivant"
+
+msgid "Repeat"
+msgstr "Répéter"
+
+msgid "Repeat all"
+msgstr "Tout répéter"
+
+msgid "Repeat this song"
+msgstr "Répéter ce titre"
+
+msgid "Stop the music"
+msgstr "Arrêter la musique"

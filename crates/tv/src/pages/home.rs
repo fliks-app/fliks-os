@@ -1,17 +1,18 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use fliks_core::api::{Client, Error, Result};
+use fliks_core::api::{Client, Error, MUSIC, Result, VIDEOS};
 use fliks_core::focus::{Focus, Key, Vertical};
 use fliks_core::models::{ContinueItem, Kind, Library, List, Media};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::player::Target;
 use super::{Cmd, Cx, Page, Section, title};
+use crate::covers::{CoverShelf, Thing};
 use crate::draw::{self, sync};
 use crate::images::Spec;
 use crate::shelf::{Follow, Shelf, Shown};
-use crate::{AppWindow, HomeData, HomeRow, Screen};
+use crate::{AppWindow, CoverKind, HomeData, HomeRow, Screen};
 
 /// Where the rows start, under the title on top and once it has left.
 const LOW: f32 = 670.0;
@@ -37,10 +38,17 @@ struct Resumed {
 }
 
 struct Row {
-    /// 0: continue watching, 1: recently added, 2: a library.
+    /// 0: continue watching, 1: recently added, 2: a library, 3: recently listened, 4: the albums of a library that has more.
     kind: i32,
     name: String,
     items: Vec<Item>,
+}
+
+impl Row {
+    /// A row holds albums, or films and shows, never both.
+    fn albums(&self) -> bool {
+        self.items.first().is_some_and(|i| i.media.kind == Kind::Album)
+    }
 }
 
 struct Loaded {
@@ -61,6 +69,7 @@ pub struct HomePage {
     asked: HashSet<i64>,
     model: Rc<VecModel<HomeRow>>,
     shelves: Vec<Shelf>,
+    covers: Vec<CoverShelf>,
 }
 
 impl HomePage {
@@ -76,6 +85,7 @@ impl HomePage {
             asked: HashSet::new(),
             model: Rc::default(),
             shelves: Vec::new(),
+            covers: Vec::new(),
         }
     }
 
@@ -191,6 +201,10 @@ impl Page for HomePage {
         }
     }
 
+    fn plays(&self) -> bool {
+        self.item(self.at()).is_some_and(Self::playable)
+    }
+
     fn key(&mut self, key: Key, cx: &mut Cx) {
         if self.on_top {
             return self.top_key(key, cx);
@@ -213,7 +227,8 @@ impl Page for HomePage {
     }
 
     fn picture(&self, size: (f32, f32)) -> Option<Spec> {
-        self.item((0, 0)).filter(|_| self.on_top).and_then(|i| draw::backdrop(&i.media, size))
+        let media = &self.item((0, 0)).filter(|_| self.on_top)?.media;
+        draw::backdrop(media, size).or_else(|| media.cover().filter(|_| media.kind == Kind::Album).map(|url| draw::glow(url)))
     }
 
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
@@ -235,23 +250,35 @@ impl Page for HomePage {
         shelves.resize_with(self.rows.len(), Shelf::default);
         let mut tops = Vec::with_capacity(self.rows.len());
         let mut y = 0.0;
+        self.covers.resize_with(self.rows.len(), CoverShelf::default);
         for (r, (line, shelf)) in self.rows.iter().zip(&mut shelves).enumerate() {
             let here = !self.on_top && r == row;
+            tops.push(y);
+            y += HEAD + POSTERS + SPACE + if here && !line.albums() { CAPTION } else { 0.0 };
+            let near = r <= row + 2 && r + 1 >= row;
+            if line.albums() {
+                let things = line.items.iter().map(|item| {
+                    let thing = Thing::from(&item.media);
+                    Thing { picture: thing.picture.filter(|_| near), ..thing }
+                });
+                self.covers[r].draw(images, CoverKind::Cover, things, self.focus.col_of(r), here && cx.focused, size.0);
+                continue;
+            }
+            sync(&self.covers[r].covers, Vec::new());
             let items = line.items.iter().map(|item| Shown {
                 media: self.media(item),
                 resume: item.resume.as_ref().map(|r| (r.label.as_str(), r.minutes, r.progress)),
             });
             let follow = (here && cx.focused).then_some(&self.follow);
-            shelf.draw(images, items, self.focus.col_of(r), follow, r <= row + 2 && r + 1 >= row, size);
-            tops.push(y);
-            y += HEAD + POSTERS + SPACE + if here { CAPTION } else { 0.0 };
+            shelf.draw(images, items, self.focus.col_of(r), follow, near, size);
         }
         let from = if self.on_top { LOW } else { HIGH - tops.get(row).copied().unwrap_or(0.0) };
-        let rows = self.rows.iter().zip(&shelves).enumerate().map(|(r, (line, shelf))| HomeRow {
+        let rows = self.rows.iter().zip(shelves.iter().zip(&self.covers)).enumerate().map(|(r, (line, (shelf, covers)))| HomeRow {
             kind: line.kind,
             name: line.name.as_str().into(),
             cards: ModelRc::from(shelf.cards.clone()),
-            scroll: shelf.scroll,
+            covers: covers.covers.clone().into(),
+            scroll: if line.albums() { covers.scroll } else { shelf.scroll },
             y: from + tops[r],
             shown: r >= row && r <= row + 2,
             dim: !self.on_top && r != row,
@@ -279,6 +306,8 @@ fn load(c: &Client) -> Result<Loaded> {
     let row = |kind, name: &str, items| Row { kind, name: name.into(), items };
     let plain =
         |list: Vec<Media>| list.into_iter().filter(|m| m.kind.supported()).map(|media| Item { media, resume: None }).collect::<Vec<_>>();
+    // Each asked apart: twenty new albums would leave no room for the films.
+    let recent = |kinds, of: &str| Ok(plain(c.get_of::<List<Media>>(kinds, &format!("{RECENT}{of}"))?.0));
     let started = c.get::<List<ContinueItem>>("/api/playback/continue-watching")?.0;
     let started = started.into_iter().filter(|i| i.media_type.supported()).map(|i| {
         let media = Media {
@@ -298,12 +327,20 @@ fn load(c: &Client) -> Result<Loaded> {
         };
         Item { media, resume: Some(resume) }
     });
-    let mut rows = vec![row(0, "", started.collect()), row(1, "", plain(c.get::<List<Media>>(RECENT)?.0))];
+    let mut rows = vec![row(0, "", started.collect()), row(1, "", recent(VIDEOS, "")?)];
     let mut libraries = c.get::<List<Library>>("/api/libraries/mine")?.0;
     libraries.retain(|l| l.media_types.iter().any(|k| k.supported()));
+    if libraries.iter().any(|l| l.media_types.contains(&Kind::Album)) {
+        rows.push(row(3, "", plain(c.get::<List<Media>>("/api/playback/recently-played?limit=20")?.0)));
+    }
     for library in &libraries {
-        let items = c.get::<List<Media>>(&format!("{RECENT}&libraryId={}", library.id))?.0;
-        rows.push(row(2, &library.name, plain(items)));
+        let of = format!("&libraryId={}", library.id);
+        let has = |kinds: &[Kind]| library.media_types.iter().any(|k| kinds.contains(k));
+        let videos = if has(&[Kind::Movie, Kind::Series]) { recent(VIDEOS, &of)? } else { Vec::new() };
+        let albums = if has(&[Kind::Album]) { recent(MUSIC, &of)? } else { Vec::new() };
+        let kind = if videos.is_empty() { 2 } else { 4 };
+        rows.push(row(2, &library.name, videos));
+        rows.push(row(kind, &library.name, albums));
     }
     rows.retain(|r| !r.items.is_empty());
     Ok(Loaded { rows, libraries })
@@ -312,6 +349,7 @@ fn load(c: &Client) -> Result<Loaded> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader, Write};
 
     #[test]
     fn a_show_not_started_has_no_play_button() {
@@ -321,5 +359,39 @@ mod tests {
         assert_eq!(page.first_button(), 1);
         page.rows[0].items[0].media.kind = Kind::Movie;
         assert_eq!(page.first_button(), 0);
+    }
+
+    /// A server with one film older than twenty albums, in one library.
+    fn server() -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let head: Vec<String> = BufReader::new(&stream).lines().map_while(|l| l.ok().filter(|l| !l.is_empty())).collect();
+                let knows = |kind: &str| head.iter().any(|l| l.to_ascii_lowercase().starts_with("x-fliks-kinds") && l.contains(kind));
+                let albums = (2..22).map(|id| serde_json::json!({"id": id, "title": "Album", "type": "album"})).filter(|_| knows("album"));
+                let film = knows("movie").then(|| serde_json::json!({"id": 1, "title": "Film", "type": "movie"}));
+                let body = match head[0].split([' ', '?']).nth(1).unwrap() {
+                    "/api/media/recently-added" => albums.chain(film).take(20).collect(),
+                    "/api/libraries/mine" => serde_json::json!([{"id": 3, "name": "Mixed", "mediaTypes": ["movie", "album"]}]),
+                    _ => serde_json::json!([]),
+                }
+                .to_string();
+                write!(stream, "HTTP/1.1 200 X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        base
+    }
+
+    #[test]
+    fn new_albums_do_not_hide_the_films() {
+        let dir = std::env::temp_dir().join(format!("fliks-tv-{}-home", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let session = serde_json::json!({"server": server(), "tokens": {"accessToken": "a", "refreshToken": "r"}});
+        std::fs::write(dir.join("session.json"), session.to_string()).unwrap();
+        let found = load(&Client::open(dir.join("session.json")).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+        let rows: Vec<_> = found.ok().unwrap().rows.iter().map(|r| (r.kind, r.items.len(), r.items[0].media.id)).collect();
+        assert_eq!(rows, [(1, 1, 1), (2, 1, 1), (4, 20, 2)]);
     }
 }

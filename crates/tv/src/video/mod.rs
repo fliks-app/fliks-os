@@ -17,6 +17,12 @@ use crate::app::volume::Level;
 /// An end of file this far before the end is a stream that broke off.
 const CUT_SHORT: f64 = 30.0;
 
+/// Whether a file broke off at `last`. Music that already stopped there is over: its length was wrong.
+fn broke_off(last: Position, music: bool, before: Option<f64>) -> bool {
+    let again = music && before.is_some_and(|at| (last.seconds - at).abs() < 1.0);
+    last.duration - last.seconds > CUT_SHORT && !again
+}
+
 /// The desktop client's: a transcode not ready yet answers 503. `%7%` carries the comma.
 const RECONNECT: &str =
     "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_on_http_error=%7%4xx,5xx,reconnect_delay_max=5";
@@ -47,6 +53,10 @@ pub struct Video {
     watching: Cell<bool>,
     /// mpv's playlist entry of the last `load`; events of any other are dropped.
     entry: i64,
+    /// The entry chained behind it.
+    chained: Option<i64>,
+    /// Where the file last broke off.
+    broke: Option<f64>,
     current: bool,
     ready: bool,
     last: Position,
@@ -80,6 +90,8 @@ impl Video {
             ("input-default-bindings", "no"),
             ("input-vo-keyboard", "no"),
             ("audio-fallback-to-null", "yes"),
+            // Opens a chained file before the current one ends.
+            ("prefetch-playlist", "yes"),
             // Off by default, and the address carries a token.
             ("tls-verify", "yes"),
             ("demuxer-lavf-o", RECONNECT),
@@ -109,7 +121,19 @@ impl Video {
             None => underlay::attach(window, mpv.clone())?,
         };
         let (hide, watching) = (Timer::default(), Cell::new(false));
-        Ok(Self { mpv, surface, screen, hide, watching, entry: -1, current: false, ready: false, last: Position::default() })
+        Ok(Self {
+            mpv,
+            surface,
+            screen,
+            hide,
+            watching,
+            entry: -1,
+            chained: None,
+            broke: None,
+            current: false,
+            ready: false,
+            last: Position::default(),
+        })
     }
 
     pub fn set_volume(&self, level: Level) {
@@ -186,19 +210,43 @@ impl Video {
     }
 }
 
+/// mpv's options for one file.
+fn options(load: &Load) -> String {
+    let mut options = format!("sid=no,pause={}", if load.paused { "yes" } else { "no" });
+    // Even to 0 it is a seek, which drops the end of the track a chained one follows.
+    if load.start > 0.0 {
+        // No demuxer offset: it asks for a segment before the transcode's start, where opening stalls.
+        options += &format!(",start={:.3}", load.start);
+    }
+    // Keeps the matching audio rendition across reconfigurations.
+    if let Some(language) = load.audio_language.as_deref().filter(|l| l.bytes().all(|b| b.is_ascii_lowercase())) {
+        options += &format!(",alang={language}");
+    }
+    if let Some(level) = load.music {
+        // A cover inside the file would open as a picture.
+        options += &format!(",vid=no,volume-gain={level:.2}");
+    }
+    options
+}
+
 impl Player for Video {
     fn load(&mut self, load: &Load) {
-        // No demuxer offset: it asks for a segment before the transcode's start, where opening stalls.
-        let mut options = format!("sid=no,pause={},start={:.3}", if load.paused { "yes" } else { "no" }, load.start);
-        // Keeps the matching audio rendition across reconfigurations.
-        if let Some(language) = load.audio_language.as_deref().filter(|l| l.bytes().all(|b| b.is_ascii_lowercase())) {
-            options += &format!(",alang={language}");
-        }
-        self.mpv.command_now(&["loadfile", &load.url, "replace", "-1", &options]);
+        self.mpv.command_now(&["loadfile", &load.url, "replace", "-1", &options(load)]);
+        self.chained = None;
         self.entry = self.mpv.ask("playlist/0/id").and_then(|id| id.parse().ok()).unwrap_or(-1);
         (self.current, self.ready) = (false, false);
         self.last = Position { seconds: load.start, duration: 0.0, paused: load.paused };
-        self.surface.active.set(true);
+        self.surface.active.set(load.music.is_none());
+    }
+
+    fn line_up(&mut self, load: Option<&Load>) {
+        // Keeps the current file only.
+        self.mpv.command_now(&["playlist-clear"]);
+        self.chained = load.and_then(|load| {
+            self.mpv.command_now(&["loadfile", &load.url, "append-play", "-1", &options(load)]);
+            let count: usize = self.mpv.ask("playlist-count")?.parse().ok()?;
+            self.mpv.ask(&format!("playlist/{}/id", count.checked_sub(1)?))?.parse().ok()
+        });
     }
 
     fn set_paused(&mut self, paused: bool) {
@@ -214,7 +262,7 @@ impl Player for Video {
     }
 
     fn stop(&mut self) {
-        (self.entry, self.current, self.ready) = (-1, false, false);
+        (self.entry, self.chained, self.current, self.ready, self.broke) = (-1, None, false, false, None);
         self.surface.active.set(false);
         self.mpv.command(&["stop"]);
     }
@@ -257,9 +305,19 @@ impl Player for Video {
                     return Some(PlayerEvent::Ready);
                 }
                 Happened::Finished { entry, failed } if entry == self.entry => {
-                    let cut = self.last.duration - self.last.seconds > CUT_SHORT;
+                    let cut = broke_off(self.last, !self.surface.active.get(), self.broke);
+                    self.broke = cut.then_some(self.last.seconds);
                     (self.current, self.ready) = (false, false);
-                    return Some(if failed || cut { PlayerEvent::Failed } else { PlayerEvent::Ended });
+                    let next = self.chained.take();
+                    if failed || cut {
+                        // The session opens this file again: the chained one must not start.
+                        next.inspect(|_| self.mpv.command_now(&["stop"]));
+                        return Some(PlayerEvent::Failed);
+                    }
+                    if let Some(next) = next {
+                        (self.entry, self.last) = (next, Position::default());
+                    }
+                    return Some(PlayerEvent::Ended);
                 }
                 _ => {}
             }
@@ -273,5 +331,19 @@ impl Drop for Video {
         if let Some(screen) = &self.screen {
             screen.close_video();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_song_with_a_wrong_length_ends_where_it_stops_twice() {
+        let at = |seconds| Position { seconds, duration: 130.0, paused: false };
+        assert!(broke_off(at(40.0), true, None) && !broke_off(at(40.1), true, Some(40.0)));
+        assert!(broke_off(at(60.0), true, Some(40.0)), "it went on");
+        assert!(broke_off(at(40.1), false, Some(40.0)), "a film");
+        assert!(!broke_off(at(125.0), true, None));
     }
 }

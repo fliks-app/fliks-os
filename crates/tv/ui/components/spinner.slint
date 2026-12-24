@@ -4,6 +4,7 @@ import { Motion } from "../motion.slint";
 // An arc running on a faint ring. Only put it on screen while something is awaited: it redraws every frame.
 export component Spinner inherits Rectangle {
     in property <length> size: 64px;
+    in property <color> ink: Theme.tx;
     width: size;
     height: size;
     // One turn a second; the arc breathes between an eighth and a third of the ring.
@@ -17,12 +18,12 @@ export component Spinner inherits Rectangle {
     Rectangle {
         border-radius: self.width / 2;
         border-width: root.size / 16;
-        border-color: Theme.tx.with-alpha(0.16 * root.seen);
+        border-color: root.ink.with-alpha(0.16 * root.seen);
     }
     Path {
         viewbox-width: 32;
         viewbox-height: 32;
-        stroke: Theme.tx.with-alpha(root.seen);
+        stroke: root.ink.with-alpha(root.seen);
         stroke-width: root.size / 16;
         stroke-line-cap: round;
         MoveTo { x: 16 + 16 * cos(root.tail); y: 16 + 15 * sin(root.tail); }

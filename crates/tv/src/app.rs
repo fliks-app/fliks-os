@@ -3,6 +3,7 @@
 
 mod bar;
 mod first_run;
+pub mod music;
 mod remote;
 pub mod volume;
 
@@ -17,6 +18,7 @@ use fliks_core::api::{self, Account, Approval, Client};
 use fliks_core::focus::Key;
 use fliks_core::keyboard::Keyboard;
 use fliks_core::memory::Memory;
+use fliks_core::models::Library;
 use fliks_core::remote::Answer;
 use fliks_system::bluetooth as bt;
 use fliks_system::input::{self, Action};
@@ -26,7 +28,7 @@ use volume::Volume;
 use crate::images::{Images, Loaded, Spec};
 use crate::nav::Nav;
 use crate::pages::{
-    Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, SearchPage, Section, SettingsPage, WhoPage, player, remote_key,
+    Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, SearchPage, Section, SettingsPage, Sought, WhoPage, player, remote_key,
 };
 use crate::prefs::Prefs;
 use crate::system::System;
@@ -52,6 +54,7 @@ fn woken() {
             && app.video.drain()
         {
             app.player_tick();
+            app.music_tick();
             app.update();
         }
     });
@@ -103,6 +106,8 @@ pub fn start(
         running: false,
         libraries: Vec::new(),
         cmds: Vec::new(),
+        music: None,
+        sought: Sought::default(),
         sys,
         prefs,
         name,
@@ -124,6 +129,8 @@ pub fn start(
         toast_timer: Timer::default(),
         volume,
         answer: None,
+        popup: false,
+        popup_timer: Timer::default(),
         screen: screen.clone(),
         video: Video::new(window, screen, || drop(slint::invoke_from_event_loop(woken)))?,
         memory: Memory::open(crate::config_dir().join("choices.json")),
@@ -195,6 +202,9 @@ pub struct App {
     pub toast: (i32, bool),
     toast_timer: Timer,
     pub volume: Volume,
+    /// What a playback button did to the music is on screen.
+    popup: bool,
+    popup_timer: Timer,
     /// To the last command of another app.
     pub answer: Option<Answer>,
     pub video: Video,
@@ -261,6 +271,7 @@ impl App {
         self.confirm = None;
         self.changed = false;
         self.close_player();
+        self.end_music();
         self.nav.reset(page);
         self.load();
     }
@@ -333,11 +344,13 @@ impl App {
             kind,
             |page| page.section() == Some(section),
             || match section {
-                Section::Library(id) => Box::new(GridPage::new(id)),
+                Section::Library(id) => Box::new(GridPage::new(
+                    self.cx.libraries.iter().find(|l| l.id == id).cloned().unwrap_or(Library { id, ..Library::default() }),
+                )),
                 Section::Search => Box::new(SearchPage::new()),
                 Section::Settings => Box::new(SettingsPage::default()),
                 Section::Account => Box::new(WhoPage::new(true)),
-                Section::Home => Box::new(HomePage::new()),
+                Section::Home | Section::Playing => Box::new(HomePage::new()),
             },
         );
         if made {
@@ -483,6 +496,8 @@ impl App {
                     Cmd::ChangeServer => self.change_server(),
                     Cmd::Changed => self.changed = true,
                     Cmd::Play(target) => self.play(target),
+                    Cmd::Listen(queue) => self.listen(queue),
+                    Cmd::Music(act) => self.act(act),
                     Cmd::ActionFailed => self.show_toast(2),
                     Cmd::Next(step) => self.advance(Some(step)),
                     Cmd::Watch(account) => self.watch(account),
@@ -614,6 +629,9 @@ impl App {
         if self.playing.is_some() {
             return self.player_key(key);
         }
+        if self.music_key(key) {
+            return;
+        }
         if let Some(question) = &mut self.confirm {
             match key {
                 Key::Left => question.yes = false,
@@ -683,6 +701,7 @@ impl App {
         ui.set_toast(self.toast.0);
         ui.set_toast_shown(self.toast.1);
         self.volume.render(&ui);
+        self.render_music(&window);
         // The pages are neither drawn nor asked for pictures under the player.
         if self.render_player() {
             return;

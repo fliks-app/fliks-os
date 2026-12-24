@@ -1,35 +1,90 @@
 import { Theme } from "../theme.slint";
-import { Label } from "../components/basics.slint";
+import { Motion } from "../motion.slint";
+import { Heading, Label } from "../components/basics.slint";
 import { Card } from "../components/tile.slint";
+import { Cover, CoverKind, CoverRow } from "../components/covers.slint";
 import { Shelf, Caption } from "../components/shelf.slint";
 import { Field } from "../components/field.slint";
-import { KeyboardLine, KeyboardHints } from "../components/keyboard.slint";
+import { KeyboardData, KeyboardLine, KeyboardHints } from "../components/keyboard.slint";
 import { Reveal } from "../components/reveal.slint";
 
+export enum Found { titles, artists, albums, songs }
+export struct SearchRow { found: Found, cards: [Card], covers: [Cover], scroll: length, y: length, dim: bool, gone: bool, caption: Caption }
+
 export global SearchData {
-    in property <[Card]> results;
-    in property <length> scroll;
-    in property <Caption> caption;
+    in property <[SearchRow]> rows;
+    // Focus is on a row under the first: the page moves up by this much.
+    in property <length> raised;
     in property <bool> none;
 }
 
 export component SearchPage inherits Rectangle {
-    Field { x: (parent.width - self.width) / 2; y: Theme.page-top; placeholder: @tr("Movie or show title"); }
-    KeyboardLine { x: Theme.page-margin; y: 308px; width: root.width - 2 * Theme.page-margin; }
-    if SearchData.none: Label {
-        y: 640px;
-        width: root.width;
-        height: 40px;
-        horizontal-alignment: center;
-        text: @tr("No results");
-        color: Theme.mu;
+    Rectangle {
+        y: -SearchData.raised;
+        width: parent.width;
+        height: parent.height;
+        animate y { duration: Motion.slow; easing: Motion.enter; }
+        Rectangle {
+            y: 0;
+            height: 520px;
+            opacity: SearchData.raised > 0px ? 0 : 1;
+            visible: self.opacity > 0;
+            animate opacity { duration: Motion.quick; easing: Motion.enter; }
+            Field { x: (parent.width - self.width) / 2; y: Theme.page-top; placeholder: @tr("Movie, show or music"); }
+            KeyboardLine { x: Theme.page-margin; y: 308px; width: root.width - 2 * Theme.page-margin; }
+        }
+        if SearchData.none: Label {
+            y: 640px;
+            width: root.width;
+            height: 40px;
+            horizontal-alignment: center;
+            text: @tr("No results");
+            color: Theme.mu;
+        }
+        for row[r] in SearchData.rows: Rectangle {
+            x: Theme.page-margin;
+            y: row.y;
+            width: root.width - Theme.page-margin;
+            height: 390px;
+            private property <float> strength: row.gone ? 0 : row.dim ? Theme.dim : 1;
+            visible: strength > 0;
+            animate y, strength { duration: Motion.base; easing: Motion.enter; }
+            Reveal {
+                index: r;
+                Heading {
+                    x: 0;
+                    y: 0;
+                    height: 44px;
+                    opacity: strength;
+                    text: row.found == Found.titles ? @tr("Movies and shows") : row.found == Found.artists ? @tr("Artists")
+                        : row.found == Found.albums ? @tr("Albums") : @tr("Songs");
+                }
+                if row.found == Found.titles: Shelf {
+                    x: 0;
+                    y: 60px;
+                    cards: row.cards;
+                    room: root.width - 2 * Theme.page-margin;
+                    scroll: row.scroll;
+                    strength: strength;
+                    caption: row.caption;
+                }
+                if row.found != Found.titles: CoverRow {
+                    x: 0;
+                    y: row.found == Found.songs ? 60px : 70px;
+                    kind: row.found == Found.artists ? CoverKind.round : row.found == Found.albums ? CoverKind.cover : CoverKind.song;
+                    covers: row.covers;
+                    scroll: row.scroll;
+                    strength: strength;
+                }
+            }
+        }
     }
-    if SearchData.results.length > 0: Reveal {
-        x: Theme.page-margin;
-        y: 548px;
-        width: root.width - Theme.page-margin;
-        height: 440px;
-        Shelf { x: 0; y: 0; cards: SearchData.results; scroll: SearchData.scroll; room: root.width - 2 * Theme.page-margin; caption: SearchData.caption; }
+    KeyboardHints {
+        x: 0;
+        y: 1004px;
+        width: parent.width;
+        opacity: KeyboardData.row >= 0 && SearchData.rows.length < 2 ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: Motion.quick; easing: Motion.enter; }
     }
-    KeyboardHints { x: 0; y: 1004px; width: parent.width; }
 }

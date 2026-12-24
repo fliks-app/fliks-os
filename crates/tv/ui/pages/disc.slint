@@ -1,0 +1,94 @@
+import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
+import { Label } from "../components/basics.slint";
+import { Button, ButtonRow, LikeButton } from "../components/button.slint";
+import { Card, Tile } from "../components/tile.slint";
+import { Song, Songs } from "../components/music.slint";
+import { Spinner } from "../components/spinner.slint";
+import { Reveal } from "../components/reveal.slint";
+
+export global DiscData {
+    in property <bool> loaded;
+    in property <Card> cover;
+    in property <string> title;
+    // Empty for a playlist.
+    in property <string> by;
+    in property <int> year;
+    in property <int> count;
+    in property <int> minutes;
+    in property <bool> liked;
+    in property <int> button: -1;
+    in property <[Song]> songs;
+    in property <length> scroll;
+}
+
+// An album or a playlist: its cover and buttons on the left, its songs on the right.
+export component DiscPage inherits Rectangle {
+    private property <bool> album: DiscData.by != "";
+    Tile { x: Theme.page-margin; y: 130px; width: 540px; height: 540px; radius: Theme.radius-key; card: DiscData.cover; }
+    Label {
+        x: Theme.page-margin;
+        y: 694px;
+        width: 540px;
+        height: 56px;
+        font-size: 44px;
+        font-weight: 700;
+        overflow: elide;
+        text: DiscData.title;
+    }
+    Label {
+        x: Theme.page-margin;
+        y: 754px;
+        width: 540px;
+        height: 40px;
+        font-size: Theme.lead;
+        font-weight: 600;
+        overflow: elide;
+        text: root.album ? DiscData.by : @tr("Playlist");
+    }
+    if DiscData.loaded && DiscData.count > 0: Reveal {
+        aside: Motion.aside;
+        Label {
+            x: Theme.page-margin;
+            y: 800px;
+            width: 540px;
+            height: 36px;
+            color: Theme.mu;
+            text: (DiscData.year > 0 ? DiscData.year + " · " : "") + @tr("{n} title" | "{n} titles" % DiscData.count) + " · "
+                + (DiscData.minutes >= 60 ? @tr("{} h {} min", floor(DiscData.minutes / 60), mod(DiscData.minutes, 60)) : @tr("{} min", DiscData.minutes));
+        }
+        ButtonRow {
+            x: Theme.page-margin;
+            y: 864px;
+            spacing: 14px;
+            Button { has-icon: true; icon: @image-url("../icons/play.svg"); text: @tr("Play"); focused: DiscData.button == 0; }
+            Button { has-icon: true; icon: @image-url("../icons/shuffle.svg"); text: @tr("Shuffle"); focused: DiscData.button == 1; }
+            if root.album: LikeButton { liked: DiscData.liked; focused: DiscData.button == 2; }
+        }
+    }
+    if !DiscData.loaded: Rectangle {
+        x: 726px;
+        width: root.width - self.x - 72px;
+        Spinner { }
+    }
+    if DiscData.loaded: Reveal {
+        index: 1;
+        rise: 90px;
+        Songs {
+            x: 726px;
+            y: 118px;
+            width: root.width - self.x - 72px;
+            height: 0;
+            covers: !root.album;
+            songs: DiscData.songs;
+            scroll: DiscData.scroll;
+        }
+    }
+    if DiscData.loaded && DiscData.count == 0: Label {
+        x: 744px;
+        y: 130px;
+        height: 40px;
+        color: Theme.mu;
+        text: @tr("Nothing here yet");
+    }
+}

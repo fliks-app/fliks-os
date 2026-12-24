@@ -14,8 +14,8 @@ import { Stage, Backdrop } from "components/stage.slint";
 import { AddressPage, AddressData } from "pages/address.slint";
 import { CodePage, CodeData } from "pages/code.slint";
 import { HomePage, HomeData, HomeRow } from "pages/home.slint";
-import { GridPage, GridData } from "pages/grid.slint";
-import { SearchPage, SearchData } from "pages/search.slint";
+import { GridPage, GridData, View } from "pages/grid.slint";
+import { SearchPage, SearchData, SearchRow, Found } from "pages/search.slint";
 import { FilmPage, FilmData } from "pages/film.slint";
 import { SeriesPage, SeriesData, SeasonRow, EpisodeRow } from "pages/series.slint";
 import { PlayerPage, PlayerData, PlayerChoice, Stat, StatLine } from "pages/player.slint";
@@ -26,6 +26,11 @@ import { EntryPage, EntryData } from "pages/entry.slint";
 import { WelcomePage, WelcomeData } from "pages/welcome.slint";
 import { PhonePage, PhoneData } from "pages/phone.slint";
 import { WhoPage, WhoData, Face } from "pages/who.slint";
+import { DiscPage, DiscData } from "pages/disc.slint";
+import { ArtistPage, ArtistData, ArtistRow, ArtistGroup } from "pages/artist.slint";
+import { PlayingPage, PlayingData } from "pages/playing.slint";
+import { Cover, CoverKind } from "components/covers.slint";
+import { MusicPopup, NowData, Song } from "components/music.slint";
 import { Row, RowKind, RowIcon, Head, Sub, Title, Btn, SheetButton } from "components/sheet.slint";
 import { Note } from "components/status.slint";
 import { RemoteKey } from "components/remote.slint";
@@ -33,6 +38,7 @@ import { RemoteKey } from "components/remote.slint";
 export { Row, RowKind, RowIcon, Head, Sub, Title, Btn, SheetButton, Note, RemoteKey }
 export { SettingsData, ListData, EntryData, WelcomeData, PhoneData, WhoData, Face }
 export { Ui, Screen, Caption, StageState, Transition, KeyboardData, Card, Meta, HomeRow, SeasonRow, EpisodeRow, PlayerChoice, Stat, StatLine }
+export { DiscData, ArtistData, ArtistRow, ArtistGroup, PlayingData, Cover, CoverKind, NowData, Song, View, SearchRow, Found }
 export { AddressData, CodeData, HomeData, GridData, SearchData, FilmData, SeriesData, PlayerData }
 
 // The pages with one block of content keep its width, in the middle of a wider screen.
@@ -73,6 +79,9 @@ export component AppWindow inherits Window {
                 if Ui.failure == 0 && Ui.screen == Screen.search: SearchPage { }
                 if Ui.failure == 0 && Ui.screen == Screen.film: FilmPage { }
                 if Ui.failure == 0 && Ui.screen == Screen.series: SeriesPage { }
+                if Ui.failure == 0 && Ui.screen == Screen.disc: DiscPage { }
+                if Ui.failure == 0 && Ui.screen == Screen.artist: ArtistPage { }
+                if Ui.failure == 0 && Ui.screen == Screen.playing: PlayingPage { }
                 if Ui.failure == 0 && Ui.screen == Screen.settings: SettingsPage { }
                 if Ui.failure == 0 && Ui.screen == Screen.list: Centred { ListPage { } }
                 if Ui.failure == 0 && Ui.screen == Screen.entry: Centred { EntryPage { } }
@@ -93,6 +102,10 @@ export component AppWindow inherits Window {
     }
     Dialog { }
     Toast {
+        width: frame.width;
+        height: frame.height;
+    }
+    MusicPopup {
         width: frame.width;
         height: frame.height;
     }

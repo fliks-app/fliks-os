@@ -1,0 +1,106 @@
+import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
+import { Icon, Label } from "basics.slint";
+import { Card, Tile } from "tile.slint";
+
+export enum CoverKind { cover, round, song }
+
+// `count` replaces `sub` when it is a number of titles; -1 for none.
+export struct Cover {
+    title: string, sub: string, count: int, image: image, loaded: bool, now: bool,
+    x: length, row: int, shown: bool, focused: bool,
+}
+
+// An album, an artist or a song, with its name under it or beside it.
+export component CoverView inherits Rectangle {
+    in property <CoverKind> kind;
+    in property <Cover> data;
+    in property <float> strength: 1;
+    private property <bool> song: kind == CoverKind.song;
+    private property <length> side: song ? self.height : self.width;
+    private property <Card> card: { image: data.image, loaded: data.loaded, focused: !song && data.focused };
+    if song: Rectangle {
+        border-radius: Theme.radius-poster;
+        background: Theme.tx;
+        private property <float> lit: root.data.focused ? 1 : 0;
+        opacity: lit * root.strength;
+        visible: self.opacity > 0;
+        animate lit { duration: Motion.quick; easing: Motion.enter; }
+    }
+    Tile {
+        x: 0;
+        y: 0;
+        width: root.side;
+        height: root.side;
+        lift: !root.song;
+        radius: root.kind == CoverKind.round ? self.width / 2 : Theme.radius-poster;
+        card: root.card;
+        strength: root.strength;
+        if !root.data.loaded: Icon {
+            size: root.side * 0.36;
+            source: root.kind == CoverKind.round ? @image-url("../icons/user.svg") : @image-url("../icons/disc.svg");
+            opacity: 0.35 * root.strength;
+        }
+    }
+    Rectangle {
+        // Under a focused picture the text moves out of the ring.
+        private property <length> left: root.song ? root.side + 20px : 0px;
+        x: self.left;
+        y: root.song ? (parent.height - 66px) / 2 : root.side + (root.data.focused ? 24px : 14px);
+        width: parent.width - self.left - (root.song ? 20px : 0px);
+        height: 66px;
+        animate y { duration: Motion.quick; easing: Motion.enter; }
+        Label {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: 34px;
+            font-size: root.kind == CoverKind.round ? Theme.caption : Theme.small;
+            font-weight: 600;
+            horizontal-alignment: root.kind == CoverKind.round ? TextHorizontalAlignment.center : TextHorizontalAlignment.left;
+            overflow: elide;
+            opacity: root.strength;
+            color: root.song && root.data.focused ? Theme.bg : root.data.now ? Theme.playing : Theme.tx;
+            text: root.data.title;
+        }
+        Label {
+            x: 0;
+            y: 34px;
+            width: parent.width;
+            height: 32px;
+            font-size: Theme.caption;
+            overflow: elide;
+            opacity: root.strength;
+            color: root.song && root.data.focused ? Theme.s2 : Theme.mu;
+            text: root.data.count >= 0 ? @tr("{n} title" | "{n} titles" % root.data.count) : root.data.sub;
+        }
+    }
+}
+
+// One row that slides under the focused item.
+export component CoverRow inherits Rectangle {
+    in property <CoverKind> kind;
+    in property <[Cover]> covers;
+    in property <length> scroll;
+    in property <float> strength: 1;
+    private property <length> side: kind == CoverKind.song ? 460px : kind == CoverKind.round ? 200px : 220px;
+    width: 0;
+    height: 0;
+    Rectangle {
+        x: -root.scroll;
+        y: 0;
+        width: 0;
+        height: 0;
+        animate x { duration: Motion.base; easing: Motion.enter; }
+        for cover in root.covers: CoverView {
+            x: cover.x;
+            y: 0;
+            width: root.side;
+            height: root.kind == CoverKind.song ? 104px : root.side + 76px;
+            visible: cover.shown;
+            kind: root.kind;
+            data: cover;
+            strength: root.strength;
+        }
+    }
+}

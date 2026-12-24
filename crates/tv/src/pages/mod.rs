@@ -4,8 +4,10 @@ mod actions;
 mod add;
 mod address;
 mod addressing;
+mod artist;
 mod bluetooth;
 mod code;
+mod disc;
 mod entry;
 mod film;
 mod grid;
@@ -16,6 +18,7 @@ mod list;
 mod network;
 mod phone;
 pub mod player;
+mod playing;
 mod remote_search;
 mod search;
 mod series;
@@ -33,6 +36,7 @@ use fliks_core::api::{Account, Approval, Client, Error, Result};
 use fliks_core::focus::Key;
 use fliks_core::keyboard::{Event, Keyboard};
 use fliks_core::models::{Kind, Library, Media};
+use fliks_core::music::queue::{Queue, Song};
 use fliks_system::input;
 use fliks_system::remotes::{DeviceId, UserMaps};
 use slint::{ComponentHandle, Timer, TimerMode, Weak};
@@ -42,13 +46,14 @@ pub use code::CodePage;
 pub use grid::GridPage;
 pub use home::HomePage;
 pub use phone::PhonePage;
+pub use playing::PlayingPage;
 pub use search::SearchPage;
 pub use settings::SettingsPage;
 pub use steps::{LanguagePage, NetworkStep};
 pub use welcome::WelcomePage;
 pub use who::WhoPage;
 
-use crate::app::{self, App};
+use crate::app::{self, App, music};
 use crate::first_start::Step;
 use crate::images::{Images, Spec};
 use crate::prefs::Prefs;
@@ -61,6 +66,8 @@ pub enum Section {
     Home,
     /// A library, by its id.
     Library(i64),
+    /// The music that plays, while there is some.
+    Playing,
     Search,
     Settings,
     Account,
@@ -83,6 +90,9 @@ pub enum Cmd {
     /// Something shown on the root page was changed.
     Changed,
     Play(player::Target),
+    /// Starts music and shows it; `None` when there is nothing to play.
+    Listen(Option<Queue>),
+    Music(music::Do),
     ActionFailed,
     /// The first start's next step.
     Next(Step),
@@ -94,6 +104,39 @@ pub enum Cmd {
     AskSignOut(Option<Account>),
     /// Someone was chosen.
     Watch(Account),
+}
+
+/// The music being looked up; whatever else is asked to play makes its answer late.
+#[derive(Default)]
+pub struct Sought {
+    number: u64,
+    page: Option<u64>,
+}
+
+impl Sought {
+    pub fn begin(&mut self, page: u64) -> u64 {
+        self.forget();
+        self.page = Some(page);
+        self.number
+    }
+
+    pub fn forget(&mut self) {
+        self.number += 1;
+        self.page = None;
+    }
+
+    /// False when the answer comes too late.
+    pub fn end(&mut self, number: u64) -> bool {
+        let awaited = self.number == number;
+        if awaited {
+            self.forget();
+        }
+        awaited
+    }
+
+    pub fn by(&self, page: u64) -> bool {
+        self.page == Some(page)
+    }
 }
 
 /// What a page works with.
@@ -110,6 +153,9 @@ pub struct Cx {
     /// The libraries the top bar shows, as the home page last read them.
     pub libraries: Vec<Library>,
     pub cmds: Vec<Cmd>,
+    /// The music that plays; a page changes it with `Cmd::Music`.
+    pub music: Option<music::Playing>,
+    pub sought: Sought,
     pub sys: Arc<dyn System>,
     pub prefs: Prefs,
     /// This device's name, for the thread that registers it.
@@ -123,6 +169,21 @@ pub struct Cx {
 }
 
 impl Cx {
+    pub fn song(&self) -> Option<&Song> {
+        self.music.as_ref().map(|m| m.music.song())
+    }
+
+    /// Starts the music `work` finds, unless something else was asked to play by then.
+    pub fn listen<P: Page>(&mut self, shuffle: bool, work: impl FnOnce(&Client) -> Result<Vec<Song>> + Send + 'static) {
+        let number = self.sought.begin(self.id);
+        self.spawn(work, move |_: &mut P, cx, songs| match songs {
+            _ if !cx.sought.end(number) => {}
+            Ok(songs) => cx.cmds.push(Cmd::Listen(if shuffle { Queue::mixed(songs) } else { Queue::new(songs, 0) })),
+            Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
+            Err(_) => cx.cmds.push(Cmd::ActionFailed),
+        });
+    }
+
     /// The size the pages have: 1920x1080, or longer on one side.
     pub fn size(&self) -> (f32, f32) {
         self.window.upgrade().map_or((1920.0, 1080.0), |w| {
@@ -166,6 +227,11 @@ pub trait Page: Any {
     fn load(&mut self, _cx: &mut Cx) {}
 
     fn key(&mut self, key: Key, cx: &mut Cx);
+
+    /// Whether the play button starts something here: it does so before it resumes a paused music.
+    fn plays(&self) -> bool {
+        false
+    }
 
     /// Whether nothing is scrolled under the top bar.
     fn at_top(&self) -> bool {
@@ -281,7 +347,11 @@ impl Cx {
 
 /// The page of a title.
 pub fn title(media: Media) -> Box<dyn Page> {
-    if media.kind == Kind::Series { Box::new(series::SeriesPage::new(media)) } else { Box::new(film::FilmPage::new(media)) }
+    match media.kind {
+        Kind::Series => Box::new(series::SeriesPage::new(media)),
+        Kind::Album => Box::new(disc::DiscPage::album(media)),
+        _ => Box::new(film::FilmPage::new(media)),
+    }
 }
 
 /// Nothing but a wait, while signing out.
@@ -345,5 +415,21 @@ impl App {
                 self.retry_later(id);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_last_look_up_starts_and_not_after_another_play() {
+        let mut sought = Sought::default();
+        let (first, second) = (sought.begin(4), sought.begin(5));
+        assert!(!sought.end(first) && sought.by(5));
+        assert!(sought.end(second) && !sought.by(5));
+        let late = sought.begin(4);
+        sought.forget();
+        assert!(!sought.end(late) && !sought.by(4));
     }
 }

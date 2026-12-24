@@ -1,0 +1,247 @@
+import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
+import { Icon, Label } from "../components/basics.slint";
+import { Card, Tile } from "../components/tile.slint";
+import { TabStrip } from "../components/topbar.slint";
+import { NowData, Song, Songs } from "../components/music.slint";
+import { Button } from "../components/button.slint";
+import { Spinner } from "../components/spinner.slint";
+
+export global PlayingData {
+    // Holds one id: another song replaces the title.
+    in property <[int]> visit;
+    in property <Card> cover;
+    in property <bool> waiting;
+    in property <float> progress;
+    in property <string> elapsed;
+    in property <string> left;
+    in property <bool> shuffled;
+    // 0 off, 1 all, 2 one
+    in property <int> repeat;
+    in property <bool> liked;
+    // Which button has focus; the progress bar has its own.
+    in property <int> button: -1;
+    in property <bool> bar-focused;
+    in property <bool> stopping;
+    in property <int> tab-focus: -1;
+    // What the right half shows: 0 the words, 1 what comes next.
+    in property <int> view;
+    in property <bool> has-lyrics;
+    in property <bool> timed;
+    in property <[string]> lyrics;
+    in property <int> line: -1;
+    in property <[Song]> next;
+    in property <int> next-count;
+    in property <length> scroll;
+    // Nothing was pressed for a while: only the song and its words stay.
+    in property <bool> resting;
+}
+
+component Control inherits Rectangle {
+    in property <image> icon;
+    in property <bool> focused;
+    in property <bool> filled;
+    in property <bool> lit;
+    in property <color> ink: focused ? Theme.bg : lit ? Theme.playing : Theme.tx;
+    width: 72px;
+    height: 72px;
+    border-radius: 36px;
+    background: focused ? Theme.tx : filled ? Theme.tx.with-alpha(0.16) : transparent;
+    animate background { duration: Motion.quick; easing: Motion.enter; }
+    Icon { size: 34px; source: root.icon; colorize: root.ink; }
+    if root.lit: Rectangle {
+        y: 62px;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: root.focused ? Theme.pr : Theme.playing;
+    }
+}
+
+component Words inherits Rectangle {
+    private property <length> at;
+    private property <int> centre: max(PlayingData.line, 0);
+    clip: true;
+    Rectangle {
+        y: 240px - root.at;
+        width: parent.width;
+        height: words.preferred-height;
+        animate y { duration: Motion.slow; easing: Motion.enter; }
+        words := VerticalLayout {
+            for line[i] in PlayingData.lyrics: Rectangle {
+                private property <bool> here: i == root.centre;
+                // Where it goes: a line fades out before the edge cuts it.
+                private property <length> top: self.y + 240px - root.at;
+                private property <float> near: clamp(min(top, 784px - top - self.height) / 90px + 0.2, 0, 1);
+                function mark() {
+                    if (here) {
+                        root.at = self.y;
+                    }
+                }
+                init => { self.mark(); }
+                changed here => { self.mark(); }
+                changed y => { self.mark(); }
+                height: words-text.preferred-height + 26px;
+                words-text := Text {
+                    width: parent.width;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    text: line;
+                    wrap: word-wrap;
+                    font-size: Theme.key;
+                    font-weight: 700;
+                    color: Theme.tx;
+                    opacity: parent.near * (!PlayingData.timed ? 0.85 : i == PlayingData.line ? 1 : 0.34);
+                    animate opacity { duration: Motion.base; easing: Motion.enter; }
+                }
+            }
+        }
+    }
+}
+
+export component PlayingPage inherits Rectangle {
+    private property <length> right: Theme.page-margin + 710px;
+    private property <float> awake: PlayingData.resting ? 0 : 1;
+    animate awake { duration: PlayingData.resting ? Motion.slow : Motion.quick; easing: Motion.enter; }
+    Tile { x: Theme.page-margin; y: 96px; width: 580px; height: 580px; radius: Theme.radius-key; card: PlayingData.cover; }
+    for id in PlayingData.visit: Rectangle {
+        private property <float> p;
+        animate p { duration: Motion.base; easing: Motion.enter; }
+        init => { p = 1; }
+        x: Theme.page-margin + (1 - self.p) * Motion.shift;
+        y: 700px;
+        width: 580px;
+        height: 100px;
+        opacity: self.p;
+        Label { x: 0; y: 0; width: parent.width; height: 54px; font-size: 42px; font-weight: 700; overflow: elide; text: NowData.title; }
+        Label { x: 0; y: 56px; width: parent.width; height: 40px; font-size: Theme.lead; color: Theme.mu; overflow: elide; text: NowData.by; }
+    }
+    bar := Rectangle {
+        x: Theme.page-margin;
+        y: 836px;
+        width: 580px;
+        height: 10px;
+        border-radius: 5px;
+        background: Theme.tx.with-alpha(0.25);
+        Rectangle {
+            x: 0;
+            width: parent.width * PlayingData.progress;
+            border-radius: parent.border-radius;
+            background: Theme.tx;
+        }
+        Rectangle {
+            x: parent.width * PlayingData.progress - self.width / 2;
+            width: PlayingData.bar-focused ? 34px : 18px;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: Theme.tx;
+            animate width { duration: Motion.quick; easing: Motion.enter; }
+        }
+    }
+    Label { x: bar.x; y: 862px; height: 34px; font-size: Theme.small; font-weight: 600; text: PlayingData.elapsed; }
+    Label {
+        x: bar.x + bar.width - self.width;
+        y: 862px;
+        height: 34px;
+        font-size: Theme.small;
+        font-weight: 600;
+        text: PlayingData.left;
+    }
+    Rectangle {
+        x: Theme.page-margin;
+        y: 926px;
+        width: 580px;
+        height: 72px;
+        private property <float> there: PlayingData.stopping ? 0 : 1;
+        animate there { duration: Motion.quick; easing: Motion.enter; }
+        opacity: root.awake * there;
+        visible: self.opacity > 0;
+        HorizontalLayout {
+            alignment: space-between;
+            Control { icon: @image-url("../icons/shuffle.svg"); lit: PlayingData.shuffled; focused: PlayingData.button == 0; }
+            Control { icon: @image-url("../icons/skip-back.svg"); focused: PlayingData.button == 1; }
+            Control {
+                filled: true;
+                focused: PlayingData.button == 2;
+                icon: NowData.paused ? @image-url("../icons/play.svg") : @image-url("../icons/pause.svg");
+                if PlayingData.waiting: Spinner { size: 84px; }
+            }
+            Control { icon: @image-url("../icons/skip-forward.svg"); focused: PlayingData.button == 3; }
+            Control {
+                icon: PlayingData.repeat == 2 ? @image-url("../icons/repeat-1.svg") : @image-url("../icons/repeat.svg");
+                lit: PlayingData.repeat > 0;
+                focused: PlayingData.button == 4;
+            }
+            Control {
+                icon: PlayingData.liked ? @image-url("../icons/heart-filled.svg") : @image-url("../icons/heart.svg");
+                focused: PlayingData.button == 5;
+                ink: PlayingData.liked ? Theme.pr : self.focused ? Theme.bg : Theme.tx;
+            }
+        }
+        // Under its button, within the width of the cover.
+        Label {
+            private property <length> middle: 36px + PlayingData.button * (parent.width - 72px) / 5;
+            x: clamp(middle - self.width / 2, 0px, parent.width - self.width);
+            y: 80px;
+            height: 32px;
+            font-size: Theme.caption;
+            font-weight: 600;
+            text: PlayingData.button == 0 ? @tr("Shuffle")
+                : PlayingData.button == 1 ? @tr("Previous")
+                : PlayingData.button == 2 ? (NowData.paused ? @tr("Play") : @tr("Pause"))
+                : PlayingData.button == 3 ? @tr("Next")
+                : PlayingData.button == 4 ? (PlayingData.repeat == 2 ? @tr("Repeat this song") : PlayingData.repeat == 1 ? @tr("Repeat all") : @tr("Repeat"))
+                : PlayingData.button == 5 ? (PlayingData.liked ? @tr("Liked") : @tr("Like"))
+                : "";
+        }
+    }
+    Rectangle {
+        x: Theme.page-margin;
+        y: 924px;
+        width: 580px;
+        height: 76px;
+        opacity: PlayingData.stopping ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: Motion.quick; easing: Motion.enter; }
+        Button { x: (parent.width - self.width) / 2; focused: true; has-icon: true; icon: @image-url("../icons/x.svg"); text: @tr("Stop the music"); }
+    }
+    Rectangle {
+        // The first name lines up with the words: the strip leaves room for it to grow.
+        x: root.right - 26px;
+        y: 96px;
+        width: root.width - self.x - Theme.page-margin;
+        height: 64px;
+        opacity: root.awake;
+        visible: self.opacity > 0;
+        if PlayingData.has-lyrics: TabStrip {
+            tabs: [@tr("Lyrics"), @tr("Up next")];
+            selected: PlayingData.view;
+            current: PlayingData.tab-focus;
+        }
+        if !PlayingData.has-lyrics: TabStrip {
+            tabs: [@tr("Up next")];
+            selected: 0;
+            current: min(PlayingData.tab-focus, 0);
+        }
+    }
+    Words {
+        x: root.right - (PlayingData.view == 0 ? 0px : Motion.slide);
+        y: 200px;
+        width: root.width - root.right - Theme.page-margin;
+        height: 784px;
+        opacity: PlayingData.view == 0 && PlayingData.has-lyrics ? 1 : 0;
+        visible: self.opacity > 0;
+        animate x, opacity { duration: Motion.base; easing: Motion.enter; }
+    }
+    Rectangle {
+        x: root.right - 18px + (PlayingData.view == 1 ? 0px : Motion.slide);
+        y: 190px;
+        width: root.width - root.right - Theme.page-margin + 36px;
+        height: 830px;
+        opacity: PlayingData.view == 1 ? 1 : 0;
+        visible: self.opacity > 0;
+        animate x, opacity { duration: Motion.base; easing: Motion.enter; }
+        Songs { x: 0; y: 0; width: parent.width; height: 0; covers: true; songs: PlayingData.next; scroll: PlayingData.scroll; }
+        if PlayingData.next-count == 0: Label { x: 18px; y: 24px; height: 40px; color: Theme.mu; text: @tr("Nothing after this song"); }
+    }
+}

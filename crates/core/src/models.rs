@@ -2,11 +2,14 @@
 
 use serde::{Deserialize, Deserializer};
 
+use crate::music::Album;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Movie,
     Series,
+    Album,
     #[default]
     #[serde(other)]
     Other,
@@ -19,7 +22,7 @@ impl Kind {
 }
 
 /// A row that cannot be read is dropped, the others survive.
-fn lossy<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
+pub(crate) fn lossy<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
     let rows = Option::<Vec<serde_json::Value>>::deserialize(d)?.unwrap_or_default();
     Ok(rows.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect())
 }
@@ -59,7 +62,7 @@ pub struct ContinueItem {
     pub duration_seconds: f64,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Library {
     pub id: i64,
@@ -93,6 +96,7 @@ pub struct Media {
     pub seasons: Vec<Season>,
     #[serde(default, deserialize_with = "lossy")]
     pub files: Vec<File>,
+    pub album: Option<Album>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -195,6 +199,9 @@ pub struct Resume {
 pub struct Likes {
     #[serde(default)]
     pub media: bool,
+    /// The episodes, or the songs of an album.
+    #[serde(default, rename = "episodeIds")]
+    pub items: Vec<i64>,
 }
 
 #[cfg(test)]

@@ -1,11 +1,16 @@
 import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
-import { Label } from "../components/basics.slint";
+import { Icon, Label } from "../components/basics.slint";
 import { Button } from "../components/button.slint";
 import { Card, Tile } from "../components/tile.slint";
+import { Cover, CoverKind, CoverView } from "../components/covers.slint";
+import { Song, Songs } from "../components/music.slint";
 import { Sheet, Row, Title, TitleText } from "../components/sheet.slint";
 import { Spinner } from "../components/spinner.slint";
 import { Reveal } from "../components/reveal.slint";
+
+// `titles`: every film and show, in a library that has no music.
+export enum View { titles, movies, shows, albums, artists, songs, playlists }
 
 export global GridData {
     in property <bool> loaded;
@@ -17,84 +22,202 @@ export global GridData {
     // What the library is narrowed to and sorted by.
     in property <string> genre;
     in property <Title> sort;
+    in property <bool> sorted;
+    in property <bool> can-sort;
     in property <bool> filter-focused;
     in property <bool> picking;
     in property <[Row]> choices;
     in property <length> choices-height;
+
+    // The part of the library on screen, and its name; `none` when there is only one.
+    in property <View> view;
+    in property <Title> name;
+    in property <bool> view-focused;
+    in property <bool> view-picking;
+    in property <[Row]> views;
+    in property <length> views-height;
+    in property <bool> can-shuffle;
+    in property <bool> shuffle-focused;
+    in property <bool> shuffling;
+    // Holds one id: a new one is another part, which rises once the old one has left.
+    in property <[int]> turn;
+    in property <bool> leaving;
+    in property <[Cover]> covers;
+    in property <[Song]> songs;
+    in property <length> songs-scroll;
+}
+
+// The part of the library on screen: its name is the title of the page and opens the list of the others.
+component ViewName inherits Rectangle {
+    width: self.preferred-width;
+    height: 64px;
+    HorizontalLayout {
+        spacing: 12px;
+        name := Label {
+            text: TitleText.of(GridData.name, "");
+            font-size: Theme.heading;
+            font-weight: 700;
+            opacity: GridData.view-focused ? 1 : 0.85;
+            animate opacity { duration: Motion.quick; easing: Motion.enter; }
+        }
+        VerticalLayout {
+            alignment: center;
+            Icon { size: 28px; source: @image-url("../icons/chevron-right.svg"); transform-rotation: 90deg; opacity: name.opacity; }
+        }
+    }
+    transform-origin: { x: 0, y: self.height / 2 };
+    transform-scale: GridData.view-focused ? 1.12 : 1;
+    animate transform-scale { duration: Motion.quick; easing: Motion.enter; }
+}
+
+component Choices inherits Rectangle {
+    in property <bool> open;
+    in property <[Row]> rows;
+    in property <length> room;
+    y: open ? 258px : 258px - Motion.shift;
+    width: 520px;
+    height: room + 28px;
+    border-radius: Theme.radius-field;
+    background: Theme.s1;
+    opacity: open ? 1 : 0;
+    visible: self.opacity > 0;
+    animate y, opacity { duration: root.open ? Motion.base : Motion.quick; easing: Motion.enter; }
+    Sheet { x: 20px; y: 20px; width: 480px; rows: root.rows; }
 }
 
 export component GridPage inherits Rectangle {
-    // In rows from the first one on screen: the cards are made over a few frames, the nearest first.
-    private property <float> made;
-    Timer {
-        interval: 16ms;
-        running: GridData.loaded && root.made < 3;
-        triggered => { root.made += 0.2; }
-    }
-    if !GridData.loaded: Spinner { }
-    Rectangle {
-        x: Theme.page-margin;
-        y: -GridData.scroll;
-        width: parent.width - 2 * Theme.page-margin;
-        height: 0;
-        animate y { duration: Motion.base; easing: Motion.enter; }
-        if GridData.loaded: Reveal {
-            // Its whole place from the start: a layer that grows with each card is made again each time.
-            y: 0;
-            height: 1080px;
-            for card in GridData.cells: Rectangle {
-                x: card.x;
-                y: 266px + card.row * GridData.pitch-y;
-                width: GridData.cell-width;
-                height: GridData.pitch-y - 28px;
-                visible: card.shown;
-                if root.made >= 3 || root.made > abs(card.row - GridData.scroll / GridData.pitch-y) + card.x / root.width: Rectangle {
-                    Tile { x: 0; y: 0; width: parent.width; height: parent.height - 56px; card: card; }
-                    Label {
-                        x: 0;
-                        // Under a focused tile the text moves out of the ring.
-                        y: parent.height - 56px + (card.focused ? 24px : 14px);
-                        width: parent.width;
-                        height: 34px;
-                        text: card.title;
-                        font-size: Theme.caption;
-                        color: card.focused ? Theme.tx : Theme.mu;
-                        overflow: elide;
-                        animate y { duration: Motion.quick; easing: Motion.enter; }
+    private property <bool> several: GridData.name != Title.none;
+    if !GridData.loaded && !GridData.leaving: Spinner { }
+    for id in GridData.turn: Rectangle {
+        private property <float> p: root.several ? 0 : 1;
+        animate p { duration: Motion.base; easing: Motion.enter; }
+        init => { p = 1; }
+        // In rows from the first one on screen: the cards are made over a few frames, the nearest first.
+        private property <float> made;
+        Timer {
+            interval: 16ms;
+            running: GridData.loaded && made < 3;
+            triggered => { made += 0.2; }
+        }
+        private property <float> gone: GridData.leaving ? 1 : 0;
+        animate gone { duration: Motion.quick; easing: Motion.leave; }
+        y: (1 - self.p) * Motion.slide - self.gone * Motion.slide / 2;
+        width: root.width;
+        height: root.height;
+        opacity: self.p * (1 - self.gone);
+        Rectangle {
+            x: Theme.page-margin;
+            y: -GridData.scroll;
+            width: parent.width - 2 * Theme.page-margin;
+            height: 0;
+            animate y { duration: Motion.base; easing: Motion.enter; }
+            if GridData.loaded: Reveal {
+                // Its whole place from the start: a layer that grows with each card is made again each time.
+                y: 0;
+                height: 1080px;
+                for card in GridData.cells: Rectangle {
+                    x: card.x;
+                    y: 266px + card.row * GridData.pitch-y;
+                    width: GridData.cell-width;
+                    height: GridData.pitch-y - 28px;
+                    visible: card.shown;
+                    if made >= 3 || made > abs(card.row - GridData.scroll / GridData.pitch-y) + card.x / root.width: Rectangle {
+                        Tile { x: 0; y: 0; width: parent.width; height: parent.height - 56px; card: card; }
+                        Label {
+                            x: 0;
+                            // Under a focused tile the text moves out of the ring.
+                            y: parent.height - 56px + (card.focused ? 24px : 14px);
+                            width: parent.width;
+                            height: 34px;
+                            text: card.title;
+                            font-size: Theme.caption;
+                            color: card.focused ? Theme.tx : Theme.mu;
+                            overflow: elide;
+                            animate y { duration: Motion.quick; easing: Motion.enter; }
+                        }
+                    }
+                }
+                for cover in GridData.covers: Rectangle {
+                    x: cover.x;
+                    y: 266px + cover.row * GridData.pitch-y;
+                    width: GridData.cell-width;
+                    height: GridData.pitch-y - 28px;
+                    visible: cover.shown;
+                    if made >= 3 || made > abs(cover.row - GridData.scroll / GridData.pitch-y) + cover.x / root.width: CoverView {
+                        width: 100%;
+                        height: 100%;
+                        kind: GridData.view == View.artists ? CoverKind.round : CoverKind.cover;
+                        data: cover;
                     }
                 }
             }
         }
-        if GridData.loaded: Label {
+        if GridData.loaded && GridData.view == View.songs: Songs {
+            x: Theme.page-margin - 18px;
+            y: 266px;
+            width: root.width - 2 * self.x;
+            height: 0;
+            covers: true;
+            songs: GridData.songs;
+            scroll: GridData.songs-scroll;
+        }
+        if root.several && GridData.loaded && GridData.count == 0: Label {
+            x: Theme.page-margin;
+            y: 266px;
+            height: 64px;
+            color: Theme.mu;
+            text: @tr("Nothing here yet");
+        }
+    }
+    Rectangle {
+        x: Theme.page-margin;
+        y: Theme.page-top - GridData.scroll;
+        width: parent.width - 2 * Theme.page-margin;
+        height: 64px;
+        animate y { duration: Motion.base; easing: Motion.enter; }
+        if root.several: ViewName { x: 0; y: 0; }
+        if !root.several && GridData.loaded: Label {
             x: 0;
-            y: Theme.page-top;
             height: 64px;
             color: Theme.mu;
             text: GridData.count == 0 ? @tr("Nothing here yet") : @tr("{n} title" | "{n} titles" % GridData.count);
         }
-        if GridData.loaded: Button {
-            private property <string> order: TitleText.of(GridData.sort, "");
+        if root.several || GridData.loaded: HorizontalLayout {
             x: parent.width - self.width;
-            y: Theme.page-top;
+            width: self.preferred-width;
             height: 64px;
-            has-icon: true;
-            quiet: true;
-            icon: @image-url("../icons/sliders-horizontal.svg");
-            focused: GridData.filter-focused;
-            text: GridData.genre == "" ? (GridData.sort == Title.by-added ? @tr("Sort and filter") : self.order)
-                : GridData.sort == Title.by-added ? GridData.genre : GridData.genre + " · " + self.order;
+            spacing: 48px;
+            if GridData.can-shuffle: Button {
+                height: 64px;
+                has-icon: true;
+                quiet: true;
+                icon: @image-url("../icons/shuffle.svg");
+                focused: GridData.shuffle-focused;
+                busy: GridData.shuffling;
+                text: @tr("Shuffle");
+            }
+            if GridData.can-sort: Button {
+                private property <string> order: TitleText.of(GridData.sort, "");
+                height: 64px;
+                has-icon: true;
+                quiet: true;
+                icon: @image-url("../icons/sliders-horizontal.svg");
+                focused: GridData.filter-focused;
+                text: GridData.genre == "" ? (GridData.sorted ? self.order : @tr("Sort and filter"))
+                    : GridData.sorted ? GridData.genre + " · " + self.order : GridData.genre;
+            }
         }
     }
-    Rectangle {
+    Choices {
+        x: Theme.page-margin - 20px;
+        open: GridData.view-picking;
+        rows: GridData.views;
+        room: GridData.views-height;
+    }
+    Choices {
         x: parent.width - Theme.page-margin - self.width;
-        y: GridData.picking ? 258px : 258px - Motion.shift;
-        width: 520px;
-        height: GridData.choices-height + 28px;
-        border-radius: Theme.radius-field;
-        background: Theme.s1;
-        opacity: GridData.picking ? 1 : 0;
-        visible: self.opacity > 0;
-        animate y, opacity { duration: GridData.picking ? Motion.base : Motion.quick; easing: Motion.enter; }
-        Sheet { x: 20px; y: 20px; width: 480px; rows: GridData.choices; }
+        open: GridData.picking;
+        rows: GridData.choices;
+        room: GridData.choices-height;
     }
 }
