@@ -1,7 +1,7 @@
 #!/bin/sh
 # Frame timings of the same walk through the app, one line per scene and a capture beside it.
 #   scripts/frames.sh <out dir> [runs]
-# FRAMES_APP: the binary (default fliks-tv, signed in to a server with a few libraries).
+# FRAMES_APP: a binary built with --features dev, signed in to a server with a few libraries.
 # FRAMES_RUN: a command that runs the app with "$FLIKS_TV_SCRIPT" and prints what it says.
 set -eu
 [ $# -ge 1 ] || { echo "usage: $0 <out dir> [runs]" >&2; exit 2; }
