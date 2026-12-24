@@ -6,7 +6,7 @@ use super::list::{Head, ListView};
 use super::{Cmd, Cx, Page};
 use crate::cursor::Cursor;
 use crate::sheet::{Sheet, row};
-use crate::{AppWindow, Row, Screen, Title};
+use crate::{AppWindow, Note, Row, Screen, Title};
 
 /// The row that opens a `ChoicePage`: it shows the checked option.
 pub fn choice(title: Title, options: &[Row]) -> Row {
@@ -20,6 +20,7 @@ pub struct ChoicePage {
     options: Vec<Row>,
     cursor: Cursor<usize>,
     offset: f32,
+    note: Note,
     view: ListView,
 }
 
@@ -28,7 +29,12 @@ impl ChoicePage {
         let mut cursor = Cursor::default();
         cursor.set((0..options.len()).collect(), Vec::new());
         cursor.focus(&options.iter().position(|o| o.check).unwrap_or(0));
-        Self { title, options, cursor, offset: 0.0, view: ListView::default() }
+        Self { title, options, cursor, offset: 0.0, note: Note::None, view: ListView::default() }
+    }
+
+    /// A line under the list.
+    pub fn with_note(self, note: Note) -> Self {
+        Self { note, ..self }
     }
 }
 
@@ -51,6 +57,6 @@ impl Page for ChoicePage {
         let mut sheet = Sheet::new(ListView::WIDTH);
         let focus = self.cursor.current().copied().filter(|_| cx.focused);
         sheet.list(self.options.clone(), focus, 6, &mut self.offset);
-        self.view.draw(window, Head { title: self.title, ..Head::default() }, sheet);
+        self.view.draw(window, Head { title: self.title, note: self.note, ..Head::default() }, sheet);
     }
 }

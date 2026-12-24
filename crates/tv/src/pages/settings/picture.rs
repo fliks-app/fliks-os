@@ -7,7 +7,7 @@ use crate::cursor::Cursor;
 use crate::pages::choice::{ChoicePage, choice};
 use crate::pages::{Cmd, Cx};
 use crate::sheet::{Sheet, row};
-use crate::{Btn, Head, Note, Row, Sub, Title};
+use crate::{Btn, Note, Row, Sub, Title};
 
 /// A mode as it is stored: width, height, hundredths of a hertz.
 type Key3 = (u32, u32, u32);
@@ -60,16 +60,6 @@ fn offered(modes: &[Mode]) -> Vec<Key3> {
     keys
 }
 
-/// Each size the screen takes, with its rates.
-fn accepts(modes: &[Mode]) -> Vec<(String, String)> {
-    let mut keys: Vec<Key3> = modes.iter().map(Mode::key).collect();
-    keys.sort_by_key(|&(w, h, r)| (std::cmp::Reverse((w * h, w)), r));
-    keys.dedup();
-    keys.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1))
-        .map(|same| (size(same[0]), format!("{} Hz", same.iter().map(|&k| hertz(k)).collect::<Vec<_>>().join(" · "))))
-        .collect()
-}
-
 fn options(offered: &[Key3], chosen: Option<Key3>) -> Vec<Row> {
     let automatic = !chosen.is_some_and(|c| offered.contains(&c));
     let mut rows = vec![Row { title: Title::Automatic, check: automatic, ..row() }];
@@ -120,7 +110,7 @@ impl Pane for Picture {
             Some(Item::Resolution) => {
                 self.offered = offered(&screen.modes().0);
                 let rows = options(&self.offered, here(cx.prefs.settings.resolution, screen.tv()));
-                cx.cmds.push(Cmd::Open(Box::new(ChoicePage::new(Title::Resolution, rows))));
+                cx.cmds.push(Cmd::Open(Box::new(ChoicePage::new(Title::Resolution, rows).with_note(Note::BlackScreen))));
             }
             Some(Item::Rate) => {
                 let on = !cx.prefs.match_rate();
@@ -161,7 +151,6 @@ impl Pane for Picture {
             self.trial = None;
         }
         let (mut items, mut rows) = (Vec::new(), Vec::new());
-        let mut shown = None;
         if let Some(screen) = &screen {
             let (modes, current) = screen.modes();
             let chosen = match &self.trial {
@@ -170,16 +159,16 @@ impl Pane for Picture {
             };
             let chosen = here(chosen, screen.tv());
             let mut resolution = choice(Title::Resolution, &options(&offered(&modes), chosen));
-            if resolution.value == Title::Automatic {
-                resolution.detail = format!("{} · {} Hz", size(current.key()), hertz(current.key())).into();
+            if resolution.value != Title::Automatic {
+                (resolution.value, resolution.value_text) = (Title::Manual, Default::default());
             }
+            resolution.detail = format!("{} · {} Hz", size(current.key()), hertz(current.key())).into();
             items.extend([Item::Resolution, Item::Rate]);
             rows.extend([resolution, Row { title: Title::MatchRate, switch: true, on: cx.prefs.match_rate(), ..row() }]);
             if screen.takes_hdr10() {
                 items.push(Item::Hdr);
                 rows.push(Row { title: Title::Hdr, switch: true, on: screen.hdr10(), ..row() });
             }
-            shown = Some((modes, current.key()));
         }
         // A weak board has no movements to turn off.
         if !cx.sys.abilities().calm {
@@ -191,23 +180,11 @@ impl Pane for Picture {
         let count = items.len();
         self.cursor.set(items, Vec::new());
         sheet.list(rows, focus, count, &mut 0.0);
-        let Some((modes, current)) = shown else { return Note::None };
         if let (Some(trial), Some(left)) = (&self.trial, left) {
             sheet.gap();
             sheet.card(Row { title: Title::KeepPicture, sub: Sub::GoingBack, text: left.to_string().into(), ..row() }, None);
             let button = if trial.keep { Btn::Yes } else { Btn::No };
             sheet.buttons(&[Btn::No, Btn::Yes], focused.then_some(button));
-            return Note::None;
-        }
-        let now = format!("{} · {} Hz", size(current), hertz(current)).into();
-        sheet.card(Row { title: Title::CurrentPicture, detail: now, ..row() }, None);
-        sheet.card(Row { title: Title::BlackScreen, ..row() }, None);
-        sheet.gap();
-        sheet.header(Head::Accepts);
-        // What fits under the rows above; the choice lists them all.
-        let fits = if count > 3 { 2 } else { 4 };
-        for (i, (text, rates)) in accepts(&modes).into_iter().take(fits).enumerate() {
-            sheet.card(Row { text: text.into(), detail: rates.into(), ..row() }, Some(i % 2));
         }
         Note::None
     }
@@ -222,6 +199,5 @@ mod tests {
         let mode = |width, height, refresh| Mode { width, height, refresh };
         let modes = [mode(1280, 720, 60.0), mode(1920, 1080, 23.976), mode(1920, 1080, 60.0), mode(1920, 1080, 60.0)];
         assert_eq!(offered(&modes), [(1920, 1080, 6000), (1280, 720, 6000)]);
-        assert_eq!(accepts(&modes)[0], ("1920 × 1080".into(), "23.98 · 60 Hz".into()));
     }
 }

@@ -35,7 +35,6 @@ impl App {
             }
         };
         self.used();
-        self.keep_up(None);
         if wakes(&action) {
             self.wake();
         }
@@ -96,6 +95,9 @@ impl App {
 
     /// The first heartbeat of the new playback answers the command.
     fn begin(&mut self, id: Asked, target: Target, load: Load) {
+        if let Some(session) = self.playing.as_mut() {
+            session.watched();
+        }
         self.answer = Some(Answer { id: id.clone(), refused: None });
         self.launch(target, Some(id), load);
     }

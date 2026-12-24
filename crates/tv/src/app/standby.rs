@@ -1,4 +1,4 @@
-//! Standby, the screen saver, the sleep timer, and what goes to and comes from the TV.
+//! Standby, the screen saver, and what goes to and comes from the TV.
 
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
@@ -15,7 +15,6 @@ use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, Timer, TimerMode};
 
 use super::{APP, App, with};
-use crate::pages::Sleep;
 use crate::system::System;
 use crate::{Screen, StandbyData};
 
@@ -39,9 +38,7 @@ impl Default for Power {
 
 /// The saver's art and clock go elsewhere this often.
 const MOVE: Duration = Duration::from_secs(30);
-const SLEEP: u16 = 142;
-/// The sleep timer says it is about to act this long before.
-const WARN: Duration = Duration::from_secs(30);
+pub(crate) const SLEEP: u16 = 142;
 
 pub struct Standby {
     cec: Cec,
@@ -49,8 +46,6 @@ pub struct Standby {
     /// Asleep because the TV went off: the TV coming back ends it.
     by_tv: bool,
     saver: bool,
-    /// The sleep timer runs out: any button calls it off.
-    warned: bool,
     /// The last button, command or second of playback.
     busy: Instant,
     /// The last second of a film or of music.
@@ -82,9 +77,9 @@ impl Standby {
         let idle_file = run.join("idle");
         // Kept from before: an app that crashes in a loop must still look idle.
         let _ = OpenOptions::new().write(true).create_new(true).open(&idle_file);
-        let (asleep, by_tv, saver, warned, waking, refused, place) = (false, false, false, false, None, false, 0);
+        let (asleep, by_tv, saver, waking, refused, place) = (false, false, false, None, false, 0);
         let (played, busy, told, moved) = (now, now, now, now);
-        Self { cec, asleep, by_tv, saver, warned, played, busy, told, idle_file, waking, refused, place, moved, _timer: timer }
+        Self { cec, asleep, by_tv, saver, played, busy, told, idle_file, waking, refused, place, moved, _timer: timer }
     }
 }
 
@@ -120,7 +115,7 @@ fn heard(music: Option<Position>) -> bool {
 }
 
 /// Whether the box is in use (no idle file) and whether the saver is kept away: music shows under it.
-fn running(film: bool, music: bool) -> (bool, bool) {
+pub(crate) fn running(film: bool, music: bool) -> (bool, bool) {
     (film || music, film)
 }
 
@@ -135,35 +130,13 @@ fn quiet(now: Instant, busy: Instant, played: Instant) -> Duration {
 }
 
 /// A film left paused does not keep the box up.
-fn sleep_due(minutes: u32, plays: bool, idle: Duration) -> bool {
+pub(crate) fn sleep_due(minutes: u32, plays: bool, idle: Duration) -> bool {
     minutes > 0 && !plays && idle >= Duration::from_secs(u64::from(minutes) * 60)
-}
-
-/// What the timer has left; the end of a film only nears while it plays.
-fn left_of(sleep: Option<Sleep>, now: Instant, plays: bool, film: Option<Duration>) -> Option<Duration> {
-    match sleep? {
-        Sleep::At(_, end) => Some(end.saturating_duration_since(now)),
-        Sleep::End => film.filter(|_| plays),
-    }
-}
-
-fn warns(left: Option<Duration>) -> bool {
-    left.is_some_and(|left| left <= WARN)
 }
 
 /// An asleep box sends no order: the TV may show something else by now.
 fn turns_tv_off(was_asleep: bool, wake_tv: bool) -> bool {
     wake_tv && !was_asleep
-}
-
-/// What a button does to a timer that warns: nothing, or calls it off and says if that is all it does.
-fn calls_off(warned: bool, key: Option<Key>) -> Option<bool> {
-    warned.then_some(!matches!(key, Some(Key::Power | Key::VolumeUp | Key::VolumeDown | Key::Mute)))
-}
-
-/// "End of film" goes with the film it was set on; the minutes belong to the box.
-pub(crate) fn kept_after_leaving(sleep: Option<Sleep>) -> Option<Sleep> {
-    sleep.filter(|&s| s != Sleep::End)
 }
 
 /// A film left paused is covered too.
@@ -190,17 +163,6 @@ impl App {
         if plays != self.cx.plays || standby.busy > standby.told {
             (self.cx.plays, standby.told) = (plays, standby.busy);
             say_idle(&standby.idle_file, plays);
-        }
-        let left = match self.cx.sleep {
-            Some(Sleep::At(_, end)) if now >= end => {
-                self.sleep_by_choice();
-                return true;
-            }
-            sleep => left_of(sleep, now, film, self.playing.as_ref().and_then(|s| s.left())),
-        };
-        if warns(left) != self.standby.warned && !self.standby.asleep {
-            self.standby.warned = !self.standby.warned;
-            return true;
         }
         if !self.standby.asleep
             && sleep_due(self.cx.prefs.settings.power.sleep_idle, plays, quiet(now, self.standby.busy, self.standby.played))
@@ -266,10 +228,6 @@ impl App {
     }
 
     fn screen_off(&mut self) {
-        // Music left on another output still has its timer to stop it.
-        if !heard(self.cx.music.as_ref().map(|m| m.music.position())) {
-            self.drop_timer();
-        }
         // A Play still waiting would start in the dark, also with music left on another output.
         self.cx.sought.forget();
         if self.standby.asleep {
@@ -299,36 +257,6 @@ impl App {
         }
     }
 
-    pub(crate) fn drop_timer(&mut self) {
-        (self.cx.sleep, self.standby.warned) = (None, false);
-    }
-
-    /// Calls off a timer that warns; true when the button does nothing else.
-    pub(super) fn keep_up(&mut self, key: Option<Key>) -> bool {
-        let Some(all) = calls_off(self.standby.warned, key) else { return false };
-        self.drop_timer();
-        if let Some(session) = &mut self.playing {
-            session.watched();
-        }
-        all
-    }
-
-    /// `keep_up` for a button of a device: true when nothing else has to act on it.
-    pub(super) fn called_off(&mut self, device: DeviceId, code: u16, key: Option<Key>) -> bool {
-        // `stirs` would only wake the picture with it.
-        let off = self.standby.warned && self.standby.saver && key == Some(Key::Power);
-        if self.keep_up(key) {
-            self.wake();
-        } else if off {
-            self.sleep_by_choice();
-        } else {
-            return false;
-        }
-        // Its repeats and release go with it.
-        self.standby.waking = Some((device, code));
-        true
-    }
-
     /// The box's picture, off while it sleeps.
     fn switch_output(&self, on: bool) {
         if let Some(screen) = &self.cx.screen {
@@ -342,10 +270,6 @@ impl App {
         let Some(playing) = &mut self.cx.music else { return };
         playing.music.set_paused(&mut self.video, true);
         self.music_tick();
-    }
-
-    pub(crate) fn warned(&self) -> bool {
-        self.standby.warned
     }
 
     pub(crate) fn asleep(&self) -> bool {
@@ -479,14 +403,13 @@ impl App {
         let data = window.global::<StandbyData>();
         data.set_asleep(self.standby.asleep);
         data.set_saver(self.standby.saver);
-        data.set_warning(self.standby.warned);
         data.set_place(self.standby.place);
         if self.standby.saver
             && let Some(image) = self.backdrop.spec.clone().and_then(|spec| self.cx.images.get(spec))
         {
             data.set_art(image);
         }
-        if self.standby.asleep || self.standby.saver || self.standby.warned {
+        if self.standby.asleep || self.standby.saver {
             // The cover is drawn by the UI, which the box stops drawing over a video.
             self.video.overlay(true);
         }
@@ -514,41 +437,9 @@ mod tests {
     }
 
     #[test]
-    fn a_button_calls_the_warning_off_and_volume_still_acts() {
-        assert_eq!(calls_off(false, Some(Key::Ok)), None);
-        assert_eq!(calls_off(true, Some(Key::Ok)), Some(true));
-        assert_eq!(calls_off(true, None), Some(true), "an unknown button, or a phone");
-        assert_eq!(calls_off(true, Some(Key::VolumeUp)), Some(false));
-        assert_eq!(calls_off(true, Some(Key::Power)), Some(false));
-    }
-
-    #[test]
-    fn leaving_a_film_keeps_the_minutes_and_not_its_end() {
-        let minutes = Some(Sleep::after(90));
-        assert_eq!(kept_after_leaving(minutes), minutes);
-        assert_eq!(kept_after_leaving(Some(Sleep::End)), None);
-        assert_eq!(kept_after_leaving(None), None);
-    }
-
-    #[test]
     fn a_box_already_asleep_leaves_the_tv_alone() {
         assert!(turns_tv_off(false, true));
         assert!(!turns_tv_off(true, true) && !turns_tv_off(false, false));
-    }
-
-    #[test]
-    fn a_paused_film_does_not_near_its_end() {
-        let (now, film) = (Instant::now(), Some(Duration::from_secs(20)));
-        assert_eq!(left_of(Some(Sleep::End), now, true, film), film);
-        assert_eq!(left_of(Some(Sleep::End), now, false, film), None);
-        assert!(left_of(Some(Sleep::after(15)), now, false, film).is_some(), "minutes run on");
-        assert_eq!(left_of(None, now, true, film), None);
-    }
-
-    #[test]
-    fn the_timer_warns_thirty_seconds_before() {
-        assert!(!warns(None) && !warns(Some(Duration::from_secs(31))));
-        assert!(warns(Some(Duration::from_secs(30))) && warns(Some(Duration::ZERO)));
     }
 
     #[test]

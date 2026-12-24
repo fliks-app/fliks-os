@@ -58,6 +58,8 @@ export global PlayerData {
     in property <int> next-in: -1;
     // The next episode waits for a key: 1 the setting, 2 still watching.
     in property <int> next-waits;
+    // On the "still watching?" card: Stop rather than Continue.
+    in property <bool> stop-focused;
     in property <int> next-season;
     in property <int> next-episode;
     in property <string> next-title;
@@ -98,9 +100,6 @@ global Format {
             : c.kind == 9 ? TitleText.of(Title.night, "")
             : c.kind == 12 ? TitleText.of(Title.sub-color, "") : c.kind == 13 ? TitleText.of(Title.sub-background, "")
             : c.kind == 14 ? TitleText.of(Title.sub-height, "") : c.kind == 15 ? TitleText.of(Title.voices, "")
-            : c.kind == 10 ? @tr("Sleep timer: {}", c.flags == 0 ? @tr("timer" => "Off") : c.flags == 1 ? c.label
-                : c.flags == 2 ? @tr("End of film") : @tr("End of episode"))
-            : c.kind == 11 ? (c.flags == 0 ? @tr("End of film") : c.flags == 1 ? @tr("End of episode") : @tr("timer" => "Off"))
             : c.off ? @tr("Off") : c.automatic ? @tr("Automatic") : c.label != "" ? c.label + (c.eco ? " · " + @tr("Slow connection") : "")
             : Format.language(c.language) + Format.channels(c.channels) + Format.flags(c.flags);
     }
@@ -327,7 +326,7 @@ component Choices inherits Rectangle {
         height: 48px;
         text: PlayerData.menu-list == 1 ? @tr("Audio") : PlayerData.menu-list == 2 ? @tr("Subtitles") : PlayerData.menu-list == 3 ? @tr("Quality")
             : PlayerData.menu-list == 4 ? @tr("More") : PlayerData.menu-list == 5 ? @tr("Speed") : PlayerData.menu-list == 6 ? @tr("Chapters")
-            : PlayerData.menu-list == 7 ? @tr("Version") : @tr("Sleep timer");
+            : @tr("Version");
     }
     Rectangle {
         x: 20px;
@@ -472,7 +471,8 @@ export component PlayerPage inherits Rectangle {
             focused: PlayerData.button < 0 && PlayerData.cursor < 0;
         }
     }
-    Fading {
+    card := Fading {
+        property <string> episode: @tr("S{} E{}", PlayerData.next-season, PlayerData.next-episode) + (PlayerData.next-title == "" ? "" : " · " + PlayerData.next-title);
         x: root.width - Theme.page-margin - self.width;
         y: PlayerData.shown ? 560px : 780px;
         width: 640px;
@@ -486,7 +486,7 @@ export component PlayerPage inherits Rectangle {
                 x: 32px;
                 y: 24px;
                 height: 44px;
-                text: PlayerData.next-waits == 2 ? @tr("Still watching?") : PlayerData.next-waits == 1 ? @tr("Next episode")
+                text: PlayerData.next-waits == 2 ? @tr("Are you still watching?") : PlayerData.next-waits == 1 ? @tr("Next episode")
                     : @tr("Next episode in {} s", max(0, PlayerData.next-in));
             }
             Label {
@@ -496,9 +496,15 @@ export component PlayerPage inherits Rectangle {
                 height: 36px;
                 overflow: elide;
                 color: Theme.mu;
-                text: @tr("S{} E{}", PlayerData.next-season, PlayerData.next-episode) + (PlayerData.next-title == "" ? "" : " · " + PlayerData.next-title);
+                text: PlayerData.next-waits == 2 ? @tr("Up next: {}", card.episode) : card.episode;
             }
-            ButtonRow {
+            if PlayerData.next-waits == 2: ButtonRow {
+                x: 32px;
+                y: 124px;
+                Button { text: @tr("Continue"); focused: !PlayerData.stop-focused; }
+                Button { text: @tr("Stop"); focused: PlayerData.stop-focused; }
+            }
+            if PlayerData.next-waits != 2: ButtonRow {
                 x: 32px;
                 y: 124px;
                 Button { text: @tr("OK: play"); focused: PlayerData.button < 0; }
