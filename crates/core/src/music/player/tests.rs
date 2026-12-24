@@ -115,7 +115,7 @@ impl Stage {
         let song = |item| Song { item, album: 7, seconds: 120.0, gain: Some(-3.0), ..Song::default() };
         let queue = Queue::new([1, 2, 3].map(song).to_vec(), start).unwrap();
         let caps = DeviceCaps { name: "Box".into(), hdr10: false, h264_4k: false };
-        let music = Music::start(client.clone(), caps, queue, Status { volume: 40, ..Status::default() });
+        let music = Music::start(client.clone(), caps, queue, Start::default(), Status { volume: 40, ..Status::default() });
         let mut stage = Self { server, client, music, deck: Deck::default() };
         stage.until(|s| !s.music.waiting() && s.server.beats().len() == 1);
         stage
@@ -295,5 +295,36 @@ fn a_pause_or_a_play_pressed_while_a_track_opens_is_kept() {
         let first = s.server.beats().into_iter().find(|b| b["itemId"] == item).unwrap();
         assert_eq!(first["state"], if paused { "paused" } else { "playing" });
     }
+    s.done();
+}
+
+#[test]
+fn a_queue_handed_over_paused_plays_when_asked_before_its_file_is_there() {
+    let mut s = Stage::new("handed-play", 0);
+    let queue = Queue::new(vec![Song { item: 3, album: 7, seconds: 120.0, ..Song::default() }], 0).unwrap();
+    s.music.replace(&mut s.deck, queue, Start { at: 61.5, paused: true }, Status::default());
+    assert!(s.music.waiting() && s.music.position().paused);
+    s.music.set_paused(&mut s.deck, false);
+    s.until(|s| s.server.beats().iter().any(|b| b["itemId"] == 3));
+    assert_eq!((s.music.position().paused, s.deck.position.paused), (false, false));
+    let first = s.server.beats().into_iter().find(|b| b["itemId"] == 3).unwrap();
+    assert_eq!((first["state"].clone(), first["positionSeconds"].clone()), (json!("playing"), json!(61.5)));
+    s.done();
+}
+
+#[test]
+fn a_queue_of_another_app_starts_where_and_as_it_was() {
+    let mut s = Stage::new("handed", 0);
+    s.music.cycle_repeat(&mut s.deck);
+    let queue = Queue::new(vec![Song { item: 3, album: 7, seconds: 120.0, ..Song::default() }], 0).unwrap();
+    let answer = Some(crate::remote::Answer { id: crate::remote::Asked { id: "c1".into(), turn: 0 }, refused: None });
+    s.music.replace(&mut s.deck, queue, Start { at: 61.5, paused: true }, Status { answer, ..Status::default() });
+    s.until(|s| s.server.beats().iter().any(|b| b["itemId"] == 3));
+    assert_eq!((s.deck.position.seconds, s.deck.position.paused), (61.5, true));
+    let beats = s.server.beats();
+    let (old, new) = beats.split_at(beats.iter().position(|b| b["itemId"] == 3).unwrap());
+    assert!(old.iter().all(|b| b["lastCmdId"].is_null()), "only what was asked for answers");
+    assert_eq!((new[0]["lastCmdId"].clone(), new[0]["state"].clone()), (json!("c1"), json!("paused")));
+    assert_eq!((new[0]["positionSeconds"].clone(), new[0]["queue"]["repeat"].clone()), (json!(61.5), json!("off")));
     s.done();
 }

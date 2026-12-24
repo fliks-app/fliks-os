@@ -4,11 +4,14 @@ pub mod lyrics;
 pub mod player;
 pub mod queue;
 
+use std::collections::HashMap;
+
 use serde::Deserialize;
 
 use crate::api::{Client, Result, encode};
 use crate::models::{List, Media, lossy};
-use queue::Song;
+use crate::remote::Listen;
+use queue::{Queue, Song};
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -279,6 +282,26 @@ pub fn songs_of(client: &Client, artist: i64) -> Result<Vec<Song>> {
         }
     }
     Ok(songs)
+}
+
+/// What another app asks to play and the second it starts at. `None` when nothing from its current track on can be played.
+pub fn asked(client: &Client, turn: u64, listen: &Listen) -> Result<Option<(Queue, f64)>> {
+    let songs: Vec<Option<Song>> = if listen.items.is_empty() {
+        client.get_as::<Media>(turn, &format!("/api/media/{}", listen.album))?.tracks().iter().map(Track::song).collect()
+    } else {
+        let ids: Vec<String> = listen.items.iter().map(i64::to_string).collect();
+        let List(tracks) = client.get_as::<List<Track>>(turn, &format!("/api/tracks?ids={}", ids.join(",")))?;
+        let known: HashMap<i64, Song> = tracks.iter().filter_map(Track::song).map(|s| (s.item, s)).collect();
+        listen.items.iter().map(|id| known.get(id).cloned()).collect()
+    };
+    let at = songs.iter().take(listen.index).flatten().count();
+    // The position is that of the current track, not of the one played in its place.
+    let from = if songs.get(listen.index).is_some_and(Option::is_some) { listen.at } else { 0.0 };
+    let songs: Vec<Song> = songs.into_iter().flatten().collect();
+    if at == songs.len() {
+        return Ok(None);
+    }
+    Ok(Queue::adopt(songs, at, listen.shuffled, listen.repeat).map(|queue| (queue, from)))
 }
 
 /// Songs drawn from a whole library: all of a small one, a few places in a large one.

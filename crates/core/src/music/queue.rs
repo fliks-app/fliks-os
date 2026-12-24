@@ -37,6 +37,16 @@ pub enum Repeat {
     One,
 }
 
+impl Repeat {
+    pub(crate) fn named(name: &str) -> Self {
+        match name {
+            "all" => Self::All,
+            "one" => Self::One,
+            _ => Self::Off,
+        }
+    }
+}
+
 /// Never empty.
 #[derive(Clone, Debug)]
 pub struct Queue {
@@ -57,6 +67,11 @@ impl Queue {
     pub fn new(songs: Vec<Song>, start: usize) -> Option<Self> {
         let at = start.min(songs.len().checked_sub(1)?);
         Some(Self { order: (0..songs.len()).collect(), songs, at, shuffled: false, repeat: Repeat::Off })
+    }
+
+    /// The queue of another device, in the order it drew.
+    pub fn adopt(songs: Vec<Song>, at: usize, shuffled: bool, repeat: Repeat) -> Option<Self> {
+        Some(Self { shuffled, repeat, ..Self::new(songs, at)? })
     }
 
     pub fn mixed(songs: Vec<Song>) -> Option<Self> {

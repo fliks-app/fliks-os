@@ -687,6 +687,7 @@ impl App {
 
     fn update(&mut self) {
         self.run_commands();
+        self.refuse_void();
         self.cx.top = self.nav.top().map_or(0, |e| e.id);
         let Some(window) = self.cx.window.upgrade() else { return };
         let ui = window.global::<Ui>();

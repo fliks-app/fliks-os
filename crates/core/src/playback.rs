@@ -1021,7 +1021,7 @@ impl Machine {
             "supportsVolume": true,
             "volume": f64::from(*volume) / 100.0,
             "muted": muted,
-            "lastCmdId": answer.as_ref().map(|a| &a.id),
+            "lastCmdId": answer.as_ref().map(|a| &a.id.id),
             "lastCmdRefused": answer.as_ref().and_then(|a| a.refused),
         });
         if let Some(track) = self.request.track {

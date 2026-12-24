@@ -16,7 +16,7 @@ use fliks_core::memory::{self, Memory, Picks};
 use fliks_core::models::Media;
 use fliks_core::playback::{Notice, Playback, PlaybackError, Player, Position, Request, Status};
 use fliks_core::profile::DeviceCaps;
-use fliks_core::remote::{self, Load};
+use fliks_core::remote::{self, Asked, Load};
 use fliks_core::tracks::{remembered_audio, remembered_subtitle};
 use slint::{Timer, VecModel};
 
@@ -56,7 +56,7 @@ pub struct Session {
     pub id: u64,
     pub target: Target,
     /// The command that asked for it, until the picture shows.
-    asked: Option<String>,
+    asked: Option<Asked>,
     /// `None` while the previous session is being released.
     playback: Option<Playback>,
     quality: Option<String>,
@@ -107,10 +107,8 @@ impl Session {
         }
     }
 
-    /// `asked` is the command of another app this answers.
-    pub fn start(&mut self, client: Arc<Client>, caps: DeviceCaps, memory: &Memory, status: Status, asked: Option<String>, load: Load) {
+    pub fn start(&mut self, client: Arc<Client>, caps: DeviceCaps, memory: &Memory, status: Status, load: Load) {
         let Picks { audio, subtitle } = memory.get(&key(&client, self.target.media));
-        self.asked = asked;
         let request = Request {
             media_id: self.target.media,
             episode_id: self.target.episode,
@@ -138,7 +136,7 @@ impl Session {
     }
 
     /// The command whose title cannot be played.
-    pub fn unanswered(&mut self) -> Option<String> {
+    pub fn unanswered(&mut self) -> Option<Asked> {
         if self.trouble.is_some() { self.asked.take() } else { None }
     }
 
@@ -310,6 +308,7 @@ impl Session {
             remote::Action::Quality(Some(id)) => (Menu::Quality, 1 + info.qualities.iter().position(|q| q.id == id).ok_or("no_quality")?),
             // The app's own: they need no picture.
             remote::Action::Load(_)
+            | remote::Action::Listen(_)
             | remote::Action::Browse { .. }
             | remote::Action::Stop
             | remote::Action::Volume(_)

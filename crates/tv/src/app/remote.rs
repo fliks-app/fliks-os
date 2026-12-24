@@ -1,11 +1,13 @@
 //! Commands from the other Fliks apps, applied as the same actions a remote control takes.
 
 use fliks_core::models::{Kind, Media};
+use fliks_core::music;
+use fliks_core::music::player::Start;
 use fliks_core::playback::Status;
-use fliks_core::remote::{self, Action, Answer, Event, Load};
+use fliks_core::remote::{self, Action, Answer, Asked, Event, Listen, Load};
 
-use super::App;
 use super::volume::Level;
+use super::{App, with};
 use crate::pages::player::{Leave, Target};
 use crate::pages::title;
 use crate::{Screen, Transition};
@@ -14,11 +16,14 @@ impl App {
     /// What the heartbeat says of this device.
     pub fn status(&self) -> Status {
         let Level { value, muted } = self.volume.level();
-        Status { volume: value, muted, answer: self.answer.clone() }
+        let answer = self.answer.clone().filter(|a| a.id.turn == self.cx.client.turn());
+        Status { volume: value, muted, answer }
     }
 
     pub fn remote(&mut self, event: Event) {
         let (id, action) = match event {
+            // It was for the account that left.
+            Event::Command { id, .. } if id.turn != self.cx.client.turn() => return,
             Event::Command { id, action } => (id, action),
             Event::Superseded(sid) => {
                 self.cx.music.iter().for_each(|m| m.music.taken_over(&sid));
@@ -27,7 +32,10 @@ impl App {
         };
         match action {
             // The account is changing.
-            Action::Load(_) if self.nav.top().is_some_and(|e| e.page.screen() == Screen::Loading) => self.settle(id, Some("busy")),
+            Action::Load(_) | Action::Listen(_) if self.nav.top().is_some_and(|e| e.page.screen() == Screen::Loading) => {
+                self.settle(id, Some("busy"))
+            }
+            Action::Listen(listen) => self.look_up(id, listen),
             Action::Load(load) => {
                 (self.bar, self.confirm) = (None, None);
                 self.begin(id, Target { media: load.media, episode: load.episode }, load);
@@ -42,10 +50,11 @@ impl App {
                 }
             }
             Action::Stop if self.playing.is_some() => {
+                self.cx.sought.forget();
                 self.settle(id, None);
                 self.close_player();
             }
-            Action::Stop if self.cx.music.is_some() => {
+            Action::Stop if self.cx.music.is_some() || self.cx.sought.any() => {
                 self.end_music();
                 self.settle(id, None);
             }
@@ -74,20 +83,61 @@ impl App {
     }
 
     /// The first heartbeat of the new playback answers the command.
-    fn begin(&mut self, id: String, target: Target, load: Load) {
+    fn begin(&mut self, id: Asked, target: Target, load: Load) {
         self.answer = Some(Answer { id: id.clone(), refused: None });
         self.launch(target, Some(id), load);
     }
 
+    /// Finds the songs, then plays them; a play asked for in the meantime wins.
+    fn look_up(&mut self, id: Asked, listen: Listen) {
+        let number = self.cx.sought.begin_for(id.clone());
+        let client = self.cx.client.clone();
+        std::thread::spawn(move || {
+            let found = music::asked(&client, id.turn, &listen);
+            let _ = slint::invoke_from_event_loop(move || {
+                with(|a| {
+                    if !a.cx.sought.awaits(number) {
+                        return;
+                    }
+                    let Ok(Some((queue, at))) = found else {
+                        a.cx.sought.end(number);
+                        return a.settle(id, Some("load_failed"));
+                    };
+                    // The film releases its session first.
+                    a.close_player_then(move |a| {
+                        if a.cx.sought.end(number) {
+                            (a.bar, a.confirm) = (None, None);
+                            a.answer = Some(Answer { id: id.clone(), refused: None });
+                            a.start_music(queue, Start { at, paused: listen.paused }, Some(id));
+                        }
+                    });
+                });
+            });
+        });
+    }
+
     /// Told by the running playback's heartbeat, else on its own.
-    pub fn settle(&mut self, id: String, refused: Option<&'static str>) {
+    pub fn settle(&mut self, id: Asked, refused: Option<&'static str>) {
         let answer = Answer { id, refused };
         self.answer = Some(answer.clone());
         if self.video.has_picture() {
             return self.report();
         }
+        self.acknowledge(answer);
+    }
+
+    /// A change of account waits for it.
+    fn acknowledge(&mut self, answer: Answer) {
         let client = self.cx.client.clone();
-        std::thread::spawn(move || remote::acknowledge(&client, &answer));
+        self.closing.retain(|c| !c.is_finished());
+        self.closing.push(std::thread::spawn(move || remote::acknowledge(&client, &answer)));
+    }
+
+    /// Answers the loads that something else came before.
+    pub fn refuse_void(&mut self) {
+        for id in self.cx.sought.void() {
+            self.acknowledge(Answer { id, refused: Some("cancelled") });
+        }
     }
 
     pub fn report(&mut self) {

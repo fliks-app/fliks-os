@@ -3,10 +3,10 @@
 use std::time::Duration;
 
 use fliks_core::focus::Key;
-use fliks_core::music::player::{Music, News};
+use fliks_core::music::player::{Music, News, Start};
 use fliks_core::music::queue::Queue;
 use fliks_core::playback::{PlaybackError, Player};
-use fliks_core::remote::Action;
+use fliks_core::remote::{Action, Asked};
 use slint::{ComponentHandle, Timer, TimerMode};
 
 use super::{App, with};
@@ -20,6 +20,8 @@ const POPUP: Duration = Duration::from_millis(2200);
 /// What plays, and the clock that follows it.
 pub struct Playing {
     pub music: Music,
+    /// The command that asked for it, until it is heard.
+    asked: Option<Asked>,
     _timer: Timer,
 }
 
@@ -55,15 +57,26 @@ impl App {
     /// Plays the queue and shows it.
     pub fn listen(&mut self, queue: Option<Queue>) {
         self.cx.sought.forget();
-        let Some(queue) = queue else { return self.show_toast(2) };
+        let Some(mut queue) = queue else { return self.show_toast(2) };
+        // The choice to repeat stays.
+        if let Some(playing) = &self.cx.music {
+            queue.repeat = playing.music.queue().repeat;
+        }
         self.close_player();
+        self.start_music(queue, Start::default(), None);
+    }
+
+    /// `asked` is the command of another app this answers.
+    pub(super) fn start_music(&mut self, queue: Queue, start: Start, asked: Option<Asked>) {
+        let status = self.status();
         if let Some(playing) = &mut self.cx.music {
-            playing.music.replace(&mut self.video, queue);
+            playing.music.replace(&mut self.video, queue, start, status);
+            self.cx.sought.give_up(std::mem::replace(&mut playing.asked, asked));
         } else {
             let timer = Timer::default();
             timer.start(TimerMode::Repeated, TICK, || with(App::music_tick));
-            let music = Music::start(self.cx.client.clone(), self.caps(), queue, self.status());
-            self.cx.music = Some(Playing { music, _timer: timer });
+            let music = Music::start(self.cx.client.clone(), self.caps(), queue, start, status);
+            self.cx.music = Some(Playing { music, asked, _timer: timer });
         }
         self.show_playing();
     }
@@ -82,6 +95,7 @@ impl App {
     /// Silence now; the caller has the sessions released.
     pub fn take_music(&mut self) -> Option<Music> {
         let playing = self.cx.music.take()?;
+        self.cx.sought.give_up(playing.asked);
         self.changed = true;
         self.video.stop();
         self.popup = false;
@@ -98,6 +112,7 @@ impl App {
         if let Some(music) = self.take_music() {
             self.closing.push(std::thread::spawn(move || music.shutdown()));
         }
+        self.refuse_void();
     }
 
     pub fn music_tick(&mut self) {
@@ -106,6 +121,10 @@ impl App {
         let news = playing.music.tick(&mut self.video);
         // Home lists what was heard.
         self.changed |= waiting && !playing.music.waiting() || news == Some(News::Song);
+        let asked = if playing.music.waiting() { None } else { playing.asked.take() };
+        if let (Some(News::Failed(_)), Some(id)) = (&news, asked) {
+            self.settle(id, Some("load_failed"));
+        }
         match news {
             None | Some(News::Song) => {}
             Some(News::Superseded) => self.end_music(),
