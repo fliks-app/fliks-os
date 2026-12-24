@@ -71,12 +71,24 @@ struct Other {
 }
 
 /// Who a session belongs to.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct User {
     pub id: i64,
     #[serde(rename = "username")]
     pub name: String,
     pub avatar: Option<String>,
+    #[serde(rename = "hideSpoilers", default)]
+    pub hide_spoilers: bool,
+    #[serde(rename = "spoilerHideStills", default = "on")]
+    pub spoiler_hide_stills: bool,
+    #[serde(rename = "spoilerHideOverviews", default = "on")]
+    pub spoiler_hide_overviews: bool,
+    #[serde(rename = "spoilerHideTitles", default = "on")]
+    pub spoiler_hide_titles: bool,
+}
+
+fn on() -> bool {
+    true
 }
 
 /// An account signed in on this device.
@@ -1126,7 +1138,7 @@ pub(crate) mod tests {
         let c = client("midway", &base, Some(("a1", "r1")));
         c.update(|s| {
             let tokens = Tokens { access_token: "b1".into(), refresh_token: "s1".into() };
-            s.others.push(Other { server: base.clone(), tokens, user: Some(User { id: 2, name: "Alex".into(), avatar: None }) });
+            s.others.push(Other { server: base.clone(), tokens, user: Some(User { id: 2, name: "Alex".into(), ..User::default() }) });
         })
         .unwrap();
         std::thread::scope(|s| {

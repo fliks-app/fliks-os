@@ -1,7 +1,8 @@
+use fliks_core::api::Error;
 use fliks_core::focus::Key;
 use fliks_core::tracks::{AudioMode, HearingImpaired, Prefs, SubtitleMode, language};
 
-use super::Pane;
+use super::{Pane, run};
 use crate::cursor::Cursor;
 use crate::pages::{ChoicePage, Cmd, Cx, choice};
 use crate::prefs::{self, Playback as Settings, SubtitleStyle};
@@ -50,9 +51,10 @@ enum Item {
     SkipIntro,
     SkipCredits,
     StillWatching,
+    Spoilers,
 }
 
-const ITEMS: [Item; 15] = [
+const ITEMS: [Item; 16] = [
     Item::Quality,
     Item::AudioMode,
     Item::AudioLanguage,
@@ -68,6 +70,7 @@ const ITEMS: [Item; 15] = [
     Item::SkipIntro,
     Item::SkipCredits,
     Item::StillWatching,
+    Item::Spoilers,
 ];
 
 pub struct Playback {
@@ -75,13 +78,15 @@ pub struct Playback {
     /// The row whose choice page is open.
     open: Item,
     offset: f32,
+    /// The spoiler choice sent and not yet answered: the next press sends the other one.
+    asked: Option<bool>,
 }
 
 impl Default for Playback {
     fn default() -> Self {
         let mut cursor = Cursor::default();
         cursor.set(ITEMS.to_vec(), Vec::new());
-        Self { cursor, open: Item::AudioMode, offset: 0.0 }
+        Self { cursor, open: Item::AudioMode, offset: 0.0, asked: None }
     }
 }
 
@@ -197,6 +202,28 @@ fn pick(item: Item, index: usize, tracks: &mut Prefs, style: &mut SubtitleStyle)
     }
 }
 
+impl Playback {
+    fn hide_spoilers(&mut self, cx: &mut Cx) {
+        let client = cx.client.clone();
+        let Some(user) = client.user() else { return };
+        let on = !self.asked.unwrap_or(user.hide_spoilers);
+        self.asked = Some(on);
+        let (path, body) = (format!("/api/users/{}", user.id), serde_json::json!({"hideSpoilers": on}));
+        let change = move || {
+            client.call("PUT", &path, &body)?;
+            client.identify()
+        };
+        run(cx, change, move |pane: &mut Playback, cx, done| {
+            pane.asked.take_if(|asked| *asked == on);
+            match done {
+                Ok(_) => {}
+                Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
+                Err(_) => cx.cmds.push(Cmd::ActionFailed),
+            }
+        });
+    }
+}
+
 impl Pane for Playback {
     fn key(&mut self, key: Key, cx: &mut Cx) -> bool {
         let Some(&item) = self.cursor.current() else { return false };
@@ -215,6 +242,10 @@ impl Pane for Playback {
                     *on = !*on;
                 }
                 cx.save_prefs();
+                true
+            }
+            Key::Ok if item == Item::Spoilers => {
+                self.hide_spoilers(cx);
                 true
             }
             Key::Ok if item != Item::Height => {
@@ -246,6 +277,12 @@ impl Pane for Playback {
             rows.extend(head.map(|head| Row { kind: crate::RowKind::Header, head, ..row() }));
             if current == Some(&item) {
                 focus = Some(rows.len());
+            }
+            // The account's own choice, not the box's: it is kept on the server.
+            if item == Item::Spoilers {
+                let on = self.asked.unwrap_or_else(|| cx.client.user().is_some_and(|u| u.hide_spoilers));
+                rows.push(Row { title: Title::HideSpoilers, sub: Sub::HidesSpoilers, switch: true, on, ..row() });
+                continue;
             }
             if let Some((title, &mut on)) = switched(item, &mut settings) {
                 let sub = if item == Item::Replay { Sub::Replay } else { Sub::None };

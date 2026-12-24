@@ -55,6 +55,8 @@ pub struct Shelf {
     pub cards: Rc<VecModel<Card>>,
     pub scroll: f32,
     pub caption: Caption,
+    /// The account masks what was not seen.
+    pub hides: bool,
 }
 
 /// The row stops when its last card, open, touches the right margin.
@@ -106,7 +108,8 @@ impl Shelf {
                 // Ready when its page opens.
                 draw::behind(media, size).and_then(|spec| images.get(spec));
                 let (label, minutes, _) = resume.unwrap_or_default();
-                self.caption = Caption { meta: draw::meta(images, media), label: label.into(), minutes, x, shown: true };
+                self.caption =
+                    Caption { meta: draw::meta(images, media, self.hides, media.watched), label: label.into(), minutes, x, shown: true };
             }
             cards.push(Card {
                 title: media.title.as_str().into(),

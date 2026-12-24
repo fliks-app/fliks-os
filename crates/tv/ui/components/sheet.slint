@@ -9,7 +9,7 @@ export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account
 export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output, audio-track, subtitles, tv, time, updates, help, episodes, accepts, adjustments }
 export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
-    reachable, unreachable, auto, fixed, going-back, replay,
+    reachable, unreachable, auto, fixed, going-back, replay, hides-spoilers,
 }
 export enum Title {
     none, server, account, network, device-name, language, version, wired, wifi, address, gateway, dns, mode,
@@ -28,7 +28,7 @@ export enum Title {
     never, forced-only, when-needed, always, avoid, either, prefer,
     very-small, small, medium, large, very-large, huge, largest, white, yellow, green, cyan, no-background, translucent, black,
     next-episode, skip-intro, skip-credits, still-watching,
-    replay-subtitles,
+    replay-subtitles, hide-spoilers,
     // power
     off, timer-off, screen-saver, sleep-timer, sleep-idle, pause-with-tv, wake-tv, tv-volume,
     // system
@@ -154,6 +154,7 @@ export global TitleText {
             : title == Title.skip-credits ? @tr("Skip credits")
             : title == Title.still-watching ? @tr("Still watching?")
             : title == Title.replay-subtitles ? @tr("Subtitles when going back")
+            : title == Title.hide-spoilers ? @tr("Hide spoilers")
             // power
             : title == Title.off ? @tr("Off")
             : title == Title.timer-off ? @tr("timer" => "Off")
@@ -221,6 +222,7 @@ export component RowView inherits Rectangle {
         : data.sub == Sub.fixed ? @tr("Fixed address")
         : data.sub == Sub.going-back ? @tr("Going back in {} s", data.text)
         : data.sub == Sub.replay ? @tr("Even when off, shown after going back up to 30 s")
+        : data.sub == Sub.hides-spoilers ? @tr("For films and episodes not watched yet, on all your devices")
         : "";
     private property <string> second: sub-text == "" ? data.detail : data.detail == "" ? sub-text : sub-text + " · " + data.detail;
 

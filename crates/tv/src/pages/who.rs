@@ -132,7 +132,7 @@ mod tests {
     fn two_accounts_of_one_name_show_their_address() {
         let account = |server: &str, name: &str| Account {
             server: server.into(),
-            user: Some(User { id: 1, name: name.into(), avatar: None }),
+            user: Some(User { id: 1, name: name.into(), ..User::default() }),
             current: false,
         };
         let all = [account("http://old.test", "Salon"), account("https://new.test", "Salon"), account("http://old.test", "Alex")];
@@ -143,7 +143,7 @@ mod tests {
     fn focus_follows_its_account() {
         let account = |id, name: &str, current| Account {
             server: "http://x.test".into(),
-            user: (id > 0).then(|| User { id, name: name.into(), avatar: None }),
+            user: (id > 0).then(|| User { id, name: name.into(), ..User::default() }),
             current,
         };
         let mut page = WhoPage::new(true);
