@@ -111,7 +111,8 @@ os/scripts/make-update.sh <images dir> 0.2.0 ~/.config/fliks-os/update.key updat
 ```
 
 It refuses a development image (`FLIKS_DEV_BUNDLE=1` signs one, with a development key) and takes
-`FLIKS_MIN_SERVER=x.y.z`. The bundle is a tar:
+`FLIKS_MIN_SERVER=x.y.z`: a release takes it from `os/min-server`, the oldest Fliks server this
+version works with, empty for any. The bundle is a tar:
 
 | Member | Content |
 |---|---|
@@ -134,6 +135,20 @@ A board's boot chain is one script, `/usr/libexec/fliks-boot`: `booted`, `defaul
 
 A release goes to the `beta` channel, and the `Stable` workflow moves `stable` to it. A box never
 installs an older version: a bad release is fixed by a newer one.
+
+## Before the first release
+
+The owner creates these in the repository's settings before the signing key goes in:
+
+1. Environment `release`: a required reviewer, deployment limited to the tag rule `v*`.
+2. Branch ruleset on `main`: pull request and the status check `ci-ok` required.
+3. Tag ruleset on `v*`: updates and deletions restricted. Creation stays open, release-please
+   makes the tags, so whoever can push one can ask for a signature: the reviewer is what stops it.
+4. Immutable releases.
+
+Then the secrets `UPDATE_SIGNING_KEY` and `UPDATE_SIGNING_KEY_PASS` in `release`, the public keys
+as `os/keys/update.pub` and `os/keys/update-spare.pub`, and GitHub Pages on the `gh-pages` branch
+for `os.fliks.media`. The spare key never goes to GitHub.
 
 ## Tests
 
