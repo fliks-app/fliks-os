@@ -21,6 +21,8 @@ const ATTEMPTS: u32 = 3;
 const BACKOFF: Duration = Duration::from_secs(2);
 /// A server out of reach is tried again for this long, every 10 s at most.
 const OUTAGE: Duration = Duration::from_secs(600);
+/// After a longer one the film comes back paused: nobody may be watching any more.
+const AWAY: Duration = Duration::from_secs(60);
 /// Without the player's own duration, an end this far before the server's is a broken stream.
 const CUT_SHORT: f64 = 30.0;
 /// Seconds played past a load's start that earn fresh recovery attempts.
@@ -975,6 +977,9 @@ impl Machine {
 
     /// A new session for the same playback.
     fn again(&mut self, now: Instant) {
+        if self.down.is_some_and(|since| now - since > AWAY) {
+            self.position.paused = true;
+        }
         self.drop_load();
         match self.open(Some(self.position.seconds)) {
             Ok(()) => (self.down, self.waits) = (None, 0),
@@ -1009,6 +1014,7 @@ impl Machine {
         if self.beaten.is_some() {
             self.position.paused = true;
             let _ = self.send_beat(self.sid.as_deref());
+            self.beaten = None;
         }
         self.release();
     }
