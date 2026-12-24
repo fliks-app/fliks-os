@@ -58,6 +58,9 @@ pub struct Video {
     /// The formats sent undecoded, and whether the speed stops that for now.
     spdif: RefCell<String>,
     resampled: Cell<bool>,
+    /// The comfort filters, and whether music plays, which goes without them.
+    filters: RefCell<String>,
+    music: Cell<bool>,
     /// mpv's playlist entry of the last `load`; events of any other are dropped.
     entry: i64,
     /// The entry chained behind it.
@@ -139,6 +142,8 @@ impl Video {
             margin,
             spdif,
             resampled,
+            filters: RefCell::default(),
+            music: Cell::new(false),
             entry: -1,
             chained: None,
             broke: None,
@@ -156,13 +161,18 @@ impl Video {
     /// Where the sound goes and how: a film goes on while it moves.
     pub fn set_sound(&self, mix: &Mix) {
         let delay = format!("{:.3}", mix.delay);
-        for (name, value) in
-            [("audio-device", mix.device.as_str()), ("audio-channels", mix.channels), ("audio-delay", &delay), ("af", &mix.filters)]
-        {
+        for (name, value) in [("audio-device", mix.device.as_str()), ("audio-channels", mix.channels), ("audio-delay", &delay)] {
             self.mpv.command(&["set", name, value]);
         }
         self.spdif.replace(mix.spdif.clone());
         self.passthrough();
+        self.filters.replace(mix.filters.clone());
+        self.filter();
+    }
+
+    fn filter(&self) {
+        let filters = self.filters.borrow();
+        self.mpv.command(&["set", "af", if self.music.get() { "" } else { &filters }]);
     }
 
     pub fn set_subtitle_style(&self, style: &SubtitleStyle) {
@@ -302,6 +312,8 @@ fn options(load: &Load) -> String {
 
 impl Player for Video {
     fn load(&mut self, load: &Load) {
+        self.music.set(load.music.is_some());
+        self.filter();
         self.mpv.command_now(&["loadfile", &load.url, "replace", "-1", &options(load)]);
         self.chained = None;
         self.entry = self.mpv.ask("playlist/0/id").and_then(|id| id.parse().ok()).unwrap_or(-1);

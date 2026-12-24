@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use fliks_core::api::Client;
+use fliks_core::api::{Approval, Client};
 use fliks_system::device;
 use fliks_system::network::Network;
 use zbus::blocking::{Connection, connection::Builder};
@@ -141,6 +141,7 @@ impl Config {
 pub struct Setup {
     events: Sender<flow::Event>,
     flow: Option<JoinHandle<()>>,
+    approved: Option<Receiver<Approval>>,
 }
 
 impl Setup {
@@ -148,9 +149,15 @@ impl Setup {
     pub fn start(config: Config) -> Result<(Self, Receiver<Status>), Fault> {
         let (events, inbox) = channel();
         let (statuses, outbox) = channel();
-        let flow = flow::Flow::new(config, events.clone(), statuses)?;
+        let (approvals, approved) = channel();
+        let flow = flow::Flow::new(config, events.clone(), statuses, approvals)?;
         let flow = Some(thread::spawn(move || flow.run(inbox)));
-        Ok((Self { events, flow }, outbox))
+        Ok((Self { events, flow, approved: Some(approved) }, outbox))
+    }
+
+    /// Where the sign-in the phone approved arrives, before `Step::Done`: give it to `Client::sign_in`.
+    pub fn approvals(&mut self) -> Option<Receiver<Approval>> {
+        self.approved.take()
     }
 }
 

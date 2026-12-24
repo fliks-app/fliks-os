@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use fliks_core::api::Client;
+use fliks_core::api::{Approval, Client};
 use fliks_core::focus::Key;
 use fliks_setup::{Code, Fault, Progress, Status, Step};
 use slint::{ComponentHandle, Timer, TimerMode, VecModel};
@@ -21,7 +21,7 @@ use crate::{AppWindow, PhoneData, PhoneFault, PhoneLine, PhoneView, Screen};
 type Orders = Sender<bool>;
 /// The one thread that sets up, shared by the phone pages.
 pub type Worker = Rc<(Orders, Receiver<Started>)>;
-pub type Started = Result<Receiver<Status>, Fault>;
+pub type Started = Result<(Receiver<Status>, Option<Receiver<Approval>>), Fault>;
 
 /// Made-up statuses for the dev script.
 #[cfg(feature = "dev")]
@@ -92,8 +92,8 @@ fn worker(sys: Arc<dyn System>, client: Arc<Client>) -> (Orders, Receiver<Starte
             drop(running.take());
             if start {
                 let answer = sys.phone_setup(client.clone()).map(|(setup, statuses)| {
-                    running = Some(setup);
-                    statuses
+                    let approvals = running.insert(setup).approvals();
+                    (statuses, approvals)
                 });
                 let _ = outbox.send(answer);
             }
@@ -114,6 +114,7 @@ pub struct PhonePage {
     /// The real setup; none for the dev script.
     worker: Option<Worker>,
     statuses: Option<Receiver<Status>>,
+    approvals: Option<Receiver<Approval>>,
     /// A remote is looked for while no phone is engaged: the box may have no other way out.
     remote: RemoteSearch,
     ticks: u32,
@@ -146,6 +147,7 @@ impl PhonePage {
             done: None,
             worker: None,
             statuses: None,
+            approvals: None,
             remote: RemoteSearch::default(),
             ticks: 0,
             again: false,
@@ -154,7 +156,7 @@ impl PhonePage {
 
     fn order(&mut self, start: bool) {
         if let Some((orders, started)) = self.worker.as_deref() {
-            self.statuses = None;
+            (self.statuses, self.approvals) = (None, None);
             self.status = blank();
             // What an earlier start answered is of no use any more.
             started.try_iter().for_each(drop);
@@ -165,12 +167,23 @@ impl PhonePage {
     /// Takes in what the setup says.
     fn listen(&mut self, cx: &mut Cx) {
         match self.worker.as_ref().and_then(|w| w.1.try_recv().ok()) {
-            Some(Ok(statuses)) => self.statuses = Some(statuses),
+            Some(Ok((statuses, approvals))) => (self.statuses, self.approvals) = (Some(statuses), approvals),
             Some(Err(fault)) => self.status = Status { step: Step::Stopped, error: Some(fault), ..blank() },
             None => {}
         }
         if let Some(status) = self.statuses.as_ref().and_then(|s| s.try_iter().last()) {
             self.status = status;
+        }
+        // After the statuses: the approval is sent before `Done` is said.
+        if let Some(approval) = self.approvals.as_ref().and_then(|a| a.try_recv().ok()) {
+            cx.spawn(
+                move |c| c.sign_in(approval),
+                |_: &mut Self, cx, signed| {
+                    if signed.is_err() {
+                        cx.cmds.push(Cmd::ActionFailed);
+                    }
+                },
+            );
         }
         if self.status.step == Step::Done && self.done.is_none() {
             self.done = Some(Instant::now());

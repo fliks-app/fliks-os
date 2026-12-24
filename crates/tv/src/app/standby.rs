@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use fliks_core::focus::Key;
-use fliks_core::playback::Player;
+use fliks_core::playback::{Player, Position};
 use fliks_system::audio::Kind;
 use fliks_system::cec::{self, Cec, Event};
 use fliks_system::input::Action;
@@ -100,9 +100,24 @@ fn say_idle(file: &Path, plays: bool) {
     let _ = opened.and_then(|f| f.set_modified(SystemTime::now()));
 }
 
+/// No output found yet counts as the TV.
+fn is_tv(output: Option<Kind>) -> bool {
+    output.is_none_or(|kind| kind == Kind::Tv)
+}
+
+/// Music paused, or handed over paused, is not playing.
+fn heard(music: Option<Position>) -> bool {
+    music.is_some_and(|p| !p.paused)
+}
+
+/// Whether the box is in use (no idle file) and whether the saver is kept away: music shows under it.
+fn running(film: bool, music: bool) -> (bool, bool) {
+    (film || music, film)
+}
+
 /// A film left paused is covered too.
-fn saver_due(minutes: u32, plays: bool, idle: Duration) -> bool {
-    minutes > 0 && !plays && idle >= Duration::from_secs(u64::from(minutes) * 60)
+fn saver_due(minutes: u32, film: bool, idle: Duration) -> bool {
+    minutes > 0 && !film && idle >= Duration::from_secs(u64::from(minutes) * 60)
 }
 
 impl App {
@@ -110,10 +125,12 @@ impl App {
     fn idle(&mut self, now: Instant) -> bool {
         self.watch_battery(now);
         // A film left paused, or stopped on an error, does not keep the box busy.
-        let plays = self.playing.as_ref().is_some_and(|s| s.runs()) && !self.standby.asleep && !self.video.position().paused;
+        let film = self.playing.as_ref().is_some_and(|s| s.runs()) && !self.standby.asleep && !self.video.position().paused;
+        let music = heard(self.cx.music.as_ref().map(|m| m.music.position()));
+        let (plays, film) = running(film, music);
         let covers = self.may_cover();
         let standby = &mut self.standby;
-        if plays {
+        if film {
             standby.busy = now;
         }
         if plays != standby.plays || standby.busy > standby.told {
@@ -130,7 +147,7 @@ impl App {
         }
         if standby.saver {
             // A film that resumes by itself is not left under the saver.
-            if plays {
+            if film {
                 standby.saver = false;
                 return true;
             }
@@ -141,7 +158,7 @@ impl App {
             return true;
         }
         let idle = now.saturating_duration_since(standby.busy);
-        standby.saver = covers && saver_due(self.cx.prefs.settings.power.saver, plays, idle);
+        standby.saver = covers && saver_due(self.cx.prefs.settings.power.saver, film, idle);
         standby.moved = now;
         standby.saver
     }
@@ -167,6 +184,12 @@ impl App {
 
     /// Screen off and nothing plays on; what was there stays.
     pub fn sleep(&mut self) {
+        // Before the returns below: music started while asleep stops too.
+        self.pause_music();
+        self.screen_off();
+    }
+
+    fn screen_off(&mut self) {
         self.cx.sleep = None;
         if self.standby.asleep || (self.playing.is_none() && !self.may_cover()) {
             return;
@@ -174,11 +197,17 @@ impl App {
         (self.standby.asleep, self.standby.saver, self.standby.by_tv) = (true, false, false);
         self.standby.cec.set_asleep(true);
         self.dismiss();
-        // Held even while it loads. Music that plays under the pages has to be paused here too.
+        // Held even while it loads.
         if let Some(session) = self.playing.as_mut() {
             session.hold(&mut self.video);
             self.player_tick();
         }
+    }
+
+    pub(super) fn pause_music(&mut self) {
+        let Some(playing) = &mut self.cx.music else { return };
+        playing.music.set_paused(&mut self.video, true);
+        self.music_tick();
     }
 
     /// Counts as use of the box.
@@ -235,7 +264,11 @@ impl App {
         match event {
             Event::Standby => {
                 if self.cx.prefs.settings.power.pause_with_tv {
-                    self.sleep();
+                    // Music on a headset or a USB card goes on.
+                    if self.heard_on_tv() {
+                        self.pause_music();
+                    }
+                    self.screen_off();
                 }
                 // Even after "Sleep now": the TV coming back then wakes the box.
                 self.standby.by_tv = self.standby.asleep;
@@ -256,11 +289,14 @@ impl App {
         }
     }
 
+    fn heard_on_tv(&self) -> bool {
+        is_tv(self.cx.sound.current().map(|o| o.kind))
+    }
+
     /// Sends a volume button to the TV; false when the box has to act on it.
     pub(super) fn tv_volume(&mut self, key: Key) -> bool {
         // A headset or a USB card has its own level.
-        let on_tv = self.cx.sound.current().is_none_or(|o| o.kind == Kind::Tv);
-        let sent = on_tv && self.cx.prefs.settings.power.tv_volume && !self.standby.refused;
+        let sent = self.heard_on_tv() && self.cx.prefs.settings.power.tv_volume && !self.standby.refused;
         if sent {
             self.standby.cec.volume(key);
         }
@@ -305,6 +341,35 @@ mod tests {
         assert!(saver_due(5, false, minutes(5)));
         assert!(!saver_due(5, true, minutes(60)), "never over a film that plays");
         assert!(!saver_due(0, false, minutes(60)));
+    }
+
+    #[test]
+    fn music_leaves_no_idle_file() {
+        let file = std::env::temp_dir().join(format!("fliks-idle-music-{}", std::process::id()));
+        say_idle(&file, running(false, false).0);
+        assert!(file.exists());
+        say_idle(&file, running(false, true).0);
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn music_handed_over_paused_counts_as_nothing_playing() {
+        let paused = Position { paused: true, ..Position::default() };
+        assert!(!heard(Some(paused)) && !heard(None) && heard(Some(Position::default())));
+        assert_eq!(running(false, heard(Some(paused))), (false, false));
+    }
+
+    #[test]
+    fn a_tv_going_off_leaves_music_on_another_output() {
+        assert!(is_tv(None) && is_tv(Some(Kind::Tv)));
+        assert!(!is_tv(Some(Kind::Headset)) && !is_tv(Some(Kind::Usb)));
+    }
+
+    #[test]
+    fn the_saver_shows_over_music_and_not_over_a_film() {
+        let idle = Duration::from_secs(300);
+        assert!(saver_due(5, running(false, true).1, idle));
+        assert!(!saver_due(5, running(true, false).1, idle));
     }
 
     #[test]

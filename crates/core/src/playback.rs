@@ -443,7 +443,7 @@ impl Playback {
                     player.line_up(Some(&opened.load));
                 }
                 Update::Failed(e) => return Err(e),
-                Update::Reopening | Update::Subtitle(..) | Update::Superseded => {}
+                Update::Reopening | Update::Reconnecting | Update::Subtitle(..) | Update::Superseded => {}
             }
         }
         Ok(())

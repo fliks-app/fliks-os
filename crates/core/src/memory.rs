@@ -13,10 +13,15 @@ pub struct Picks {
     pub subtitle: Option<String>,
 }
 
+/// Names an account for what is kept about it.
+pub fn account(server: &str, user: Option<i64>) -> String {
+    format!("{server}#{}", user.map(|u| u.to_string()).unwrap_or_default())
+}
+
 /// Names a title for an account; `user` is unknown until the server has told.
 pub fn key(server: &str, user: Option<i64>, media: i64) -> String {
     match user {
-        Some(user) => format!("{server}#{user}#{media}"),
+        Some(_) => format!("{}#{media}", account(server, user)),
         None => format!("{server}#{media}"),
     }
 }

@@ -189,7 +189,7 @@ impl Pane for Playback {
                 true
             }
             Key::Ok if item != Item::Height => {
-                let (title, rows) = options(item, &cx.prefs.tracks(&cx.client.account()), &cx.prefs.settings.playback.subtitles);
+                let (title, rows) = options(item, &cx.prefs.tracks(&prefs::account(&cx.client)), &cx.prefs.settings.playback.subtitles);
                 self.open = item;
                 cx.cmds.push(Cmd::Open(Box::new(ChoicePage::new(title, rows))));
                 true
@@ -200,7 +200,7 @@ impl Pane for Playback {
     }
 
     fn draw(&mut self, sheet: &mut Sheet, focused: bool, cx: &mut Cx) -> Note {
-        let tracks = cx.prefs.tracks(&cx.client.account());
+        let tracks = cx.prefs.tracks(&prefs::account(&cx.client));
         let mut settings = cx.prefs.settings.playback.clone();
         let style = settings.subtitles;
         let current = self.cursor.current().filter(|_| focused);
@@ -232,7 +232,7 @@ impl Pane for Playback {
     }
 
     fn chosen(&mut self, index: usize, cx: &mut Cx) {
-        let account = cx.client.account();
+        let account = prefs::account(&cx.client);
         let shown = cx.prefs.tracks(&account);
         let playback = &mut cx.prefs.settings.playback;
         pick(self.open, index, playback.languages.entry(account).or_insert(shown), &mut playback.subtitles);

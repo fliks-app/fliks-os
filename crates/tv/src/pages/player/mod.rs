@@ -200,6 +200,7 @@ impl Session {
             quality: self.quality.clone(),
             saved_audio: audio,
             saved_subtitle: subtitle,
+            ..Request::default()
         };
         eprintln!("player: ok");
         self.trouble = None;
