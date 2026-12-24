@@ -788,8 +788,25 @@ fn a_known_size_not_read_is_the_file_the_second_time() {
 }
 
 #[test]
-fn a_converted_film_is_over_when_it_runs_out_twice_near_its_end() {
-    let (server, client) = server("converted");
+fn data_near_the_end_is_the_end_whatever_was_read() {
+    for (name, transcode, read) in [("big-index", false, Some(false)), ("converted", true, Some(true))] {
+        let (server, client) = server(name);
+        server.transcode.store(transcode, Ordering::SeqCst);
+        let t = Instant::now();
+        let (mut m, updates) = machine(&client, film());
+        opened(&updates);
+        report(&mut m, 200.0, false, t);
+        m.handle(Command::Seek(599.0), t);
+        unreached(&mut m, read, Some(590.0));
+        assert!(over(&updates), "{name}");
+        m.finish();
+        cleanup(&client);
+    }
+}
+
+#[test]
+fn a_converted_film_is_never_called_incomplete() {
+    let (server, client) = server("converted-broken");
     server.transcode.store(true, Ordering::SeqCst);
     let t = Instant::now();
     let (mut m, updates) = machine(&client, film());
@@ -799,17 +816,39 @@ fn a_converted_film_is_over_when_it_runs_out_twice_near_its_end() {
     unreached(&mut m, Some(true), None);
     assert_eq!(opened(&updates).load.start, 599.0);
     unreached(&mut m, Some(true), None);
-    assert!(over(&updates));
+    assert_eq!(opened(&updates).load.start, 599.0, "no data known near the end either");
     m.finish();
+    cleanup(&client);
+}
 
+#[test]
+fn a_cut_file_that_shows_its_last_picture_is_still_incomplete() {
+    let (_server, client) = server("last-picture");
+    let t = Instant::now();
     let (mut m, updates) = machine(&client, film());
     opened(&updates);
-    report(&mut m, 200.0, false, t);
-    m.handle(Command::Seek(400.0), t);
-    unreached(&mut m, None, None);
+    report(&mut m, 179.9, false, t);
+    unreached(&mut m, Some(false), Some(180.0));
     opened(&updates);
-    unreached(&mut m, None, None);
-    assert_eq!(opened(&updates).load.start, 400.0, "far from the end");
+    report(&mut m, 179.9, false, t);
+    unreached(&mut m, Some(false), Some(180.0));
+    assert_eq!(failure(&updates), PlaybackError::Truncated);
+    m.finish();
+    cleanup(&client);
+}
+
+#[test]
+fn two_breaks_with_play_between_are_not_the_file_s() {
+    let (_server, client) = server("two-breaks");
+    let t = Instant::now();
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    report(&mut m, 100.0, false, t);
+    unreached(&mut m, Some(false), Some(130.0));
+    opened(&updates);
+    report(&mut m, 300.0, false, t);
+    unreached(&mut m, Some(false), Some(330.0));
+    assert_eq!(opened(&updates).load.start, 300.0);
     m.finish();
     cleanup(&client);
 }

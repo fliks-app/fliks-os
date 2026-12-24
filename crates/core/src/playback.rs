@@ -79,7 +79,7 @@ pub enum PlayerEvent {
     Failed,
     /// The file is open and this device cannot show it.
     Unplayable,
-    /// The data ran out before the position asked for was shown.
+    /// A film's file closed short of its end, or before the position asked for was shown.
     Unreached {
         /// Whether the file was read to its last byte; `None` when its size is not known.
         read: Option<bool>,
@@ -796,7 +796,7 @@ struct Machine {
     position: Position,
     target: Option<f64>,
     wanted_paused: Option<bool>,
-    /// This film already ran out once with nothing shown.
+    /// This film already closed short with its size known and not read to.
     ran_out: bool,
     /// The last position report of the live load; none until the player is ready.
     seen: Option<Instant>,
@@ -1123,10 +1123,10 @@ impl Machine {
             Some(last) => next.paused != self.position.paused || jumped(self.position, next, at - last),
         };
         if next.seconds - self.loaded_at >= HEALTHY {
-            self.attempts = 0;
+            (self.attempts, self.ran_out) = (0, false);
         }
         self.position = Position { duration, ..next };
-        (self.target, self.wanted_paused, self.ran_out) = (None, None, false);
+        (self.target, self.wanted_paused) = (None, None);
         self.seen = Some(at);
         if changed {
             self.beat(now);
@@ -1258,29 +1258,25 @@ impl Machine {
         self.seen = None;
     }
 
-    /// Nothing was shown: the end of the film, a cut file, or a stream that was refused or broke off.
+    /// The file closed short: what was read says whether the film is over, cut, or its stream failed.
     fn unreached(&mut self, read: Option<bool>, data_to: Option<f64>, now: Instant) {
-        let at = self.aim();
-        let near = |to: f64| self.info.duration - to <= CUT_SHORT;
-        let (over, cut) = match (self.info.direct_play, read) {
-            (true, Some(true)) => (data_to.is_some_and(near), true),
-            // A size but nothing read to it, as a cut MP4: the file's the second time.
-            (true, Some(false)) => (false, std::mem::replace(&mut self.ran_out, true)),
-            (true, None) => (false, false),
-            // A converted film has no size to read to: only running out twice says it is over.
-            (false, _) => (std::mem::replace(&mut self.ran_out, true) && near(data_to.unwrap_or(at)), false),
-        };
-        match (over, cut) {
-            (true, _) => {
-                self.ended(now);
-                self.update(Update::Ended);
-            }
-            (false, true) => self.fail(PlaybackError::Truncated),
-            (false, false) => {
-                self.target = Some(at);
-                self.recover(now);
-            }
+        let length = self.info.duration;
+        if length > 0.0 && data_to.is_some_and(|to| length - to <= CUT_SHORT) {
+            self.ended(now);
+            return self.update(Update::Ended);
         }
+        // Read to its last byte, or twice not even that far: the file's. A converted film has no size.
+        let cut = self.info.direct_play
+            && match read {
+                Some(true) => true,
+                Some(false) => std::mem::replace(&mut self.ran_out, true),
+                None => false,
+            };
+        if cut {
+            return self.fail(PlaybackError::Truncated);
+        }
+        self.target = Some(self.aim());
+        self.recover(now);
     }
 
     /// A new session for the same playback.

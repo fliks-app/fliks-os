@@ -27,19 +27,22 @@ fn broke_off(last: Position, music: bool, before: Option<f64>) -> bool {
     last.duration - last.seconds > CUT_SHORT && !again
 }
 
-/// Whether mpv's restart shows the position asked for: it also restarts where the data ran out.
-fn shown(seeking: Option<&str>, at: Option<f64>, data_to: Option<f64>) -> bool {
+/// A restart: a picture shows once mpv is done seeking, at a place the file's data reaches.
+/// `last` takes mpv's own place, which may not be the one asked for.
+fn restarted(last: &mut Position, sought: &mut bool, seeking: Option<&str>, at: Option<f64>, data_to: Option<f64>) -> Option<f64> {
     // A place or a last data unknown shows nothing: a stream refused restarts where it was asked.
-    seeking == Some("no") && at.zip(data_to).is_some_and(|(at, end)| at <= end + 1.0)
+    let (at, _) = at.zip(data_to).filter(|&(at, end)| seeking == Some("no") && at <= end + 1.0)?;
+    (last.seconds, *sought) = (at, false);
+    Some(at)
 }
 
-/// What the end of a file means. `unshown`: a film never reached the position asked for.
-/// An error after it `opened` is how mpv ends a cut MP4.
-fn ending(failed: bool, opened: bool, unshown: bool, cut: bool, left: Left) -> PlayerEvent {
+/// What the end of a file means. `unshown`: the position asked for never showed.
+/// A film that closes short is judged from what was read; an error after it `opened` ends a cut MP4.
+fn ending(film: bool, failed: bool, opened: bool, unshown: bool, cut: bool, left: Left) -> PlayerEvent {
     // A stream refused gives a size of 0 or under the place read: it says nothing.
     let size = left.file_size.filter(|&size| size > 0 && left.stream_pos.is_none_or(|at| at <= size));
     let read = size.map(|size| left.stream_pos.is_some_and(|at| size - at <= 4 << 20));
-    match (unshown && (opened || !failed), failed || cut) {
+    match (film && (unshown || cut || failed) && (opened || !failed), failed || cut) {
         (true, _) => PlayerEvent::Unreached { read, data_to: left.data_to },
         (false, false) => PlayerEvent::Ended,
         (false, true) => PlayerEvent::Failed,
@@ -517,8 +520,12 @@ impl Player for Video {
             match happened {
                 Happened::Started(entry) => self.current = entry == self.entry,
                 Happened::Restarted if self.current => {
-                    let at = |name| self.mpv.ask(name).and_then(|v| v.parse().ok());
-                    self.sought &= !shown(self.mpv.ask("seeking").as_deref(), at("time-pos"), at("demuxer-cache-time"));
+                    let seeking = self.mpv.ask("seeking");
+                    let at = self.mpv.ask("time-pos").and_then(|v| v.parse().ok());
+                    if let Some(at) = restarted(&mut self.last, &mut self.sought, seeking.as_deref(), at, self.mpv.data_to()) {
+                        // The observed value may still be the one asked for.
+                        self.mpv.expect("time-pos", at.to_string());
+                    }
                     if self.ready {
                         continue;
                     }
@@ -547,8 +554,8 @@ impl Player for Video {
                     let opened = self.ready;
                     (self.current, self.ready) = (false, false);
                     let next = self.chained.take();
-                    let unshown = std::mem::take(&mut self.sought) && self.surface.active.get();
-                    let end = ending(failed, opened, unshown, cut, left);
+                    let unshown = std::mem::take(&mut self.sought);
+                    let end = ending(self.surface.active.get(), failed, opened, unshown, cut, left);
                     if end != PlayerEvent::Ended {
                         // The session opens this file again: the chained one must not start.
                         next.inspect(|_| self.mpv.command_now(&["stop"]));
@@ -603,15 +610,35 @@ mod tests {
         assert_eq!(turn(90.0, (3840, 2160)), Turn::Never);
     }
 
+    fn at(seconds: f64) -> Position {
+        Position { seconds, duration: 300.0, paused: false }
+    }
+
+    fn shows(seeking: Option<&str>, place: Option<f64>, data_to: Option<f64>) -> bool {
+        restarted(&mut at(0.0), &mut true, seeking, place, data_to).is_some()
+    }
+
     #[test]
     fn a_restart_past_the_data_shows_nothing() {
-        assert!(shown(Some("no"), Some(2990.0), Some(3000.1)));
-        assert!(!shown(Some("no"), Some(6000.0), Some(3000.3)), "past the data");
-        assert!(!shown(None, None, None), "the file is gone");
-        assert!(!shown(Some("no"), None, None), "nowhere");
-        assert!(!shown(Some("yes"), Some(10.0), None), "another seek waits");
-        assert!(!shown(Some("no"), Some(10.0), None), "no data known");
-        assert!(shown(Some("no"), Some(10.0), Some(12.0)));
+        assert!(shows(Some("no"), Some(2990.0), Some(3000.1)));
+        assert!(!shows(Some("no"), Some(6000.0), Some(3000.3)), "past the data");
+        assert!(!shows(None, None, None), "the file is gone");
+        assert!(!shows(Some("no"), None, None), "nowhere");
+        assert!(!shows(Some("yes"), Some(10.0), None), "another seek waits");
+        assert!(!shows(Some("no"), Some(10.0), None), "no data known");
+        assert!(shows(Some("no"), Some(10.0), Some(12.0)));
+    }
+
+    #[test]
+    fn a_restart_on_the_last_picture_is_that_place_and_no_end_of_film() {
+        // Cut at 180 s of 300: asked for 290, mpv restarts on its last picture.
+        let (mut last, mut sought) = (at(290.0), true);
+        assert_eq!(restarted(&mut last, &mut sought, Some("no"), Some(179.9), Some(180.0)), Some(179.9));
+        assert_eq!((last.seconds, sought), (179.9, false), "the place asked is told to nobody");
+        let left = Left { stream_pos: Some(995), file_size: Some(1000), data_to: Some(180.0) };
+        let cut = broke_off(last, false, None);
+        let end = ending(true, false, true, sought, cut, left);
+        assert_eq!(end, PlayerEvent::Unreached { read: Some(true), data_to: Some(180.0) });
     }
 
     #[test]
@@ -619,14 +646,15 @@ mod tests {
         let left = |stream_pos, file_size| Left { stream_pos, file_size, data_to: Some(199.0) };
         let (all, part, unknown) = (left(Some(995), Some(1000)), left(Some(10), Some(900 << 20)), left(None, None));
         let unreached = |read| PlayerEvent::Unreached { read, data_to: Some(199.0) };
-        assert_eq!(ending(false, true, true, true, all), unreached(Some(true)));
-        assert_eq!(ending(false, true, true, false, part), unreached(Some(false)), "broken off");
-        assert_eq!(ending(true, true, true, true, unknown), unreached(None), "gone");
-        assert_eq!(ending(true, true, true, true, left(Some(9_600_000), Some(0))), unreached(None), "refused");
-        assert_eq!(ending(true, true, true, true, left(Some(995), Some(10))), unreached(None), "under the place");
-        assert_eq!(ending(true, false, true, true, all), PlayerEvent::Failed, "never opened: the server's to explain");
-        assert_eq!(ending(false, true, false, true, all), PlayerEvent::Failed);
-        assert_eq!(ending(false, true, false, false, all), PlayerEvent::Ended);
+        assert_eq!(ending(true, false, true, true, true, all), unreached(Some(true)));
+        assert_eq!(ending(true, false, true, true, false, part), unreached(Some(false)), "broken off");
+        assert_eq!(ending(true, true, true, true, true, unknown), unreached(None), "gone");
+        assert_eq!(ending(true, true, true, true, true, left(Some(9_600_000), Some(0))), unreached(None), "refused");
+        assert_eq!(ending(true, true, true, true, true, left(Some(995), Some(10))), unreached(None), "under the place");
+        assert_eq!(ending(true, true, false, true, true, all), PlayerEvent::Failed, "never opened: the server's to explain");
+        assert_eq!(ending(true, false, true, false, true, all), unreached(Some(true)), "short, though it showed");
+        assert_eq!(ending(true, false, true, false, false, all), PlayerEvent::Ended);
+        assert_eq!(ending(false, false, true, false, true, all), PlayerEvent::Failed, "a song");
     }
 
     #[test]
