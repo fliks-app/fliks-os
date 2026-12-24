@@ -113,8 +113,8 @@ msgstr "Indisponible"
 msgid "Watched"
 msgstr "Vu"
 
-msgid "Server unreachable"
-msgstr "Serveur injoignable"
+msgid "Fliks is not answering"
+msgstr "Fliks ne répond pas"
 
 msgid "Something went wrong"
 msgstr "Un problème est survenu"
@@ -1101,9 +1101,6 @@ msgstr "Pile de la télécommande faible"
 msgid "Nothing to show"
 msgstr "Rien à afficher"
 
-msgid "Fliks is not answering"
-msgstr "Fliks ne répond pas"
-
 msgid "No Wi-Fi. Choose your network"
 msgstr "Pas de Wi-Fi. Choisissez votre réseau"
 
@@ -1116,8 +1113,8 @@ msgstr "Adresse de votre Fliks"
 msgid "Ask whoever runs your Fliks"
 msgstr "Demandez à la personne qui gère votre Fliks"
 
-msgid "Address not found. Check it"
-msgstr "Adresse introuvable. Vérifiez-la"
+msgid "Fliks is not answering at this address"
+msgstr "Fliks ne répond pas à cette adresse"
 
 msgid "Set up with a phone"
 msgstr "Configurer avec un téléphone"
@@ -1259,3 +1256,21 @@ msgstr "Tout marquer comme vu"
 
 msgid "Mark all as unwatched"
 msgstr "Tout marquer comme non vu"
+
+msgid "Change address"
+msgstr "Changer d’adresse"
+
+msgid "This Wi-Fi won't work here"
+msgstr "Ce Wi-Fi ne convient pas"
+
+msgid "Choose another"
+msgstr "Choisissez-en un autre"
+
+msgid "This Wi-Fi won't work here. Choose another"
+msgstr "Ce Wi-Fi ne convient pas. Choisissez-en un autre"
+
+msgid "Trying again by itself"
+msgstr "Nouvel essai automatique"
+
+msgid "Server unreachable"
+msgstr "Serveur injoignable"

@@ -87,13 +87,15 @@ impl Page for WhoPage {
 
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let server = cx.client.server();
-        let faces = self.accounts.iter().map(|account| {
+        let accounts = &self.accounts;
+        let faces = accounts.iter().map(|account| {
             let user = account.user.as_ref();
             // Pictures are read from the server in use.
             let avatar = user.filter(|_| Some(&account.server) == server.as_ref()).and_then(|u| u.avatar.as_deref());
             let (picture, loaded) = ready(&mut cx.images, avatar.map(|url| Spec::new(url, FACE, FACE, Fit::Cover(FACE / 2))));
             Face {
                 name: user.map(|u| u.name.as_str()).unwrap_or_default().into(),
+                detail: detail(accounts, account).into(),
                 initial: user.map(initial).unwrap_or_default().into(),
                 color: user.map_or(0, |u| u.id.rem_euclid(4) as i32),
                 picture,
@@ -109,6 +111,15 @@ impl Page for WhoPage {
     }
 }
 
+/// The address, under a name that two accounts share.
+fn detail<'a>(all: &[Account], account: &'a Account) -> &'a str {
+    let name = |a: &Account| a.user.as_ref().map(|u| u.name.clone());
+    if all.iter().filter(|a| name(a) == name(account)).count() < 2 {
+        return "";
+    }
+    account.server.split_once("://").map_or(account.server.as_str(), |(_, rest)| rest)
+}
+
 fn initial(user: &User) -> String {
     user.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default()
 }
@@ -116,6 +127,17 @@ fn initial(user: &User) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_accounts_of_one_name_show_their_address() {
+        let account = |server: &str, name: &str| Account {
+            server: server.into(),
+            user: Some(User { id: 1, name: name.into(), avatar: None }),
+            current: false,
+        };
+        let all = [account("http://old.test", "Salon"), account("https://new.test", "Salon"), account("http://old.test", "Alex")];
+        assert_eq!(all.iter().map(|a| detail(&all, a)).collect::<Vec<_>>(), ["old.test", "new.test", ""]);
+    }
 
     #[test]
     fn focus_follows_its_account() {

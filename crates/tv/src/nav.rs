@@ -1,5 +1,6 @@
 //! The page stack, and which of its pages is on screen while one replaces another.
 
+use slint::Timer;
 use std::time::Instant;
 
 use crate::Transition;
@@ -7,9 +8,11 @@ use crate::Transition;
 pub struct Entry<P> {
     pub id: u64,
     pub page: P,
-    /// 1: unreachable, 2: other failure.
+    /// 1: unreachable, 2: other failure, 3: a sign-in page in the way.
     pub failure: i32,
     pub failure_focus: usize,
+    /// Loads an unreachable page again; each page has its own.
+    pub retry: Timer,
     /// Already on screen once: what it holds does not arrive again.
     visited: bool,
     /// When the page last read its data on coming back; `None` when it is due again.
@@ -35,7 +38,15 @@ impl<P> Default for Nav<P> {
 impl<P> Nav<P> {
     pub fn push(&mut self, page: P, kind: Transition) -> u64 {
         self.next += 1;
-        self.stack.push(Entry { id: self.next, page, failure: 0, failure_focus: 0, visited: false, read: Some(Instant::now()) });
+        self.stack.push(Entry {
+            id: self.next,
+            page,
+            failure: 0,
+            failure_focus: 0,
+            retry: Timer::default(),
+            visited: false,
+            read: Some(Instant::now()),
+        });
         self.kind = kind;
         self.next
     }
@@ -89,6 +100,13 @@ impl<P> Nav<P> {
 
     pub fn top_mut(&mut self) -> Option<&mut Entry<P>> {
         self.stack.last_mut()
+    }
+
+    /// The top page, about to load: a retry still waiting would replace what that brings.
+    pub fn top_to_load(&mut self) -> Option<&mut Entry<P>> {
+        let entry = self.stack.last_mut()?;
+        entry.retry.stop();
+        Some(entry)
     }
 
     pub fn root(&self) -> Option<&Entry<P>> {
@@ -147,6 +165,15 @@ mod tests {
         assert!(nav.show_top());
         assert!(nav.back(Transition::Back));
         assert!(nav.leaving() && !nav.back(Transition::Back));
+    }
+
+    #[test]
+    fn a_load_stops_the_retry_still_waiting() {
+        let mut nav = Nav::default();
+        nav.reset("code");
+        let waiting = &nav.top_mut().unwrap().retry;
+        waiting.start(slint::TimerMode::SingleShot, std::time::Duration::from_secs(10), || ());
+        assert!(!nav.top_to_load().unwrap().retry.running());
     }
 
     #[test]

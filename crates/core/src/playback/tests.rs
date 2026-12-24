@@ -48,6 +48,9 @@ fn server(name: &str) -> (Arc<Server>, Arc<Client>) {
     let state = server.clone();
     let base = serve(move |target, _, body| {
         state.log.lock().unwrap().push((target.into(), body.into()));
+        if target == "GET /api/auth/branding" {
+            return (200, crate::api::tests::BRANDING.into());
+        }
         if state.signed_out.load(Ordering::SeqCst) {
             return (401, "{}".into());
         }

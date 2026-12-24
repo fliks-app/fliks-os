@@ -26,6 +26,18 @@ pub fn key(server: &str, user: Option<i64>, media: i64) -> String {
     }
 }
 
+/// Moves what is kept by account or title under `old` to the server's address `new`; true if anything was.
+pub fn rekey<T>(kept: &mut BTreeMap<String, T>, old: &str, new: &str) -> bool {
+    let prefix = format!("{old}#");
+    let keys: Vec<_> = kept.keys().filter(|k| k.starts_with(&prefix)).cloned().collect();
+    for key in &keys {
+        if let Some(value) = kept.remove(key) {
+            kept.insert(format!("{new}{}", &key[old.len()..]), value);
+        }
+    }
+    !keys.is_empty()
+}
+
 pub struct Memory {
     file: PathBuf,
     titles: BTreeMap<String, Picks>,
@@ -45,6 +57,11 @@ impl Memory {
     pub fn change(&mut self, key: &str, change: impl FnOnce(&mut Picks)) -> io::Result<()> {
         change(self.titles.entry(key.into()).or_default());
         self.save()
+    }
+
+    /// Keeps the picks of a server whose address changed.
+    pub fn moved(&mut self, old: &str, new: &str) -> io::Result<()> {
+        if rekey(&mut self.titles, old, new) { self.save() } else { Ok(()) }
     }
 
     /// The picks kept without an account become those of `user`.
@@ -80,6 +97,9 @@ mod tests {
         let memory = Memory::open(file.clone());
         assert_eq!(memory.get("s#1").audio.as_deref(), Some("fr:main:6"));
         assert_eq!(memory.get("s#2"), Picks::default());
+        let mut memory = memory;
+        memory.moved("s", "t").unwrap();
+        assert_eq!((memory.get("t#1").audio.as_deref(), memory.get("s#1")), (Some("fr:main:6"), Picks::default()));
         fs::remove_file(file).unwrap();
     }
 

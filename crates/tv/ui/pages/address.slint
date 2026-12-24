@@ -37,7 +37,7 @@ export component AddressPage inherits Rectangle {
         width: parent.width;
         height: 36px;
         horizontal-alignment: center;
-        text: AddressData.state == 1 ? @tr("Address not found. Check it") : AddressData.state == 2 ? @tr("Searching…") : "";
+        text: AddressData.state == 1 ? @tr("Fliks is not answering at this address") : AddressData.state == 2 ? @tr("Searching…") : "";
         color: AddressData.state == 1 ? Theme.error : Theme.mu;
     }
     KeyboardLine { x: Theme.page-margin; y: 500px; width: parent.width - 2 * Theme.page-margin; }
