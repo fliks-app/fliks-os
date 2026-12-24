@@ -254,10 +254,12 @@ impl Session {
         data.set_episode_title(episode.and_then(|(_, e)| e.title.as_deref()).unwrap_or_default().into());
         data.set_year(title.and_then(|t| t.year).unwrap_or(0));
         let duration = cx.duration.max(1.0);
-        let shown_at = self.controls.cursor.unwrap_or(cx.position);
-        data.set_position(cx.position as i32);
+        // Whole seconds: a finer place redraws the bar at every tick.
+        let at = cx.position.floor();
+        let shown_at = self.controls.cursor.unwrap_or(at);
+        data.set_position(at as i32);
         data.set_duration(cx.duration as i32);
-        data.set_progress((cx.position / duration) as f32);
+        data.set_progress((at / duration) as f32);
         data.set_cursor(self.controls.cursor.map_or(-1, |c| c as i32));
         data.set_cursor_progress((shown_at / duration) as f32);
         data.set_ends(clock((cx.duration - cx.position).max(0.0)).into());
