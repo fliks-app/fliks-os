@@ -87,7 +87,7 @@ fn server(name: &str) -> (Arc<Server>, Arc<Client>) {
 }
 
 fn caps() -> DeviceCaps {
-    DeviceCaps { name: "Box".into(), hdr10: true, h264_4k: false, hevc: true }
+    DeviceCaps { name: "Box".into(), hdr10: true, h264_4k: false, hevc: true, max_bitrate: 0 }
 }
 
 fn film() -> Request {

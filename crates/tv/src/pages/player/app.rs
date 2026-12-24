@@ -54,7 +54,13 @@ impl App {
     fn caps(&self) -> DeviceCaps {
         // ponytail: no HDR until the screen says what the TV takes.
         let able = self.cx.sys.abilities();
-        DeviceCaps { name: self.cx.prefs.name().into(), hdr10: false, h264_4k: able.h264_4k, hevc: able.hevc }
+        DeviceCaps {
+            name: self.cx.prefs.name().into(),
+            hdr10: false,
+            h264_4k: able.h264_4k,
+            hevc: able.hevc,
+            max_bitrate: able.max_bitrate,
+        }
     }
 
     /// The signed-in person's preferred languages.
