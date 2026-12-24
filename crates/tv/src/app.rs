@@ -31,6 +31,7 @@ use volume::Volume;
 
 use crate::images::{Images, Spec};
 use crate::nav::Nav;
+use crate::pages;
 use crate::pages::{
     Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, PhonePage, SearchPage, Section, SettingsPage, Sought, WhoPage, player,
     remote_key,
@@ -38,7 +39,7 @@ use crate::pages::{
 use crate::prefs::Prefs;
 use crate::system::System;
 use crate::video::Video;
-use crate::{AppWindow, Motion, RemoteKey, StageState, Transition, Ui};
+use crate::{AppWindow, Motion, RemoteKey, Screen, StageState, Transition, Ui};
 
 thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
 
@@ -110,6 +111,24 @@ pub fn start(
             let _ = slint::invoke_from_event_loop(move || with(|a| a.remote(event)));
         });
     });
+    let saved = client.clone();
+    std::thread::spawn(move || {
+        // The network comes after the app, and a server may get https later.
+        for wait in [10, 30, 60].into_iter().chain(std::iter::repeat(600)) {
+            std::thread::sleep(Duration::from_secs(wait));
+            if let Some((old, new)) = saved.secure() {
+                let _ = slint::invoke_from_event_loop(move || {
+                    with(|a| {
+                        if let Err(e) = a.memory.moved(&old, &new) {
+                            eprintln!("cannot keep the choices: {e}");
+                        }
+                        a.cx.prefs.moved(&old, &new);
+                        a.cx.save_prefs();
+                    });
+                });
+            }
+        }
+    });
     let cx = Cx {
         id: 0,
         client,
@@ -164,7 +183,6 @@ pub fn start(
         greeted: HashSet::new(),
         advancing: false,
         started: Instant::now(),
-        retry: Timer::default(),
         booting: false,
         standby,
         battery: Default::default(),
@@ -306,7 +324,6 @@ pub struct App {
     /// The next step of the first start is being looked for.
     advancing: bool,
     started: Instant,
-    retry: Timer,
     /// The first real page is ready: the boot logo is on its way out.
     booting: bool,
     standby: standby::Standby,
@@ -323,7 +340,7 @@ const HELD: Duration = Duration::from_millis(200);
 const STALE: Duration = Duration::from_secs(10 * 60);
 const RESTING: Duration = Duration::from_secs(60);
 /// Between two tries of a page whose server cannot be reached.
-const RETRY: Duration = Duration::from_secs(2);
+pub const RETRY: Duration = Duration::from_secs(2);
 /// Then this long again before the Wi-Fi list opens by itself.
 const ROUTER_WAIT: Duration = Duration::from_secs(60);
 /// How long the boot logo waits for the network before the failure shows.
@@ -338,7 +355,7 @@ impl App {
 
     /// Gives the top page its turn to load.
     fn load(&mut self) {
-        let Some(entry) = self.nav.top_mut() else { return };
+        let Some(entry) = self.nav.top_to_load() else { return };
         self.cx.id = entry.id;
         self.cx.top = entry.id;
         entry.page.load(&mut self.cx);
@@ -614,14 +631,13 @@ impl App {
     }
 
     /// An unreachable page loads again by itself once it is the one on screen.
-    pub fn retry_later(&mut self, id: u64) {
-        self.retry.start(TimerMode::SingleShot, RETRY, move || {
+    pub fn retry_later(&mut self, id: u64, delay: Duration) {
+        let Some(entry) = self.nav.get_mut(id) else { return };
+        entry.retry.start(TimerMode::SingleShot, delay, move || {
             with(|a| {
-                if a.nav.get_mut(id).is_none() {
-                    return;
-                }
-                if a.playing.is_some() || a.nav.top().is_none_or(|e| e.id != id) {
-                    return a.retry_later(id);
+                // Nothing is asked in standby.
+                if a.standby.asleep || a.playing.is_some() || a.nav.top().is_none_or(|e| e.id != id) {
+                    return a.retry_later(id, delay);
                 }
                 a.cx.images.retry_failed();
                 a.load();
@@ -630,12 +646,18 @@ impl App {
     }
 
     /// With no network at all, the Wi-Fi list is offered once, after a router's time to start.
-    pub fn check_network(&mut self, id: u64, first: bool) {
+    pub fn check_network(&mut self, id: u64, first: bool, page: bool) {
         let sys = self.cx.sys.clone();
         std::thread::spawn(move || {
             let none = sys.network().is_ok_and(|n| n.active.is_none());
+            let walled = blames_wifi(page, || sys.sign_in_page());
             let _ = slint::invoke_from_event_loop(move || {
-                with(|a| a.no_network = none);
+                with(|a| {
+                    a.no_network = none;
+                    if let Some(entry) = a.nav.get_mut(id).filter(|e| matches!(e.failure, 1 | 3)) {
+                        entry.failure = pages::notice(walled);
+                    }
+                });
                 if none && first {
                     Timer::single_shot(ROUTER_WAIT, move || with(|a| a.offer_wifi(id)));
                 }
@@ -701,6 +723,10 @@ impl App {
                         // Above the accounts, so that Back leads to them.
                         if !self.cx.client.accounts().is_empty() {
                             self.go_sign_in();
+                        } else if self.nav.root().is_some_and(|e| e.page.screen() == Screen::Code) {
+                            // That one asked the old server.
+                            self.reset(Box::new(CodePage::default()));
+                            continue;
                         }
                         self.open(Box::new(CodePage::default()), Transition::Forward);
                     }
@@ -1031,6 +1057,11 @@ impl App {
     }
 }
 
+/// A page or a redirect where an answer was due can be the server's: only the portal check blames the Wi-Fi.
+fn blames_wifi(page_in_the_way: bool, portal: impl FnOnce() -> bool) -> bool {
+    page_in_the_way && portal()
+}
+
 /// Runs `work` on a thread of its own, once what played is released.
 fn after_release(closing: Vec<JoinHandle<()>>, work: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
@@ -1076,6 +1107,13 @@ mod tests {
     #[test]
     fn only_two_accounts_or_more_are_asked_who_watches() {
         assert!(!asks_who(0) && !asks_who(1) && asks_who(2));
+    }
+
+    #[test]
+    fn a_redirect_with_no_portal_does_not_blame_the_wifi() {
+        assert_eq!(pages::notice(blames_wifi(true, || false)), 1);
+        assert_eq!(pages::notice(blames_wifi(true, || true)), 3);
+        assert_eq!(pages::notice(blames_wifi(false, || unreachable!("not asked"))), 1);
     }
 
     #[test]

@@ -20,6 +20,8 @@ pub enum Item {
     Continue,
 }
 
+pub type Joined = (Link, Option<Vec<u8>>);
+
 pub struct Snapshot {
     pub(super) state: Result<net::State, net::Error>,
     pub(super) nearby: Vec<Nearby>,
@@ -28,6 +30,13 @@ pub struct Snapshot {
 impl Snapshot {
     pub fn online(&self) -> bool {
         self.state.as_ref().is_ok_and(|s| s.active.is_some())
+    }
+
+    /// The network joined: its link, and its name over Wi-Fi.
+    pub fn network(&self) -> Option<Joined> {
+        let state = self.state.as_ref().ok()?;
+        let wifi = state.wifi.as_ref().and_then(|w| w.connected.as_ref());
+        state.active.map(|link| (link, wifi.filter(|_| link == Link::Wifi).map(|c| c.ssid.clone())))
     }
 }
 
@@ -43,6 +52,8 @@ pub struct NetworkPane {
     pub cursor: Cursor<Item>,
     offset: f32,
     note: Note,
+    /// A sign-in page was found on the network joined. A note only: it may be a false alarm.
+    pub sign_in_page: bool,
     /// Whether the Fliks server answers, once known.
     pub server: Option<bool>,
 }
@@ -163,6 +174,7 @@ impl NetworkPane {
             Some(Err(e)) => notes::network(e),
             Some(Ok(s)) if s.wifi.is_none() => Note::Unavailable,
             Some(Ok(s)) if s.wifi.as_ref().is_some_and(|w| !w.enabled) => Note::WifiOff,
+            Some(Ok(_)) if self.sign_in_page => Note::SignInPage,
             Some(Ok(_)) => self.note,
         }
     }

@@ -486,7 +486,7 @@ impl App {
         match answer {
             Ok(data) => {
                 // Loaded again by itself.
-                if let Some(entry) = self.nav.get_mut(id).filter(|e| e.failure == 1) {
+                if let Some(entry) = self.nav.get_mut(id).filter(|e| matches!(e.failure, 1 | 3)) {
                     entry.failure = 0;
                 }
                 self.on_page(id, |page, cx| done(page, cx, data));
@@ -500,19 +500,33 @@ impl App {
                 if entry.failure == 0 {
                     eprintln!("page load failed: {e:?}");
                 }
-                if !matches!(e, Error::Offline(_)) {
+                if !e.passes() {
                     entry.failure = 2;
                     return;
                 }
+                // A server that answers is not asked again as fast, and one that says "too often" even less.
+                let delay = match e {
+                    Error::Offline(_) => app::RETRY,
+                    Error::Status(429) => app::RETRY * 30,
+                    _ => app::RETRY * 5,
+                };
                 // The network comes a few seconds after the app: the boot logo waits for it.
                 if shown {
-                    let first = std::mem::replace(&mut entry.failure, 1) == 0;
-                    self.check_network(id, first);
+                    let page = matches!(e, Error::SignInPage);
+                    // What the last check said stands until this one answers.
+                    let kind = notice(page && entry.failure == 3);
+                    let first = std::mem::replace(&mut entry.failure, kind) == 0;
+                    self.check_network(id, first, page);
                 }
-                self.retry_later(id);
+                self.retry_later(id, delay);
             }
         }
     }
+}
+
+/// The notice for a server that cannot be had: the Wi-Fi is blamed only for a sign-in page it really has.
+pub fn notice(sign_in_page: bool) -> i32 {
+    if sign_in_page { 3 } else { 1 }
 }
 
 #[cfg(test)]

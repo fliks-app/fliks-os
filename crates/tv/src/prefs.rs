@@ -116,7 +116,19 @@ pub struct Prefs {
     pub settings: Settings,
 }
 
+impl Settings {
+    /// Keeps the choices of a server whose address changed.
+    fn moved(&mut self, old: &str, new: &str) {
+        memory::rekey(&mut self.playback.languages, old, new);
+        memory::rekey(&mut self.sorts, old, new);
+    }
+}
+
 impl Prefs {
+    pub fn moved(&mut self, old: &str, new: &str) {
+        self.settings.moved(old, new);
+    }
+
     pub fn open(dir: PathBuf, product: &str) -> Self {
         let settings = load(&dir.join("settings.json"));
         Self { dir, product: product.into(), settings }
@@ -234,6 +246,18 @@ mod tests {
         assert!(props.contains(&("sub-font-size", "34".into())));
         assert!(!props.iter().any(|p| p.0 == "sub-scale" || p.0 == "sub-pos"));
         assert!(props.contains(&("sub-border-style", "background-box".into())));
+    }
+
+    #[test]
+    fn languages_and_sort_follow_a_server_that_moves() {
+        let mut settings = Settings::default();
+        settings.sorts.insert(memory::account("http://a.test", Some(1)), 2);
+        settings.sorts.insert(memory::account("http://a.test.other", Some(1)), 3);
+        settings.playback.languages.insert(memory::account("http://a.test", None), Default::default());
+        settings.moved("http://a.test", "https://a.test");
+        assert_eq!(settings.sorts.get("https://a.test#1"), Some(&2));
+        assert_eq!(settings.sorts.get("http://a.test.other#1"), Some(&3));
+        assert!(settings.playback.languages.contains_key("https://a.test#"));
     }
 
     #[test]

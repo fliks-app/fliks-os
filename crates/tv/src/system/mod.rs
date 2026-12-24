@@ -24,6 +24,10 @@ pub trait System: Send + Sync {
     fn network(&self) -> Result<net::State, net::Error>;
     fn nearby(&self) -> Result<Vec<Nearby>, net::Error>;
     fn scan(&self);
+    /// Whether a sign-in page stands between this network and the internet. Waits on the network.
+    fn sign_in_page(&self) -> bool {
+        false
+    }
     fn join(&self, ssid: &[u8], security: Security, password: Option<&str>, hidden: bool) -> Result<(), net::Error>;
     fn cancel_join(&self);
     fn forget_network(&self, ssid: &[u8]) -> Result<(), net::Error>;

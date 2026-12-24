@@ -51,7 +51,7 @@ impl Pane for Server {
         match self.server.current() {
             Some(ServerItem::Address) => {
                 let address = cx.client.server().unwrap_or_default();
-                cx.cmds.push(Cmd::Open(Box::new(AddressPage::new(address.trim_start_matches("http://")))));
+                cx.cmds.push(Cmd::Open(Box::new(AddressPage::new(&address))));
             }
             Some(ServerItem::SignOut) => cx.cmds.push(Cmd::AskSignOut(None)),
             None => {}
