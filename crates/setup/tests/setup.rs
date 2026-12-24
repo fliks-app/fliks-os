@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use fakes::FakeBox;
+use fakes::{Brought, FakeBox, Reason};
 use fliks_core::api::PairingStatus;
 use fliks_setup::{Code, Fault, Progress, Status, Step};
 use serde_json::{Value, json};
@@ -106,7 +106,7 @@ fn a_box_is_set_up_from_the_phone() {
 
 #[test]
 fn with_a_cable_no_wifi_is_needed_and_failures_are_retried() {
-    let fake = FakeBox::start(fakes::Options { ethernet: true });
+    let fake = FakeBox::start(fakes::Options { ethernet: true, ..Default::default() });
     let (_handle, statuses) = fake.setup(Default::default());
     assert_eq!(fake.read()["ethernet"], true);
 
@@ -126,6 +126,50 @@ fn with_a_cable_no_wifi_is_needed_and_failures_are_retried() {
 
     fake.write(&json!({"v": 2, "id": 4, "cmd": "scan"}));
     until(&statuses, |s| s.error == Some(Fault::Version));
+}
+
+fn host(id: u32) -> Value {
+    json!({"v": 1, "id": id, "cmd": "setup", "host": true, "lang": "fr", "name": "Salon"})
+}
+
+#[test]
+fn a_box_becomes_the_server_the_phone_asked_for() {
+    let hosts = vec![Brought::Downloading(45), Brought::Installing];
+    let fake = FakeBox::start(fakes::Options { ethernet: true, hosts });
+    let (mut handle, statuses) = fake.setup(Default::default());
+    assert_eq!(fake.read()["host"], true);
+
+    fake.write(&host(1));
+    until(&statuses, |s| s.step == Step::Checking);
+    until(&statuses, |s| matches!(s.step, Step::Approval(_)));
+    let state = fake.read();
+    assert_eq!(
+        (&state["step"], &state["code"], &state["url"], &state["setup"]),
+        (&json!("approve"), &json!("012345"), &json!("http://10.0.0.5:4848"), &json!("305871"))
+    );
+    assert!(state.get("pct").is_none());
+
+    fake.approve("approved");
+    until(&statuses, |s| s.step == Step::Done);
+    let state = fake.read();
+    assert!(state.get("url").is_none() && state.get("setup").is_none());
+    // The box reaches its own server from inside.
+    fake.client.sign_in(handle.approvals().unwrap().try_recv().unwrap()).unwrap();
+    assert_eq!(fake.client.server().as_deref(), Some(fake.server.as_str()));
+}
+
+#[test]
+fn a_server_that_cannot_come_is_said_to_the_phone() {
+    let fake = FakeBox::start(fakes::Options { ethernet: true, hosts: vec![Brought::Failed(Reason::Space)] });
+    let (_handle, statuses) = fake.setup(Default::default());
+    fake.write(&host(1));
+    let failed = until(&statuses, |s| s.error == Some(Fault::NoSpace));
+    assert_eq!(failed.progress, [Progress::Done, Progress::Failed(Fault::NoSpace), Progress::Waiting]);
+
+    // An older box says nothing of it.
+    let fake = FakeBox::start(Default::default());
+    let (_handle, _statuses) = fake.setup(Default::default());
+    assert!(fake.read().get("host").is_none());
 }
 
 #[test]
@@ -251,6 +295,7 @@ fn without_bluetooth_it_says_so() {
         bus: bus.connect(),
         network: fliks_system::network::Network::new(bus.connect()),
         client: Arc::new(fliks_core::api::Client::open(fakes::session_file("none")).unwrap()),
+        host: Arc::<fakes::FakeHost>::default(),
         timing: Default::default(),
     };
     assert_eq!(fliks_setup::Setup::start(config).err(), Some(Fault::Unavailable));

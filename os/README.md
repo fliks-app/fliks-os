@@ -127,9 +127,60 @@ Only root and `fliks` may call it, on the system bus: `media.fliks.Storage`, obj
 | `SetWritable(name, bool)` | |
 | `AddShare(name, kind, host, path, user, password, writable)` | `kind` is `smb` or `nfs`; kept only if it works, else `Error.Denied`, `NotFound`, `Unreachable`, `Unsupported` |
 | `RemoveShare(name)` | |
+| `Server()` | `installed`, `on`, `running`, `code` for the first account; whether it is ready is for `/api/auth/setup` to say |
+| `SetServer(bool)` | the box's own server, on or off; off keeps its data. `Error.NotFound` without its file |
+| `DeleteServer()` | the box's own server and its library; the disks are let go. `Error.Busy` during an update |
 
 ```sh
 busctl call media.fliks.Storage /media/fliks/Storage media.fliks.Storage Disks
+```
+
+## The box's own server
+
+`/data/server/current.squashfs` (a link to a file of `images/`) is a small Linux of its own: server,
+engine, web page, PostgreSQL, ffmpeg. The recipe is `box/` in the `fliks` repository. Nothing of it
+is in the image, and nothing runs while `/data/server/on` is absent.
+
+| Unit | |
+|---|---|
+| `run-hosting.mount` | the file, read-only, on `/run/hosting`; stopping it stops the two others |
+| `fliks-db.service` | runs `/box/db` as `fliks-db`; its `/data` is `/data/server/db` |
+| `fliks-server.service` | runs `/box/server` as `fliks-server`; its `/data` is `/data/server/app`, and it sees `/media` |
+| `fliks-server-watch.service` | starts it again after three minutes without an answer: out of memory, it only waits |
+| `hosting.slice` | half of the memory at most, and the processor after the app |
+
+What the file and the box agree on: those two commands, the folders above, the pid in
+`data/postmaster.pid` and the password the box makes, `.db-password` in the database's folder and the
+credential `db-password` of the server; for updates, the engine's sessions on `127.0.0.1:4850` with the
+token of `conf/.engine-token`, the first account's code in `conf/.setup-code`, and the saves in
+`data/backups/pre-migration`. The rest is the file's own business. Root reads those two files through
+`crates/files`: whoever broke into the server could leave a link in their place.
+
+Neither sees the box's files, its bus or the app's folder. Port 4848 is the only one open to the
+home. They are killed before the app when memory runs out, and start again by themselves.
+
+It has its own updates, signed with the same keys: `make-update.sh` on a folder with `server.squashfs`,
+`fliks-device` (`model=server-arm64`) and `release` gives a bundle with `kind=server`, and `min_os`
+(`FLIKS_MIN_OS`) names the oldest system it runs on. `fliks-fetch server` brings it like a system, from
+`v1/server-arm64/<channel>/`, once there is a server or when the app asks for the first one.
+
+- `/data/fliks/server/`: `check`, `now`, `retry` as in `/data/fliks/update/`, and `bundle.tar` last.
+  The channel and `off` are those of the system.
+- `/run/fliks-fetch/server/status` and `/data/server/update/state` say how it goes, like the system's;
+  `reason=system_old` waits for a system update.
+- `/run/fliks-server.installing` exists while one is put in place.
+
+Nothing is installed over a server that is turned off: it could not be tried. It waits until nobody watches,
+on the TV or elsewhere, a day at most if only the server says so, stops the old server, and keeps the new one when
+`/api/auth/setup` answers: up to an hour, since it saves its database before it changes it. A server that
+stays silent for three minutes is replaced by the old one, which finds that save in `/data/restore.dump`,
+kept as `restore.failed.dump` if it cannot be put back.
+
+The `Server` workflow makes one from a Fliks release: `server-vX.Y.Z`, on `beta`. `Stable` moves it on.
+It signs, so it starts from a system release that holds this workflow, never from `main`:
+
+```sh
+gh workflow run server.yml --ref vX.Y.Z -f version=7.9.0
 ```
 
 ## Updates
@@ -173,8 +224,10 @@ The owner creates these in the repository's settings before the signing key goes
 
 1. Environment `release`: a required reviewer, deployment limited to the tag rule `v*`.
 2. Branch ruleset on `main`: pull request and the status check `ci-ok` required.
-3. Tag ruleset on `v*`: updates and deletions restricted. Creation stays open, release-please
-   makes the tags, so whoever can push one can ask for a signature: the reviewer is what stops it.
+3. Tag ruleset on `v*` and `server-v*`: updates and deletions restricted. Creation stays open,
+   release-please and the `Server` workflow make the tags, so whoever can push a `v*` one can ask for
+   a signature: the reviewer is what stops it. A `server-v*` tag never gets one: the environment's rule
+   stays `v*` alone.
 4. Immutable releases.
 
 Then the secrets `UPDATE_SIGNING_KEY` and `UPDATE_SIGNING_KEY_PASS` in `release`, the public keys
@@ -188,6 +241,10 @@ Both take a board, `pi4` by default.
 - `os/tests/update.sh`: updater rules, with files standing in for partitions.
 - `os/tests/qemu.sh`: after a release build. `pi4` runs its user space with a generic kernel. `pi3`
   boots its own kernel on QEMU's `raspi3b`, and does not finish yet: it stops in the update check.
+- `FLIKS_SERVER_FILE=server.squashfs os/tests/qemu.sh pi4 hosting`: the box's own server, a real one: first
+  start, open ports, what it can read, killed, off and on, updated, and back from a version that changed its
+  database before it failed. Half an hour. Needs squashfs-tools.
+- `os/tests/server-update.sh`: the same installer with a scripted server.
 - `os/tests/qemu.sh pi4 storage`: disks unplugged while they are read, wrong password, a NAS that goes silent.
 - `os/tests/hybrid.sh`: growing `/data` keeps a Pi 3 image's MBR entry (after a release build).
 - `os/tests/media/make-clips.sh`: short clips in many formats (ffmpeg), in `~/.cache/fliks-os/media/bench`.

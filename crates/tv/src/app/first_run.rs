@@ -7,7 +7,7 @@ use slint::Timer;
 
 use super::{App, with};
 use crate::first_start::{self, Facts, Step};
-use crate::pages::{AddressPage, CodePage, LanguagePage, NetworkStep, Page, PhonePage, WelcomePage, known_remote};
+use crate::pages::{AddressPage, CodePage, LanguagePage, NetworkStep, Page, PhonePage, PlacePage, WelcomePage, known_remote};
 use crate::system::controls;
 use crate::{Screen, Transition};
 
@@ -71,6 +71,7 @@ impl App {
                 control: !controls(&devices, &sys.inputs(), &heard).is_empty(),
                 language,
                 online: sys.network().is_ok_and(|n| n.active.is_some()),
+                host: sys.own_server().is_some(),
                 server: client.server().is_some(),
                 signed_in: client.signed_in(),
             };
@@ -85,18 +86,20 @@ impl App {
             Some(Step::Remote) => Box::new(WelcomePage::default()),
             Some(Step::Language) => Box::new(LanguagePage::default()),
             Some(Step::Network) => Box::new(NetworkStep::new(true)),
-            Some(Step::Server) => {
+            Some(step @ (Step::Place | Step::Server)) => {
+                let page =
+                    || -> Box<dyn Page> { if step == Step::Place { Box::<PlacePage>::default() } else { Box::new(AddressPage::new("")) } };
                 // The network step was skipped: it goes underneath, so that Back leads to it.
-                if after != Some(Step::Network) {
+                if !matches!(after, Some(Step::Network | Step::Place)) {
                     let network = Box::new(NetworkStep::new(true));
                     if after.is_none() {
                         self.reset(network);
                     } else {
                         self.open(network, Transition::Forward);
                     }
-                    return self.open(Box::new(AddressPage::new("")), Transition::Fade);
+                    return self.open(page(), Transition::Fade);
                 }
-                Box::new(AddressPage::new(""))
+                page()
             }
             Some(Step::SignIn) => Box::new(CodePage::default()),
             None => return self.go_home(),

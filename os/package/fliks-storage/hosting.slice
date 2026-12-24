@@ -1,0 +1,7 @@
+[Unit]
+Description=The box's own server: the picture on the TV comes first
+
+[Slice]
+CPUWeight=20
+# No MemoryHigh: without swap it only slows the server to a stop, well before the limit.
+MemoryMax=50%

@@ -1,0 +1,52 @@
+[Unit]
+Description=Database of the box's own server
+ConditionPathExists=/data/server/on
+Requires=fliks-data.service
+After=fliks-data.service
+# Else its files could be taken away, and changed, while it runs.
+RequiresMountsFor=/run/hosting
+StartLimitIntervalSec=0
+
+[Service]
+Type=forking
+User=fliks-db
+ExecStart=/box/db
+PIDFile=/data/server/db/data/postmaster.pid
+BindPaths=/data/server/db:/data
+BindReadOnlyPaths=/data/server/db-password:/data/.db-password
+# SIGINT closes it at once and properly; SIGTERM waits for whoever is connected.
+KillSignal=SIGINT
+KillMode=mixed
+# The first start creates it, the one after a power cut repairs it: minutes on a slow card.
+TimeoutStartSec=15min
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=10
+OOMScoreAdjust=300
+MemoryDenyWriteExecute=yes
+Slice=hosting.slice
+RootDirectory=/run/hosting
+BindReadOnlyPaths=/etc/passwd /etc/group
+TemporaryFileSystem=/tmp:mode=1777
+UMask=0077
+IOSchedulingClass=idle
+# One process killed for its memory never takes the others with it.
+OOMPolicy=continue
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native

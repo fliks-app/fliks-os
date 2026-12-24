@@ -27,6 +27,19 @@ impl Default for Updates {
     }
 }
 
+impl Updates {
+    /// Those of the box's own server; its choices are the system's.
+    pub fn server() -> Self {
+        Self {
+            flags: "/data/fliks/server".into(),
+            status: "/run/fliks-fetch/server/status".into(),
+            result: "/data/server/update/state".into(),
+            installing: "/run/fliks-server.installing".into(),
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum State {
     /// Nothing heard from the fetcher.
@@ -49,6 +62,8 @@ pub enum Reason {
     Install,
     ServerOld,
     ServerAway,
+    /// The box's own server needs a newer system.
+    SystemOld,
     Space,
     Download,
     Damaged,
@@ -75,6 +90,7 @@ fn state(status: &str) -> State {
         "failed" => Reason::Install,
         "server_old" => Reason::ServerOld,
         "server_away" => Reason::ServerAway,
+        "system_old" => Reason::SystemOld,
         "space" => Reason::Space,
         "oversized" | "corrupted" => Reason::Damaged,
         _ => Reason::Download,
@@ -99,7 +115,11 @@ impl Updates {
             state: if self.flags.join("bundle.tar").exists() || self.installing.exists() {
                 State::Installing
             } else {
-                state(&read(&self.status))
+                match state(&read(&self.status)) {
+                    // Asked again, and not heard yet: the failure is the one of before.
+                    State::Failed(_) if ["check", "now", "retry"].iter().any(|flag| self.flags.join(flag).exists()) => State::Checking,
+                    state => state,
+                }
             },
             returned: value(&read(&self.result), "result") == Some("returned"),
             automatic: !self.flags.join("off").exists(),
@@ -171,6 +191,10 @@ mod tests {
         updates.set_beta(true).unwrap();
         let read = updates.read();
         assert!(!read.automatic && read.beta && updates.flags.join("check").exists());
+        fs::write(&updates.status, "state=error\nreason=space\n").unwrap();
+        assert_eq!(updates.read().state, State::Checking);
+        fs::remove_file(updates.flags.join("check")).unwrap();
+        assert_eq!(updates.read().state, State::Failed(Reason::Space));
         fs::write(&updates.installing, "").unwrap();
         assert_eq!(updates.read().state, State::Installing);
         fs::remove_dir_all(root).unwrap();

@@ -16,11 +16,13 @@ mod entry;
 mod film;
 mod grid;
 mod home;
+mod host;
 mod join;
 mod learn;
 mod list;
 mod network;
 mod phone;
+mod place;
 pub mod player;
 mod playing;
 mod remote_search;
@@ -57,7 +59,9 @@ pub use choice::{ChoicePage, choice};
 pub use code::CodePage;
 pub use grid::GridPage;
 pub use home::HomePage;
+pub use host::HostPage;
 pub use phone::PhonePage;
+pub use place::PlacePage;
 pub use playing::PlayingPage;
 pub use remote_search::known as known_remote;
 pub use search::SearchPage;
@@ -144,6 +148,10 @@ pub enum Cmd {
     /// The output of the sound, or how it is mixed, changed.
     Sound,
     AskReset,
+    /// Asks before the box's own server and its library go: the page on top is told with `chosen`.
+    AskDeleteServer,
+    /// The server in use is no more.
+    ServerDeleted,
     Standby,
     AskRestart,
     /// Asks before a title leaves "Continue watching": the page on top is told with `chosen`.

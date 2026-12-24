@@ -1540,3 +1540,147 @@ msgstr "« {} » n’aurait plus aucune touche"
 
 msgid "Set on a remote that is off"
 msgstr "Réglée sur une télécommande éteinte"
+
+msgid "Your Fliks server"
+msgstr "Votre serveur Fliks"
+
+msgid "I already have one"
+msgstr "J’en ai déjà un"
+
+msgid "Install it on this box"
+msgstr "L’installer sur cette box"
+
+msgid "Not possible on this box"
+msgstr "Impossible sur cette box"
+
+msgid "Update the box first"
+msgstr "Mettez d’abord la box à jour"
+
+msgid "No Internet, or no server for this box"
+msgstr "Pas d’Internet, ou pas de serveur pour cette box"
+
+msgid "It does not start"
+msgstr "Il ne démarre pas"
+
+msgid "Downloading your server"
+msgstr "Téléchargement de votre serveur"
+
+msgid "Installing your server"
+msgstr "Installation de votre serveur"
+
+msgid "Starting your server"
+msgstr "Démarrage de votre serveur"
+
+msgid "{} %"
+msgstr "{} %"
+
+msgid "A few minutes"
+msgstr "Quelques minutes"
+
+msgid "Your server is not ready"
+msgstr "Votre serveur n’est pas prêt"
+
+msgid "Create your account"
+msgstr "Créez votre compte"
+
+msgid "Scan with your phone, or open in a browser:"
+msgstr "Scannez avec votre téléphone, ou ouvrez dans un navigateur :"
+
+msgid "Then enter this code:"
+msgstr "Puis saisissez ce code :"
+
+msgid "On the same network as the box"
+msgstr "Sur le même réseau que la box"
+
+msgid "Your server on the web"
+msgstr "Votre serveur sur le web"
+
+msgid "Please wait…"
+msgstr "Patientez…"
+
+msgid "Wrong user or password"
+msgstr "Identifiant ou mot de passe incorrect"
+
+msgid "Folder not found"
+msgstr "Dossier introuvable"
+
+msgid "Nothing answers at this address"
+msgstr "Rien ne répond à cette adresse"
+
+msgid "This device is too old"
+msgstr "Cet appareil est trop ancien"
+
+msgid "This folder is already there"
+msgstr "Ce dossier est déjà ajouté"
+
+msgid "Disk in use. Try again later"
+msgstr "Disque utilisé. Réessayez plus tard"
+
+msgid "You can unplug the disk"
+msgstr "Vous pouvez débrancher le disque"
+
+msgid "Open on the web"
+msgstr "Ouvrir sur le web"
+
+msgid "Disk"
+msgstr "Disque"
+
+msgid "Allow changes"
+msgstr "Autoriser les modifications"
+
+msgid "Eject"
+msgstr "Éjecter"
+
+msgid "Network folder"
+msgstr "Dossier réseau"
+
+msgid "Add a network folder"
+msgstr "Ajouter un dossier réseau"
+
+msgid "Name or address of the NAS"
+msgstr "Nom ou adresse du NAS"
+
+msgid "Name of the shared folder"
+msgstr "Nom du dossier partagé"
+
+msgid "User (empty if none)"
+msgstr "Identifiant (vide si aucun)"
+
+msgid "Password"
+msgstr "Mot de passe"
+
+msgid "Starting…"
+msgstr "Démarrage…"
+
+msgid "Updating…"
+msgstr "Mise à jour…"
+
+msgid "{} GB free"
+msgstr "{} Go libres"
+
+msgid "This disk can't be read"
+msgstr "Ce disque ne peut pas être lu"
+
+msgid "Server on this box"
+msgstr "Serveur sur cette box"
+
+msgid "Disks"
+msgstr "Disques"
+
+msgid "Network folders"
+msgstr "Dossiers réseau"
+
+msgid "Delete the server and its library"
+msgstr "Supprimer le serveur et sa bibliothèque"
+
+msgid "Delete the server?"
+msgstr "Supprimer le serveur ?"
+
+msgid "Its library goes too. Your films stay"
+msgstr "Sa bibliothèque part aussi. Vos films restent"
+
+msgid "Add your films"
+msgstr "Ajoutez vos films"
+
+msgid "From your phone or your computer"
+msgstr "Depuis votre téléphone ou votre ordinateur"

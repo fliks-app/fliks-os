@@ -14,7 +14,16 @@ pub const MAX_VALUE: usize = 512;
 #[derive(Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Command {
-    Setup { server: String, lang: String, name: String, wifi: Option<Join> },
+    Setup {
+        #[serde(default)]
+        server: String,
+        /// This box is to be the server: `server` is left out.
+        #[serde(default)]
+        host: bool,
+        lang: String,
+        name: String,
+        wifi: Option<Join>,
+    },
     Scan,
 }
 
@@ -54,6 +63,9 @@ pub enum Stage {
     #[default]
     Ready,
     Joining,
+    /// The box brings its own server, then starts it.
+    Downloading,
+    Starting,
     Checking,
     Approve,
     Done,
@@ -70,6 +82,9 @@ pub enum Fault {
     ServerUnreachable,
     CodeExpired,
     Version,
+    NoSpace,
+    DownloadFailed,
+    StartFailed,
     PhoneLost,
     TooManyCodes,
     TimedOut,
@@ -99,6 +114,16 @@ pub struct State {
     pub code: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<Fault>,
+    /// This box can be the server.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub host: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pct: Option<u8>,
+    /// Where the box's own server is for the phone, and what its first account asks for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub setup: Option<String>,
 }
 
 impl State {

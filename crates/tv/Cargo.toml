@@ -21,6 +21,7 @@ fliks-setup = { path = "../setup" }
 fliks-system = { path = "../system" }
 # Patched in the workspace; only its texture budget is set from here.
 i-slint-renderer-femtovg = { version = "=1.19.1", default-features = false }
+qrcodegen = "1.8"
 
 [build-dependencies]
 slint-build = "1.19"

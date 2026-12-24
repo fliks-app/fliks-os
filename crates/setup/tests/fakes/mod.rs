@@ -7,7 +7,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -16,7 +16,9 @@ use std::time::Duration;
 use common::{Bus, Managed, Props, object, path, props, v};
 use fliks_core::api::Client;
 use fliks_setup::{Config, Setup, Status, Timing};
+use fliks_system::hosting::{Host, Own};
 use fliks_system::network::Network;
+pub use fliks_system::updates::{Reason, State as Brought};
 use serde_json::Value;
 use zbus::blocking::Connection;
 use zbus::interface;
@@ -32,6 +34,44 @@ const ADAPTER: &str = "/org/bluez/hci0";
 #[derive(Default)]
 pub struct Options {
     pub ethernet: bool,
+    /// What bringing the box's own server says, step by step. Empty: this box cannot host.
+    pub hosts: Vec<Brought>,
+}
+
+/// The box's own server: installed once every step was read.
+#[derive(Default)]
+pub struct FakeHost {
+    url: String,
+    able: bool,
+    brought: Mutex<Vec<Brought>>,
+    pub on: AtomicBool,
+}
+
+impl Host for FakeHost {
+    fn own(&self) -> Option<Own> {
+        let installed = self.brought.lock().unwrap().is_empty();
+        self.able.then(|| Own { installed, on: self.on.load(Ordering::SeqCst), code: "305871".into() })
+    }
+
+    fn turn(&self, on: bool) -> bool {
+        self.on.store(on, Ordering::SeqCst);
+        true
+    }
+
+    fn brought(&self) -> Brought {
+        let mut steps = self.brought.lock().unwrap();
+        match steps.first().copied() {
+            Some(failed @ Brought::Failed(_)) => failed,
+            Some(_) => steps.remove(0),
+            None => Brought::Current,
+        }
+    }
+
+    fn bring(&self) {}
+
+    fn url(&self) -> &str {
+        &self.url
+    }
 }
 
 #[derive(Default)]
@@ -64,6 +104,7 @@ pub struct FakeBox {
     world: Shared,
     pub server: String,
     pub client: Arc<Client>,
+    pub host: Arc<FakeHost>,
 }
 
 pub fn session_file(name: &str) -> PathBuf {
@@ -96,7 +137,13 @@ impl FakeBox {
         signals.set(conn.clone()).unwrap();
         let fliks = serve(world.clone());
         let client = Arc::new(Client::open(session_file("box")).unwrap());
-        Self { conn, bus, world, server: fliks, client }
+        let host = Arc::new(FakeHost {
+            url: fliks.clone(),
+            able: !options.hosts.is_empty(),
+            brought: Mutex::new(options.hosts),
+            ..FakeHost::default()
+        });
+        Self { conn, bus, world, server: fliks, client, host }
     }
 
     pub fn pairable(&self) -> bool {
@@ -120,6 +167,7 @@ impl FakeBox {
             bus: self.bus.connect(),
             network: Network::new(self.bus.connect()),
             client: self.client.clone(),
+            host: self.host.clone(),
             timing,
         };
         Setup::start(config).unwrap()
@@ -362,7 +410,12 @@ impl NmObjects {
         let device = |kind: u32, up: bool, active: &str| {
             let state: u32 = if up { 100 } else { 30 };
             let active = if up { active } else { "/" };
-            props([("DeviceType", v(kind)), ("State", v(state)), ("ActiveConnection", v(path(active))), ("Ip4Config", v(path("/")))])
+            props([
+                ("DeviceType", v(kind)),
+                ("State", v(state)),
+                ("ActiveConnection", v(path(active))),
+                ("Ip4Config", v(path(&format!("{ROOT}/IP4Config/1")))),
+            ])
         };
         object(
             &mut all,
@@ -383,6 +436,12 @@ impl NmObjects {
                     props([("AccessPoints", v(aps)), ("ActiveAccessPoint", v(path(&format!("{ROOT}/AccessPoint/1"))))]),
                 ),
             ],
+        );
+        let address = props([("address", v("10.0.0.5")), ("prefix", v(24u32))]);
+        object(
+            &mut all,
+            &format!("{ROOT}/IP4Config/1"),
+            [("org.freedesktop.NetworkManager.IP4Config", props([("AddressData", v(vec![address]))]))],
         );
         // name, strength, privacy flag, RSN flags
         for (i, (ssid, strength, flags, rsn)) in
@@ -482,6 +541,7 @@ fn serve(world: Shared) -> String {
                 thread::sleep(delay);
             }
             let (status, body) = match first.rsplit_once(' ').unwrap().0 {
+                "GET /api/auth/setup" => (200, r#"{"required":true,"codeRequired":true}"#.to_string()),
                 "GET /api/auth/branding" => (200, r#"{"seasonal":[]}"#.to_string()),
                 "POST /api/auth/pairing/request" => (201, r#"{"pairingId":"p1","code":"012345","expiresIn":600}"#.to_string()),
                 "GET /api/auth/pairing/status?pairingId=p1" => {

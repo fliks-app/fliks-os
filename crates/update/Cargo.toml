@@ -7,5 +7,6 @@ publish.workspace = true
 
 [dependencies]
 fliks-core = { path = "../core" }
+fliks-files = { path = "../files" }
 rustix = { version = "1", features = ["fs", "process"] }
 ureq = { version = "3.6", default-features = false, features = ["rustls"] }

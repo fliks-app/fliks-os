@@ -4,3 +4,7 @@ disable systemd-report*.socket
 disable systemd-network-generator.service
 disable systemd-pstore.service
 disable systemd-journald-audit.socket
+# fliks-announce runs it, only for the box's own server.
+disable avahi-daemon.service
+disable avahi-daemon.socket
+disable avahi-dnsconfd.service

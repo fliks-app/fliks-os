@@ -1,0 +1,54 @@
+[Unit]
+Description=The box's own Fliks server
+ConditionPathExists=/data/server/on
+Requires=fliks-data.service
+# Not Requires=: a database that starts at its second try would leave the server stopped.
+Wants=fliks-db.service fliks-announce.service fliks-server-watch.service
+After=fliks-data.service fliks-db.service NetworkManager.service media.mount
+RequiresMountsFor=/run/hosting
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=fliks-server
+SupplementaryGroups=fliks-media
+ExecStart=/box/server
+LoadCredential=db-password:/data/server/db-password
+BindPaths=/data/server/app:/data /media
+BindReadOnlyPaths=/run/NetworkManager
+KillMode=mixed
+# The engine gives the server 25 s.
+TimeoutStopSec=40
+Restart=always
+RestartSec=10
+OOMScoreAdjust=500
+LimitNOFILE=65536
+Slice=hosting.slice
+RootDirectory=/run/hosting
+BindReadOnlyPaths=/etc/passwd /etc/group
+TemporaryFileSystem=/tmp:mode=1777
+UMask=0077
+IOSchedulingClass=idle
+# One process killed for its memory never takes the others with it.
+OOMPolicy=continue
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

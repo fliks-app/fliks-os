@@ -10,7 +10,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::player::Target;
 use super::title_buttons::unresume;
-use super::{Cmd, Cx, Page, Section, title};
+use super::{Cmd, Cx, HostPage, Page, Section, title};
 use crate::covers::{CoverShelf, Thing};
 use crate::draw::{self, sync};
 use crate::images::Spec;
@@ -278,6 +278,11 @@ impl HomePage {
                 self.on_top = false;
                 self.follow.moved(cx, Self::settle);
             }
+            Key::Ok if self.rows.is_empty() => {
+                if self.loaded && hosted(cx) {
+                    cx.cmds.push(Cmd::Open(Box::new(HostPage::from_settings())));
+                }
+            }
             Key::Ok if self.button == 0 => self.play(cx),
             Key::Ok => self.open(cx),
             Key::PlayPause => self.play(cx),
@@ -356,6 +361,9 @@ impl Page for HomePage {
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let data = window.global::<HomeData>();
         data.set_loaded(self.loaded);
+        data.set_empty(self.loaded && self.rows.is_empty());
+        data.set_hosted(hosted(cx));
+        data.set_focused(cx.focused);
         let row = self.focus.row();
         let size = cx.size();
         // What is in "Continue watching" was not seen.
@@ -414,6 +422,11 @@ impl Page for HomePage {
         self.shelves = shelves;
         data.set_rows(self.model.clone().into());
     }
+}
+
+/// The server in use is this box's own.
+fn hosted(cx: &Cx) -> bool {
+    cx.client.server().as_deref() == Some(fliks_system::hosting::URL)
 }
 
 /// The cards on each side of one, then itself.

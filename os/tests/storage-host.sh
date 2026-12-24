@@ -1,5 +1,5 @@
 #!/bin/sh
-# Inside the container of qemu.sh: a NAS and five USB disks around the virtual machine.
+# Inside the container of qemu.sh: a NAS and six USB disks around the virtual machine.
 set -eu
 cd /tmp
 truncate -s 64M exfat ntfs ext4 fat blank
@@ -7,6 +7,10 @@ mkfs.exfat -q -L Elements exfat >/dev/null
 mkfs.ntfs -q -F -L Elements ntfs >/dev/null 2>&1
 mkfs.vfat -F 32 -n STICK fat >/dev/null
 mkfs.ext4 -q -L Films -E root_owner=0:0 ext4
+truncate -s 130M parts
+printf 'label: gpt\nstart=2048, size=131072\nstart=133120, size=131072\n' | /sbin/sfdisk -q parts
+mkfs.ext4 -q -L PartA -E offset=1048576 parts 64M
+mkfs.ext4 -q -L PartB -E offset=68157440 parts 64M
 mkdir -p /nas/films/deep /nas/open
 echo film > /nas/films/film
 useradd me
@@ -39,7 +43,7 @@ mkdir -p /run/ganesha /var/lib/nfs/ganesha
 ganesha.nfsd -f /tmp/ganesha.conf -L /tmp/ganesha.log
 sleep 2
 set -- "$@" -device qemu-xhci -netdev user,id=n0 -device virtio-net-pci,netdev=n0,romfile=
-for d in exfat ntfs ext4 fat blank; do
+for d in exfat ntfs ext4 fat blank parts; do
 	set -- "$@" -drive "if=none,id=$d,file=/tmp/$d,format=raw" -device "usb-storage,drive=$d"
 done
 # By program: Samba renames its processes.

@@ -5,7 +5,9 @@ Requires=fliks-data.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/libexec/fliks-fetch
+# Each on its own: what stops one never stops the other.
+ExecStart=-/usr/libexec/fliks-fetch
+ExecStart=-/usr/libexec/fliks-fetch server
 User=fliks
 Group=fliks
 RuntimeDirectory=fliks-fetch

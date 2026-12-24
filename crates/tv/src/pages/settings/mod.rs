@@ -1,6 +1,7 @@
 //! Settings in two panes: the sections on the left, the chosen one on the right. One file per section.
 
 mod bluetooth;
+mod hosting;
 mod network;
 mod picture;
 mod playback;
