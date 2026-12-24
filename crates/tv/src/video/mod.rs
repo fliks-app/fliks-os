@@ -444,7 +444,7 @@ impl Player for Video {
                     if self.away.held {
                         self.pause(true);
                     }
-                    let number = |name| self.mpv.number(name).unwrap_or(0.0);
+                    let number = |name| self.mpv.ask(name).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
                     let size = (number("video-params/w") as u32, number("video-params/h") as u32);
                     let turn = turn(number("video-params/rotate"), size);
                     if let Some(screen) = self.screen.as_ref().filter(|_| turn != Turn::Plane) {
