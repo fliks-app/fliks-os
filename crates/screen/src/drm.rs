@@ -611,7 +611,7 @@ impl Output {
         !self.plugged() || self.link.tv.is_some()
     }
 
-    /// The screen takes HDR10, whether or not it was turned on for it.
+    /// The screen takes HDR10 and HLG, whether or not it was turned on for it.
     pub fn offers_hdr(&self) -> bool {
         self.link.hdr && !self.sdr_only
     }

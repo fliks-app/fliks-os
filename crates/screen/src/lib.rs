@@ -422,7 +422,7 @@ impl Screen {
         self.0.described.get()
     }
 
-    /// Whether the screen takes HDR10.
+    /// Whether the screen takes HDR10 and HLG.
     pub fn takes_hdr10(&self) -> bool {
         self.0.hdr10.get()
     }
