@@ -35,7 +35,7 @@ impl App {
                 let _ = slint::invoke_from_event_loop(move || {
                     with(|a| {
                         a.battery.told = Some(now);
-                        a.show_toast(3);
+                        a.show_toast(5);
                     })
                 });
             }
