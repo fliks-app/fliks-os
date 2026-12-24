@@ -17,6 +17,8 @@ use fliks_system::device;
 use fliks_system::input;
 use fliks_system::network::{self as net, Address, Link, Nearby, Security};
 use fliks_system::remotes::{DeviceId, UserMaps};
+use fliks_system::storage::Storage;
+use fliks_system::updates::Updates;
 
 pub trait System: Send + Sync {
     fn network(&self) -> Result<net::State, net::Error>;
@@ -38,6 +40,10 @@ pub trait System: Send + Sync {
 
     /// What this device is called before anyone names it.
     fn product(&self) -> &str;
+    /// The name it has until someone gives one.
+    fn default_name(&self) -> String {
+        self.product().into()
+    }
     /// What plays and what fits here.
     fn abilities(&self) -> Abilities;
 
@@ -65,6 +71,11 @@ pub trait System: Send + Sync {
     fn powered_on(&self) -> bool {
         false
     }
+    fn storage(&self) -> Storage;
+    fn updates(&self) -> Updates;
+    fn set_time_zone(&self, zone: &str);
+    /// The log lines a problem report shows.
+    fn log(&self) -> Vec<String>;
 
     fn inputs(&self) -> Vec<input::Device>;
     /// Button events, and whether navigation comes from them: on a PC the window's keys already do it.

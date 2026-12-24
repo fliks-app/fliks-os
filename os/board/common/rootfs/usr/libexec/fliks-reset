@@ -1,0 +1,10 @@
+#!/bin/sh
+# The user's factory reset, asked by the app: accounts, networks and Bluetooth go; updates and SSH stay.
+set -e
+data=${FLIKS_DATA:-/data}
+[ -e "$data/fliks/reset" ] || exit 0
+# A reset that fails must not come back later unasked; a power cut leaves the request and starts over.
+trap 'rm -f "$data/fliks/reset"' EXIT
+for dir in fliks/config fliks/cache fliks/update nm/connections nm/state bluetooth; do
+	[ ! -d "$data/$dir" ] || find "$data/$dir" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+done

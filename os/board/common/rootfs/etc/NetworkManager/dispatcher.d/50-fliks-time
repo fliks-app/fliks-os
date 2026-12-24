@@ -1,0 +1,3 @@
+#!/bin/sh
+# The Pi has no clock: ask the time again as soon as a network is up, or HTTPS fails for minutes.
+[ "$2" != up ] || systemctl try-restart --no-block systemd-timesyncd.service

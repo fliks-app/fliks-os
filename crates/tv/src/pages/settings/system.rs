@@ -1,68 +1,237 @@
 use fliks_core::focus::Key;
+use fliks_system::updates::{Reason, State, Update};
+use fliks_system::{clock, health};
 
 use super::Pane;
 use crate::cursor::Cursor;
 use crate::pages::entry::EntryPage;
-use crate::pages::{Cmd, Cx};
+use crate::pages::{AboutPage, ChoicePage, Cmd, Cx, TextPage};
 use crate::sheet::{Sheet, row};
-use crate::{Head, Note, Row, RowIcon, Title};
+use crate::{Head, Note, Row, RowIcon, RowKind, Title};
 
 #[derive(Clone, PartialEq)]
 enum Item {
     Language(&'static str),
+    Zone,
     Name,
+    CheckNow,
+    UpdateNow,
+    TryAgain,
+    Automatic,
+    Channel,
+    About,
+    Licences,
+    Report,
+    Reset,
 }
 
+/// What the open choice page is choosing.
+#[derive(Default)]
+enum Choosing {
+    #[default]
+    Nothing,
+    Region(Vec<String>),
+    City(Vec<String>),
+}
+
+#[derive(Default)]
 pub struct System {
     cursor: Cursor<Item>,
+    choosing: Choosing,
+    update: Update,
+    weak_power: bool,
+    offset: f32,
 }
 
-impl Default for System {
-    fn default() -> Self {
-        let mut cursor = Cursor::default();
-        cursor.set(vec![Item::Language("fr"), Item::Language("en"), Item::Name], Vec::new());
-        Self { cursor }
+fn items(update: &Update) -> Vec<Item> {
+    use Item::*;
+    let mut all = vec![Language("fr"), Language("en"), Zone, Name, CheckNow];
+    if matches!(update.state, State::Available | State::Ready) {
+        all.push(UpdateNow);
+    }
+    if update.state == State::Failed(Reason::Install) {
+        all.push(TryAgain);
+    }
+    all.extend([Automatic, Channel, About, Licences, Report, Reset]);
+    all
+}
+
+/// The state of the updates, as the words on the right of "Check now".
+fn said(update: &Update) -> (Title, String) {
+    let title = match update.state {
+        State::Unknown if update.returned => Title::UpdateInstallFailed,
+        State::Unknown => Title::None,
+        State::Current if update.returned => Title::UpdateInstallFailed,
+        State::Current => Title::UpToDate,
+        State::Available => Title::UpdateAvailable,
+        State::Checking => Title::UpdateChecking,
+        State::Downloading(percent) => return (Title::None, format!("{percent} %")),
+        State::Ready => Title::UpdateReady,
+        State::Installing => Title::UpdateInstalling,
+        State::Failed(reason) => match reason {
+            Reason::Refused => Title::UpdateRefused,
+            Reason::NoSource => Title::UpdateNoSource,
+            Reason::Install => Title::UpdateInstallFailed,
+            Reason::ServerOld => Title::UpdateServerOld,
+            Reason::ServerAway => Title::UpdateServerAway,
+            Reason::Space => Title::UpdateNoSpace,
+            Reason::Download => Title::UpdateDownloadFailed,
+            Reason::Damaged => Title::UpdateDamaged,
+        },
+    };
+    (title, String::new())
+}
+
+fn region(zone: &str) -> &str {
+    zone.split_once('/').map_or(zone, |z| z.0)
+}
+
+fn named(names: &[String], current: &str) -> Vec<Row> {
+    names.iter().map(|n| Row { text: n.replace('_', " ").into(), check: n == current, ..row() }).collect()
+}
+
+impl System {
+    fn row(&self, item: &Item, cx: &Cx) -> Row {
+        let french = cx.prefs.french();
+        let plain = |title| Row { title, ..row() };
+        match item {
+            Item::Language(language) => {
+                let text = if *language == "fr" { "Français" } else { "English" };
+                Row { icon: RowIcon::Language, text: text.into(), check: (*language == "fr") == french, ..row() }
+            }
+            Item::Zone => Row { title: Title::TimeZone, value_text: cx.prefs.time_zone().replace('_', " ").into(), chevron: true, ..row() },
+            Item::Name => Row { icon: RowIcon::Name, title: Title::DeviceName, detail: cx.prefs.name().into(), chevron: true, ..row() },
+            Item::CheckNow => {
+                let (value, text) = said(&self.update);
+                Row { value, value_text: text.into(), ..plain(Title::CheckNow) }
+            }
+            Item::UpdateNow => Row { value: Title::BoxRestarts, ..plain(Title::UpdateNow) },
+            Item::TryAgain => plain(Title::TryAgain),
+            Item::Automatic => Row { switch: true, on: self.update.automatic, ..plain(Title::AutomaticUpdates) },
+            Item::Channel => Row { switch: true, on: self.update.beta, ..plain(Title::Channel) },
+            Item::About => Row { value_text: self.update.installed.as_str().into(), chevron: true, ..plain(Title::About) },
+            Item::Licences => Row { chevron: true, ..plain(Title::Licences) },
+            Item::Report => Row { chevron: true, ..plain(Title::Report) },
+            Item::Reset => Row { chevron: true, ..plain(Title::Reset) },
+        }
+    }
+
+    fn open(&mut self, choosing: Choosing, title: Title, rows: Vec<Row>, cx: &mut Cx) {
+        self.choosing = choosing;
+        cx.cmds.push(Cmd::Open(Box::new(ChoicePage::new(title, rows))));
     }
 }
 
 impl Pane for System {
+    fn refresh(&mut self, _tick: u32, cx: &mut Cx) {
+        self.update = cx.sys.updates().read();
+        self.weak_power = health::weak_power();
+        self.cursor.set(items(&self.update), Vec::new());
+    }
+
     fn key(&mut self, key: Key, cx: &mut Cx) -> bool {
         if key != Key::Ok {
             return self.cursor.press(key);
         }
-        match self.cursor.current() {
-            Some(&Item::Language(language)) => {
+        let Some(item) = self.cursor.current().cloned() else { return true };
+        let updates = cx.sys.updates();
+        let done = match item {
+            Item::Language(language) => {
                 cx.prefs.settings.language = Some(language.into());
                 cx.prefs.apply_language();
                 cx.save_prefs();
+                Ok(())
             }
-            Some(Item::Name) => {
+            Item::Zone => {
+                let current = cx.prefs.time_zone().to_string();
+                let zones = clock::zones();
+                let mut regions: Vec<String> = zones.iter().map(|z| region(z).to_string()).collect();
+                regions.dedup();
+                let rows = named(&regions, region(&current));
+                self.open(Choosing::Region(regions), Title::TimeZone, rows, cx);
+                Ok(())
+            }
+            Item::Name => {
                 cx.cmds.push(Cmd::Open(Box::new(EntryPage::new(Title::DeviceName, cx.prefs.name()))));
+                Ok(())
             }
-            None => {}
+            Item::CheckNow => updates.check(),
+            Item::UpdateNow => updates.install_now(),
+            Item::TryAgain => updates.retry(),
+            Item::Automatic => updates.set_automatic(!self.update.automatic),
+            Item::Channel => updates.set_beta(!self.update.beta),
+            Item::About => {
+                cx.cmds.push(Cmd::Open(Box::new(AboutPage::default())));
+                Ok(())
+            }
+            Item::Licences => {
+                cx.cmds.push(Cmd::Open(Box::new(TextPage::licences())));
+                Ok(())
+            }
+            Item::Report => {
+                cx.cmds.push(Cmd::Open(Box::new(TextPage::report())));
+                Ok(())
+            }
+            Item::Reset => {
+                cx.cmds.push(Cmd::AskReset);
+                Ok(())
+            }
+        };
+        if done.is_err() {
+            cx.cmds.push(Cmd::ActionFailed);
         }
+        self.refresh(0, cx);
         true
     }
 
     fn draw(&mut self, sheet: &mut Sheet, focused: bool, cx: &mut Cx) -> Note {
         let current = self.cursor.current().filter(|_| focused);
-        let french = cx.prefs.french();
-        sheet.header(Head::Language);
-        let languages = [("fr", "Français", french), ("en", "English", !french)];
-        let rows = languages.iter().map(|&(_, name, check)| Row { icon: RowIcon::Language, text: name.into(), check, ..row() });
-        let focus = languages.iter().position(|l| current == Some(&Item::Language(l.0)));
-        sheet.list(rows.collect(), focus, 2, &mut 0.0);
-        sheet.gap();
-        sheet.header(Head::Device);
-        let name = Row { icon: RowIcon::Name, title: Title::DeviceName, detail: cx.prefs.name().into(), chevron: true, ..row() };
-        sheet.list(vec![name], (current == Some(&Item::Name)).then_some(0), 1, &mut 0.0);
-        let version = env!("CARGO_PKG_VERSION");
-        sheet.card(Row { icon: RowIcon::Version, title: Title::Version, detail: version.into(), ..row() }, None);
+        if self.weak_power {
+            sheet.card(Row { title: Title::WeakPower, ..row() }, None);
+        }
+        let mut rows = Vec::new();
+        let mut focus = None;
+        for item in items(&self.update) {
+            let head = match item {
+                Item::Language("fr") => Some(Head::Language),
+                Item::Zone => Some(Head::Time),
+                Item::Name => Some(Head::Device),
+                Item::CheckNow => Some(Head::Updates),
+                Item::About => Some(Head::Help),
+                _ => None,
+            };
+            rows.extend(head.map(|head| Row { kind: RowKind::Header, head, ..row() }));
+            if current == Some(&item) {
+                focus = Some(rows.len());
+            }
+            rows.push(self.row(&item, cx));
+        }
+        sheet.list(rows, focus, if self.weak_power { 6 } else { 7 }, &mut self.offset);
         Note::None
     }
 
     fn entered(&mut self, text: String, cx: &mut Cx) {
         cx.prefs.settings.name = Some(text);
         cx.save_prefs();
+    }
+
+    fn chosen(&mut self, index: usize, cx: &mut Cx) {
+        match std::mem::take(&mut self.choosing) {
+            Choosing::Region(regions) => {
+                let Some(chosen) = regions.get(index) else { return };
+                let cities: Vec<String> = clock::zones().into_iter().filter(|z| region(z) == chosen).collect();
+                let names: Vec<String> = cities.iter().map(|z| z.split_once('/').map_or(z.as_str(), |z| z.1).to_string()).collect();
+                let current = cx.prefs.time_zone();
+                let current = current.split_once('/').map_or(current, |z| z.1).to_string();
+                let rows = named(&names, &current);
+                self.open(Choosing::City(cities), Title::TimeZone, rows, cx);
+            }
+            Choosing::City(zones) => {
+                let Some(zone) = zones.get(index) else { return };
+                cx.prefs.settings.time_zone = Some(zone.clone());
+                cx.save_prefs();
+            }
+            Choosing::Nothing => {}
+        }
     }
 }

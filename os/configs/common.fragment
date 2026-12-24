@@ -61,6 +61,8 @@ BR2_PACKAGE_BLUEZ_ALSA=y
 BR2_PACKAGE_LIBV4L=y
 BR2_PACKAGE_LIBV4L_UTILS=y
 BR2_PACKAGE_CA_CERTIFICATES=y
+# Time zones; /etc/localtime of the overlay wins over this default
+BR2_TARGET_TZ_INFO=y
 # Data partition and updates
 BR2_PACKAGE_E2FSPROGS=y
 BR2_PACKAGE_E2FSPROGS_RESIZE2FS=y

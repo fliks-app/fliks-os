@@ -10,7 +10,7 @@ OnFailure=fliks-failed.service
 
 [Service]
 User=fliks
-SupplementaryGroups=video render input audio bluetooth
+SupplementaryGroups=video render input audio bluetooth systemd-journal
 Environment=HOME=/data/fliks XDG_CONFIG_HOME=/data/fliks/config XDG_CACHE_HOME=/data/fliks/cache
 Environment=XDG_RUNTIME_DIR=/run/fliks
 RuntimeDirectory=fliks

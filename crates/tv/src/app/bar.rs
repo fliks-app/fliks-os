@@ -5,6 +5,7 @@ use std::time::Duration;
 use fliks_core::focus::Key;
 use slint::{ComponentHandle, ModelRc, SharedString, TimerMode, VecModel};
 
+use super::Ask;
 use super::{App, with};
 use crate::Ui;
 use crate::draw::clock;
@@ -56,7 +57,7 @@ impl App {
                 self.tab_timer.stop();
                 self.section(sections[at]);
             }
-            Key::Ok if sections[at] == Section::Account => self.confirm = Some(false),
+            Key::Ok if sections[at] == Section::Account => self.confirm = Some((Ask::SignOut, false)),
             Key::Ok => {
                 self.bar = None;
                 self.section(sections[at]);
