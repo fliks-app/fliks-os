@@ -730,6 +730,9 @@ msgstr "Aléatoire"
 msgid "Movies and shows"
 msgstr "Films et séries"
 
+msgid "People"
+msgstr "Personnes"
+
 msgid "Recently listened"
 msgstr "Écoutés récemment"
 
