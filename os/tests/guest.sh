@@ -1,9 +1,31 @@
 # shellcheck shell=sh
 # systemd.run= replaces the default target: start the real one.
 # The real app needs a GPU: a stand-in keeps the service, its sandbox and its watchdog under test.
-printf '#!/bin/sh\ntouch /run/fliks/healthy /run/fliks/idle\nwhile :; do systemd-notify WATCHDOG=1; sleep 20; done\n' > /run/stand-in
+# Before it stays up it starts the real app, up to the screen, then plays a film and music without one.
+echo "${FILM:?}" | base64 -d > /run/film.mkv
+echo "${MUSIC:?}" | base64 -d > /run/music.flac
+# A copy: a bind mount of it would be covered by the stand-in too.
+cp /usr/bin/fliks-tv /var/real-app
+cat > /run/stand-in <<'APP'
+#!/bin/sh
+{
+	/var/real-app & app=$!; sleep 15; kill $app 2>/dev/null; wait $app; echo "app=$?"
+	systemd-notify WATCHDOG=1
+	mpv --no-config --quiet --vo=null --ao=null --hwdec=drm,v4l2m2m /run/film.mkv; echo "film=$?"
+	mpv --no-config --quiet --ao=null /run/music.flac; echo "music=$?"
+	journalctl -b --no-pager -n 1 >/dev/null; echo "journal=$?"
+} > /run/fliks/played 2>&1
+touch /run/fliks/healthy /run/fliks/idle
+while :; do systemd-notify WATCHDOG=1; sleep 20; done
+APP
 chmod 755 /run/stand-in
 mount --bind /run/stand-in /usr/bin/fliks-tv
+# A refused call kills here, so none passes unseen; the units as shipped answer an error.
+for u in fliks-app fliks-fetch; do
+	mkdir -p /run/systemd/system/$u.service.d
+	printf '[Service]\nSystemCallErrorNumber=\n' > /run/systemd/system/$u.service.d/test.conf
+done
+systemctl daemon-reload
 failures=0
 fail() { echo "FAIL: $*"; failures=$((failures + 1)); }
 # want <what> <expected> <got>
@@ -26,6 +48,15 @@ want "failed units" "" "$failed"
 echo "=== failed logs"; for u in $(systemctl list-units --failed --plain --no-legend | awk "{print \$1}"); do journalctl -b --no-pager -o cat -u $u | tail -8; done
 echo "=== ordering cycles"; ! journalctl -b --no-pager | grep -i 'ordering cycle' || fail "ordering cycle"
 echo "=== app"; active fliks-app; ps -o user,group,args | grep -E "[s]leep|[f]liks"; cat /etc/fliks-device; grep -E 'Groups|CapEff' /proc/"$(systemctl show -P MainPID fliks-app)"/status
+echo "=== under the system call filter"
+case $(systemctl --version) in *+SECCOMP*) ;; *) fail "systemd cannot filter system calls" ;; esac
+filtered() { awk '/^Seccomp:/ { print $2 }' "/proc/$1/status"; }
+want "the app's filter" 2 "$(filtered "$(systemctl show -P MainPID fliks-app)")"
+i=0; while ! grep -q '^journal=' /run/fliks/played && [ $i -lt 24 ]; do sleep 5; i=$((i + 1)); done
+cat /run/fliks/played
+for line in film=0 music=0 journal=0; do grep -qx "$line" /run/fliks/played || fail "under the app's filter: no $line"; done
+# 159 is a call the filter refused.
+! grep -qx app=159 /run/fliks/played || fail "the app was refused a call while starting"
 echo "=== services"; echo "no adapter here: bluetooth $(systemctl is-active bluetooth), bluealsa $(systemctl is-active bluealsa)"
 active NetworkManager dbus polkit systemd-timesyncd fliks-data fliks-confirm fliks-update.path fliks-erase.path fliks-trial.timer fliks-fetch.path fliks-fetch.timer
 echo "=== fetcher"
@@ -78,6 +109,43 @@ update=$(
 echo "$update"
 case $update in *"timed out: REBOOT"*"gone back: result=returned version=0.2.0 tries=1 default=a"*) ;; *) fail "a failed update did not go back" ;; esac
 case $update in *"kept: result=ok version=0.1.0 tries=0 default=b"*) ;; *) fail "the update was not kept" ;; esac
+echo "=== a system fetched and installed by the services"
+fetched=$(mktemp -d /run/fetch.XXXXXX); cd "$fetched" || exit
+mkdir -p serve/v1/pi4/stable bundle dt
+openssl ecparam -name prime256v1 -genkey -noout -out key; openssl ec -in key -pubout -out pub 2>/dev/null
+chmod 644 pub; mount --bind "$fetched/pub" /etc/fliks/update.pub
+for f in boot-a.vfat boot-b.vfat root.squashfs; do head -c 3000000 /dev/urandom > bundle/$f; done
+gzip bundle/boot-a.vfat bundle/boot-b.vfat
+members="boot-a.vfat.gz boot-b.vfat.gz root.squashfs"
+# The manifest says the bundle's size: settled first, then signed.
+size=0
+while :; do
+	{ printf 'format=1\nkind=os\nvariant=release\nversion=0.2.0\n'; grep '^model=' /etc/fliks-device
+	  printf 'url=https://os.fliks.media/bundle.tar\nsize=%s\n' $size; (cd bundle && sha256sum $members); } > bundle/manifest
+	openssl dgst -sha256 -sign key -out bundle/manifest.sig bundle/manifest
+	tar -C bundle -cf serve/bundle.tar manifest manifest.sig $members
+	new=$(wc -c < serve/bundle.tar); [ "$new" != $size ] || break; size=$new
+done
+cp bundle/manifest bundle/manifest.sig serve/v1/pi4/stable/
+# The box's update site, on itself: the fetcher checks the signature, not the certificate.
+printf '[req]\ndistinguished_name=d\n[d]\n' > cnf
+openssl req -config cnf -x509 -key key -subj /CN=os.fliks.media -days 1 -out cert
+(cd serve && exec openssl s_server -quiet -accept 443 -cert ../cert -key ../key -WWW) >/dev/null 2>&1 &
+server=$!
+printf '127.0.0.1 localhost os.fliks.media\n' > hosts; chmod 644 hosts; mount --bind "$fetched/hosts" /etc/hosts
+# The machine has no bootloader to restart into.
+/usr/libexec/fliks-boot set-default a
+printf '\000\000\000\002' > dt/partition; printf '\000\000\000\000' > dt/tryboot
+mkdir -p /run/systemd/system/fliks-update.service.d
+printf '[Service]\nEnvironment=FLIKS_DT=%s/dt FLIKS_REBOOT=true\n' "$fetched" > /run/systemd/system/fliks-update.service.d/test.conf
+systemctl daemon-reload
+touch /data/fliks/update/now
+i=0; while ! grep -qs '^net=' /data/update/state && [ $i -lt 36 ]; do sleep 5; i=$((i + 1)); done
+cat /run/fliks-fetch/status /data/update/state
+journalctl -b --no-pager -o cat -u fliks-fetch -u fliks-update | tail -8
+want "the fetcher" success "$(systemctl show -P Result fliks-fetch.service)"
+want "installed by the services" "version=0.2.0 tries=1" "$(grep -sE '^(version|tries)=' /data/update/state | tr '\n' ' ' | sed 's/ $//')"
+kill $server; umount /etc/hosts /etc/fliks/update.pub; cd / || exit
 echo "=== hardening"
 want ctrl-alt-del /dev/null "$(readlink /etc/systemd/system/ctrl-alt-del.target)"
 want "started for nothing" "" "$(systemctl list-units --no-legend --plain "systemd-report*" "systemd-pstore*" "systemd-network-generator*" "systemd-journald-audit*" | awk "{print \$1}" | tr "\n" " ")"
@@ -119,5 +187,7 @@ want "fliks-app in a crash loop" failed "$(systemctl is-failed fliks-app)"
 [ "$(systemctl show -P ExecMainStartTimestampMonotonic fliks-failed)" != 0 ] || fail "fliks-failed did not run"
 journalctl -b --no-pager -u fliks-failed | tail -5
 active fliks-retry.timer
+echo "=== refused system calls"
+! journalctl -b --no-pager | grep -E 'status=31|SIGSYS|type=1326|Bad system call' || fail "a system call was refused"
 echo "=== journal"; journalctl --disk-usage; journalctl -b -p err --no-pager | tail -30
 echo "=== end: $failures failures"

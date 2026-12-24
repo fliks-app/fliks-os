@@ -59,6 +59,15 @@ unknown=$(cd "$root" && find etc/systemd/system usr/lib/systemd/system -path '*.
 	sed 's|.*/||' | sort -u | while read -r u; do case $known in *" $u "*) ;; *) printf '%s ' "$u" ;; esac; done)
 [ -z "$unknown" ] || fail "units not in the list: $unknown"
 
+# Without the library systemd ignores every system call filter.
+[ -n "$(find "$root/usr/lib" -name 'libseccomp.so*')" ] || fail "no system call filtering"
+for u in fliks-app fliks-fetch; do
+	f=$(find "$root/etc/systemd/system" "$root/usr/lib/systemd/system" -name $u.service | head -n 1)
+	for line in SystemCallFilter=@system-service SystemCallErrorNumber=EPERM; do
+		grep -qx "$line" "$f" 2>/dev/null || fail "$u.service lacks $line"
+	done
+done
+
 grep -qx VARIANT=release "$root/etc/fliks/release" || fail "VARIANT is not release"
 cmp -s "$key" "$root/etc/fliks/update.pub" || fail "update key is not the release one"
 cmp -s "$spare" "$root/etc/fliks/update-spare.pub" || fail "spare key is not the release one"
