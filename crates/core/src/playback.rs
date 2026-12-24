@@ -1536,7 +1536,7 @@ impl Machine {
                 if client.turn() != turn {
                     return;
                 }
-                if client.exchange(turn, "PUT", &path, Some(&body)).is_ok_and(|(status, _)| !(502..=504).contains(&status)) {
+                if client.exchange(turn, "PUT", &path, Some(&body)).is_ok_and(|(status, bytes)| !refusal(status, &bytes).outage()) {
                     return;
                 }
             }
