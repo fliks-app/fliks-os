@@ -702,7 +702,7 @@ impl App {
             }
             let _ = slint::invoke_from_event_loop(move || {
                 with(|a| {
-                    if a.playing.is_none() && a.nav.top().is_some_and(|e| e.id == id) {
+                    if a.playing.is_none() && a.confirm.is_none() && a.nav.top().is_some_and(|e| e.id == id) {
                         a.open(Box::new(NetworkStep::lost()), Transition::Forward);
                     }
                 });
