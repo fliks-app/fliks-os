@@ -1,0 +1,6 @@
+config BR2_PACKAGE_NOTO_THAI
+	bool "noto-thai"
+	help
+	  Noto Sans Thai, Regular: DejaVu and WenQuanYi have no Thai.
+
+	  https://github.com/notofonts/thai

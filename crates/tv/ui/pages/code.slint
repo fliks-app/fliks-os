@@ -52,10 +52,11 @@ export component CodePage inherits Rectangle {
         }
     }
     Label {
-        x: 0;
+        x: Theme.page-margin;
         y: 688px;
-        width: parent.width;
+        width: parent.width - 2 * Theme.page-margin;
         height: 36px;
+        overflow: elide;
         horizontal-alignment: center;
         color: Theme.mu;
         text: CodeData.name;

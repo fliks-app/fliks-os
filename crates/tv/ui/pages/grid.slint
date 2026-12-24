@@ -239,6 +239,7 @@ export component GridPage inherits Rectangle {
                 quiet: true;
                 icon: @image-url("../icons/sliders-horizontal.svg");
                 focused: GridData.filter-focused;
+                text-max: 560px;
                 text: self.narrowed == "" ? (GridData.sorted ? self.order : @tr("Sort and filter"))
                     : GridData.sorted ? self.narrowed + " · " + self.order : self.narrowed;
             }

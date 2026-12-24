@@ -84,6 +84,8 @@ pub fn lines(delivery: &Delivery, health: &Health) -> Vec<StatLine> {
         }
         lines.extend(rate(Stat::Rate, "", health.audio_rate));
     }
+    // What the server does not know takes no line.
+    lines.retain(|l| l.label != Stat::Text || !l.value.is_empty() || l.rate > 0);
     lines
 }
 
@@ -113,5 +115,6 @@ mod tests {
         let delivery = Delivery { play_method: "DirectPlay".into(), ..Delivery::default() };
         let lines = lines(&delivery, &Health::default());
         assert!(lines.iter().any(|l| l.label == Stat::Direct) && !lines.iter().any(|l| l.label == Stat::Received));
+        assert!(!lines.iter().any(|l| l.label == Stat::Text && l.value.is_empty() && l.rate == 0));
     }
 }
