@@ -410,6 +410,12 @@ impl Video {
         !self.ready || ["seeking", "paused-for-cache"].iter().any(|p| self.mpv.get(p).is_some_and(|v| v == "yes"))
     }
 
+    /// Out of film while playing: not a load, nor a jump.
+    pub fn stalled(&self) -> bool {
+        let is = |p| self.mpv.get(p).is_some_and(|v| v == "yes");
+        self.ready && !is("seeking") && is("paused-for-cache")
+    }
+
     pub fn health(&self) -> Health {
         let count = |name| self.mpv.number::<u64>(name).unwrap_or(0);
         Health {

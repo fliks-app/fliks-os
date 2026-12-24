@@ -35,6 +35,7 @@ impl App {
             }
         };
         self.used();
+        self.keep_up(None);
         if wakes(&action) {
             self.wake();
         }

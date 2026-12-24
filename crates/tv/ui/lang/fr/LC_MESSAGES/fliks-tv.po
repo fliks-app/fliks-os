@@ -1371,3 +1371,31 @@ msgstr "Non"
 
 msgid "This TV accepts"
 msgstr "Cette TV accepte"
+
+msgid "Sleep timer: {}"
+msgstr "Minuterie : {}"
+
+msgid "End of film"
+msgstr "Fin du film"
+
+msgid "End of episode"
+msgstr "Fin de l’épisode"
+
+msgid "Sleep timer"
+msgstr "Minuterie d’arrêt"
+
+msgid "Switch to {}"
+msgstr "Passer en {}"
+
+msgid "Switch to {}, lighter"
+msgstr "Passer en {}, plus léger"
+
+msgid "Back: close"
+msgstr "Retour : fermer"
+
+msgid "Going to sleep · any button cancels"
+msgstr "Mise en veille · une touche annule"
+
+msgctxt "timer"
+msgid "Off"
+msgstr "Désactivée"
