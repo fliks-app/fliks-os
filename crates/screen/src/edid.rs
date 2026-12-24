@@ -10,7 +10,7 @@ pub(crate) struct Hdr {
 /// Reads the CTA-861 extensions: the HDR static metadata and the colorimetry data blocks.
 pub(crate) fn hdr(edid: &[u8]) -> Hdr {
     let (mut eotf, mut colorimetry) = (0u8, 0u8);
-    for block in edid.chunks_exact(128).skip(1).filter(|b| b[0] == 0x02) {
+    for block in edid.as_chunks::<128>().0.iter().skip(1).filter(|b| b[0] == 0x02) {
         // Data blocks end where the timings begin.
         let end = usize::from(block[2]).min(127);
         let mut at = 4;
