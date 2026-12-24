@@ -761,9 +761,6 @@ msgstr "Dolby et DTS vers l'ampli"
 msgid "Output"
 msgstr "Sortie"
 
-msgid "Sound delay"
-msgstr "Retard du son"
-
 msgid "Night mode"
 msgstr "Mode nuit"
 
@@ -771,7 +768,7 @@ msgid "Clearer voices"
 msgstr "Voix plus claires"
 
 msgid "Even volume"
-msgstr "Volume égal"
+msgstr "Même volume partout"
 
 # playback
 
