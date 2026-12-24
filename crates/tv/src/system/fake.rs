@@ -124,7 +124,7 @@ impl System for Fake {
             // A PC's own output: nothing here names a card.
             device: "auto".into(),
             passthrough_device: "auto".into(),
-            channels: Some(6),
+            channels: 6,
             formats: vec!["ac3", "eac3", "dts"],
         };
         let headsets = self.lock().devices.iter().filter(|d| d.kind == Kind::Headphones && d.connected).cloned().collect::<Vec<_>>();

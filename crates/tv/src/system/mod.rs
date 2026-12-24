@@ -40,6 +40,10 @@ pub trait System: Send + Sync {
 
     /// Where the sound can go. `hdmi` is the port the screen is on, from 1.
     fn outputs(&self, hdmi: Option<u32>) -> Vec<audio::Output>;
+    /// Told when outputs may have changed; `None` where nothing tells.
+    fn output_changes(&self) -> Option<audio::Changes> {
+        None
+    }
 
     /// Whether a phone can set the box up.
     fn phone_offered(&self) -> bool {

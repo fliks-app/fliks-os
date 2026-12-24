@@ -37,8 +37,8 @@ pub struct Volume {
 }
 
 impl Volume {
-    pub fn new(saved: Option<u8>) -> Self {
-        Self { level: Level { value: saved.unwrap_or(50).min(100), muted: false }, shown: false, timer: Timer::default() }
+    pub fn new() -> Self {
+        Self { level: Level { value: 50, muted: false }, shown: false, timer: Timer::default() }
     }
 
     pub fn level(&self) -> Level {
@@ -63,19 +63,22 @@ impl App {
 
     pub fn set_level(&mut self, level: Level) {
         (self.volume.level, self.volume.shown) = (level, true);
+        self.cx.sound.set_volume(level.value, &mut self.cx.prefs.settings.sound);
         self.video.set_volume(level);
         self.volume.timer.start(TimerMode::SingleShot, SHOWN, || with(App::hide_volume));
+    }
+
+    /// Takes the level kept for the output in use.
+    pub fn load_volume(&mut self) {
+        self.volume.level.value = self.cx.sound.volume(&self.cx.prefs.settings.sound);
+        self.video.set_volume(self.volume.level);
     }
 
     /// Saved here rather than at each press, to spare the card.
     fn hide_volume(&mut self) {
         self.volume.shown = false;
-        let value = Some(self.volume.level.value);
-        if self.cx.prefs.settings.volume != value {
-            self.cx.prefs.settings.volume = value;
-            if let Err(e) = self.cx.prefs.save() {
-                eprintln!("volume not saved: {e}");
-            }
+        if let Err(e) = self.cx.prefs.save() {
+            eprintln!("volume not saved: {e}");
         }
     }
 }
