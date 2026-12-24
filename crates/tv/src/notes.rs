@@ -1,6 +1,7 @@
 //! Each error and step of the system in the words the status line knows.
 
 use fliks_system::bluetooth::{self as bt, Step};
+use fliks_system::hosting::Problem;
 use fliks_system::network as net;
 
 use crate::Note;
@@ -49,4 +50,16 @@ pub fn step(step: Step) -> (Note, String) {
         Step::Ready => Note::Ready,
     };
     (note, String::new())
+}
+
+pub fn storage(problem: Problem) -> Note {
+    match problem {
+        Problem::Denied => Note::ShareDenied,
+        Problem::NotFound => Note::ShareNotFound,
+        Problem::Unreachable => Note::ShareUnreachable,
+        Problem::Unsupported => Note::ShareUnsupported,
+        Problem::NameTaken => Note::ShareTaken,
+        Problem::Busy => Note::DiskBusy,
+        Problem::Failed => Note::Failed,
+    }
 }

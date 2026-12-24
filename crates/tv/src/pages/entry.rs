@@ -11,6 +11,7 @@ use crate::{AppWindow, EntryData, Note, Screen, Title, draw};
 
 pub struct EntryPage {
     title: Title,
+    note: Note,
     keyboard: Keyboard,
     /// Which text this is, for the draft.
     which: String,
@@ -21,7 +22,12 @@ impl EntryPage {
     pub fn new(title: Title, text: &str) -> Self {
         let digits = matches!(title, Title::Address | Title::Gateway | Title::Dns);
         let keyboard = Keyboard::new(text, if digits { 2 } else { 0 }, true);
-        Self { title, keyboard, which: format!("{title:?} {text}"), chars: Rc::default() }
+        Self { title, note: Note::None, keyboard, which: format!("{title:?} {text}"), chars: Rc::default() }
+    }
+
+    /// What was wrong with the last text.
+    pub fn noted(self, note: Note) -> Self {
+        Self { note, ..self }
     }
 }
 
@@ -67,6 +73,6 @@ impl Page for EntryPage {
         data.set_secret(false);
         data.set_reveal_focused(false);
         data.set_submit(2);
-        data.set_note(Note::None);
+        data.set_note(self.note);
     }
 }

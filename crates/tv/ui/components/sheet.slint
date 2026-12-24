@@ -5,13 +5,14 @@ import { Icon, Label, Languages } from "basics.slint";
 import { Button } from "button.slint";
 import { KeyName, RemoteKey } from "remote.slint";
 
-export enum RowKind { card, item, header }
-export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, language, name, address, gateway, dns, mode, version, film, show, disc, song, playlist, screen, speaker, collection, heart, history }
+// `plain`: a row of a list that cannot be pressed.
+export enum RowKind { card, item, header, plain }
+export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, language, name, address, gateway, dns, mode, version, film, show, disc, song, playlist, screen, speaker, collection, heart, history, folder }
 export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output, audio-track, subtitles, tv, time, updates, help, episodes, actions, adjustments, own-server, disks, folders }
 export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
     reachable, unreachable, auto, fixed, going-back, replay, hides-spoilers, set-on, asks-then-sleeps, asks-then-stops,
-    ready, starting, updating, free, unreadable, denied,
+    ready, starting, updating, free, unreadable, denied, nas, computer, already-added, no-folder,
 }
 export enum Title {
     none, server, account, network, device-name, language, version, wired, wifi, address, gateway, dns, mode,
@@ -21,7 +22,7 @@ export enum Title {
     all-titles, collections, video-playlists, favourites, history, cast,
     // the box's own server
     place, place-existing, place-here, host-unavailable, host-box-old, host-no-internet, host-not-starting,
-    web-page, disk, disk-writable, disk-eject, network-folder, share-add, share-remove, share-host, share-path, share-user, share-password, server-delete,
+    web-page, disk, disk-writable, disk-eject, network-folder, share-add, share-type, share-remove, share-host, share-path, share-user, share-password, server-delete,
     // One block per settings section: add under its own comment.
     // picture
     resolution, automatic, match-rate, hdr, reduce-motion, keep-picture, manual,
@@ -90,6 +91,7 @@ export global TitleText {
             : title == Title.network-folder ? @tr("Network folder")
             : title == Title.share-add ? @tr("Add a network folder")
             : title == Title.share-remove ? @tr("Remove")
+            : title == Title.share-type ? @tr("Type the address")
             : title == Title.share-host ? @tr("Name or address of the NAS")
             : title == Title.share-path ? @tr("Name of the shared folder")
             : title == Title.share-user ? @tr("User (empty if none)")
@@ -281,6 +283,10 @@ export component RowView inherits Rectangle {
         : data.sub == Sub.free ? @tr("{} GB free", data.detail)
         : data.sub == Sub.unreadable ? @tr("This disk can't be read")
         : data.sub == Sub.denied ? @tr("Wrong user or password")
+        : data.sub == Sub.nas ? @tr("NAS")
+        : data.sub == Sub.computer ? @tr("Computer")
+        : data.sub == Sub.already-added ? @tr("Already added")
+        : data.sub == Sub.no-folder ? @tr("No shared folder")
         : data.sub == Sub.going-back ? @tr("Going back in {} s", data.text)
         : data.sub == Sub.replay ? @tr("Even when off, shown after going back up to 30 s")
         : data.sub == Sub.hides-spoilers ? @tr("For films and episodes not watched yet, on all your devices")
@@ -291,7 +297,7 @@ export component RowView inherits Rectangle {
     private property <string> said: sub-text == "" ? data.detail : data.detail == "" || data.sub == Sub.free ? sub-text : sub-text + " · " + data.detail;
     private property <string> second: said == "" ? RowHint.of(data.title) : said;
     // What cannot be pressed has no card.
-    private property <bool> plain: data.kind == RowKind.card;
+    private property <bool> plain: data.kind == RowKind.card || data.kind == RowKind.plain;
     private property <length> inset: plain ? 0px : 30px;
     private property <length> text-x: data.icon == RowIcon.none ? inset : inset + 66px;
 
@@ -353,6 +359,7 @@ export component RowView inherits Rectangle {
                 : data.icon == RowIcon.address || data.icon == RowIcon.dns ? @image-url("../icons/server.svg")
                 : data.icon == RowIcon.film ? @image-url("../icons/film.svg")
                 : data.icon == RowIcon.show ? @image-url("../icons/tv.svg")
+                : data.icon == RowIcon.folder ? @image-url("../icons/folder.svg")
                 : data.icon == RowIcon.disc ? @image-url("../icons/disc.svg")
                 : data.icon == RowIcon.song ? @image-url("../icons/eighth-notes.svg")
                 : data.icon == RowIcon.playlist ? @image-url("../icons/list-music.svg")

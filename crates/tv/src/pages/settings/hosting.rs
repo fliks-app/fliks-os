@@ -1,15 +1,14 @@
 //! The box's own server, in the "Server" section: on and off, its web page, the disks it reads.
 
-use fliks_system::hosting::{self, Disk, NewShare, Own, Problem, Share};
+use fliks_system::hosting::{self, Disk, Own, Problem, Share};
 use fliks_system::updates::State;
 
 use super::run;
 use super::server::Server;
-use crate::pages::entry::EntryPage;
-use crate::pages::{ChoicePage, Cmd, Cx, HostPage};
+use crate::pages::{ChoicePage, Cmd, Cx, HostPage, SharesPage};
 use crate::sheet::row;
 use crate::system::System;
-use crate::{Head, Note, Row, RowIcon, RowKind, Sub, Title};
+use crate::{Head, Note, Row, RowIcon, RowKind, Sub, Title, notes};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
@@ -29,10 +28,6 @@ enum Asking {
     Nothing,
     Disk(Disk),
     Share(String),
-    Host,
-    Path(NewShare),
-    User(NewShare),
-    Password(NewShare),
     Delete,
 }
 
@@ -79,18 +74,6 @@ fn gone(own: Option<&Own>) -> bool {
 
 fn gigabytes(bytes: u64) -> String {
     format!("{}", bytes / 1_000_000_000)
-}
-
-fn note(problem: Problem) -> Note {
-    match problem {
-        Problem::Denied => Note::ShareDenied,
-        Problem::NotFound => Note::ShareNotFound,
-        Problem::Unreachable => Note::ShareUnreachable,
-        Problem::Unsupported => Note::ShareUnsupported,
-        Problem::NameTaken => Note::ShareTaken,
-        Problem::Busy => Note::DiskBusy,
-        Problem::Failed => Note::Failed,
-    }
 }
 
 impl Hosting {
@@ -143,7 +126,7 @@ impl Hosting {
             move || work(sys.as_ref()),
             move |pane: &mut Server, cx, answer: Result<(), Problem>| {
                 pane.hosting.doing = false;
-                pane.hosting.note = answer.map_or_else(note, |()| done);
+                pane.hosting.note = answer.map_or_else(notes::storage, |()| done);
                 pane.hosting.refresh(cx);
             },
         );
@@ -166,11 +149,6 @@ impl Hosting {
                 }
             },
         );
-    }
-
-    fn type_in(&mut self, asking: Asking, title: Title, cx: &mut Cx) {
-        self.asking = asking;
-        cx.cmds.push(Cmd::Open(Box::new(EntryPage::new(title, ""))));
     }
 
     pub fn press(&mut self, item: &Item, cx: &mut Cx) {
@@ -201,7 +179,7 @@ impl Hosting {
                 self.asking = Asking::Share(name.clone());
                 cx.cmds.push(Cmd::Open(Box::new(ChoicePage::new(Title::NetworkFolder, vec![named(Title::ShareRemove)]))));
             }
-            Item::AddShare => self.type_in(Asking::Host, Title::ShareHost, cx),
+            Item::AddShare => cx.cmds.push(Cmd::Open(Box::new(SharesPage::default()))),
             Item::Delete => {
                 self.asking = Asking::Delete;
                 cx.cmds.push(Cmd::AskDeleteServer);
@@ -215,23 +193,6 @@ impl Hosting {
             Asking::Disk(disk) => self.act(cx, Note::DiskEjected, move |sys| sys.eject(&disk.name)),
             Asking::Share(name) => self.act(cx, Note::None, move |sys| sys.remove_share(&name)),
             Asking::Delete => self.delete(cx),
-            _ => {}
-        }
-    }
-
-    pub fn entered(&mut self, text: String, cx: &mut Cx) {
-        match std::mem::take(&mut self.asking) {
-            Asking::Host => self.type_in(Asking::Path(NewShare { host: text, ..NewShare::default() }), Title::SharePath, cx),
-            Asking::Path(share) => self.type_in(Asking::User(NewShare { path: text, ..share }), Title::ShareUser, cx),
-            Asking::User(share) if !text.is_empty() => {
-                self.type_in(Asking::Password(NewShare { user: text, ..share }), Title::SharePassword, cx);
-            }
-            // Open to everyone.
-            Asking::User(share) => self.act(cx, Note::Saved, move |sys| sys.add_share(&share)),
-            Asking::Password(share) => {
-                let share = NewShare { password: text, ..share };
-                self.act(cx, Note::Saved, move |sys| sys.add_share(&share));
-            }
             _ => {}
         }
     }

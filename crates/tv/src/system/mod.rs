@@ -17,7 +17,7 @@ use fliks_system::bluetooth::{self as bt, Step};
 use fliks_system::cec;
 use fliks_system::device;
 use fliks_system::health::Current;
-use fliks_system::hosting::{Disk, NewShare, Own, Problem, Share};
+use fliks_system::hosting::{Disk, Folder, Machine, NewShare, Own, Problem, Share};
 use fliks_system::input;
 use fliks_system::network::{self as net, Address, Link, Nearby, Security};
 use fliks_system::remotes::{DeviceId, UserMaps};
@@ -111,6 +111,12 @@ pub trait System: Send + Sync {
         Err(Problem::Failed)
     }
     fn set_writable(&self, _disk: &str, _on: bool) -> Result<(), Problem> {
+        Err(Problem::Failed)
+    }
+    fn machines(&self) -> Vec<Machine> {
+        Vec::new()
+    }
+    fn folders(&self, _address: &str, _user: &str, _password: &str) -> Result<Vec<Folder>, Problem> {
         Err(Problem::Failed)
     }
     fn add_share(&self, _share: &NewShare) -> Result<(), Problem> {

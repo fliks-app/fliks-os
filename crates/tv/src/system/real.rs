@@ -172,6 +172,14 @@ impl System for Real {
         hosting::set_writable(disk, on)
     }
 
+    fn machines(&self) -> Vec<hosting::Machine> {
+        hosting::machines()
+    }
+
+    fn folders(&self, address: &str, user: &str, password: &str) -> Result<Vec<hosting::Folder>, hosting::Problem> {
+        hosting::folders(address, user, password)
+    }
+
     fn add_share(&self, share: &hosting::NewShare) -> Result<(), hosting::Problem> {
         hosting::add_share(share)
     }

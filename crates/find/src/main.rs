@@ -72,7 +72,8 @@ struct Folder {
 /// What a machine calls itself, safe to draw: short, without control nor invisible characters.
 fn clean(name: &str) -> String {
     let hidden = |c: char| {
-        c.is_control() || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff0}'..='\u{ffff}' | '\u{e0000}'..)
+        c.is_control()
+            || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff0}'..='\u{ffff}' | '\u{e0000}'..)
     };
     let kept: String = name.chars().filter(|c| !hidden(*c)).take(64).collect();
     kept.trim().to_string()

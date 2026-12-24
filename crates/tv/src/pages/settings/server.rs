@@ -97,10 +97,6 @@ impl Pane for Server {
         self.hosting.note
     }
 
-    fn entered(&mut self, text: String, cx: &mut Cx) {
-        self.hosting.entered(text, cx);
-    }
-
     fn chosen(&mut self, index: usize, cx: &mut Cx) {
         self.hosting.chosen(index, cx);
     }

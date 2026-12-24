@@ -1,5 +1,10 @@
 //! The box's own Fliks server, asked of `fliks-storage` (`Server` and `SetServer`).
 
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::time::Duration;
+
+use serde::Deserialize;
 use zbus::blocking::{Connection, Proxy};
 
 use crate::bus::{Props, error_name, prop};
@@ -69,6 +74,8 @@ pub struct NewShare {
     pub path: String,
     pub user: String,
     pub password: String,
+    /// SMB when false.
+    pub nfs: bool,
 }
 
 impl NewShare {
@@ -140,12 +147,77 @@ pub fn set_writable(disk: &str, on: bool) -> Result<(), Problem> {
 
 /// Tried before it is kept. Waits on the network.
 pub fn add_share(share: &NewShare) -> Result<(), Problem> {
-    let NewShare { host, path, user, password } = share;
-    call("AddShare", &(share.name(), "smb", host, path, user, password, false))
+    let NewShare { host, path, user, password, nfs } = share;
+    let kind = if *nfs { "nfs" } else { "smb" };
+    call("AddShare", &(share.name(), kind, host, path, user, password, false))
 }
 
 pub fn remove_share(name: &str) -> Result<(), Problem> {
     call("RemoveShare", &name)
+}
+
+/// A machine of the home network that shares folders.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct Machine {
+    pub address: String,
+    pub name: String,
+    /// `nas`, `computer` or `unknown`.
+    pub kind: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct Folder {
+    /// `smb` or `nfs`.
+    pub kind: String,
+    pub path: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Found {
+    Machines(Vec<Machine>),
+    Folders(Vec<Folder>),
+    Problem(String),
+}
+
+/// `fliks-find` reads what the network says, apart from the app.
+fn find(question: serde_json::Value) -> Result<Found, Problem> {
+    let ask = || -> std::io::Result<Found> {
+        let mut socket = UnixStream::connect("/run/fliks-find.sock")?;
+        socket.set_read_timeout(Some(Duration::from_secs(30)))?;
+        socket.write_all(format!("{question}\n").as_bytes())?;
+        let mut answer = String::new();
+        socket.take(256 * 1024).read_to_string(&mut answer)?;
+        Ok(serde_json::from_str(&answer)?)
+    };
+    match ask() {
+        Ok(Found::Problem(problem)) => Err(match problem.as_str() {
+            "denied" => Problem::Denied,
+            "unreachable" => Problem::Unreachable,
+            _ => Problem::Failed,
+        }),
+        Ok(found) => Ok(found),
+        Err(e) => {
+            eprintln!("find: {e}");
+            Err(Problem::Failed)
+        }
+    }
+}
+
+/// Those that answer within about three seconds.
+pub fn machines() -> Vec<Machine> {
+    match find(serde_json::json!("machines")) {
+        Ok(Found::Machines(machines)) => machines,
+        _ => Vec::new(),
+    }
+}
+
+/// As a guest when `user` is empty.
+pub fn folders(address: &str, user: &str, password: &str) -> Result<Vec<Folder>, Problem> {
+    match find(serde_json::json!({"folders": {"address": address, "user": user, "password": password}}))? {
+        Found::Folders(folders) => Ok(folders),
+        _ => Err(Problem::Failed),
+    }
 }
 
 fn call<A, R>(method: &str, args: &A) -> Result<R, Problem>
