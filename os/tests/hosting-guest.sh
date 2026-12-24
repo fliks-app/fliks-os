@@ -140,16 +140,23 @@ state() { tr '\n' ' ' < /data/server/update/state; }
 for d in /dev/vd?; do [ "$(head -c10 "$d" | tr -d '\000')" = update.pub ] && updates=$d; done
 mkdir -p /run/keys /data/fliks/server; cp -a /etc/fliks/. /run/keys/; tar -xOf "$updates" update.pub > /run/keys/update.pub
 mount --bind /run/keys /etc/fliks
-give() { tar -xOf "$updates" "$1" > /data/fliks/server/part; mv /data/fliks/server/part /data/fliks/server/bundle.tar; }
+give() { systemctl reset-failed fliks-server-update 2>/dev/null; tar -xOf "$updates" "$1" > /data/fliks/server/part; mv /data/fliks/server/part /data/fliks/server/bundle.tar; }
+# Waits $1 s for $2, or until the update's service fails, whose journal then says why.
+ends() {
+	until_ok "$1" "{ $2; } || systemctl -q is-failed fliks-server-update"
+	eval "$2" && return
+	journalctl -b --no-pager -o cat -u fliks-server-update | tail -20; logs 20
+	fail "the update did not get there"
+}
 # Nobody watches: the engine must say so, through the token.
 start=$(up); give good.tar
-until_ok 900 '[ "$(at)" = 1.1.0 ] && grep -q result=ok /data/server/update/state' || { journalctl -b --no-pager -o cat -u fliks-server-update | tail -20; logs 20; }
+ends 900 '[ "$(at)" = 1.1.0 ] && grep -q result=ok /data/server/update/state'
 want "a newer one" "result=ok version=1.1.0 tries=0 " "$(state)"
 echo "update: $(($(up) - start)) s"
 case $(account) in *oken*) echo "ok   the account is still there" ;; *) fail "the account is gone" ;; esac
 # It changes the database, then does not start.
 start=$(up); give broken.tar
-until_ok 1200 'grep -q result=returned /data/server/update/state' || { journalctl -b --no-pager -o cat -u fliks-server-update | tail -20; logs 20; }
+ends 1200 'grep -q result=returned /data/server/update/state'
 want "a broken one" "1.1.0 result=returned version=1.2.0 tries=1 " "$(at) $(state)"
 ready 600 || { fail "the old one does not start"; logs 40; }
 echo "return: $(($(up) - start)) s"

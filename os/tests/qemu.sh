@@ -153,7 +153,7 @@ if [ "$suite" = hosting ]; then
 	# A port of its own and a stick, so that what the server shows and reads can be looked at.
 	log=$q/boot-hosting.log name=fliks-os-qemu-hosting
 	file=$(realpath "${FLIKS_SERVER_FILE:?the server file, a squashfs}")
-	"$os/tests/hosting-updates.sh" "$file" "$q/updates.img"
+	"$os/tests/hosting-updates.sh" "$file" "$images" "$q/updates.img"
 	truncate -s 64M "$q/stick.img"
 	docker run --rm --user "$(id -u):$(id -g)" -v "$q:/q" fliks-os-qemu:trixie sh -c '/sbin/mkfs.vfat -F 32 -n STICK /q/stick.img >/dev/null'
 	set -- "$@" -drive if=none,file=/server.squashfs,format=raw,id=d2,readonly=on -device virtio-blk-device,drive=d2 \

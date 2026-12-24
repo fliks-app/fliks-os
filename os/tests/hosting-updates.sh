@@ -1,16 +1,19 @@
 #!/bin/sh
-# Two signed updates of a server file, for tests/hosting-guest.sh: hosting-updates.sh SERVER_FILE OUT
+# Two signed updates of a server file, for tests/hosting-guest.sh: hosting-updates.sh SERVER_FILE IMAGES OUT
 # good.tar and again.tar are the same server; broken.tar changes the database like a migration, then never starts.
 set -eu
 os=$(cd "$(dirname "$0")/.." && pwd)
-file=$1 out=$2
+file=$1 images=$2 out=$3
+# A box only takes bundles of its own variant.
+variant=$(unsquashfs -cat "$images/rootfs.squashfs" etc/fliks/release | sed -n 's/^VARIANT=//p')
+[ "$variant" != dev ] || export FLIKS_DEV_BUNDLE=1
 t=$(mktemp -d "$(dirname "$out")/updates.XXXXXX")
 trap 'chmod -R u+rwX "$t"; rm -rf "$t"' EXIT
 mkdir "$t/images"
 FLIKS_KEY_PASS='' "$os/scripts/keygen.sh" "$t/key" >/dev/null 2>&1
 echo model=server-arm64 > "$t/images/fliks-device"
 bundle() {
-	printf 'VERSION=%s\nVARIANT=release\n' "$2" > "$t/images/release"
+	printf 'VERSION=%s\nVARIANT=%s\n' "$2" "$variant" > "$t/images/release"
 	FLIKS_KEY_PASS='' "$os/scripts/make-update.sh" "$t/images" "$2" "$t/key/update.key" "$t/$1.tar" https://example.org/x.tar >/dev/null
 }
 ln "$file" "$t/images/server.squashfs" 2>/dev/null || cp "$file" "$t/images/server.squashfs"
