@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use away::Away;
 use fliks_core::playback::{Load, Player, PlayerEvent, Position, SubtitleSource};
 use fliks_screen::mpv::{Happened, Left, Mpv, Surface};
-use fliks_screen::{Display, Screen, Transfer};
+use fliks_screen::{Display, Screen, Signal, Transfer};
 use fliks_system::audio::Mix;
 use jump::Jumps;
 use slint::{Timer, TimerMode};
@@ -187,6 +187,8 @@ impl Video {
                 ("hwdec", "drm,v4l2m2m"),
                 ("gpu-hwdec-interop", "drmprime-overlay"),
                 ("drm-drmprime-video-plane", "primary"),
+                // mpv calls every Dolby Vision picture PQ; the plane shows its base layer, HLG on an iPhone.
+                ("vf", "format:dolbyvision=no"),
                 ("gpu-shader-cache", "no"),
                 // mpv's default keeps 200 MiB of stream.
                 ("demuxer-max-bytes", demuxer.0),
@@ -242,11 +244,19 @@ impl Video {
         let Some(screen) = &self.screen else { return };
         // Asked of mpv: they are not among the followed values.
         let rate = self.mpv.ask("container-fps").and_then(|v| v.parse().ok());
-        let signal = match self.mpv.ask("video-params/gamma").as_deref() {
+        let transfer = match self.mpv.ask("video-params/gamma").as_deref() {
             Some("pq") => Some(Transfer::Pq),
             Some("hlg") => Some(Transfer::Hlg),
             _ => None,
         };
+        let signal = transfer.map(|transfer| {
+            let light = match transfer {
+                Transfer::Pq => light(|name| self.mpv.ask(name)?.parse().ok()),
+                // HLG has no mastering values of its own.
+                Transfer::Hlg => [0; 4],
+            };
+            Signal { transfer, light }
+        });
         if !screen.film(Some((rate, signal))) || self.position().paused {
             return;
         }
@@ -674,9 +684,28 @@ impl Drop for Video {
     }
 }
 
+/// The film's mastering values as [`Signal::light`] takes them.
+fn light(value: impl Fn(&str) -> Option<f64>) -> [u16; 4] {
+    let [max, min, cll, fall] = ["max-luma", "min-luma", "max-cll", "max-fall"].map(|n| value(&format!("video-params/{n}")).unwrap_or(0.0));
+    // mpv puts PQ's own ceiling where the film says nothing.
+    let max = if max < 9999.0 { max } else { 0.0 };
+    [max, min * 10000.0, cll, fall].map(|v| v.round() as u16)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_film_that_says_nothing_of_its_light_gets_none_made_up() {
+        let said = |values: [f64; 4]| {
+            light(move |name| ["max-luma", "min-luma", "max-cll", "max-fall"].iter().position(|n| name.ends_with(n)).map(|i| values[i]))
+        };
+        assert_eq!(said([4000.0, 0.005, 3800.0, 400.0]), [4000, 50, 3800, 400]);
+        // What mpv reports for a PQ film with no metadata.
+        assert_eq!(said([10000.0, 0.000001, 0.0, 0.0]), [0; 4]);
+        assert_eq!(light(|_| None), [0; 4]);
+    }
 
     #[test]
     fn a_turned_film_leaves_the_plane() {

@@ -17,7 +17,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 pub use backdrop::Pixels;
-pub use drm::Transfer;
+pub use drm::{Signal, Transfer};
 pub use modes::Choice;
 use modes::{Mode, Wanted};
 use mpv::{Mpv, Planes, Render, Surface};
@@ -53,7 +53,7 @@ struct Asked {
     /// The mode on trial, what to go back to and when.
     trial: Option<Trial>,
     /// The HDR signal of the film on screen.
-    signal: Option<Transfer>,
+    signal: Option<Signal>,
     /// When the film's rate and signal are let go.
     restore: Option<Instant>,
 }
@@ -89,14 +89,15 @@ impl Asked {
         self.trial.is_some_and(|(before, _)| before.0 == self.wanted.chosen || here.is_none_or(|(_, key)| current.is(key)))
     }
 
-    /// The film's signal, or HDR10 to look at while it is on trial.
-    fn shown_signal(&self) -> Option<Transfer> {
-        let trying = self.wanted.hdr.is_some() && self.trial.is_some_and(|(before, _)| before.1 != self.wanted.hdr);
-        self.signal.or(trying.then_some(Transfer::Pq))
+    /// The film's signal, or HDR10 to look at during a trial with HDR on.
+    fn shown_signal(&self) -> Option<Signal> {
+        // Any trial while HDR is on: a film will need this mode with HDR too.
+        let trying = self.wanted.hdr.is_some() && self.trial.is_some();
+        self.signal.or(trying.then_some(Signal { transfer: Transfer::Pq, light: [0; 4] }))
     }
 
     /// The film on screen, its rate and HDR signal; with none, what it asked for is let go a moment later.
-    fn film(&mut self, film: Option<(Option<f64>, Option<Transfer>)>, now: Instant) {
+    fn film(&mut self, film: Option<(Option<f64>, Option<Signal>)>, now: Instant) {
         match film {
             Some((rate, signal)) => {
                 let rate = rate.filter(|r| self.match_rate && *r > 0.0);
@@ -432,7 +433,7 @@ impl Screen {
 
     /// The film on screen, as its images per second and HDR signal, or none; true when the screen is
     /// about to change for it.
-    pub fn film(&self, film: Option<(Option<f64>, Option<Transfer>)>) -> bool {
+    pub fn film(&self, film: Option<(Option<f64>, Option<Signal>)>) -> bool {
         let before = self.0.asked.get().signal;
         self.ask(|a| a.film(film, Instant::now()));
         if film.is_none() {
@@ -487,6 +488,8 @@ impl Screen {
 mod tests {
     use super::*;
 
+    const PQ: Signal = Signal { transfer: Transfer::Pq, light: [0; 4] };
+
     #[test]
     fn a_trial_and_a_film_end_by_themselves() {
         let (now, later) = (Instant::now(), Instant::now() + Duration::from_secs(60));
@@ -527,9 +530,9 @@ mod tests {
     fn a_film_with_no_signal_is_not_the_same_as_no_film() {
         let now = Instant::now();
         let mut asked = Asked::default();
-        asked.film(Some((Some(24.0), Some(Transfer::Pq))), now);
+        asked.film(Some((Some(24.0), Some(PQ))), now);
         asked.film(None, now);
-        assert!(asked.signal == Some(Transfer::Pq) && asked.restore.is_some(), "held for the next film");
+        assert!(asked.signal == Some(PQ) && asked.restore.is_some(), "held for the next film");
         // An SDR film drops it at once, rate matched or not.
         asked.film(Some((Some(24.0), None)), now);
         assert!(asked.signal.is_none() && asked.restore.is_none() && asked.wanted.film.is_none());
@@ -541,9 +544,14 @@ mod tests {
         let mut asked = Asked::default();
         asked.try_out(now);
         asked.wanted.hdr = Some(7);
-        assert_eq!(asked.shown_signal(), Some(Transfer::Pq));
+        assert_eq!(asked.shown_signal(), Some(PQ));
         assert!(asked.wanted.hdr_on(Some(7)) && !asked.wanted.hdr_on(Some(8)) && !asked.wanted.hdr_on(None));
         assert!(asked.tick(now + TRIAL));
         assert!(asked.wanted.hdr.is_none() && asked.shown_signal().is_none());
+        // A mode tried with HDR kept is shown in HDR.
+        asked.wanted.hdr = Some(7);
+        assert_eq!(asked.shown_signal(), None);
+        asked.try_out(now);
+        assert_eq!(asked.shown_signal(), Some(PQ));
     }
 }

@@ -1,14 +1,9 @@
 //! What the screen's own description (EDID) says it takes of HDR.
 
-/// The HDR signals the screen takes, in BT.2020.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Hdr {
-    pub pq: bool,
-    pub hlg: bool,
-}
-
-/// Reads the CTA-861 extensions: the HDR static metadata and the colorimetry data blocks.
-pub(crate) fn hdr(edid: &[u8]) -> Hdr {
+/// Whether the screen takes HDR10 and HLG in BT.2020, from the CTA-861 static metadata and colorimetry blocks.
+///
+/// Both or neither: the server has one answer for "HDR", and then sends either kind untouched.
+pub(crate) fn hdr(edid: &[u8]) -> bool {
     let (mut eotf, mut colorimetry) = (0u8, 0u8);
     for block in edid.as_chunks::<128>().0.iter().skip(1).filter(|b| b[0] == 0x02) {
         // Data blocks end where the timings begin.
@@ -25,11 +20,8 @@ pub(crate) fn hdr(edid: &[u8]) -> Hdr {
             at += 1 + len;
         }
     }
-    // Bit 7: BT.2020 RGB, what we send.
-    if colorimetry & 0x80 == 0 {
-        return Hdr::default();
-    }
-    Hdr { pq: eotf & 0x04 != 0, hlg: eotf & 0x08 != 0 }
+    // Colorimetry bit 7 is BT.2020 RGB, what we send; EOTF bits 2 and 3 are PQ and HLG.
+    colorimetry & 0x80 != 0 && eotf & 0x0c == 0x0c
 }
 
 #[cfg(test)]
@@ -39,12 +31,17 @@ mod tests {
     #[test]
     fn real_screens_say_what_they_take() {
         let tv = include_bytes!("../testdata/hisense-55u8k.edid");
-        assert_eq!(hdr(tv), Hdr { pq: true, hlg: true });
+        assert!(hdr(tv));
         // An HDR block that only lists SDR.
-        assert_eq!(hdr(include_bytes!("../testdata/vizio-d40fj09.edid")), Hdr::default());
+        assert!(!hdr(include_bytes!("../testdata/vizio-d40fj09.edid")));
         // A monitor with no extension.
-        assert_eq!(hdr(include_bytes!("../testdata/dell-2408wfp-dp.edid")), Hdr::default());
-        assert_eq!(hdr(&tv[..200]), Hdr::default());
-        assert_eq!(hdr(&[]), Hdr::default());
+        assert!(!hdr(include_bytes!("../testdata/dell-2408wfp-dp.edid")));
+        assert!(!hdr(&tv[..200]));
+        assert!(!hdr(&[]));
+        // HDR10 without HLG.
+        let mut pq_only = tv.to_vec();
+        let at = pq_only.windows(2).position(|w| w == [0x06, 0x0d]).expect("the HDR block");
+        pq_only[at + 1] = 0x05;
+        assert!(!hdr(&pq_only));
     }
 }

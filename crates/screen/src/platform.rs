@@ -301,7 +301,7 @@ impl Loop {
             }
         }
         self.place_backdrop(&request)?;
-        self.shared.egl.set_signal(self.output.signal());
+        self.shared.egl.set_signal(self.output.signal().map(|s| s.transfer));
         // mpv adds its video plane to this request while the frame is drawn.
         self.shared.request.set(request.as_ptr().cast());
         let planned = request.len();
