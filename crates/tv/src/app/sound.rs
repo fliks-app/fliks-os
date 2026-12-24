@@ -59,7 +59,7 @@ impl App {
         }
         self.video.display(display);
         // Music on a headset is left alone.
-        if display.plugged && self.heard_on_tv() {
+        if display.plugged && display.shown && self.heard_on_tv() {
             self.video.reload_sound();
         }
     }

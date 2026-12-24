@@ -217,7 +217,7 @@ impl App {
 
     /// The box's picture, off while it sleeps.
     fn switch_output(&self, on: bool) {
-        if let Some(screen) = &self.screen {
+        if let Some(screen) = &self.cx.screen {
             screen.set_off(!on);
         }
     }

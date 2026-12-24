@@ -1,4 +1,5 @@
 use fliks_core::focus::Key;
+use fliks_screen::Choice;
 use fliks_screen::modes::Mode;
 
 use super::Pane;
@@ -19,7 +20,9 @@ enum Item {
 
 /// The mode shown until it is kept.
 struct Trial {
-    chosen: Option<Key3>,
+    chosen: Option<Choice>,
+    /// What was stored before, put back unless the new one is kept.
+    before: Option<Choice>,
     keep: bool,
 }
 
@@ -36,6 +39,11 @@ impl Default for Picture {
         cursor.set(vec![Item::Resolution, Item::Rate], Vec::new());
         Self { cursor, offered: Vec::new(), trial: None }
     }
+}
+
+/// The stored mode, when it was chosen on the screen `tv`.
+fn here(chosen: Option<Choice>, tv: Option<u64>) -> Option<Key3> {
+    chosen.filter(|c| Some(c.0) == tv).map(|c| c.1)
 }
 
 fn size((width, height, _): Key3) -> String {
@@ -82,13 +90,12 @@ impl Pane for Picture {
                 Key::Left => trial.keep = false,
                 Key::Right => trial.keep = true,
                 Key::Ok => {
-                    if trial.keep {
-                        screen.keep();
-                        cx.prefs.settings.resolution = trial.chosen;
-                        cx.save_prefs();
-                    } else {
+                    let kept = trial.keep && screen.keep();
+                    if !trial.keep {
                         screen.revert();
                     }
+                    cx.prefs.settings.resolution = if kept { trial.chosen } else { trial.before };
+                    cx.save_prefs();
                     self.trial = None;
                 }
                 _ => {}
@@ -101,7 +108,7 @@ impl Pane for Picture {
         match self.cursor.current() {
             Some(Item::Resolution) => {
                 self.offered = offered(&screen.modes().0);
-                let rows = options(&self.offered, cx.prefs.settings.resolution);
+                let rows = options(&self.offered, here(cx.prefs.settings.resolution, screen.tv()));
                 cx.cmds.push(Cmd::Open(Box::new(ChoicePage::new(Title::Resolution, rows))));
             }
             Some(Item::Rate) => {
@@ -117,19 +124,28 @@ impl Pane for Picture {
 
     fn chosen(&mut self, index: usize, cx: &mut Cx) {
         let Some(screen) = &cx.screen else { return };
-        let chosen = index.checked_sub(1).and_then(|i| self.offered.get(i).copied());
+        let mode = index.checked_sub(1).and_then(|i| self.offered.get(i).copied());
+        let chosen = mode.zip(screen.tv()).map(|(mode, tv)| (tv, mode));
+        // Nothing stored during the trial: a restart in the middle of it is automatic.
+        let before = std::mem::take(&mut cx.prefs.settings.resolution);
         screen.try_mode(chosen);
-        self.trial = Some(Trial { chosen, keep: false });
+        cx.save_prefs();
+        self.trial = Some(Trial { chosen, before, keep: false });
     }
 
     fn draw(&mut self, sheet: &mut Sheet, focused: bool, cx: &mut Cx) -> Note {
-        let Some(screen) = &cx.screen else { return Note::None };
+        let Some(screen) = cx.screen.clone() else { return Note::None };
         let (modes, current) = screen.modes();
         let left = screen.trial_left();
-        if left.is_none() {
-            self.trial = None;
+        // Ran out, or the screen refused it.
+        if left.is_none()
+            && let Some(trial) = self.trial.take()
+        {
+            cx.prefs.settings.resolution = trial.before;
+            cx.save_prefs();
         }
         let chosen = self.trial.as_ref().map_or(cx.prefs.settings.resolution, |t| t.chosen);
+        let chosen = here(chosen, screen.tv());
         let resolution = choice(Title::Resolution, &options(&offered(&modes), chosen));
         let rate = Row { title: Title::MatchRate, switch: true, on: cx.prefs.match_rate(), ..row() };
         let current = current.key();

@@ -16,12 +16,15 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 pub use backdrop::Pixels;
+pub use modes::Choice;
 use modes::{Mode, Wanted};
 use mpv::{Mpv, Planes, Render, Surface};
 
 /// What a plug or an unplug changed.
 #[derive(Clone, Copy)]
 pub struct Display {
+    /// The screen is showing its mode, not about to change it.
+    pub shown: bool,
     pub plugged: bool,
     /// The number of the HDMI port in use, from 1.
     pub hdmi: Option<u32>,
@@ -37,7 +40,7 @@ pub const TRIAL: Duration = Duration::from_secs(15);
 const RESTORE: Duration = Duration::from_secs(2);
 
 /// The choice to go back to, and when.
-type Trial = (Option<(u32, u32, u32)>, Instant);
+type Trial = (Option<Choice>, Instant);
 
 /// What is asked of the screen.
 #[derive(Clone, Copy, Default)]
@@ -54,16 +57,19 @@ struct Asked {
 impl Asked {
     /// Applies what is due; true when `wanted` changed.
     fn tick(&mut self, now: Instant) -> bool {
-        let mut changed = false;
-        if let Some((before, _)) = self.trial.take_if(|(_, until)| now >= *until) {
-            self.wanted.chosen = before;
-            changed = true;
-        }
+        let mut changed = self.trial.is_some_and(|(_, until)| now >= until) && self.revert();
         if self.restore.take_if(|at| now >= *at).is_some() {
             self.wanted.film = None;
             changed = true;
         }
         changed
+    }
+
+    /// Back to the choice before the trial; false when none was on.
+    fn revert(&mut self) -> bool {
+        let Some((before, _)) = self.trial.take() else { return false };
+        self.wanted.chosen = before;
+        true
     }
 
     fn deadline(&self) -> Option<Instant> {
@@ -142,7 +148,7 @@ struct Shared {
     /// `asked` changed: the loop has to look.
     reconsider: Cell<bool>,
     /// The screen's modes and the one in use.
-    modes: RefCell<(Vec<Mode>, Mode)>,
+    modes: RefCell<drm::Modes>,
 }
 
 impl Shared {
@@ -279,7 +285,13 @@ impl Screen {
 
     /// The modes of the screen, empty when there is none, and the one in use.
     pub fn modes(&self) -> (Vec<Mode>, Mode) {
-        self.0.modes.borrow().clone()
+        let modes = self.0.modes.borrow();
+        (modes.0.iter().map(|o| o.mode).collect(), modes.1)
+    }
+
+    /// Which screen is there, to keep a choice made on it.
+    pub fn tv(&self) -> Option<u64> {
+        self.0.modes.borrow().2
     }
 
     fn ask(&self, change: impl FnOnce(&mut Asked)) {
@@ -292,7 +304,7 @@ impl Screen {
     }
 
     /// The user's standing choice: a mode as [`Mode::key`], none for automatic.
-    pub fn prefer(&self, chosen: Option<(u32, u32, u32)>, match_rate: bool) {
+    pub fn prefer(&self, chosen: Option<Choice>, match_rate: bool) {
         self.ask(|a| {
             (a.wanted.chosen, a.match_rate, a.trial) = (chosen, match_rate, None);
             a.wanted.film = a.wanted.film.filter(|_| match_rate);
@@ -300,7 +312,7 @@ impl Screen {
     }
 
     /// Shows a mode for [`TRIAL`], then goes back unless [`Screen::keep`] is called.
-    pub fn try_mode(&self, chosen: Option<(u32, u32, u32)>) {
+    pub fn try_mode(&self, chosen: Option<Choice>) {
         self.ask(|a| {
             let before = a.trial.map_or(a.wanted.chosen, |t| t.0);
             (a.wanted.chosen, a.trial) = (chosen, Some((before, Instant::now() + TRIAL)));
@@ -313,16 +325,23 @@ impl Screen {
         Some(until.saturating_duration_since(Instant::now()).as_millis().div_ceil(1000) as u64)
     }
 
-    pub fn keep(&self) {
-        self.ask(|a| a.trial = None);
+    /// Ends the trial on its mode; false, and back to the one before, when that was never shown.
+    pub fn keep(&self) -> bool {
+        let asked = self.0.asked.get();
+        let current = self.modes().1;
+        let shown = asked.trial.is_some() && asked.wanted.chosen.is_none_or(|(_, key)| current.is(key));
+        self.ask(|a| {
+            if shown {
+                a.trial = None;
+            } else {
+                a.revert();
+            }
+        });
+        shown
     }
 
     pub fn revert(&self) {
-        self.ask(|a| {
-            if let Some((before, _)) = a.trial.take() {
-                a.wanted.chosen = before;
-            }
-        });
+        self.ask(|a| drop(a.revert()));
     }
 
     /// A film of `rate` images per second is on screen; true when the screen is about to change for it.
@@ -334,9 +353,9 @@ impl Screen {
             }
             return false;
         };
-        let (modes, current) = self.modes();
         self.ask(|a| (a.wanted.film, a.restore) = (Some(rate), None));
-        modes::would_change(&modes, current, Wanted { film: Some(rate), ..asked.wanted })
+        let modes = self.0.modes.borrow();
+        modes::would_change(&modes.0, modes.2, modes.1, Wanted { film: Some(rate), ..asked.wanted })
     }
 
     /// Puts mpv's picture under the UI, on its own plane, while the surface is active.
@@ -376,5 +395,27 @@ impl Screen {
         if self.0.ui_visible.replace(visible) != visible {
             self.0.dirty.set(true);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_trial_and_a_film_end_by_themselves() {
+        let (now, later) = (Instant::now(), Instant::now() + Duration::from_secs(60));
+        let choice = Some((1, (1920, 1080, 6000)));
+        let mut asked = Asked::default();
+        (asked.wanted.chosen, asked.trial, asked.restore) = (choice, Some((None, later)), Some(later));
+        asked.wanted.film = Some(24.0);
+        assert!(!asked.tick(now));
+        assert!(asked.tick(later));
+        assert!(asked.wanted.chosen.is_none() && asked.wanted.film.is_none() && asked.deadline().is_none());
+        // A refused mode ends the trial the same way, and only a trial.
+        (asked.wanted.chosen, asked.trial) = (choice, Some((None, later)));
+        assert!(asked.revert() && asked.wanted.chosen.is_none());
+        asked.wanted.chosen = choice;
+        assert!(!asked.revert() && asked.wanted.chosen == choice);
     }
 }

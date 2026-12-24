@@ -36,9 +36,9 @@ pub struct Settings {
     pub power: crate::app::standby::Power,
     /// How the libraries are sorted, by [`fliks_core::memory::account`].
     pub sorts: BTreeMap<String, u8>,
-    /// Width, height and hundredths of a hertz; automatic when absent.
-    pub resolution: Option<(u32, u32, u32)>,
-    /// On when never chosen.
+    /// A mode chosen by hand and the screen it was kept on; automatic when absent.
+    pub resolution: Option<fliks_screen::Choice>,
+    /// Off when never chosen: the TV's sound after a change of rate is not proven.
     pub match_rate: Option<bool>,
     /// What a newer version wrote, kept for when it comes back.
     #[serde(flatten)]
@@ -144,7 +144,7 @@ impl Prefs {
 
     /// Whether a film gets the screen's rate to match its own.
     pub fn match_rate(&self) -> bool {
-        self.settings.match_rate.unwrap_or(true)
+        self.settings.match_rate.unwrap_or(false)
     }
 
     pub fn french(&self) -> bool {
