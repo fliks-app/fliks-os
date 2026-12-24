@@ -51,6 +51,8 @@ pub struct Playback {
     /// Preferred languages, by [`fliks_core::memory::account`].
     pub languages: BTreeMap<String, tracks::Prefs>,
     pub subtitles: SubtitleStyle,
+    /// The quality picked in the player, for the whole box like the web's; absent is full quality.
+    pub quality: Option<String>,
     pub skip_intro: bool,
     pub skip_credits: bool,
     pub next_episode: bool,
@@ -64,6 +66,7 @@ impl Default for Playback {
         Self {
             languages: BTreeMap::new(),
             subtitles: SubtitleStyle::default(),
+            quality: None,
             skip_intro: false,
             skip_credits: false,
             next_episode: true,

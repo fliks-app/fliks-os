@@ -10,7 +10,8 @@ const MEDIA: &str = r#"{"id":5,"originalLanguage":"en","files":[
     {"id":11,"episodeId":2},{"id":12,"episodeId":3}],
     "seasons":[{"seasonNumber":1,"episodes":[{"id":3,"episodeNumber":2,"title":"Two"},{"id":2,"episodeNumber":1}]}]}"#;
 const SUBS: &str = r#"[{"id":40,"mediaFileId":9,"language":"fre","codec":"hdmv_pgs_subtitle","streamIndex":3,"burnIn":true},
-    {"id":41,"mediaFileId":9,"language":"fre","codec":"subrip","relativePath":"a.srt"}]"#;
+    {"id":41,"mediaFileId":9,"language":"fre","codec":"subrip","relativePath":"a.srt"},
+    {"id":42,"mediaFileId":9,"language":"ger","codec":"hdmv_pgs_subtitle","streamIndex":4}]"#;
 
 /// What the fake server answers, changed by the tests while it runs.
 #[derive(Default)]
@@ -19,6 +20,8 @@ struct Server {
     lost: AtomicBool,
     superseded: AtomicBool,
     transcode: AtomicBool,
+    /// No conversion to a chosen quality, as with every conversion slot taken.
+    busy: AtomicBool,
     refuse: Mutex<Option<(u16, &'static str)>>,
     signed_out: AtomicBool,
     /// The state and token routes answer as a server that is away.
@@ -73,6 +76,9 @@ fn server(name: &str) -> (Arc<Server>, Arc<Client>) {
             p if p.ends_with("/playback-info") => {
                 if let Some((status, body)) = *state.refuse.lock().unwrap() {
                     return (status, body.into());
+                }
+                if state.busy.load(Ordering::SeqCst) && target.contains("startQuality") {
+                    return (409, r#"{"code":"transcode_user_at_capacity"}"#.into());
                 }
                 let n = state.count("POST /api/stream/");
                 let file = p.split('/').nth(3).unwrap();
@@ -303,6 +309,76 @@ fn a_subtitle_the_player_cannot_get_is_burned_in() {
     m.handle(Command::Subtitle(Some(0)), Instant::now());
     let next = std::iter::from_fn(|| updates.try_recv().ok()).find(|u| !matches!(u, Update::Reopening | Update::Reconnecting));
     assert!(matches!(next, Some(Update::Subtitle(Some(SubtitleSource::Embedded(3)), Some(0)))));
+    cleanup(&client);
+}
+
+#[test]
+fn a_picture_picked_by_default_never_asks_for_a_conversion_and_comes_back() {
+    let (server, client) = server("picture");
+    server.transcode.store(true, Ordering::SeqCst);
+    let prefs = Prefs { subtitle_mode: SubtitleMode::Always, subtitle_language: Some("de".into()), ..Default::default() };
+    let (mut m, updates) = machine(&client, Request { prefs, ..film() });
+    let converted = opened(&updates);
+    assert_eq!((converted.info.subtitle_index, converted.subtitle.is_none()), (None, true));
+    assert!(!server.last("POST /api/stream/9/playback-info").0.contains("burnInSubtitleId"));
+
+    server.transcode.store(false, Ordering::SeqCst);
+    m.handle(Command::Quality(Some("720p".into())), Instant::now());
+    assert!(matches!(opened(&updates).subtitle, Some(SubtitleSource::Embedded(4))));
+    cleanup(&client);
+}
+
+#[test]
+fn a_picture_picked_by_hand_is_burned_into_a_converted_film() {
+    let (server, client) = server("by-hand");
+    server.transcode.store(true, Ordering::SeqCst);
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    m.handle(Command::Subtitle(Some(0)), Instant::now());
+    assert_eq!(opened(&updates).info.subtitle_index, Some(0));
+    assert!(server.last("POST /api/stream/9/playback-info").0.contains("burnInSubtitleId=40"));
+    cleanup(&client);
+}
+
+#[test]
+fn a_quality_the_server_cannot_convert_to_gives_way_to_the_file() {
+    let (server, client) = server("busy");
+    server.busy.store(true, Ordering::SeqCst);
+    let (_m, updates) = machine(&client, Request { quality: Some("720p".into()), ..film() });
+    let first = opened(&updates);
+    assert!(first.info.direct_play && first.info.quality_refused);
+    cleanup(&client);
+}
+
+#[test]
+fn a_conversion_that_never_shows_gives_way_on_its_second_failure() {
+    let (server, client) = server("crashing");
+    let (mut m, updates) = machine(&client, Request { quality: Some("720p".into()), ..film() });
+    opened(&updates);
+    let asked = || server.last("POST /api/stream/9/playback-info").0.contains("startQuality");
+    player_failed(&mut m, Instant::now());
+    opened(&updates);
+    assert!(asked() && !m.info.quality_refused);
+    player_failed(&mut m, Instant::now());
+    opened(&updates);
+    assert!(!asked() && m.info.quality_refused);
+    cleanup(&client);
+}
+
+#[test]
+fn a_quality_that_has_shown_a_picture_is_kept() {
+    let (server, client) = server("weak-wifi");
+    let (mut m, updates) = machine(&client, Request { quality: Some("720p".into()), ..film() });
+    opened(&updates);
+    report(&mut m, 126.0, false, Instant::now());
+    for _ in 0..ATTEMPTS {
+        player_failed(&mut m, Instant::now());
+        opened(&updates);
+    }
+    player_failed(&mut m, Instant::now());
+    assert_eq!(failure(&updates), PlaybackError::Lost);
+    assert!(!m.info.quality_refused);
+    assert!(server.last("POST /api/stream/9/playback-info").0.contains("startQuality"));
     cleanup(&client);
 }
 
