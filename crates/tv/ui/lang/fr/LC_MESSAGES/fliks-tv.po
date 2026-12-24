@@ -1064,3 +1064,9 @@ msgstr "Saisissez ce nombre sur le téléphone"
 
 msgid "Press a button on your remote"
 msgstr "Appuyez sur une touche de votre télécommande"
+
+msgid "Remote reset? Press OK on the TV’s remote"
+msgstr "Télécommande réinitialisée ? Appuyez sur OK sur celle de la TV"
+
+msgid "{} s left"
+msgstr "Encore {} s"

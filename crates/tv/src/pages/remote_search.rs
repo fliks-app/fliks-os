@@ -25,8 +25,8 @@ pub struct RemoteSearch {
     pub code: String,
     /// No control works over Bluetooth: one is being looked for.
     pub wanted: bool,
-    /// Unattended: paired remotes first, and forgotten only once they keep refusing.
-    pub keep: bool,
+    /// Nobody asked for this search: see `pick` and `forgets`.
+    pub unattended: bool,
     /// Times a remote on the air refused its pairing.
     refused: u32,
     attempt: u32,
@@ -36,12 +36,13 @@ pub struct RemoteSearch {
     sys: Option<Arc<dyn System>>,
 }
 
-/// New remotes first, or paired ones with `keep`, which then waits for one to be on the air.
-/// Each failure passes to the next.
-fn pick(devices: &[Device], failures: usize, keep: bool) -> Option<Device> {
-    let wanted = |d: &&Device| d.kind == Kind::Remote && !d.ready && (!keep || !d.paired || d.seen);
-    let mut remotes: Vec<_> = devices.iter().filter(wanted).collect();
-    remotes.sort_by_key(|d| d.paired != keep);
+/// New remotes first, then the paired ones; each failure passes to the next. Unattended, a box that
+/// knows a remote only takes that one back, and another box only takes a new one close to it.
+fn pick(devices: &[Device], failures: usize, unattended: bool) -> Option<Device> {
+    let known = devices.iter().any(|d| d.kind == Kind::Remote && d.paired);
+    let allowed = |d: &Device| !unattended || if known { d.paired && d.seen } else { d.near };
+    let mut remotes: Vec<_> = devices.iter().filter(|d| d.kind == Kind::Remote && !d.ready && allowed(d)).collect();
+    remotes.sort_by_key(|d| d.paired);
     remotes.get(failures.checked_rem(remotes.len())?).map(|&d| d.clone())
 }
 
@@ -87,7 +88,7 @@ impl RemoteSearch {
                 };
                 search.wanted = wanted;
                 search.note = if wanted { Note::Searching } else { Note::None };
-                if let Some(remote) = pick(&state.devices, search.failures, search.keep).filter(|_| wanted) {
+                if let Some(remote) = pick(&state.devices, search.failures, search.unattended).filter(|_| wanted) {
                     search.attempt += 1;
                     search.note = Note::Pairing;
                     let address = remote.address.clone();
@@ -122,11 +123,16 @@ fn done<P: Searches>(page: &mut P, cx: &mut Cx, attempt: u32, result: Result<(),
     // A remote that was reset is on the air but refuses its old pairing: start over.
     let Some(remote) = search.target.take().filter(|d| d.paired && d.seen) else { return };
     search.refused += 1;
-    if !search.keep || search.refused >= 3 {
+    if forgets(search.unattended, search.refused) {
         search.refused = 0;
         let sys = cx.sys.clone();
         std::thread::spawn(move || sys.forget_device(&remote.address, &[]));
     }
+}
+
+/// An imitation nearby can refuse in a remote's name: only a person who is there loses a pairing.
+fn forgets(unattended: bool, refused: u32) -> bool {
+    !unattended && refused >= 3
 }
 
 impl Drop for RemoteSearch {
@@ -150,12 +156,22 @@ mod tests {
             battery: None,
             ready,
             seen: false,
+            near: false,
         };
         let devices = [remote("old", true, false), remote("works", true, true), remote("new", false, false)];
         let picked = |n| pick(&devices, n, false).map(|d| d.address);
         assert_eq!([picked(0), picked(1), picked(2)].map(Option::unwrap), ["new", "old", "new"]);
         assert_eq!(pick(&[], 3, false), None);
-        // A paired remote that is silent is left alone.
-        assert_eq!(pick(&devices, 0, true).map(|d| d.address).unwrap(), "new");
+        // Unattended with a known remote: never a new one, however close, and the known one once heard.
+        let mut devices = devices;
+        devices[2].near = true;
+        assert!(pick(&devices, 0, true).is_none());
+        devices[0].seen = true;
+        assert_eq!(pick(&devices, 1, true).map(|d| d.address).unwrap(), "old");
+        // Unattended with none known: only a close one.
+        assert_eq!(pick(&devices[2..], 0, true).map(|d| d.address).unwrap(), "new");
+        devices[2].near = false;
+        assert!(pick(&devices[2..], 0, true).is_none());
+        assert!(!forgets(true, 100) && !forgets(false, 2) && forgets(false, 3));
     }
 }

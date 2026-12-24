@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use fliks_system::bluetooth as bt;
 use fliks_system::remotes::DeviceId;
 use slint::Timer;
 
@@ -45,7 +46,7 @@ impl App {
             if !controls(&devices, &sys.inputs(), &heard).is_empty() {
                 return;
             }
-            let paired = devices.iter().any(|d| d.paired && d.kind.is_control());
+            let paired = devices.iter().any(|d| d.paired && d.kind == bt::Kind::Remote);
             let _ = slint::invoke_from_event_loop(move || {
                 with(move |a| {
                     let waiting = |s| matches!(s, Screen::Welcome | Screen::Phone);

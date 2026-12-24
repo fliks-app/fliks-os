@@ -16,11 +16,17 @@ msgstr "Rapprochez la télécommande de la TV.\nBring the remote close to the TV
 msgid "Hold its pairing button (often Home, 10 s)."
 msgstr "Maintenez sa touche d’association (souvent Accueil, 10 s).\nHold its pairing button (often Home, 10 s)."
 
+msgid "Remote reset? Press OK on the TV’s remote"
+msgstr "Télécommande réinitialisée ? Appuyez sur OK sur celle de la TV\nRemote reset? Press OK on the TV’s remote"
+
 msgid "Or press OK on the TV’s remote"
 msgstr "Ou appuyez sur OK sur celle de la TV\nOr press OK on the TV’s remote"
 
 msgid "TV remote not answering? Turn on Anynet+, Simplink or Bravia Sync"
 msgstr "La télécommande de la TV ne répond pas ? Activez Anynet+, Simplink ou Bravia Sync\nTV remote not answering? Turn on Anynet+, Simplink or Bravia Sync"
+
+msgid "{} s left"
+msgstr "Encore {0} s · {0} s left"
 
 msgid "Wrong password"
 msgstr "Mot de passe incorrect · Wrong password"

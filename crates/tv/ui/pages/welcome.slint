@@ -15,6 +15,8 @@ export global WelcomeData {
     in property <int> steps;
     // A remote is paired already and may only be asleep.
     in property <bool> paired;
+    // Left of a search that was asked for; 0 hides it.
+    in property <int> seconds;
 }
 
 component Numbered inherits HorizontalLayout {
@@ -48,11 +50,11 @@ export component WelcomePage inherits Rectangle {
         text: WelcomeData.learning ? @tr("Press the “{}” button", KeyName.of(WelcomeData.key))
             : WelcomeData.paired ? @tr("Press a button on your remote") : @tr("Connect your remote");
     }
-    if !WelcomeData.learning: Numbered {
+    if !WelcomeData.learning && !WelcomeData.paired: Numbered {
         x: Theme.page-margin; y: 452px; width: 1040px; height: 88px; number: 1;
         text: @tr("Bring the remote close to the TV.");
     }
-    if !WelcomeData.learning: Numbered {
+    if !WelcomeData.learning && !WelcomeData.paired: Numbered {
         x: Theme.page-margin; y: 556px; width: 1040px; height: 88px; number: 2;
         text: @tr("Hold its pairing button (often Home, 10 s).");
     }
@@ -95,7 +97,15 @@ export component WelcomePage inherits Rectangle {
         wrap: word-wrap;
         vertical-alignment: top;
         color: Theme.mu;
-        text: @tr("Or press OK on the TV’s remote") + "\n" + @tr("TV remote not answering? Turn on Anynet+, Simplink or Bravia Sync");
+        text: (WelcomeData.paired ? @tr("Remote reset? Press OK on the TV’s remote") : @tr("Or press OK on the TV’s remote"))
+            + "\n" + @tr("TV remote not answering? Turn on Anynet+, Simplink or Bravia Sync");
+    }
+    if !WelcomeData.learning && WelcomeData.seconds > 0: Label {
+        x: Theme.page-margin;
+        y: 1000px;
+        height: 40px;
+        color: Theme.mu;
+        text: @tr("{} s left", WelcomeData.seconds);
     }
     Remote { x: 1920px - 218px - self.width; y: 95px; height: 900px; hot: WelcomeData.key; }
 }
