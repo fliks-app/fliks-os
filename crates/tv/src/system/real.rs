@@ -187,6 +187,10 @@ impl System for Real {
         }
     }
 
+    fn current(&self) -> health::Current {
+        health::current()
+    }
+
     fn log(&self) -> Vec<String> {
         health::log()
     }

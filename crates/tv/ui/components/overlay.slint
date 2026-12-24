@@ -91,7 +91,7 @@ export component Toast inherits Rectangle {
             height: parent.height;
             color: Theme.bg;
             font-weight: 600;
-            text: Ui.toast == 1 ? @tr("Remote connected") : Ui.toast == 3 ? @tr("Session expired") : Ui.toast == 4 ? @tr("Unavailable") : Ui.toast == 5 ? @tr("Remote battery low") : Ui.toast == 6 ? @tr("The amplifier sets the volume") : @tr("It failed. Try again");
+            text: Ui.toast == 1 ? @tr("Remote connected") : Ui.toast == 3 ? @tr("Session expired") : Ui.toast == 4 ? @tr("Unavailable") : Ui.toast == 5 ? @tr("Remote battery low") : Ui.toast == 6 ? @tr("The amplifier sets the volume") : Ui.toast == 7 ? @tr("Not enough current: plug in the disk's power supply") : Ui.toast == 8 ? @tr("USB disks no longer answer") : @tr("It failed. Try again");
         }
     }
 }

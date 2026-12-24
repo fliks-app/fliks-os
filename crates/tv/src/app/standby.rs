@@ -167,6 +167,7 @@ impl App {
     /// True when something changed on screen.
     fn idle(&mut self, now: Instant) -> bool {
         self.watch_battery(now);
+        self.watch_current(now);
         // A film left paused, or stopped on an error, does not keep the box busy.
         let film = self.playing.as_ref().is_some_and(|s| s.runs()) && !self.standby.asleep && !self.video.position().paused;
         let music = heard(self.cx.music.as_ref().map(|m| m.music.position()));
@@ -216,6 +217,11 @@ impl App {
         standby.saver = covers && saver_due(self.cx.prefs.settings.power.saver, film, idle);
         standby.moved = now;
         standby.saver
+    }
+
+    /// Nothing shown now would be seen.
+    pub(super) fn covered(&self) -> bool {
+        self.standby.asleep || self.standby.saver
     }
 
     /// The saver never covers the setup, a sign-in code or a failure: without a paired remote,
