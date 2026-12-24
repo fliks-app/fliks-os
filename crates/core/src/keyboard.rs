@@ -2,8 +2,13 @@
 
 use crate::focus::{Focus, Key, Vertical};
 
-pub const LAYERS: [&str; 4] =
-    ["abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "1234567890.:-_/@", "!\"#$%&'()*+,;<=>?[\\]^`{|}~"];
+pub const LAYERS: [&str; 5] = [
+    "abcdefghijklmnopqrstuvwxyz",
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "1234567890.:-_/@",
+    "!\"#$%&'()*+,;<=>?[\\]^`{|}~",
+    "àâäáçéèêëíîïñóôöúùûüÿœæßÀÂÇÉÈÊÎÔ",
+];
 
 const MODES: usize = 0;
 const LINE: usize = 1;
@@ -53,12 +58,17 @@ impl Keyboard {
     }
 
     fn chars(&self) -> usize {
-        LAYERS[self.layer].len()
+        LAYERS[self.layer].chars().count()
+    }
+
+    /// The accented layer is for names and passwords: a search finds "é" from "e".
+    pub fn layers(&self) -> usize {
+        if self.submit { LAYERS.len() } else { LAYERS.len() - 1 }
     }
 
     fn set_layer(&mut self, layer: usize) {
-        self.layer = layer % LAYERS.len();
-        self.focus.resize(&[LAYERS.len(), self.chars() + 2, usize::from(self.submit)]);
+        self.layer = layer % self.layers();
+        self.focus.resize(&[self.layers(), self.chars() + 2, usize::from(self.submit)]);
     }
 
     pub fn press(&mut self, key: Key) -> Event {
@@ -114,7 +124,7 @@ mod tests {
 
     #[test]
     fn every_printable_ascii_character_can_be_typed_once() {
-        let mut all: Vec<char> = LAYERS.iter().flat_map(|l| l.chars()).chain([' ']).collect();
+        let mut all: Vec<char> = LAYERS[..4].iter().flat_map(|l| l.chars()).chain([' ']).collect();
         all.sort_unstable();
         assert_eq!(all, (' '..='~').collect::<Vec<_>>());
     }
@@ -141,6 +151,26 @@ mod tests {
         k.press(Key::Right);
         k.press(Key::Ok);
         assert_eq!((k.layer(), k.row(), k.col()), (1, 1, 1));
+    }
+
+    #[test]
+    fn a_form_has_accents_and_a_search_has_not() {
+        let mut form = Keyboard::new("", 3, true);
+        form.press(Key::PlayPause);
+        assert_eq!(form.layer(), 4);
+        form.press(Key::Up);
+        assert_eq!(form.col(), 4, "its pill, reached with the arrows");
+        form.press(Key::Ok);
+        for _ in 0..5 {
+            form.press(Key::Right);
+        }
+        form.press(Key::Ok);
+        assert_eq!(form.text, "é");
+        form.press(Key::Rewind);
+        assert_eq!(form.text, "", "a whole character is deleted");
+        let mut search = Keyboard::new("", 3, false);
+        search.press(Key::PlayPause);
+        assert_eq!(search.layer(), 0);
     }
 
     #[test]

@@ -6,6 +6,7 @@ export global KeyboardData {
     in property <string> text;
     in property <[string]> chars;
     in property <int> layer;
+    in property <bool> accents;
     // -1 when focus is elsewhere
     in property <int> row: -1;
     in property <int> col;
@@ -45,19 +46,20 @@ export component KeyboardLine inherits Rectangle {
     private property <length> key-width: min(56px, room / max(1, count));
     height: 208px;
     Rectangle {
+        private property <[string]> names: KeyboardData.accents ? ["abc", "ABC", "123", "#+=", "éàç"] : ["abc", "ABC", "123", "#+="];
         x: (parent.width - self.width) / 2;
         y: 0;
-        width: 4 * 130px + 3 * 6px + 12px;
+        width: self.names.length * 136px + 6px;
         height: 76px;
         border-radius: self.height / 2;
         background: Theme.s1;
-        for name[i] in ["abc", "ABC", "123", "#+="]: Rectangle {
+        for name[i] in self.names: Rectangle {
             x: 6px + i * 136px;
             y: 6px;
             width: 130px;
             height: 64px;
             border-radius: self.height / 2;
-            background: KeyboardData.row == 0 && KeyboardData.col == i ? Theme.tx : KeyboardData.layer == i ? Theme.s2 : transparent;
+            background: KeyboardData.row == 0 && KeyboardData.col == i ? Theme.tx : KeyboardData.layer == i ? Theme.pr : transparent;
             animate background { duration: Motion.quick; easing: Motion.enter; }
             Label {
                 width: parent.width;
@@ -65,7 +67,7 @@ export component KeyboardLine inherits Rectangle {
                 horizontal-alignment: center;
                 text: name;
                 font-size: Theme.lead;
-                font-weight: 600;
+                font-weight: KeyboardData.layer == i ? 800 : 600;
                 color: KeyboardData.row == 0 && KeyboardData.col == i ? Theme.bg : KeyboardData.layer == i ? Theme.tx : Theme.mu;
             }
         }
