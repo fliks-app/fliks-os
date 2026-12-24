@@ -214,7 +214,7 @@ export component GridPage inherits Rectangle {
             x: GridData.heading == "" ? 0px : parent.width - self.width;
             height: 64px;
             color: Theme.mu;
-            text: GridData.count == 0 ? (GridData.unwatched ? @tr("All watched") : @tr("Nothing here yet")) : @tr("{n} title" | "{n} titles" % GridData.count);
+            text: GridData.count == 0 ? @tr("Nothing here yet") : @tr("{n} title" | "{n} titles" % GridData.count);
         }
         if root.several || GridData.loaded: HorizontalLayout {
             x: parent.width - self.width;

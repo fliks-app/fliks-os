@@ -153,6 +153,8 @@ pub struct GridPage {
     total: usize,
     pages: usize,
     loading: bool,
+    /// Re-reads of the list not answered yet: a next page asked then would have them thrown away.
+    refreshing: usize,
     loaded: bool,
     focus: Focus,
     follow: Follow,
@@ -207,6 +209,7 @@ impl GridPage {
             total: 0,
             pages: 0,
             loading: false,
+            refreshing: 0,
             loaded: false,
             focus: Focus::grid(0, 1),
             follow: Follow::default(),
@@ -281,14 +284,44 @@ impl GridPage {
         }
         let path = self.path(1, self.pages * PAGE_SIZE);
         let (asked, view, set, kinds) = (path.clone(), self.view, self.set, self.kinds.clone());
-        cx.extra(
+        self.refreshing += 1;
+        cx.spawn(
             move |c| ask(c, view, set, &kinds, &path),
-            move |page: &mut Self, _, found| {
-                if !page.loading && page.view == view && page.path(1, page.pages * PAGE_SIZE) == asked {
-                    page.replace(found);
-                }
+            move |page: &mut Self, cx, found| {
+                let found = match found {
+                    Ok(found) => Some(found),
+                    Err(Error::SignedOut) => {
+                        cx.cmds.push(Cmd::SignIn);
+                        None
+                    }
+                    Err(e) => {
+                        if e.passes() {
+                            cx.cmds.push(Cmd::Partial);
+                        }
+                        None
+                    }
+                };
+                page.refreshed(view, &asked, found);
             },
         );
+    }
+
+    /// The list read again, `None` when it could not be had.
+    fn refreshed(&mut self, view: View, asked: &str, found: Option<(Vec<Item>, Option<usize>)>) {
+        self.refreshing -= 1;
+        if let Some(found) = found
+            && !self.loading
+            && self.view == view
+            && self.path(1, self.pages * PAGE_SIZE) == asked
+        {
+            self.replace(found);
+        }
+    }
+
+    /// The focus is near the last title read, and the next page can be asked.
+    fn wants_more(&self) -> bool {
+        let near_end = (self.focus.row() + 8) * self.cols >= self.items.len();
+        near_end && !self.loading && self.refreshing == 0 && self.items.len() < self.total
     }
 
     fn replace(&mut self, (items, total): (Vec<Item>, Option<usize>)) {
@@ -728,8 +761,7 @@ impl Page for GridPage {
                 if self.focus.press(key) || matches!(key, Key::Rewind | Key::Forward) && self.jump(key) {
                     self.follow.moved(cx, |page: &mut Self, _| page.follow.settle());
                 }
-                let near_end = (self.focus.row() + 8) * self.cols >= self.items.len();
-                if near_end && !self.loading && self.items.len() < self.total {
+                if self.wants_more() {
                     self.load(cx);
                 }
             }
@@ -838,6 +870,20 @@ mod tests {
         assert_eq!(page.at(), 3);
         page.replace(films(&[9]));
         assert_eq!(page.at(), 0);
+    }
+
+    #[test]
+    fn no_next_page_is_asked_while_the_list_is_read_again() {
+        let ids: Vec<i64> = (1..=60).collect();
+        let mut page = page();
+        page.cols = 8;
+        page.add((films(&ids).0, Some(100)));
+        assert!(page.wants_more());
+        page.refreshing = 1;
+        assert!(!page.wants_more());
+        let asked = page.path(1, PAGE_SIZE);
+        page.refreshed(View::Titles, &asked, Some((films(&ids[1..]).0, Some(99))));
+        assert!(page.wants_more() && page.items.len() == 59);
     }
 
     #[test]
