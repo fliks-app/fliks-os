@@ -1,0 +1,40 @@
+#!/bin/sh
+# Points a channel of os.fliks.media at a published release: pointer.sh beta|stable vX.Y.Z
+# The site is the gh-pages branch; only the manifest and its signature move.
+set -eu
+channel=$1 tag=$2 model=pi4
+die() { echo "pointer: $*" >&2; exit 1; }
+case $channel in beta | stable) ;; *) die "channel: beta or stable" ;; esac
+echo "$tag" | grep -qxE 'v[0-9]+\.[0-9]+\.[0-9]+' || die "not a release tag: '$tag'"
+keys=${FLIKS_KEYS:-os/keys}
+remote=${PAGES_REMOTE:-https://github.com/$GITHUB_REPOSITORY}
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+
+[ "$(gh release view "$tag" --json isDraft --jq .isDraft)" = false ] || die "$tag is not published"
+gh release download "$tag" -D "$t" -p "$model.manifest" -p "$model.manifest.sig"
+signed() { openssl dgst -sha256 -verify "$keys/$1" -signature "$t/$model.manifest.sig" "$t/$model.manifest" >/dev/null 2>&1; }
+signed update.pub || signed update-spare.pub || die "bad signature on $tag"
+grep -qx "version=${tag#v}" "$t/$model.manifest" || die "the manifest of $tag names another version"
+
+[ -n "${PAGES_REMOTE:-}" ] || gh auth setup-git
+if git ls-remote --exit-code "$remote" refs/heads/gh-pages >/dev/null 2>&1; then
+	git clone -q --depth 1 -b gh-pages "$remote" "$t/site"
+else
+	git init -q -b gh-pages "$t/site"
+	git -C "$t/site" remote add origin "$remote"
+fi
+site=$t/site
+mkdir -p "$site/v1/$model/$channel"
+cp "$t/$model.manifest" "$site/v1/$model/$channel/manifest"
+cp "$t/$model.manifest.sig" "$site/v1/$model/$channel/manifest.sig"
+echo os.fliks.media > "$site/CNAME"
+touch "$site/.nojekyll"
+git -C "$site" add -A
+git -C "$site" diff --cached --quiet && { echo "$channel is already at $tag"; exit 0; }
+git -C "$site" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+	commit -qm "chore(pages): point $channel at $tag"
+git -C "$site" push -q origin gh-pages
+# A push made with GITHUB_TOKEN does not build Pages by itself.
+[ -n "${PAGES_REMOTE:-}" ] || gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" >/dev/null
+echo "$channel is at $tag"
