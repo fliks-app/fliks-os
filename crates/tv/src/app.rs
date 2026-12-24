@@ -27,6 +27,7 @@ use fliks_core::playback::Player;
 use fliks_core::remote::{Answer, Load};
 use fliks_system::bluetooth as bt;
 use fliks_system::input::{self, Action};
+use fliks_system::storage::Storage;
 use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
 use volume::Volume;
 
@@ -251,6 +252,28 @@ pub fn start(
     app.update();
     APP.set(Some(app));
     Ok(())
+}
+
+/// Asks for the reset done at the next start and has the server forget the box, if it answers.
+fn factory_reset(client: &Client, storage: &Storage, restart: impl FnOnce() -> bool) -> bool {
+    let sign_out = || client.sign_out_all(Duration::from_secs(5));
+    // A damaged card keeps everything while the box runs from memory: only formatting erases it.
+    if storage.damaged() {
+        sign_out();
+        // The box restarts by itself.
+        return storage.erase().is_ok();
+    }
+    // The request first: a power cut during the sign-outs still ends in a box as new.
+    if storage.reset().is_err() {
+        return false;
+    }
+    sign_out();
+    let restarted = restart();
+    if !restarted {
+        // Left there, it would erase the box at some later start, unasked.
+        storage.cancel_reset();
+    }
+    restarted
 }
 
 /// Whether a start asks who is watching: a box with one account opens home.
@@ -531,15 +554,10 @@ impl App {
         }
     }
 
-    /// The server forgets the box first, if it answers; then the reset at the next start.
     fn factory_reset(&mut self) {
         let (client, sys) = (self.cx.client.clone(), self.cx.sys.clone());
         std::thread::spawn(move || {
-            client.sign_out_all(Duration::from_secs(5));
-            let done = sys.storage().reset().is_ok() && sys.restart();
-            if !done {
-                // Left there, it would erase the box at some later start, unasked.
-                sys.storage().cancel_reset();
+            if !factory_reset(&client, &sys.storage(), || sys.restart()) {
                 let _ = slint::invoke_from_event_loop(|| with(|a| a.show_toast(2)));
             }
         });
@@ -1167,6 +1185,9 @@ fn repeats(key: Key, keyboard: Option<&Keyboard>, playing: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
     use super::*;
 
     #[test]
@@ -1228,5 +1249,40 @@ mod tests {
         assert!(due(false, RESTING, 0, None) && (old.is_none() || due(false, RESTING, 0, old)));
         assert!(!due(true, RESTING, 0, None) && !due(false, Duration::ZERO, 0, None));
         assert!(!due(false, RESTING, 2, None) && !due(false, RESTING, 0, Some(Instant::now())));
+    }
+
+    #[test]
+    fn a_reset_is_asked_before_anything_is_signed_out() {
+        let dir = std::env::temp_dir().join(format!("fliks-reset-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let storage = Storage { data: dir.clone(), state: dir.join("state") };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        let signed_in = |server: &str| {
+            let file = dir.join("session.json");
+            let tokens = r#"{"accessToken":"a","refreshToken":"r"}"#;
+            std::fs::write(&file, format!(r#"{{"device_id":"d","server":"{server}","tokens":{tokens}}}"#)).unwrap();
+            Client::open(file).unwrap()
+        };
+        // Whether the request was there when the server heard of the sign-out.
+        let asked = dir.join("reset");
+        let heard = std::thread::spawn(move || {
+            let mut stream = listener.accept().unwrap().0;
+            let there = asked.exists();
+            let _ = stream.read(&mut [0; 1024]);
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
+            there
+        });
+        assert!(factory_reset(&signed_in(&server), &storage, || true));
+        assert!(heard.join().unwrap(), "a cut would leave a box signed out and not reset");
+
+        // A restart refused takes the request back.
+        assert!(!factory_reset(&signed_in("http://127.0.0.1:1"), &storage, || false));
+        assert!(!dir.join("reset").exists());
+
+        std::fs::write(&storage.state, "state=damaged\n").unwrap();
+        assert!(factory_reset(&signed_in("http://127.0.0.1:1"), &storage, || panic!("the erasing restarts it")));
+        assert!(dir.join("erase").exists() && !dir.join("reset").exists(), "a reset in memory erases nothing");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

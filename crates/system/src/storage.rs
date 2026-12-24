@@ -35,9 +35,11 @@ impl Storage {
         let _ = fs::remove_file(self.data.join("reset"));
     }
 
-    /// The last reset left something behind; said once.
+    /// The last reset left something behind, or never ran; said once.
     pub fn take_reset_failure(&self) -> bool {
-        fs::remove_file(self.data.join("reset-failed")).is_ok()
+        // The reset runs before the app: a request still there would erase the box at a later start, unasked.
+        let unserved = fs::remove_file(self.data.join("reset")).is_ok();
+        fs::remove_file(self.data.join("reset-failed")).is_ok() || unserved
     }
 
     /// Done by `fliks-reset.service` at the next start.
@@ -48,5 +50,21 @@ impl Storage {
     /// Only ever on a damaged partition: `fliks-erase.service` formats it and restarts.
     pub fn erase(&self) -> io::Result<()> {
         fs::write(self.data.join("erase"), "")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reset_that_never_ran_is_dropped_and_said_once() {
+        let data = std::env::temp_dir().join(format!("fliks-storage-{}", std::process::id()));
+        fs::create_dir_all(&data).unwrap();
+        let storage = Storage { data: data.clone(), state: data.join("state") };
+        storage.reset().unwrap();
+        assert!(storage.take_reset_failure());
+        assert!(!data.join("reset").exists() && !storage.take_reset_failure());
+        fs::remove_dir_all(data).unwrap();
     }
 }
