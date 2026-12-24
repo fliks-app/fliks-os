@@ -28,6 +28,16 @@ else
 	git -C "$t/site" remote add origin "$remote"
 fi
 site=$t/site
+# A box checks with the keys of its own image: those of the system the channel gives now must accept this.
+now=$(sed -n 's/^version=//p' "$site/v1/pi4/$channel/manifest" 2>/dev/null) || now=
+if [ -n "$now" ] && [ "$tag" != "v$now" ]; then
+	keys=$t/live
+	mkdir "$keys"
+	for key in update.pub update-spare.pub; do
+		gh api "repos/{owner}/{repo}/contents/os/keys/$key?ref=v$now" -H 'Accept: application/vnd.github.raw' >"$keys/$key" || true
+	done
+	signed update.pub || signed update-spare.pub || die "boxes on v$now would refuse $tag: see the key rotation in os/README.md"
+fi
 mkdir -p "$site/v1/$model/$channel"
 cp "$t/$model.manifest" "$site/v1/$model/$channel/manifest"
 cp "$t/$model.manifest.sig" "$site/v1/$model/$channel/manifest.sig"

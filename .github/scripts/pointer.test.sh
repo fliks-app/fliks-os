@@ -15,20 +15,22 @@ rm "$t/keys/other.pub"
 
 cat > "$t/bin/gh" <<'GH'
 #!/bin/sh
-# release view TAG ... | release download TAG -D DIR -p A -p B
+# release view TAG ... | release download TAG -D DIR -p A -p B | api .../os/keys/NAME?ref=TAG
+if [ "$1" = api ]; then path=${2%\?ref=*}; exec cat "$RELEASES/${2##*ref=}/keys/${path##*/}"; fi
 dir=$RELEASES/$3
 if [ "$2" = view ]; then [ -e "$dir/draft" ] && echo true || echo false; exit 0; fi
 cp "$dir/$7" "$dir/$9" "$5/"
 GH
 chmod +x "$t/bin/gh"
 
-release() { # tag, signing key [model]
-	mkdir -p "$t/releases/$1"
+release() { # tag, signing key [model]; its image ships the keys of $ships
+	mkdir -p "$t/releases/$1/keys"
+	cp "${ships:-$t/keys}"/*.pub "$t/releases/$1/keys/"
 	m=$t/releases/$1/${3:-pi4}.manifest
 	printf 'format=1\nmodel=%s\nversion=%s\n' "${3:-pi4}" "${1##*v}" > "$m"
 	openssl dgst -sha256 -sign "$t/$2.key" -out "$m.sig" "$m"
 }
-point() { PATH=$t/bin:$PATH RELEASES=$t/releases FLIKS_KEYS=$t/keys PAGES_REMOTE=$t/site.git "$here/pointer.sh" "$@" 2>&1; }
+point() { PATH=$t/bin:$PATH RELEASES=$t/releases FLIKS_KEYS=${tree:-$t/keys} PAGES_REMOTE=$t/site.git "$here/pointer.sh" "$@" 2>&1; }
 at() { git -C "$t/site.git" show "gh-pages:v1/${2:-pi4}/$1/manifest" | sed -n 's/^version=//p'; }
 fails=0
 ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
@@ -54,5 +56,26 @@ release server-v7.9.1 update server-arm64
 sed -i s/server-arm64/pi4/ "$t/releases/server-v7.9.1/server-arm64.manifest"
 openssl dgst -sha256 -sign "$t/update.key" -out "$t/releases/server-v7.9.1/server-arm64.manifest.sig" "$t/releases/server-v7.9.1/server-arm64.manifest"
 ok "a system published as a server is refused" '! point beta server-v7.9.1 >/dev/null && [ "$(at beta server-arm64)" = 7.9.0 ]'
+
+# "other" becomes the main key: in the tree first, in boxes only once a release has brought it.
+mkdir "$t/next"; openssl ec -in "$t/other.key" -pubout -out "$t/next/update.pub" 2>/dev/null
+cp "$t/keys/update-spare.pub" "$t/next/"
+tree=$t/next
+release v1.4.0 other
+ok "a key the present release does not ship: the channel does not move" '! point beta v1.4.0 >/dev/null && [ "$(at beta)" = 1.1.0 ]'
+release server-v7.9.2 other server-arm64
+ok "a server is checked against the keys of the system" '! point beta server-v7.9.2 >/dev/null && [ "$(at beta server-arm64)" = 7.9.0 ]'
+tree=
+mkdir "$t/both"; cp "$t/keys/update.pub" "$t/both/"; cp "$t/next/update.pub" "$t/both/update-spare.pub"
+ships=$t/both release v1.5.0 update
+point beta v1.5.0 >/dev/null
+tree=$t/next
+ships=$t/next release v1.6.0 other
+point beta v1.6.0 >/dev/null
+ok "a rotation in two releases goes through" '[ "$(at beta)" = 1.6.0 ]'
+mkdir "$t/later"; cp "$t/keys/update.pub" "$t/later/"
+ships=$t/later release v1.7.0 other
+point beta v1.7.0 >/dev/null
+ok "the release already there is not judged by its own keys" 'point beta v1.7.0 | grep -q already'
 
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
