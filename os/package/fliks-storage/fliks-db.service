@@ -3,6 +3,8 @@ Description=Database of the box's own server
 ConditionPathExists=/data/server/on
 Requires=fliks-data.service
 After=fliks-data.service
+# Else its files could be taken away, and changed, while it runs.
+RequiresMountsFor=/run/hosting
 StartLimitIntervalSec=0
 
 [Service]
@@ -11,6 +13,7 @@ User=fliks-db
 ExecStart=/box/db
 PIDFile=/data/server/db/data/postmaster.pid
 BindPaths=/data/server/db:/data
+BindReadOnlyPaths=/data/server/db-password:/data/.db-password
 # SIGINT closes it at once and properly; SIGTERM waits for whoever is connected.
 KillSignal=SIGINT
 KillMode=mixed
@@ -45,7 +48,5 @@ RestrictRealtime=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 SystemCallFilter=@system-service
-# systemd reads its password file as root: no link or pipe can take its place.
-SystemCallFilter=~symlink symlinkat mknod mknodat io_uring_setup
 SystemCallErrorNumber=EPERM
 SystemCallArchitectures=native

@@ -27,7 +27,7 @@ what=\$(cat "$t/box/server/current.squashfs" 2>/dev/null)
 n=\$(wc -l < "$t/box/looks")
 case "\$1" in
 watched) [ -e "$t/box/watched" ] ;;
-health) case \$what in ok*) ;; slow*) [ "\$n" -gt 100 ] ;; hung*) "$t/bin/pass" 10; false ;; *) false ;; esac ;;
+ready) case \$what in ok*) ;; slow*) [ "\$n" -gt 100 ] ;; hung*) "$t/bin/pass" 10; false ;; *) false ;; esac ;;
 liveness) case \$what in dead*) false ;; esac ;;
 esac
 EOF
@@ -41,6 +41,8 @@ cat > "$t/bin/sleep" <<EOF
 echo x >> "$t/box/looks"; "$t/bin/pass" 5
 [ ! -f "$t/box/then" ] || . "$t/box/then"
 EOF
+# The real one waits for every disk of the machine.
+printf '#!/bin/sh\n' > "$t/bin/sync"
 chmod +x "$t/bin/"*
 up() { PATH="$t/bin:$PATH" FLIKS_ASK="$t/bin/ask" FLIKS_UPTIME="$t/box/uptime" "$os/board/common/rootfs/usr/bin/fliks-update" "$@" 2>&1; }
 give() { cp "$t/b.tar" "$t/drop.tar"; : > "$t/box/looks"; up server "$t/drop.tar"; }

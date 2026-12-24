@@ -5,6 +5,7 @@ Requires=fliks-data.service
 # Not Requires=: a database that starts at its second try would leave the server stopped.
 Wants=fliks-db.service fliks-announce.service
 After=fliks-data.service fliks-db.service NetworkManager.service media.mount
+RequiresMountsFor=/run/hosting
 StartLimitIntervalSec=0
 
 [Service]
@@ -12,7 +13,7 @@ Type=exec
 User=fliks-server
 SupplementaryGroups=fliks-media
 ExecStart=/box/server
-LoadCredential=db-password:/data/server/db/.db-password
+LoadCredential=db-password:/data/server/db-password
 BindPaths=/data/server/app:/data /media
 BindReadOnlyPaths=/run/NetworkManager
 KillMode=mixed

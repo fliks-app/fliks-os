@@ -5,4 +5,6 @@ Requires=fliks-data.service
 
 [Service]
 Type=oneshot
+# Stopped with the server it was trying, or with the box.
+SuccessExitStatus=SIGTERM
 ExecStart=/bin/sh -c 'b=/data/fliks/server/bundle.tar; [ -e $b ] && exec fliks-update server $b; exec fliks-update server'

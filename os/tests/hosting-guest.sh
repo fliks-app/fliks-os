@@ -8,7 +8,7 @@ call() { busctl --timeout=90 call media.fliks.Storage /media/fliks/Storage media
 up() { cut -d. -f1 /proc/uptime; }
 pid() { systemctl show -P MainPID "$1"; }
 server=http://127.0.0.1:4848/api
-ready() { until_ok "$1" "wget -q -O /dev/null $server/system/health"; }
+ready() { until_ok "$1" "wget -q -O /dev/null $server/auth/setup"; }
 logs() { journalctl -b --no-pager -o cat -u fliks-db -u fliks-server -u run-hosting.mount | tail -"$1" | cut -c1-220; tail -5 /data/server/db/log/* 2>/dev/null; }
 # The stand-in for the app, which needs a GPU.
 printf '#!/bin/sh\ntouch /run/fliks/healthy /run/fliks/idle\nwhile :; do systemd-notify WATCHDOG=1; sleep 20; done\n' > /run/stand-in
@@ -54,8 +54,8 @@ for p in $s $d; do
 done
 want "the database sees no film" "" "$(ls "/proc/$d/root/media")"
 want "folders" "drwx------ drwx------" "$(ls -ld /data/server/db /data/server/app | cut -c1-10 | tr '\n' ' ' | sed 's/ $//')"
-want "the app's user reads nothing" "" "$(su -s /bin/sh fliks -c 'cat /data/server/db/.db-password /data/server/app/conf/.jwt-secret' 2>/dev/null)"
-want "no password in the journal" 0 "$(journalctl -b --no-pager | grep -c -F "$(cat /data/server/db/.db-password)")"
+want "the app's user reads nothing" "" "$(su -s /bin/sh fliks -c 'cat /data/server/db-password /data/server/app/conf/.jwt-secret' 2>/dev/null)"
+want "no password in the journal" 0 "$(journalctl -b --no-pager | grep -c -F "$(cat /data/server/db-password)")"
 
 echo "=== a server that was broken into"
 shown() { call Server | grep -o '"code" s "[^"]*"' | cut -d'"' -f4; }
@@ -67,19 +67,20 @@ as 'mv .setup-code kept && ln -s /data/secret .setup-code'; want "not through a 
 as 'rm .setup-code && mkfifo .setup-code'; want "nor a pipe" "" "$(shown)"
 as 'rm .setup-code && ln -s /dev/zero .setup-code'; want "nor a device" "" "$(shown)"
 as 'rm .setup-code && mv kept .setup-code'; want "its code again" "$code" "$(shown)"
-/usr/libexec/fliks-fetch ask health && ! /usr/libexec/fliks-fetch ask watched && echo "ok   it answers the updater" || fail "it does not answer the updater"
-awk '/^Seccomp:/ { print $2 }' "/proc/$d/status" | grep -qx 2 || fail "the database can make links"
+/usr/libexec/fliks-fetch ask ready && ! /usr/libexec/fliks-fetch ask watched && echo "ok   it answers the updater" || fail "it does not answer the updater"
+su -s /bin/sh fliks-db -c 'rm -f /data/server/db-password' 2>/dev/null; [ -s /data/server/db-password ] || fail "the database can change its password file"
 rm /data/secret
 
 echo "=== the disks, seen by the real server"
 json='--header=Content-Type:application/json'
-wget -q -O /run/admin $json --post-data '{"username":"admin","password":"for-this-test-1"}' $server/auth/setup || fail "no administrator"
+wget -q -O /dev/null $json --post-data '{"username":"admin","password":"for-this-test-1"}' $server/auth/setup 2>/dev/null && fail "an administrator without the code"
+wget -q -O /run/admin $json --post-data "{\"username\":\"admin\",\"password\":\"for-this-test-1\",\"code\":\"$code\"}" $server/auth/setup || fail "no administrator"
 wget -q -O /run/admin $json --post-data '{"username":"admin","password":"for-this-test-1"}' $server/auth/login || fail "no sign-in"
 token=$(sed -n 's/.*"access_*[tT]oken":"\([^"]*\)".*/\1/p' /run/admin)
 browse() { wget -q -O - --header="Authorization: Bearer $token" "$server/fs/browse?path=$1"; }
 until_ok 20 'ls -d /media/usb/STICK-*'
 stick=$(echo /media/usb/STICK-*)
-call SetWritable sb "${stick##*/}" true; mkdir "$stick/Films"
+call SetWritable sb "${stick##*/}" true; mkdir "$stick/Films"; sync
 case $(browse "$stick") in *Films*) echo "ok   the stick" ;; *) fail "the stick: $(browse "$stick" | head -c 300)" ;; esac
 port=$(readlink -f "/sys/class/block/$(awk -v m="$stick" '$5 == m' /proc/self/mountinfo | sed 's|.*/dev/\([a-z]*\).*|\1|')" | sed 's|\(/usb[0-9]*/[^/]*\)/.*|\1|')
 echo 0 > "$port/authorized"; until_ok 10 "[ ! -e '$stick' ]"
@@ -106,7 +107,7 @@ for u in fliks-server fliks-db fliks-announce run-hosting.mount; do want "$u" in
 want "no process left" "" "$(ps -o user,comm | grep -E '^(fliks-db|fliks-server|97[01]) ')"
 case $(tail -3 /data/server/db/log/*.log) in *"shut down"*) echo "ok   the database was closed properly" ;; *) fail "the database was cut"; tail -5 /data/server/db/log/*.log ;; esac
 systemctl start fliks-server; want "stays off at the next start of the box" inactive "$(systemctl is-active fliks-server fliks-db | sort -u)"
-mkdir -p /data/fliks/server; touch /data/fliks/server/now
+su -s /bin/sh fliks -c 'mkdir -p /data/fliks/server && touch /data/fliks/server/now'
 until_ok 60 '[ ! -e /data/fliks/server/now ]' && want "no update while off" "" "$(ls /data/fliks/server)" || fail "the request stays"
 start=$(up); want "turned on again" "" "$(call SetServer b true)"
 ready 300 && echo "later start: $(($(up) - start)) s" || { fail "not back"; logs 30; }

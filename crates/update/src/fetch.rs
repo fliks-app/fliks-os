@@ -296,11 +296,13 @@ impl<'a> Device<'a> {
     }
 }
 
-/// What the box's own server says, `watched`, `health` or `liveness`. It may have been broken into: ten seconds, a few bytes.
+/// What the box's own server says, `watched`, `ready` or `liveness`. It may have been broken into: ten seconds, a few bytes.
 pub fn ask(server: &Path, what: &str) -> bool {
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).max_redirects(0).build().into();
+    // The first one reads the database and asks for no account.
+    let path = if what == "ready" { "auth/setup" } else { "system/liveness" };
     if what != "watched" {
-        return agent.get(format!("http://127.0.0.1:4848/api/system/{what}")).call().is_ok_and(|res| res.status() == 200);
+        return agent.get(format!("http://127.0.0.1:4848/api/{path}")).call().is_ok_and(|res| res.status() == 200);
     }
     let token = fliks_files::read_inside(&server.join("app"), "conf/.engine-token", 256).unwrap_or_default();
     let token = token.trim();

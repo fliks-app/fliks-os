@@ -1,8 +1,8 @@
 //! The box's own server: turned on and off here, run by systemd (`fliks-server.service`).
 
-use std::fs::{self, Permissions};
-use std::io;
-use std::os::unix::fs::{PermissionsExt, chown};
+use std::fs::{self, DirBuilder, File};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, chown};
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -29,7 +29,7 @@ pub struct ServerState {
     /// Its file is on the box.
     installed: bool,
     on: bool,
-    /// Its process is there. Whether it is ready is for the server to say, `/api/system/health`.
+    /// Its process is there. Whether it is ready is for the server to say, `/api/auth/setup`.
     running: bool,
     /// Asked of whoever creates its first account; drawn by the server at each start.
     code: String,
@@ -64,6 +64,8 @@ pub fn set(server: &Path, on: bool) -> Result<(), Error> {
         let (uid, gid) = ids(&users, user).ok_or_else(|| Error::Failed(format!("no user {user}")))?;
         own(&server.join(folder), uid, gid).map_err(failed)?;
     }
+    let (uid, gid) = ids(&users, "fliks-db").ok_or_else(|| Error::Failed("no user fliks-db".into()))?;
+    password(&server.join("db-password"), uid, gid).map_err(failed)?;
     fs::write(flag, "").map_err(failed)?;
     systemd(&bus)?.call("StartUnit", &(SERVICE, "replace")).map(|_: OwnedObjectPath| ()).map_err(Error::from)
 }
@@ -129,9 +131,23 @@ fn systemd(bus: &zbus::blocking::Connection) -> zbus::Result<zbus::blocking::Pro
 }
 
 fn own(folder: &Path, uid: u32, gid: u32) -> io::Result<()> {
-    fs::create_dir_all(folder)?;
-    fs::set_permissions(folder, Permissions::from_mode(0o700))?;
+    DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
     chown(folder, Some(uid), Some(gid))
+}
+
+/// Out of the database's folder: systemd reads it as root, and nobody else may put a link in its place.
+fn password(file: &Path, uid: u32, gid: u32) -> io::Result<()> {
+    if !file.exists() {
+        let mut bytes = [0; 32];
+        File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+        let text: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let new = file.with_extension("new");
+        let mut out = File::create(&new)?;
+        out.write_all(text.as_bytes())?;
+        out.sync_all()?;
+        fs::rename(new, file)?;
+    }
+    chown(file, Some(uid), Some(gid))
 }
 
 fn ids(passwd: &str, user: &str) -> Option<(u32, u32)> {

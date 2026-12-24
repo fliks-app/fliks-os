@@ -13,7 +13,7 @@ idle=${FLIKS_RUN:-/run}/fliks/idle
 installing=${FLIKS_RUN:-/run}/fliks-update.installing
 reboot=${FLIKS_REBOOT:-systemctl reboot}
 home=${FLIKS_SERVER:-/data/server}
-# Asks the box's own server: `watched`, `health` or `liveness`. Never read here what it writes, it may be broken into.
+# Asks the box's own server: `watched`, `ready` or `liveness`. Never read here what it writes, it may be broken into.
 ask=${FLIKS_ASK:-/usr/libexec/fliks-fetch ask}
 
 die() { echo "fliks-update: $*" >&2; exit 1; }
@@ -251,7 +251,7 @@ server_works() {
 		[ -e "$home/on" ] || continue
 		spent=$((spent + now - last))
 		hold_dump
-		! $ask health || return 0
+		! $ask ready || return 0
 		# It answers this one during that work. Three minutes of silence in all: it does not start.
 		case $(systemctl is-active fliks-server) in
 		# Its turn comes after the database's.

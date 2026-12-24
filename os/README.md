@@ -127,7 +127,7 @@ Only root and `fliks` may call it, on the system bus: `media.fliks.Storage`, obj
 | `SetWritable(name, bool)` | |
 | `AddShare(name, kind, host, path, user, password, writable)` | `kind` is `smb` or `nfs`; kept only if it works, else `Error.Denied`, `NotFound`, `Unreachable`, `Unsupported` |
 | `RemoveShare(name)` | |
-| `Server()` | `installed`, `on`, `running`, `code` for the first account; whether it is ready is for `/api/system/health` to say |
+| `Server()` | `installed`, `on`, `running`, `code` for the first account; whether it is ready is for `/api/auth/setup` to say |
 | `SetServer(bool)` | the box's own server, on or off; off keeps its data. `Error.NotFound` without its file |
 | `DeleteServer()` | the box's own server and its library; the disks are let go. `Error.Busy` during an update |
 
@@ -149,8 +149,8 @@ is in the image, and nothing runs while `/data/server/on` is absent.
 | `hosting.slice` | half of the memory at most, and the processor after the app |
 
 What the file and the box agree on: those two commands, the folders above, the pid in
-`data/postmaster.pid` and the password in `.db-password` of the database's folder, given to the
-server as the credential `db-password`; for updates, the engine's sessions on `127.0.0.1:4850` with the
+`data/postmaster.pid` and the password the box makes, `.db-password` in the database's folder and the
+credential `db-password` of the server; for updates, the engine's sessions on `127.0.0.1:4850` with the
 token of `conf/.engine-token`, the first account's code in `conf/.setup-code`, and the saves in
 `data/backups/pre-migration`. The rest is the file's own business. Root reads those two files through
 `crates/files`: whoever broke into the server could leave a link in their place.
@@ -171,7 +171,7 @@ It has its own updates, signed with the same keys: `make-update.sh` on a folder 
 
 Nothing is installed over a server that is turned off: it could not be tried. It waits until nobody watches,
 on the TV or elsewhere, a day at most if only the server says so, stops the old server, and keeps the new one when
-`/api/system/health` answers: up to an hour, since it saves its database before it changes it. A server that
+`/api/auth/setup` answers: up to an hour, since it saves its database before it changes it. A server that
 stays silent for three minutes is replaced by the old one, which finds that save in `/data/restore.dump`,
 kept as `restore.failed.dump` if it cannot be put back.
 
