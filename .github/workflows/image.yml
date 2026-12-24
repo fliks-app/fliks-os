@@ -1,0 +1,131 @@
+# The Pi 4 release image, checked by os/tests/release.sh, with Buildroot's licence list. No secret here:
+# the image is signed by release.yml. Outside a release it is built with keys made for the run.
+name: Image
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+  # Hours without a cache: only into main, where the plan branches land. By hand elsewhere.
+  pull_request:
+    branches: [main]
+    paths: [os/**, .github/workflows/image.yml]
+  workflow_dispatch:
+  # Keeps the compiler cache of main warm, the only one a release can read.
+  push:
+    branches: [main]
+    paths: [os/**]
+
+permissions:
+  contents: read
+
+# A newer push of a pull request replaces the build in progress.
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends squashfs-tools mtools
+      - name: Version and update keys
+        run: |
+          cargo=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          version=${TAG:+${TAG#v}}
+          version=${version:-$cargo}
+          # The app reports Cargo's version: a release must not disagree with itself.
+          [ "$version" = "$cargo" ] || { echo "::error::tag $TAG but Cargo.toml says $cargo"; exit 1; }
+          if [ -n "$TAG" ]; then
+            keys=$PWD/os/keys
+            [ -f "$keys/update.pub" ] && [ -f "$keys/update-spare.pub" ] ||
+              { echo "::error::commit os/keys/update.pub and os/keys/update-spare.pub first"; exit 1; }
+          else
+            keys=$RUNNER_TEMP/keys
+            FLIKS_KEY_PASS='' os/scripts/keygen.sh "$keys" >/dev/null
+            FLIKS_KEY_PASS='' os/scripts/keygen.sh "$keys/spare" >/dev/null
+            cp "$keys/spare/update.pub" "$keys/update-spare.pub"
+          fi
+          {
+            echo "FLIKS_VERSION=$version"
+            echo "FLIKS_UPDATE_PUBKEY=$keys/update.pub"
+            echo "FLIKS_UPDATE_SPARE_PUBKEY=$keys/update-spare.pub"
+            echo "FLIKS_APP_BINARY=$HOME/.cache/fliks-os/cross/target/aarch64-unknown-linux-gnu/release/fliks-tv"
+            echo "BR=$HOME/.cache/fliks-os/buildroot"
+          } >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/fliks-os/cross
+          key: cross-${{ hashFiles('Cargo.lock', 'scripts/pi.Dockerfile') }}
+          restore-keys: cross-
+      - id: br
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/fliks-os/buildroot/dl
+            ~/.cache/fliks-os/buildroot/ccache
+          key: buildroot-${{ hashFiles('os/configs/**', 'os/board/**', 'scripts/mpv-source.sh') }}-${{ github.run_id }}
+          restore-keys: |
+            buildroot-${{ hashFiles('os/configs/**', 'os/board/**', 'scripts/mpv-source.sh') }}-
+            buildroot-
+      - name: App
+        run: scripts/build-pi.sh
+      - name: Image and licence list
+        run: |
+          mkdir -p "$BR/ccache"
+          echo 'max_size = 2G' > "$BR/ccache/ccache.conf"
+          os/build.sh pi4 release all legal-info
+      # A failed build keeps what it downloaded and compiled.
+      - if: always() && steps.br.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/fliks-os/buildroot/dl
+            ~/.cache/fliks-os/buildroot/ccache
+          key: ${{ steps.br.outputs.cache-primary-key }}
+      - name: Package licences
+        run: |
+          legal=$BR/output-pi4-release/legal-info
+          mkdir out
+          tar -C "$legal" --exclude=./sources --exclude=./host-sources -czf out/fliks-os-pi4-licenses.tar.gz .
+          tar -C "$legal" -cf out/fliks-os-pi4-sources.tar sources
+          ls -l out
+      - name: A bundle can be made from the image
+        if: env.TAG == ''
+        run: |
+          FLIKS_KEY_PASS='' os/scripts/make-update.sh "$BR/output-pi4-release/images" "$FLIKS_VERSION" \
+            "$RUNNER_TEMP/keys/update.key" "$RUNNER_TEMP/update.tar" https://example.invalid/update.tar
+          ls -l "$RUNNER_TEMP/update.tar"
+      - name: No development access in the image
+        run: os/tests/release.sh "$BR/output-pi4-release/images" "$FLIKS_UPDATE_PUBKEY" "$FLIKS_UPDATE_SPARE_PUBKEY"
+      - name: Compress the card image
+        run: xz -T0 -c "$BR/output-pi4-release/images/sdcard.img" > out/fliks-os-pi4-sdcard.img.xz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images
+          retention-days: 7
+          compression-level: 1
+          path: |
+            ~/.cache/fliks-os/buildroot/output-pi4-release/images/boot-a.vfat
+            ~/.cache/fliks-os/buildroot/output-pi4-release/images/boot-b.vfat
+            ~/.cache/fliks-os/buildroot/output-pi4-release/images/rootfs.squashfs
+            ~/.cache/fliks-os/buildroot/output-pi4-release/images/fliks-device
+            ~/.cache/fliks-os/buildroot/output-pi4-release/images/release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: downloads
+          retention-days: 7
+          compression-level: 0
+          path: out/

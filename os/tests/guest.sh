@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # systemd.run= replaces the default target: start the real one.
 systemctl start --no-block multi-user.target timers.target
 sleep 40
@@ -20,7 +21,7 @@ echo "=== power key"; busctl get-property org.freedesktop.login1 /org/freedeskto
 echo "=== tools"; cec-ctl --version; mpv --version | head -2; mpv --hwdec=help | grep -E 'drm|v4l2' | head; ffmpeg -version 2>/dev/null | head -1; bluealsa --version; printf '1.10\n1.9\n' | sort -V | tr '\n' ' '; echo; grep --version | head -1
 echo "=== update on the real partitions"
 (
-	t=$(mktemp -d); cd $t; mkdir etc etc/fliks dt work
+	t=$(mktemp -d); cd $t || exit; mkdir etc etc/fliks dt work
 	openssl ecparam -name prime256v1 -genkey -noout -out key; openssl ec -in key -pubout -out etc/fliks/update.pub 2>/dev/null
 	cp /etc/fliks-device etc/; echo VERSION=0.1.0 > etc/fliks/release
 	for f in boot-a.vfat boot-b.vfat root.squashfs; do head -c 3000000 /dev/urandom > $f; done
