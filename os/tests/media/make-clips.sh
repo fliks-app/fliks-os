@@ -6,6 +6,7 @@ out=${1:-$HOME/.cache/fliks-os/media/bench}
 lib=$out/movies
 mkdir -p "$lib" "$out/src"
 failed=()
+export SVT_LOG=1
 S=24
 U=10 # 4K is slow to encode
 
@@ -74,7 +75,7 @@ UHD=3840x2160
 MD="master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50):max-cll=1000,400"
 HDR10="log-level=error:repeat-headers=1:hdr10=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:$MD"
 HLG="log-level=error:repeat-headers=1:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc"
-PQ=(-color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc)
+PQ="setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc"
 # shellcheck disable=SC2046 # pic and snd return several arguments
 {
     # H.264
@@ -112,7 +113,7 @@ PQ=(-color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc)
     SVT=(-c:v libsvtav1 -preset 10)
     VP9=(-c:v libvpx-vp9 -deadline realtime -row-mt 1)
     clip "av1 8bit 1080p24" mkv $(pic $HD 24) $(snd stereo) "${P[@]}" "${SVT[@]}" -b:v 5M "${OPUS[@]}"
-    clip "av1 10bit hdr10 4k24" mkv $(pic $UHD 24 $U) $(snd stereo $U) "${P10[@]}" "${PQ[@]}" "${SVT[@]}" -b:v 15M "${OPUS[@]}"
+    clip "av1 10bit hdr10 4k24" mkv $(pic $UHD 24 $U "$PQ") $(snd stereo $U) "${P10[@]}" "${SVT[@]}" -b:v 15M "${OPUS[@]}"
     clip "av1 8bit 1080p60" mp4 $(pic $HD 60) $(snd stereo) "${P[@]}" "${SVT[@]}" -b:v 8M "${AAC[@]}"
     clip "vp9 8bit 1080p30" webm $(pic $HD 30) $(snd stereo) "${P[@]}" "${VP9[@]}" -cpu-used 6 -b:v 6M "${OPUS[@]}"
     clip "vp9 10bit 4k24" webm $(pic $UHD 24 $U) $(snd stereo $U) "${P10[@]}" "${VP9[@]}" -cpu-used 8 -b:v 15M "${OPUS[@]}"

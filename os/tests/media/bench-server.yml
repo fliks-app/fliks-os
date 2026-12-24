@@ -36,6 +36,7 @@ services:
 
   fliks:
     image: ${FLIKS_IMAGE:?}
+    cpus: 3 # the PC has other work
     depends_on:
       db-role:
         condition: service_completed_successfully
