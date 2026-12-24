@@ -466,11 +466,11 @@ COLUMNS = ["verdict", "library", "file", "build", "mbps", "method", "reasons", "
            "audio_out", "audio_switch", "sub_switch", "cpu_pct", "rss_mb", "temp_c", "error"]
 
 
-def report(path, rows, link):
+def report(path, rows, link, engine):
     """The table, failures first; rewritten after every title so it is there if the run stops."""
     found = sorted(rows.values(), key=lambda r: (ORDER.index(r["verdict"]), r["library"], r["file"]))
     counts = ", ".join(f"{sum(r['verdict'] == v for r in found)} {v}" for v in ORDER)
-    lines = ["# Media bench on the box", "", f"Link {link} Mb/s. {len(found)} titles: {counts}.", "",
+    lines = ["# Media bench on the box", "", f"Engine {engine}, link {link} Mb/s. {len(found)} titles: {counts}.", "",
              "| " + " | ".join(COLUMNS) + " |", "|" + "---|" * len(COLUMNS)]
     lines += ["| " + " | ".join(str(r.get(k, "")).replace("|", "/") for k in COLUMNS) + " |" for r in found]
     notes = path.with_suffix(".notes.md")  # what was checked by hand, kept above the table
@@ -566,7 +566,7 @@ def hold_box(api, lock, queue, args, out, link, rows):
                 print(line, flush=True)
                 out.write(line + "\n")
                 out.flush()
-                report(pathlib.Path(args.report), rows, link[0])
+                report(pathlib.Path(args.report), rows, link[0], api("GET", "/api/system/engine")["version"])
                 if lies:
                     raise SystemExit(f"the picture check is wrong on {title[1]}: flips {row.get('flips')}, paused {row.get('flips_paused')}")
                 if lost:
