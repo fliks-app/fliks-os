@@ -421,7 +421,8 @@ impl Cx {
         });
     }
 
-    /// What a page does without: one part of it, or what it shows read again. A failure changes nothing.
+    /// What a page does without: one part of it, or what it shows read again. A failure changes nothing
+    /// on screen.
     pub fn extra<P: Page, T: Send + 'static>(
         &self,
         work: impl FnOnce(&Client) -> Result<T> + Send + 'static,
@@ -430,7 +431,12 @@ impl Cx {
         self.spawn(work, move |page: &mut P, cx, answer| match answer {
             Ok(data) => done(page, cx, data),
             Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
-            Err(e) => eprintln!("page part not read: {e:?}"),
+            Err(e) => {
+                eprintln!("page part not read: {e:?}");
+                if e.passes() {
+                    cx.cmds.push(Cmd::Partial);
+                }
+            }
         });
     }
 
