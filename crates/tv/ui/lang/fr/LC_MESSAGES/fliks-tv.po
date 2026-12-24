@@ -76,6 +76,9 @@ msgstr "Reprendre à {}"
 msgid "Play"
 msgstr "Regarder"
 
+msgid "Listen"
+msgstr "Écouter"
+
 msgid "Like"
 msgstr "J’aime"
 

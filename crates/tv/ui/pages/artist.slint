@@ -51,7 +51,7 @@ export component ArtistPage inherits Rectangle {
                 ButtonRow {
                 x: 0;
                 y: 482px;
-                Button { has-icon: true; icon: @image-url("../icons/play.svg"); text: @tr("Play"); focused: ArtistData.button == 0; busy: ArtistData.busy == 0; }
+                Button { has-icon: true; icon: @image-url("../icons/play.svg"); text: @tr("Listen"); focused: ArtistData.button == 0; busy: ArtistData.busy == 0; }
                 Button { has-icon: true; icon: @image-url("../icons/shuffle.svg"); text: @tr("Shuffle"); focused: ArtistData.button == 1; busy: ArtistData.busy == 1; }
                 }
             }
