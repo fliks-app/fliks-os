@@ -43,11 +43,11 @@ impl CodePage {
         cx.fetch(
             move |c| c.pairing_status(&pairing),
             |page: &mut Self, cx, status| {
-                page.busy = false;
                 match status {
-                    PairingStatus::Approved => cx.cmds.push(Cmd::Home),
+                    // Still busy: nothing is left to ask.
+                    PairingStatus::Approved(approval) => cx.cmds.push(Cmd::Approved(approval)),
                     PairingStatus::Over => page.ask(cx),
-                    PairingStatus::Pending => {}
+                    PairingStatus::Pending => page.busy = false,
                 }
             },
         );

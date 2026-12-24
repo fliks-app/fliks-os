@@ -38,6 +38,7 @@ impl App {
         if self.playing.is_some() {
             return self.replace(target, asked, load);
         }
+        self.adopt_choices();
         self.players += 1;
         let id = self.players;
         let mut session = Session::new(id, target);
@@ -45,6 +46,15 @@ impl App {
         session.start(self.cx.client.clone(), self.caps(), &self.memory, self.status(), asked, load);
         self.playing = Some(session);
         self.describe(id, target.media);
+    }
+
+    /// The picks of before the accounts belong to the only one there is.
+    pub fn adopt_choices(&mut self) {
+        let client = &self.cx.client;
+        let (Some(server), Some(user), 1) = (client.server(), client.user(), client.accounts().len()) else { return };
+        if let Err(e) = self.memory.adopt(&server, user.id) {
+            eprintln!("cannot keep the choices: {e}");
+        }
     }
 
     fn caps(&self) -> DeviceCaps {
@@ -83,6 +93,9 @@ impl App {
     fn returned_from_player(&mut self) {
         if self.playing.is_some() {
             return;
+        }
+        if let Some(approval) = self.approval.take() {
+            return self.approved(approval);
         }
         if self.at_home() {
             self.changed = false;
@@ -130,10 +143,7 @@ impl App {
         match leave {
             Some(Leave::Close) => self.close_player(),
             Some(Leave::Next(target)) => self.replace(target, None, Load::default()),
-            Some(Leave::SignIn) => {
-                self.close_player();
-                self.go_sign_in();
-            }
+            Some(Leave::SignIn) => self.expired(),
             None => {}
         }
     }

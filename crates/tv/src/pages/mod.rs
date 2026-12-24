@@ -29,7 +29,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use fliks_core::api::{Account, Client, Error, Result};
+use fliks_core::api::{Account, Approval, Client, Error, Result};
 use fliks_core::focus::Key;
 use fliks_core::keyboard::{Event, Keyboard};
 use fliks_core::models::{Kind, Library, Media};
@@ -74,8 +74,10 @@ pub enum Cmd {
     Open(Box<dyn Page>),
     Back,
     OpenBar,
-    /// The sign-in is over, or has succeeded.
+    /// The session has expired.
     SignIn,
+    /// A new account was approved.
+    Approved(Approval),
     Home,
     ChangeServer,
     /// Something shown on the root page was changed.

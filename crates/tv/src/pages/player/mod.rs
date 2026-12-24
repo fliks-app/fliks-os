@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use fliks_core::api::Client;
 use fliks_core::focus::Key;
-use fliks_core::memory::{Memory, Picks};
+use fliks_core::memory::{self, Memory, Picks};
 use fliks_core::models::Media;
 use fliks_core::playback::{Notice, Playback, PlaybackError, Player, Position, Request, Status};
 use fliks_core::profile::DeviceCaps;
@@ -351,5 +351,5 @@ impl Session {
 }
 
 fn key(client: &Client, media: i64) -> String {
-    format!("{}#{media}", client.server().unwrap_or_default())
+    memory::key(&client.server().unwrap_or_default(), client.user().map(|u| u.id), media)
 }

@@ -116,12 +116,26 @@ pub struct Pairing {
     pub expires_in: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PairingStatus {
     Pending,
-    Approved,
+    Approved(Approval),
     /// Denied, expired or unknown to the server: ask for a new code.
     Over,
+}
+
+/// A session just handed out, stored nowhere: dropped before `sign_in`, it is signed out.
+/// No `Debug`: it holds the tokens.
+pub struct Approval {
+    agent: ureq::Agent,
+    session: Option<(String, Tokens)>,
+}
+
+impl Drop for Approval {
+    fn drop(&mut self) {
+        if let Some((server, tokens)) = self.session.take() {
+            log_out(&self.agent, server, tokens);
+        }
+    }
 }
 
 pub struct Client {
@@ -266,7 +280,7 @@ impl Client {
             }
         })?;
         if let Some(older) = older {
-            self.log_out(&older.server, &older.tokens);
+            log_out(&self.agent, older.server, older.tokens);
         }
         Ok(user)
     }
@@ -295,14 +309,9 @@ impl Client {
             };
         });
         if let Some((server, tokens)) = gone {
-            self.log_out(&server, &tokens);
+            log_out(&self.agent, server, tokens);
         }
         saved
-    }
-
-    /// Best effort: the tokens are already forgotten here.
-    fn log_out(&self, server: &str, tokens: &Tokens) {
-        let _ = self.send("POST", &format!("{server}/api/auth/logout"), &[], Some(&json!({"refreshToken": tokens.refresh_token})));
     }
 
     // ---- sign-in ----
@@ -318,12 +327,11 @@ impl Client {
         read(&mut self.send("POST", &format!("{server}/api/auth/pairing/request"), &headers, Some(&body))?)
     }
 
-    /// The tokens of an approved request are handed out once: they are stored before anything else.
     pub fn pairing_status(&self, pairing_id: &str) -> Result<PairingStatus> {
         self.pairing_status_on(&self.server().ok_or(Error::SignedOut)?, pairing_id)
     }
 
-    /// An approval stores `server` together with its tokens; who was signed in stays on the device.
+    /// Stores nothing: an approval is given to `sign_in`.
     pub fn pairing_status_on(&self, server: &str, pairing_id: &str) -> Result<PairingStatus> {
         let id = lock(&self.session).device_id.clone();
         let url = format!("{server}/api/auth/pairing/status?pairingId={pairing_id}");
@@ -335,17 +343,23 @@ impl Client {
             Some("pending") => Ok(PairingStatus::Pending),
             Some("approved") => {
                 let Ok(tokens) = serde_json::from_value::<Tokens>(answer) else { return Ok(PairingStatus::Over) };
-                self.update(|s| {
-                    s.park();
-                    s.server = Some(server.into());
-                    s.tokens = Some(tokens);
-                })?;
-                // Asked again later if it fails.
-                let _ = self.identify();
-                Ok(PairingStatus::Approved)
+                Ok(PairingStatus::Approved(Approval { agent: self.agent.clone(), session: Some((server.into(), tokens)) }))
             }
             _ => Ok(PairingStatus::Over),
         }
+    }
+
+    /// Puts the approved account in use; who was signed in stays on the device.
+    pub fn sign_in(&self, mut approval: Approval) -> Result<()> {
+        let Some((server, tokens)) = approval.session.take() else { return Ok(()) };
+        self.update(|s| {
+            s.park();
+            s.server = Some(server);
+            s.tokens = Some(tokens);
+        })?;
+        // Asked again later if it fails.
+        let _ = self.identify();
+        Ok(())
     }
 
     /// `used` is the access token the server just refused.
@@ -373,19 +387,19 @@ impl Client {
     // ---- requests ----
 
     pub fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
-        read(&mut self.authed("GET", path, None)?)
+        read(&mut self.authed(self.turn(), "GET", path, None)?)
     }
 
     pub fn call(&self, method: &str, path: &str, body: &Value) -> Result<()> {
-        check(&self.authed(method, path, Some(body))?)
+        check(&self.authed(self.turn(), method, path, Some(body))?)
     }
 
     pub(crate) fn post<T: DeserializeOwned>(&self, path: &str, body: &Value) -> Result<T> {
-        read(&mut self.authed("POST", path, Some(body))?)
+        read(&mut self.authed(self.turn(), "POST", path, Some(body))?)
     }
 
     pub fn bytes(&self, path: &str) -> Result<Vec<u8>> {
-        let mut res = self.authed("GET", path, None)?;
+        let mut res = self.authed(self.turn(), "GET", path, None)?;
         check(&res)?;
         res.body_mut().read_to_vec().map_err(|e| Error::Offline(e.to_string()))
     }
@@ -402,35 +416,40 @@ impl Client {
         res.body_mut().read_to_vec().map_err(|e| Error::Offline(e.to_string()))
     }
 
-    /// Status and body as they came, for routes whose refusals carry a code.
-    pub(crate) fn exchange(&self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Vec<u8>)> {
-        let mut res = self.authed(method, path, body)?;
+    /// Status and body as they came, for routes whose refusals carry a code. Fails once `turn` is over.
+    pub(crate) fn exchange(&self, turn: u64, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Vec<u8>)> {
+        let mut res = self.authed(turn, method, path, body)?;
         let bytes = res.body_mut().read_to_vec().map_err(|e| Error::Offline(e.to_string()))?;
         Ok((res.status().as_u16(), bytes))
     }
 
+    /// Names the account in use, for what must not go on as another one.
+    pub(crate) fn turn(&self) -> u64 {
+        lock(&self.session).turn
+    }
+
+    fn during(&self, turn: u64) -> Result<MutexGuard<'_, Session>> {
+        let session = lock(&self.session);
+        if session.turn == turn { Ok(session) } else { Err(Error::Offline("another account is in use".into())) }
+    }
+
     /// The answer is not status-checked: callers do it.
-    fn authed(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Response<ureq::Body>> {
-        let (url, turn) = {
-            let s = lock(&self.session);
-            (format!("{}{path}", s.server.as_ref().ok_or(Error::SignedOut)?), s.turn)
-        };
+    fn authed(&self, turn: u64, method: &str, path: &str, body: Option<&Value>) -> Result<Response<ureq::Body>> {
         // Ties a playback to this device, for the apps that drive it.
         let connection = self.target().map(|t| format!("polled:{t}"));
         let mut replayed = false;
         loop {
-            let token = {
-                let s = lock(&self.session);
-                if s.turn != turn {
-                    return Err(Error::Offline("another account is in use".into()));
-                }
-                s.tokens.as_ref().ok_or(Error::SignedOut)?.access_token.clone()
+            let (url, token) = {
+                let s = self.during(turn)?;
+                let (server, tokens) = s.server.as_ref().zip(s.tokens.as_ref()).ok_or(Error::SignedOut)?;
+                (format!("{server}{path}"), tokens.access_token.clone())
             };
             let bearer = format!("Bearer {token}");
             let mut headers = vec![("Authorization", bearer.as_str())];
             headers.extend(connection.as_deref().map(|c| ("X-Fliks-Sse-Connection", c)));
             let res = self.send(method, &url, &headers, body)?;
             if res.status() != 401 || replayed {
+                drop(self.during(turn)?);
                 return Ok(res);
             }
             self.refresh(&token)?;
@@ -444,19 +463,32 @@ impl Client {
     }
 
     fn send(&self, method: &str, url: &str, headers: &[(&str, &str)], body: Option<&Value>) -> Result<Response<ureq::Body>> {
-        let mut req = Request::builder().method(method).uri(url).header("X-Fliks-Client", CLIENT).header("X-Fliks-Kinds", KINDS);
-        for (name, value) in headers {
-            req = req.header(*name, *value);
-        }
-        let sent = match body {
-            Some(body) => req.header("Content-Type", "application/json").body(body.to_string()).map(|r| {
-                // The likes route takes a body on DELETE.
-                self.agent.run(self.agent.configure_request(r).allow_non_standard_methods(true).build())
-            }),
-            None => req.body(()).map(|r| self.agent.run(r)),
-        };
-        sent.map_err(|e| Error::Decode(e.to_string()))?.map_err(|e| Error::Offline(e.to_string()))
+        send(&self.agent, method, url, headers, body)
     }
+}
+
+/// Best effort and out of the way: the tokens are already forgotten here.
+fn log_out(agent: &ureq::Agent, server: String, tokens: Tokens) {
+    let agent = agent.clone();
+    std::thread::spawn(move || {
+        let body = json!({"refreshToken": tokens.refresh_token});
+        let _ = send(&agent, "POST", &format!("{server}/api/auth/logout"), &[], Some(&body));
+    });
+}
+
+fn send(agent: &ureq::Agent, method: &str, url: &str, headers: &[(&str, &str)], body: Option<&Value>) -> Result<Response<ureq::Body>> {
+    let mut req = Request::builder().method(method).uri(url).header("X-Fliks-Client", CLIENT).header("X-Fliks-Kinds", KINDS);
+    for (name, value) in headers {
+        req = req.header(*name, *value);
+    }
+    let sent = match body {
+        Some(body) => req.header("Content-Type", "application/json").body(body.to_string()).map(|r| {
+            // The likes route takes a body on DELETE.
+            agent.run(agent.configure_request(r).allow_non_standard_methods(true).build())
+        }),
+        None => req.body(()).map(|r| agent.run(r)),
+    };
+    sent.map_err(|e| Error::Decode(e.to_string()))?.map_err(|e| Error::Offline(e.to_string()))
 }
 
 fn check(res: &Response<ureq::Body>) -> Result<()> {
@@ -568,8 +600,54 @@ pub(crate) mod tests {
         client
     }
 
+    /// Another account of the same server is now in use.
+    pub(crate) fn change_account(client: &Client) {
+        client
+            .update(|s| {
+                s.park();
+                s.tokens = Some(Tokens { access_token: "b".into(), refresh_token: "s".into() });
+            })
+            .unwrap();
+    }
+
     pub(crate) fn cleanup(client: &Client) {
         fs::remove_dir_all(client.file.parent().unwrap()).unwrap();
+    }
+
+    fn approved(client: &Client, pairing: &str) -> Approval {
+        match client.pairing_status(pairing) {
+            Ok(PairingStatus::Approved(approval)) => approval,
+            _ => panic!("not approved"),
+        }
+    }
+
+    /// A sign-out reaches the server on its own thread.
+    fn soon(what: impl Fn() -> bool) -> bool {
+        (0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            what()
+        })
+    }
+
+    #[test]
+    fn an_approval_nobody_takes_changes_nothing_and_is_signed_out() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let seen = log.clone();
+        let base = serve(move |target, _, body| {
+            seen.lock().unwrap().push(format!("{target} {body}"));
+            match target {
+                "GET /api/auth/pairing/status?pairingId=p" => {
+                    (200, r#"{"status":"approved","accessToken":"a2","refreshToken":"r2"}"#.into())
+                }
+                _ => (204, String::new()),
+            }
+        });
+        let c = client("dropped", &base, Some(("a1", "r1")));
+        let (before, turn) = (fs::read(&c.file).unwrap(), c.turn());
+        drop(approved(&c, "p"));
+        assert!(soon(|| log.lock().unwrap().iter().any(|l| l.starts_with("POST /api/auth/logout") && l.contains("r2"))));
+        assert_eq!((fs::read(&c.file).unwrap(), c.turn(), c.accounts().len()), (before, turn, 1));
+        cleanup(&c);
     }
 
     #[test]
@@ -629,11 +707,12 @@ pub(crate) mod tests {
         });
         let c = client("pairing", &base, None);
         assert_eq!(c.pairing_request("Box").unwrap().code, "012345");
-        assert_eq!(c.pairing_status("p1").unwrap(), PairingStatus::Pending);
-        assert_eq!(c.pairing_status("p3").unwrap(), PairingStatus::Over);
-        assert_eq!(c.pairing_status("gone").unwrap(), PairingStatus::Over);
+        assert!(matches!(c.pairing_status("p1"), Ok(PairingStatus::Pending)));
+        assert!(matches!(c.pairing_status("p3"), Ok(PairingStatus::Over)));
+        assert!(matches!(c.pairing_status("gone"), Ok(PairingStatus::Over)));
+        let approval = approved(&c, "p2");
         assert!(!c.signed_in());
-        assert_eq!(c.pairing_status("p2").unwrap(), PairingStatus::Approved);
+        c.sign_in(approval).unwrap();
         assert!(c.signed_in());
         cleanup(&c);
     }
@@ -681,21 +760,21 @@ pub(crate) mod tests {
         c.identify().unwrap();
 
         // A second account, then the first one signs in again: its older session ends.
-        assert_eq!(c.pairing_status("alex").unwrap(), PairingStatus::Approved);
+        c.sign_in(approved(&c, "alex")).unwrap();
         assert_eq!(names(&c), [("Alex".into(), true), ("Salon".into(), false)]);
-        c.pairing_status("again").unwrap();
+        c.sign_in(approved(&c, "again")).unwrap();
         assert_eq!(names(&c), [("Alex".into(), false), ("Salon".into(), true)]);
         let ended = |token: &str| log.lock().unwrap().iter().any(|l| l.starts_with("POST /api/auth/logout") && l.contains(token));
-        assert!(ended("r1") && !ended("r2") && !ended("r3"));
+        assert!(soon(|| ended("r1")) && !ended("r2") && !ended("r3"));
 
         // Changing account survives a restart, and removing the other one leaves this one alone.
         c.switch_to(&c.accounts()[0]).unwrap();
         let c = Client::open(c.file.clone()).unwrap();
         assert_eq!((names(&c), refresh(&c).as_deref()), (vec![("Alex".into(), true), ("Salon".into(), false)], Some("r2")));
         c.sign_out(Some(&c.accounts()[1])).unwrap();
-        assert!(ended("r3") && !ended("r2") && c.signed_in());
+        assert!(soon(|| ended("r3")) && !ended("r2") && c.signed_in());
         c.sign_out(None).unwrap();
-        assert!(ended("r2") && c.accounts().is_empty() && c.server().is_some());
+        assert!(soon(|| ended("r2")) && c.accounts().is_empty() && c.server().is_some());
         cleanup(&c);
     }
 

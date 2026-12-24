@@ -13,7 +13,7 @@ use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use fliks_core::api::{self, Account, Client};
+use fliks_core::api::{self, Account, Approval, Client};
 use fliks_core::focus::Key;
 use fliks_core::keyboard::Keyboard;
 use fliks_core::memory::Memory;
@@ -130,6 +130,7 @@ pub fn start(
         playing: None,
         players: 0,
         closing: Vec::new(),
+        approval: None,
         changed: false,
         visit: Rc::new(VecModel::default()),
         backdrop: Backdrop::default(),
@@ -205,6 +206,8 @@ pub struct App {
     pub players: u64,
     /// Sessions being released.
     pub closing: Vec<JoinHandle<()>>,
+    /// An account approved during a playback, for when that one is over.
+    pub approval: Option<Approval>,
     /// A page changed something the root page shows.
     pub changed: bool,
     visit: Rc<VecModel<i32>>,
@@ -272,8 +275,7 @@ impl App {
     }
 
     fn go_home(&mut self) {
-        // They may be those of another account, or of another server.
-        self.cx.libraries.clear();
+        // They may be those of another server.
         self.cx.images.clear();
         self.cx.images.retry_failed();
         self.reset(Box::new(HomePage::new()));
@@ -349,6 +351,7 @@ impl App {
 
     /// `work` changes the account in use, once what it played is over: everything starts again.
     fn change_account(&mut self, work: impl FnOnce(&Client) -> api::Result<()> + Send + 'static) {
+        self.adopt_choices();
         self.reset(Box::new(Blank));
         let (client, closing) = (self.cx.client.clone(), std::mem::take(&mut self.closing));
         std::thread::spawn(move || {
@@ -363,6 +366,19 @@ impl App {
                 });
             });
         });
+    }
+
+    pub fn approved(&mut self, approval: Approval) {
+        if self.playing.is_some() {
+            self.approval = Some(approval);
+        } else {
+            self.change_account(|c| c.sign_in(approval));
+        }
+    }
+
+    pub fn expired(&mut self) {
+        self.show_toast(3);
+        self.go_sign_in();
     }
 
     fn watch(&mut self, account: Account) {
@@ -461,7 +477,8 @@ impl App {
                     }
                     Cmd::Back => self.back(),
                     Cmd::OpenBar => self.open_bar(),
-                    Cmd::SignIn => self.go_sign_in(),
+                    Cmd::SignIn => self.expired(),
+                    Cmd::Approved(approval) => self.approved(approval),
                     Cmd::Home => self.go_home(),
                     Cmd::ChangeServer => self.change_server(),
                     Cmd::Changed => self.changed = true,
