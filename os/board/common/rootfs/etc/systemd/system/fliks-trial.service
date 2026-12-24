@@ -1,5 +1,6 @@
 [Unit]
 Description=Return to the previous system
+DefaultDependencies=no
 
 [Service]
 Type=oneshot
