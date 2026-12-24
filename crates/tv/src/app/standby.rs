@@ -39,7 +39,7 @@ const SLEEP: u16 = 142;
 
 pub struct Standby {
     cec: Cec,
-    asleep: bool,
+    pub(super) asleep: bool,
     /// Asleep because the TV went off: the TV coming back ends it.
     by_tv: bool,
     /// Something plays: the idle file is then absent.

@@ -68,7 +68,7 @@ msgid "Resume at {}"
 msgstr "Reprendre à {}"
 
 msgid "Play"
-msgstr "Lire"
+msgstr "Regarder"
 
 msgid "Like"
 msgstr "J’aime"
@@ -83,7 +83,7 @@ msgid "Resume E{}"
 msgstr "Reprendre É{}"
 
 msgid "Play E{}"
-msgstr "Lire É{}"
+msgstr "Regarder É{}"
 
 msgid "Specials"
 msgstr "Bonus"
@@ -627,9 +627,6 @@ msgstr "Codec audio non pris en charge"
 
 msgid "See details"
 msgstr "Voir la fiche"
-
-msgid "Liked"
-msgstr "Aimé"
 
 msgid "Sort and filter"
 msgstr "Trier et filtrer"
@@ -1235,3 +1232,30 @@ msgstr "Connecter"
 
 msgid "Reset"
 msgstr "Réinitialiser"
+
+msgid "{} h {} min left"
+msgstr "Reste {} h {} min"
+
+msgid "Unlike"
+msgstr "Ne plus aimer"
+
+msgid "From the start"
+msgstr "Depuis le début"
+
+msgid "OK to confirm"
+msgstr "OK pour confirmer"
+
+msgid "Mark as unwatched"
+msgstr "Marquer comme non vu"
+
+msgid "Resume S{} E{}"
+msgstr "Reprendre S{} É{}"
+
+msgid "Play S{} E{}"
+msgstr "Regarder S{} É{}"
+
+msgid "Mark all as watched"
+msgstr "Tout marquer comme vu"
+
+msgid "Mark all as unwatched"
+msgstr "Tout marquer comme non vu"

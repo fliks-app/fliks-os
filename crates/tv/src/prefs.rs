@@ -34,6 +34,8 @@ pub struct Settings {
     #[serde(default)]
     pub playback: Playback,
     pub power: crate::app::standby::Power,
+    /// How the libraries are sorted, by [`fliks_core::memory::account`].
+    pub sorts: BTreeMap<String, u8>,
     /// What a newer version wrote, kept for when it comes back.
     #[serde(flatten)]
     pub other: serde_json::Map<String, Value>,

@@ -89,6 +89,8 @@ pub struct Session {
     /// `None` while the previous session is being released.
     playback: Option<Playback>,
     quality: Option<String>,
+    /// The place asked for at the start, kept for a second try.
+    pub start_at: Option<f64>,
     /// Name, year and episodes, for the overlay.
     pub title: Option<Media>,
     controls: Controls,
@@ -139,6 +141,7 @@ impl Session {
             asked: None,
             playback: None,
             quality: None,
+            start_at: None,
             title: None,
             controls: Controls::default(),
             trouble: None,
@@ -186,6 +189,7 @@ impl Session {
         load: Load,
     ) {
         let Picks { audio, subtitle } = memory.get(&key(&client, self.target.media));
+        self.start_at = load.at;
         let request = Request {
             wake: Some(|| drop(slint::invoke_from_event_loop(|| crate::app::with(crate::app::App::player_tick)))),
             media_id: self.target.media,

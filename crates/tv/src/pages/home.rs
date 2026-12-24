@@ -38,6 +38,7 @@ struct Resumed {
 }
 
 struct Row {
+    key: RowKey,
     /// 0: continue watching, 1: recently added, 2: a library, 3: recently listened, 4: the albums of a library that has more.
     kind: i32,
     name: String,
@@ -51,19 +52,41 @@ impl Row {
     }
 }
 
-struct Loaded {
-    rows: Vec<Row>,
+/// Which row this is, from one read to the next: what it holds, and its library or 0.
+type RowKey = (Source, i64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    Started,
+    Recent,
+    Played,
+    Videos,
+    Albums,
+}
+
+/// What the page asks first; a row that could not be read is `None`.
+struct Head {
+    started: Option<Vec<Item>>,
+    recent: Option<Vec<Item>>,
     libraries: Vec<Library>,
 }
 
+const RECENT: &str = "/api/media/recently-added?mode=file&limit=20&excludeWatched=true";
+
 pub struct HomePage {
-    rows: Vec<Row>,
+    /// The rows in their places, and what each holds once the server has answered for it.
+    keys: Vec<RowKey>,
+    parts: Vec<Option<Rc<Row>>>,
+    /// Those shown: the answered ones above the first still awaited, less the empty.
+    rows: Vec<Rc<Row>>,
     focus: Focus,
     /// Focus is on the title on top, on this button.
     on_top: bool,
     button: usize,
     loaded: bool,
     follow: Follow,
+    /// Why a row of this read is missing.
+    unread: Option<Error>,
     /// Full records of "continue watching" titles, and those being asked for.
     details: HashMap<i64, Media>,
     asked: HashSet<i64>,
@@ -75,12 +98,15 @@ pub struct HomePage {
 impl HomePage {
     pub fn new() -> Self {
         Self {
+            keys: Vec::new(),
+            parts: Vec::new(),
             rows: Vec::new(),
             focus: Focus::new(&[], Vertical::Remember),
             on_top: true,
             button: 0,
             loaded: false,
             follow: Follow::default(),
+            unread: None,
             details: HashMap::new(),
             asked: HashSet::new(),
             model: Rc::default(),
@@ -89,11 +115,83 @@ impl HomePage {
         }
     }
 
-    fn set(&mut self, cx: &mut Cx, data: Loaded) {
-        cx.libraries = data.libraries;
-        self.focus.resize(&data.rows.iter().map(|r| r.items.len()).collect::<Vec<_>>());
-        self.rows = data.rows;
-        self.loaded = true;
+    fn set(&mut self, cx: &mut Cx, head: Head) {
+        let old = std::mem::take(&mut self.parts);
+        let kept = |key| old.iter().flatten().find(|r| r.key == key && !r.items.is_empty()).cloned();
+        if head.started.is_none() || head.recent.is_none() {
+            cx.cmds.push(Cmd::Partial);
+        }
+        self.unread = None;
+        let first = |key, kind, items: Option<Vec<Item>>| {
+            let new = items.map(|items| Rc::new(Row { key, kind, name: String::new(), items }));
+            (key, Some(new.or_else(|| kept(key)).unwrap_or_else(|| empty(key))))
+        };
+        let mut parts = vec![first((Source::Started, 0), 0, head.started), first((Source::Recent, 0), 1, head.recent)];
+        // Read again, a new row does not hide those under it while it is awaited.
+        let awaited = |key| (key, kept(key).or_else(|| self.loaded.then(|| empty(key))));
+        if head.libraries.iter().any(|l| has(l, &[Kind::Album])) {
+            parts.push(awaited((Source::Played, 0)));
+            cx.spawn(played, |page: &mut Self, cx, answer| page.answered(cx, &[(Source::Played, 0)], answer));
+        }
+        for library in &head.libraries {
+            let id = library.id;
+            let keys: Vec<RowKey> = [(Source::Videos, &[Kind::Movie, Kind::Series][..]), (Source::Albums, &[Kind::Album][..])]
+                .into_iter()
+                .filter(|(_, kinds)| has(library, kinds))
+                .map(|(source, _)| (source, id))
+                .collect();
+            parts.extend(keys.iter().map(|&key| awaited(key)));
+            let library = library.clone();
+            cx.spawn(move |c| library_rows(c, &library), move |page: &mut Self, cx, answer| page.answered(cx, &keys, answer));
+        }
+        (self.keys, self.parts) = parts.into_iter().unzip();
+        cx.libraries = head.libraries;
+        self.lay(cx);
+    }
+
+    /// The rows of one call, `keys` being those it was asked for.
+    fn answered(&mut self, cx: &mut Cx, keys: &[RowKey], answer: Result<Vec<Row>>) {
+        match answer {
+            Ok(rows) => {
+                // A library gone since it was asked has no place left.
+                for row in rows {
+                    if let Some(at) = self.keys.iter().position(|&k| k == row.key) {
+                        self.parts[at] = Some(Rc::new(row));
+                    }
+                }
+            }
+            Err(Error::SignedOut) => return cx.cmds.push(Cmd::SignIn),
+            Err(e) => {
+                eprintln!("home row not read: {e:?}");
+                for &key in keys {
+                    if let Some(at) = self.keys.iter().position(|&k| k == key) {
+                        self.parts[at].get_or_insert_with(|| empty(key));
+                    }
+                }
+                self.unread = Some(e);
+                cx.cmds.push(Cmd::Partial);
+            }
+        }
+        self.lay(cx);
+        // Nothing at all to show, and not because there is nothing: the failure page.
+        if self.rows.is_empty()
+            && self.parts.iter().all(Option::is_some)
+            && let Some(e) = self.unread.take()
+        {
+            self.loaded = false;
+            cx.fetch(move |_| Err::<(), _>(e), |_: &mut Self, _, _| {});
+        }
+    }
+
+    /// Shows what has answered, without moving the focus off its card.
+    fn lay(&mut self, cx: &mut Cx) {
+        let rows: Vec<_> = self.parts.iter().map_while(Option::clone).filter(|r| !r.items.is_empty()).collect();
+        self.focus = refocus(&self.rows, &self.focus, &rows);
+        self.rows = rows;
+        self.loaded = !self.rows.is_empty() || self.parts.iter().all(Option::is_some);
+        if self.on_top {
+            self.focus.set(0, 0);
+        }
         self.on_top |= self.rows.is_empty();
         self.settle(cx);
     }
@@ -192,7 +290,8 @@ impl Page for HomePage {
     }
 
     fn load(&mut self, cx: &mut Cx) {
-        cx.fetch(load, |page: &mut Self, cx, data| page.set(cx, data));
+        let done = |page: &mut Self, cx: &mut Cx, data| page.set(cx, data);
+        if self.loaded { cx.extra(head, done) } else { cx.fetch(head, done) }
     }
 
     fn returned(&mut self, changed: bool, cx: &mut Cx) {
@@ -295,21 +394,59 @@ fn around((row, col): (usize, usize)) -> impl Iterator<Item = (usize, usize)> {
     col.checked_sub(1).into_iter().chain([col + 1, col]).map(move |col| (row, col))
 }
 
-fn load(c: &Client) -> Result<Loaded> {
-    const RECENT: &str = "/api/media/recently-added?mode=file&limit=20&excludeWatched=true";
-    // Once per sign-in: the top bar shows the name.
-    if c.user().is_none()
-        && let Err(e @ Error::SignedOut) = c.identify()
-    {
-        return Err(e);
+/// Each row stays on its card, and the focused row stays focused, wherever they now are.
+fn refocus(old: &[Rc<Row>], focus: &Focus, new: &[Rc<Row>]) -> Focus {
+    let mut next = Focus::new(&new.iter().map(|r| r.items.len()).collect::<Vec<_>>(), Vertical::Remember);
+    let mut here = None;
+    for (r, row) in new.iter().enumerate() {
+        let Some(was) = old.iter().position(|o| o.key == row.key) else { continue };
+        let col = focus.col_of(was);
+        let id = old[was].items.get(col).map(|i| i.media.id);
+        let col = row.items.iter().position(|i| Some(i.media.id) == id).unwrap_or(col);
+        next.set(r, col);
+        if was == focus.row() {
+            here = Some(r);
+        }
     }
-    let row = |kind, name: &str, items| Row { kind, name: name.into(), items };
-    let plain =
-        |list: Vec<Media>| list.into_iter().filter(|m| m.kind.supported()).map(|media| Item { media, resume: None }).collect::<Vec<_>>();
-    // Each asked apart: twenty new albums would leave no room for the films.
-    let recent = |kinds, of: &str| Ok(plain(c.get_of::<List<Media>>(kinds, &format!("{RECENT}{of}"))?.0));
-    let started = c.get::<List<ContinueItem>>("/api/playback/continue-watching")?.0;
-    let started = started.into_iter().filter(|i| i.media_type.supported()).map(|i| {
+    // `set` also moves the focus to the row: the focused one comes last.
+    let row = here.unwrap_or(focus.row().min(new.len().saturating_sub(1)));
+    next.set(row, next.col_of(row));
+    next
+}
+
+fn empty(key: RowKey) -> Rc<Row> {
+    Rc::new(Row { key, kind: 2, name: String::new(), items: Vec::new() })
+}
+
+fn has(library: &Library, kinds: &[Kind]) -> bool {
+    library.media_types.iter().any(|k| kinds.contains(k))
+}
+
+fn plain(list: Vec<Media>) -> Vec<Item> {
+    list.into_iter().filter(|m| m.kind.supported()).map(|media| Item { media, resume: None }).collect()
+}
+
+fn recent(c: &Client, kinds: &str, of: &str) -> Result<Vec<Item>> {
+    Ok(plain(c.get_of::<List<Media>>(kinds, &format!("{RECENT}{of}"))?.0))
+}
+
+fn played(c: &Client) -> Result<Vec<Row>> {
+    let items = plain(c.get::<List<Media>>("/api/playback/recently-played?limit=20")?.0);
+    Ok(vec![Row { key: (Source::Played, 0), kind: 3, name: String::new(), items }])
+}
+
+/// Each kind asked apart: twenty new albums would leave no room for the films.
+fn library_rows(c: &Client, library: &Library) -> Result<Vec<Row>> {
+    let of = format!("&libraryId={}", library.id);
+    let row = |source, kind, items| Row { key: (source, library.id), kind, name: library.name.clone(), items };
+    let videos = if has(library, &[Kind::Movie, Kind::Series]) { recent(c, VIDEOS, &of)? } else { Vec::new() };
+    let albums = if has(library, &[Kind::Album]) { recent(c, MUSIC, &of)? } else { Vec::new() };
+    let kind = if videos.is_empty() { 2 } else { 4 };
+    Ok(vec![row(Source::Videos, 2, videos), row(Source::Albums, kind, albums)])
+}
+
+fn started(list: Vec<ContinueItem>) -> Vec<Item> {
+    let started = list.into_iter().filter(|i| i.media_type.supported()).map(|i| {
         let media = Media {
             id: i.media_id,
             title: i.media_title,
@@ -327,23 +464,29 @@ fn load(c: &Client) -> Result<Loaded> {
         };
         Item { media, resume: Some(resume) }
     });
-    let mut rows = vec![row(0, "", started.collect()), row(1, "", recent(VIDEOS, "")?)];
-    let mut libraries = c.get::<List<Library>>("/api/libraries/mine")?.0;
-    libraries.retain(|l| l.media_types.iter().any(|k| k.supported()));
-    if libraries.iter().any(|l| l.media_types.contains(&Kind::Album)) {
-        rows.push(row(3, "", plain(c.get::<List<Media>>("/api/playback/recently-played?limit=20")?.0)));
+    started.collect()
+}
+
+/// One of the two rows may be missing, not both: the page would open on nothing.
+fn first_rows<A, B>(started: Result<A>, recent: Result<B>) -> Result<(Option<A>, Option<B>)> {
+    match (started, recent) {
+        (Err(e), Err(_)) => Err(e),
+        (started, recent) => Ok((started.ok(), recent.ok())),
     }
-    for library in &libraries {
-        let of = format!("&libraryId={}", library.id);
-        let has = |kinds: &[Kind]| library.media_types.iter().any(|k| kinds.contains(k));
-        let videos = if has(&[Kind::Movie, Kind::Series]) { recent(VIDEOS, &of)? } else { Vec::new() };
-        let albums = if has(&[Kind::Album]) { recent(MUSIC, &of)? } else { Vec::new() };
-        let kind = if videos.is_empty() { 2 } else { 4 };
-        rows.push(row(2, &library.name, videos));
-        rows.push(row(kind, &library.name, albums));
-    }
-    rows.retain(|r| !r.items.is_empty());
-    Ok(Loaded { rows, libraries })
+}
+
+/// The three first calls, together: only the list of libraries is needed.
+fn head(c: &Client) -> Result<Head> {
+    std::thread::scope(|s| {
+        // Once per sign-in: the top bar shows the name.
+        s.spawn(|| c.user().is_none().then(|| c.identify()));
+        let resumed = s.spawn(|| c.get::<List<ContinueItem>>("/api/playback/continue-watching"));
+        let added = s.spawn(|| recent(c, VIDEOS, ""));
+        let mut libraries = c.get::<List<Library>>("/api/libraries/mine")?.0;
+        libraries.retain(|l| l.media_types.iter().any(|k| k.supported()));
+        let (resumed, added) = first_rows(resumed.join().expect("row"), added.join().expect("row"))?;
+        Ok(Head { started: resumed.map(|l| started(l.0)), recent: added, libraries })
+    })
 }
 
 #[cfg(test)]
@@ -355,10 +498,36 @@ mod tests {
     fn a_show_not_started_has_no_play_button() {
         let mut page = HomePage::new();
         let media = Media { kind: Kind::Series, ..Media::default() };
-        page.rows = vec![Row { kind: 1, name: String::new(), items: vec![Item { media, resume: None }] }];
+        page.rows = vec![row(plain(vec![media]))];
         assert_eq!(page.first_button(), 1);
-        page.rows[0].items[0].media.kind = Kind::Movie;
+        page.rows = vec![row(plain(vec![Media { kind: Kind::Movie, ..Media::default() }]))];
         assert_eq!(page.first_button(), 0);
+    }
+
+    fn row(items: Vec<Item>) -> Rc<Row> {
+        Rc::new(Row { key: (Source::Recent, 0), kind: 1, name: String::new(), items })
+    }
+
+    #[test]
+    fn the_page_fails_only_without_both_first_rows() {
+        let fail = || Err::<(), _>(Error::Status(500));
+        assert!(first_rows(fail(), fail()).is_err());
+        assert_eq!(first_rows(fail(), Ok(1)).unwrap(), (None, Some(1)));
+    }
+
+    #[test]
+    fn the_focus_follows_its_card_when_the_rows_change() {
+        let cards = |ids: &[i64]| plain(ids.iter().map(|&id| Media { id, kind: Kind::Movie, ..Media::default() }).collect());
+        let started = |ids| Rc::new(Row { key: (Source::Started, 0), kind: 0, name: String::new(), items: cards(ids) });
+        let old = [row(cards(&[1, 2, 3]))];
+        let mut focus = Focus::new(&[3], Vertical::Remember);
+        focus.set(0, 2);
+        // "Continue watching" appears above, and a new title comes first.
+        let next = refocus(&old, &focus, &[started(&[3]), row(cards(&[9, 1, 2, 3]))]);
+        assert_eq!((next.row(), next.col()), (1, 3));
+        // The card is gone: the same place.
+        let next = refocus(&old, &focus, &[row(cards(&[1, 2, 4, 5]))]);
+        assert_eq!((next.row(), next.col()), (0, 2));
     }
 
     /// A server with one film older than twenty albums, in one library.
@@ -389,9 +558,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let session = serde_json::json!({"server": server(), "tokens": {"accessToken": "a", "refreshToken": "r"}});
         std::fs::write(dir.join("session.json"), session.to_string()).unwrap();
-        let found = load(&Client::open(dir.join("session.json")).unwrap());
+        let client = Client::open(dir.join("session.json")).unwrap();
+        let head = head(&client).unwrap();
+        let rows = library_rows(&client, &head.libraries[0]).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
-        let rows: Vec<_> = found.ok().unwrap().rows.iter().map(|r| (r.kind, r.items.len(), r.items[0].media.id)).collect();
-        assert_eq!(rows, [(1, 1, 1), (2, 1, 1), (4, 20, 2)]);
+        assert_eq!(head.recent.unwrap()[0].media.id, 1);
+        let rows: Vec<_> = rows.iter().map(|r| (r.kind, r.items.len(), r.items[0].media.id)).collect();
+        assert_eq!(rows, [(2, 1, 1), (4, 20, 2)]);
     }
 }

@@ -23,7 +23,7 @@ use fliks_core::keyboard::Keyboard;
 use fliks_core::memory::Memory;
 use fliks_core::models::Library;
 use fliks_core::playback::Player;
-use fliks_core::remote::Answer;
+use fliks_core::remote::{Answer, Load};
 use fliks_system::bluetooth as bt;
 use fliks_system::input::{self, Action};
 use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
@@ -116,6 +116,7 @@ pub fn start(
         images,
         window: window.as_weak(),
         focused: true,
+        draft: None,
         running: false,
         libraries: Vec::new(),
         cmds: Vec::new(),
@@ -140,6 +141,7 @@ pub fn start(
         bar: None,
         tab_timer: Timer::default(),
         clock: Timer::default(),
+        freshener: Timer::default(),
         pressed: Instant::now(),
         confirm: None,
         toast: (0, false),
@@ -182,6 +184,16 @@ pub fn start(
     app.behind(None);
     window.global::<Ui>().set_visit(app.visit.clone().into());
     app.start_clock();
+    app.freshener.start(TimerMode::Repeated, Duration::from_secs(30), || {
+        // Drawn again only when a page was read.
+        APP.with_borrow_mut(|app| {
+            if let Some(app) = app
+                && app.freshen()
+            {
+                app.update();
+            }
+        });
+    });
     window.global::<StageState>().on_left(|| {
         with(|a| {
             if a.nav.leaving() {
@@ -249,6 +261,7 @@ pub struct App {
     bar: Option<Section>,
     tab_timer: Timer,
     clock: Timer,
+    freshener: Timer,
     /// When the last key came.
     pressed: Instant,
     confirm: Option<Question>,
@@ -296,6 +309,9 @@ pub struct App {
 
 /// Keys closer than this come from a held arrow: the kernel repeats a TV remote's every 125 ms.
 const HELD: Duration = Duration::from_millis(200);
+/// A page older than this is read again, on coming back to it or while the remote rests.
+const STALE: Duration = Duration::from_secs(10 * 60);
+const RESTING: Duration = Duration::from_secs(60);
 /// Between two tries of a page whose server cannot be reached.
 const RETRY: Duration = Duration::from_secs(2);
 /// Then this long again before the Wi-Fi list opens by itself.
@@ -371,8 +387,21 @@ impl App {
         if let Some(entry) = self.nav.top_mut() {
             self.cx.id = entry.id;
             self.cx.top = entry.id;
-            entry.page.returned(changed, &mut self.cx);
+            let old = changed || stale(entry.read);
+            if old {
+                entry.read = Some(Instant::now());
+            }
+            entry.page.returned(old, &mut self.cx);
         }
+    }
+
+    fn freshen(&mut self) -> bool {
+        let busy = self.playing.is_some() || self.confirm.is_some() || self.standby.asleep || !self.signed_in();
+        let due = self.nav.top().is_some_and(|e| due(busy, self.pressed.elapsed(), e.failure, e.read));
+        if due {
+            self.returned();
+        }
+        due
     }
 
     fn back(&mut self) {
@@ -648,7 +677,14 @@ impl App {
                     Cmd::Play(target) => self.play(target),
                     Cmd::Listen(queue) => self.listen(queue),
                     Cmd::Music(act) => self.act(act),
+                    Cmd::Restart(target) => self.launch(target, None, Load { at: Some(0.0), ..Load::default() }),
+                    Cmd::Unavailable => self.show_toast(4),
                     Cmd::ActionFailed => self.show_toast(2),
+                    Cmd::Partial => {
+                        if let Some(entry) = self.nav.get_mut(self.cx.id) {
+                            entry.read = None;
+                        }
+                    }
                     Cmd::Next(step) => self.advance(Some(step)),
                     Cmd::Watch(account) => self.watch(account),
                     Cmd::Pair => {
@@ -761,7 +797,8 @@ impl App {
         let typing = self.typing();
         let typed = typing && matches!(code, 14 | 57);
         let keyboard = self.nav.top_mut().filter(|_| typing).and_then(|e| e.page.keyboard());
-        let acts = |key| action == Action::Press || action == Action::Repeat && repeats(key, keyboard.as_deref());
+        let playing = self.playing.is_some() || self.cx.music.is_some();
+        let acts = |key| action == Action::Press || action == Action::Repeat && repeats(key, keyboard.as_deref(), playing);
         if let Some(key) = key.filter(|&key| self.drives_keys && !typed && acts(key)) {
             self.key(key);
         }
@@ -848,7 +885,8 @@ impl App {
             return entry.page.key(key, &mut self.cx);
         }
         match key {
-            Key::Up => self.open_bar(),
+            // A title's page has no bar: the focus would be nowhere.
+            Key::Up if entry.page.section().is_some() => self.open_bar(),
             Key::Left => entry.failure_focus = entry.failure_focus.saturating_sub(1),
             Key::Right => entry.failure_focus = (entry.failure_focus + 1).min(2),
             Key::Back => self.back(),
@@ -1001,11 +1039,21 @@ fn transport(key: Key, paused: Option<bool>) -> Option<Key> {
     }
 }
 
+fn stale(read: Option<Instant>) -> bool {
+    read.is_none_or(|at| at.elapsed() >= STALE)
+}
+
+fn due(busy: bool, idle: Duration, failure: i32, read: Option<Instant>) -> bool {
+    !busy && idle >= RESTING && failure == 0 && stale(read)
+}
+
 /// Whether holding the button does it again: moving, deleting and the volume.
-fn repeats(key: Key, keyboard: Option<&Keyboard>) -> bool {
+fn repeats(key: Key, keyboard: Option<&Keyboard>, playing: bool) -> bool {
     match key {
         Key::Up | Key::Down | Key::Left | Key::Right | Key::VolumeUp | Key::VolumeDown => true,
-        Key::Rewind => keyboard.is_some(),
+        // In a text they delete and move; in a list they jump.
+        Key::Rewind => keyboard.is_some() || !playing,
+        Key::Forward => keyboard.is_none() && !playing,
         Key::Ok => keyboard.is_some_and(Keyboard::on_delete),
         _ => false,
     }
@@ -1043,7 +1091,16 @@ mod tests {
     #[test]
     fn ok_does_not_repeat() {
         let keyboard = Keyboard::new("", 0, true);
-        assert!(!repeats(Key::Ok, None) && !repeats(Key::Ok, Some(&keyboard)) && !repeats(Key::Back, None));
-        assert!(repeats(Key::Down, None) && repeats(Key::Rewind, Some(&keyboard)));
+        assert!(!repeats(Key::Ok, None, false) && !repeats(Key::Ok, Some(&keyboard), false) && !repeats(Key::Back, None, false));
+        assert!(repeats(Key::Down, None, true) && repeats(Key::Rewind, Some(&keyboard), false));
+        assert!(repeats(Key::Forward, None, false) && !repeats(Key::Forward, None, true));
+    }
+
+    #[test]
+    fn a_page_is_read_again_only_while_the_remote_rests() {
+        let old = Instant::now().checked_sub(STALE);
+        assert!(due(false, RESTING, 0, None) && (old.is_none() || due(false, RESTING, 0, old)));
+        assert!(!due(true, RESTING, 0, None) && !due(false, Duration::ZERO, 0, None));
+        assert!(!due(false, RESTING, 2, None) && !due(false, RESTING, 0, Some(Instant::now())));
     }
 }

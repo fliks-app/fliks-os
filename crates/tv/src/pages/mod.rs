@@ -33,7 +33,7 @@ mod who;
 use std::any::Any;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fliks_core::api::{Account, Approval, Client, Error, Result};
 use fliks_core::focus::Key;
@@ -81,6 +81,18 @@ pub enum Section {
     Account,
 }
 
+/// Between the two presses of a toggle that forgets a place: closer is one trembling press.
+const DOUBLE: Duration = Duration::from_millis(700);
+
+/// `was` is the first press, when the last key was one. True once confirmed, else `armed` waits.
+pub fn confirmed(armed: &mut Option<Instant>, was: Option<Instant>) -> bool {
+    let yes = was.is_some_and(|at| at.elapsed() >= DOUBLE);
+    if !yes {
+        *armed = was.or_else(|| Some(Instant::now()));
+    }
+    yes
+}
+
 /// The left and right margins of the pages.
 pub const MARGIN: f32 = 96.0;
 
@@ -103,7 +115,12 @@ pub enum Cmd {
     /// Starts music and shows it; `None` when there is nothing to play.
     Listen(Option<Queue>),
     Music(music::Do),
+    /// `Play`, from the start rather than where it was left.
+    Restart(player::Target),
+    Unavailable,
     ActionFailed,
+    /// Part of the page could not be read: it is due again.
+    Partial,
     /// The first start's next step.
     Next(Step),
     /// A server was chosen: pair with it.
@@ -197,6 +214,8 @@ pub struct Cx {
     pub window: Weak<AppWindow>,
     /// Whether the page, not the top bar or a dialog, has focus.
     pub focused: bool,
+    /// What was typed on a page left with Back, and which text it was.
+    pub draft: Option<(String, String)>,
     /// The arrow is held: what is shown about each card waits for its release.
     pub running: bool,
     /// The libraries the top bar shows, as the home page last read them.
@@ -385,6 +404,19 @@ impl Cx {
         });
     }
 
+    /// What a page does without: one part of it, or what it shows read again. A failure changes nothing.
+    pub fn extra<P: Page, T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Client) -> Result<T> + Send + 'static,
+        done: impl FnOnce(&mut P, &mut Cx, T) + Send + 'static,
+    ) {
+        self.spawn(work, move |page: &mut P, cx, answer| match answer {
+            Ok(data) => done(page, cx, data),
+            Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
+            Err(e) => eprintln!("page part not read: {e:?}"),
+        });
+    }
+
     /// Something the user asked to change.
     pub fn act<P: Page>(&self, method: &'static str, path: String, body: serde_json::Value, done: fn(&mut P, &mut Cx)) {
         self.spawn(
@@ -509,5 +541,15 @@ mod tests {
         sought.begin_for(asked("c3"));
         sought.begin(4);
         assert_eq!(sought.void(), [asked("c3")], "a page asked for something else");
+    }
+
+    #[test]
+    fn a_double_press_does_not_confirm() {
+        let mut armed = None;
+        assert!(!confirmed(&mut armed, None));
+        let first = armed.take();
+        assert!(!confirmed(&mut armed, first));
+        assert_eq!(armed, first, "the wait runs from the first press");
+        assert!(confirmed(&mut armed, Instant::now().checked_sub(DOUBLE)));
     }
 }
