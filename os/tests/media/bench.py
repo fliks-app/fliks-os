@@ -25,13 +25,14 @@ BENCH = pathlib.Path(os.environ.get("BENCH_DIR", pathlib.Path.home() / ".cache/f
 PORT = os.environ.get("BENCH_PORT", "4870")
 USER = "bench"
 HOLD = 10 * 60  # seconds the box is kept before it goes back to its owner
-PAUSE = 30  # left free between two holds, for whoever is queued on the lock
+PAUSE = 120  # left free between two holds, for whoever is queued on the lock
 # Clips whose name is the point: their streams look like another clip's.
 SHAPES = ("interlaced", "rotated", "truncated", "longer", "variable", "anamorphic", "portrait", "odd", "4by3", "moov",
           "beside", "several", "96khz", "mbps")
 NETWORK_SHARE = 0.7  # a title needing more of the link than this is the network's fault, not the box's
 RATE_PORT = int(PORT) + 1
 RATE_BYTES = 32 << 20
+OWNER_WAIT = 600  # between two looks while the owner plays something
 SLOW = 3  # seconds, from the server opening the session to the first picture, or to a picture after a seek
 
 
@@ -126,6 +127,12 @@ def titles(api):
                 yield library["name"], name, media["id"], file["id"], mbps, signature(name, info)
 
 
+def likely_converted(signature):
+    """What the server is expected to convert for the box, to play the direct titles first."""
+    _, codec, _, hdr, size, *_ = signature
+    return codec not in ("h264", "hevc") or hdr.startswith("dv") or hdr in ("smpte2084", "arib-std-b67") or size == "8k"
+
+
 def plan(found):
     """One title of each combination first (the library, then what only the clips have), then the rest,
     episodes last. Returns the order and, for each title left for later, the one that stands for it."""
@@ -139,7 +146,9 @@ def plan(found):
         else:
             seen.setdefault(title[5], f"{title[0]}/{title[1]}")
             first.append(title)
-    return first + sorted(later, key=lambda t: "tvshows" in t[0]), stands
+    # Combinations before repeats, and in each the titles read directly before the converted ones.
+    order = sorted(first, key=lambda t: likely_converted(t[5]))
+    return order + sorted(later, key=lambda t: (likely_converted(t[5]), "tvshows" in t[0])), stands
 
 
 def wait_for_box(path):
@@ -193,7 +202,10 @@ class Mpv:
             if time.monotonic() > deadline:
                 raise RuntimeError("no mpv socket")
             time.sleep(0.2)
-        self.buffer, self.events, self.request = b"", [], 0
+        self.buffer, self.events, self.request, self.log = b"", [], 0, None
+
+    def command(self, *words):
+        self.sock.sendall(json.dumps({"command": list(words)}).encode() + b"\n")
 
     def line(self, deadline):
         while b"\n" not in self.buffer:
@@ -209,7 +221,10 @@ class Mpv:
             self.buffer += data
         line, self.buffer = self.buffer.split(b"\n", 1)
         message = json.loads(line)
-        if "event" in message:
+        if message.get("event") == "log-message":
+            if self.log:
+                self.log.write(f"[{message.get('prefix')}] {message.get('level')}: {message.get('text')}")
+        elif "event" in message:
             self.events.append((time.monotonic(), message))
         return message
 
@@ -287,6 +302,22 @@ def served(session):
     return {"method": (session or {}).get("mode", ""), "reasons": ",".join(sorted(reasons))}
 
 
+def first_picture(mpv, timeout):
+    """When the picture showed: mpv's event, or a place that moves when the event never came."""
+    deadline, last = time.monotonic() + timeout, None
+    while time.monotonic() < deadline:
+        try:
+            return mpv.wait("playback-restart", 1)
+        except RuntimeError as e:
+            if not str(e).startswith("no playback-restart"):
+                raise
+        now = mpv.get("time-pos")
+        if last is not None and now is not None and now > last:
+            return time.monotonic()
+        last = now
+    raise RuntimeError(f"no picture in {timeout} s")
+
+
 def play_one(api, mpv, lock, target, title, seconds, check=False):
     media, file = title[2], title[3]
     command = lambda body: api("POST", f"/api/remote/{urllib.parse.quote(target, safe='')}/command", body)
@@ -296,7 +327,7 @@ def play_one(api, mpv, lock, target, title, seconds, check=False):
     command({"action": "load", "mediaId": media, "mediaFileId": file, "positionSeconds": 0})
     mpv.wait("start-file", 30)
     try:
-        shown = mpv.wait("playback-restart", 45)
+        shown = first_picture(mpv, 45)
     except RuntimeError as e:
         # A file that never starts still says what the server answered.
         screen = box(lock, "sh", "grep -ohm1 'mode: \"[^\"]*\": [0-9]*' /sys/kernel/debug/dri/*/state || true")
@@ -311,6 +342,8 @@ def play_one(api, mpv, lock, target, title, seconds, check=False):
         opened = datetime.datetime.fromisoformat(session["startedAt"].replace("Z", "+00:00")).timestamp()
         row["start_s"] = round(wall - opened, 2)
     duration = mpv.get("duration") or 0
+    if 0 < duration < 8:
+        row["short_s"] = round(duration)  # over before the counters are read: it only says that it starts
     # The file must not end before the jumps: the pause check plays about 8 s of it too.
     window = min(seconds, max(3, int(duration) - (12 if check else 4))) if duration else seconds
     read = lambda: (mpv.get("time-pos"), mpv.get("estimated-frame-number"), mpv.get("audio-pts"), time.monotonic())
@@ -349,27 +382,32 @@ def play_one(api, mpv, lock, target, title, seconds, check=False):
     session = session_of(api, file) or session
     row |= served(session)
     duration = mpv.get("duration") or duration
-    if duration > 12:
+    row["cut_at_s"] = cut_at(api, title[0], media, file)
+    streams = next((f.get("streamInfo") or {} for f in api("GET", f"/api/media/{media}").get("files", []) if f["id"] == file), {})
+    if not streams.get("audio"):
+        row["sound"] = "none"  # nothing to hear in the file
+    if duration > 12 and not row["cut_at_s"]:  # a jump past the data says nothing about the player
         for key, at in (("seek_mid_s", duration / 2), ("seek_end_s", duration - 8)):
             mpv.events.clear()
             try:
                 command({"action": "seek", "positionSeconds": at})
                 asked = mpv.wait("seek", 15)
-                row[key] = round(mpv.wait("playback-restart", 30) - asked, 2)
+                row[key] = round(first_picture(mpv, 30) - asked, 2)
             except RuntimeError as e:
                 row[key], row["error"] = "fail", f"{key}: {e}"
-    switches(api, mpv, command, media, file, row)
+    if not row["cut_at_s"]:
+        switches(api, mpv, command, media, file, streams, row)
     command({"action": "stop"})
     return row
 
 
-def switches(api, mpv, command, media, file, row):
+def switches(api, mpv, command, media, file, streams, row):
     """One change of audio track and one of subtitle, where the file has a choice."""
-    streams = next((f.get("streamInfo") or {} for f in api("GET", f"/api/media/{media}").get("files", []) if f["id"] == file), {})
     subtitles = [s for s in api("GET", f"/api/media/{media}/subtitles") or [] if s.get("mediaFileId") in (None, file)]
     wanted = []
     if len(streams.get("audio") or []) > 1:
-        wanted.append(("audio_switch", {"action": "audio", "trackId": "audio-1"}, "current-tracks/audio/id"))
+        other = 0 if mpv.get("current-tracks/audio/id") == 2 else 1  # the app may have picked the second already
+        wanted.append(("audio_switch", {"action": "audio", "trackId": f"audio-{other}"}, "current-tracks/audio/id"))
     if subtitles:
         first = subtitles[0]
         key = f"emb-{first['streamIndex']}" if first.get("streamIndex") is not None else f"ext-{first['id']}"
@@ -377,6 +415,9 @@ def switches(api, mpv, command, media, file, row):
     for column, body, prop in wanted:
         command({"action": "seek", "positionSeconds": 2})
         time.sleep(3)
+        if column == "sub_switch" and mpv.get(prop) is not None:  # already shown: off first, so that it changes
+            command({"action": "subtitle", "subtitleId": None})
+            time.sleep(3)
         before, path = mpv.get(prop), mpv.get("path")
         command(body)
         time.sleep(5)
@@ -388,10 +429,24 @@ def switches(api, mpv, command, media, file, row):
         row[column] = "stalled" if not moving else "ok" if changed else "no change"
 
 
+def cut_at(api, library, media, file):
+    """Seconds of data in a file whose header promises more, else None."""
+    path = next(f["relativePath"] for f in api("GET", f"/api/media/{media}")["files"] if f["id"] == file)
+    out = subprocess.run(["docker", "exec", "fliks-bench-fliks-1", "ffprobe", "-v", "error", "-select_streams", "v:0",
+                          "-read_intervals", "999999", "-show_entries", "packet=pts_time:format=duration",
+                          "-of", "compact=p=0:nk=1", f"/libraries/{library}/{path}"], capture_output=True, text=True, timeout=120)
+    numbers = [float(n) for n in (l.split("|")[0] for l in out.stdout.split()) if n.replace(".", "", 1).isdigit()]
+    return round(numbers[-2]) if len(numbers) > 1 and numbers[-2] < numbers[-1] - 60 else None
+
+
 def verdict(row, link):
+    if row.get("short_s"):
+        return "not judged"
+    if row.get("cut_at_s"):
+        return "file cut"
     faults = []
     stuck = row.get("flips", 2) < 2 or row.get("speed", 1) < 0.8 or row.get("frames_pct", 100) < 80
-    mute = row.get("sound") == "no" and not row["file"].startswith("no sound")
+    mute = row.get("sound") == "no"
     switch = any(row.get(k) in ("stalled", "no change") for k in ("audio_switch", "sub_switch"))
     if row.get("error") or stuck or mute or switch:
         faults.append("fails")
@@ -405,19 +460,22 @@ def verdict(row, link):
     return faults[0] if faults else "works"
 
 
-ORDER = ["fails", "drops frames", "slow", "network", "works"]
+ORDER = ["fails", "drops frames", "slow", "network", "file cut", "not judged", "works"]
 COLUMNS = ["verdict", "library", "file", "build", "mbps", "method", "reasons", "decoder", "width", "fps", "start_s", "total_s",
-           "seek_mid_s", "seek_end_s", "speed", "frames_pct", "flips", "flips_paused", "dropped", "dec_dropped", "late", "sound", "avsync_s",
+           "seek_mid_s", "seek_end_s", "speed", "frames_pct", "flips", "flips_paused", "dropped", "dec_dropped", "late", "sound", "avsync_s", "cut_at_s",
            "audio_out", "audio_switch", "sub_switch", "cpu_pct", "rss_mb", "temp_c", "error"]
 
 
-def report(path, rows, link):
+def report(path, rows, link, engine):
     """The table, failures first; rewritten after every title so it is there if the run stops."""
     found = sorted(rows.values(), key=lambda r: (ORDER.index(r["verdict"]), r["library"], r["file"]))
     counts = ", ".join(f"{sum(r['verdict'] == v for r in found)} {v}" for v in ORDER)
-    lines = ["# Media bench on the box", "", f"Link {link} Mb/s. {len(found)} titles: {counts}.", "",
+    lines = ["# Media bench on the box", "", f"Engine {engine}, link {link} Mb/s. {len(found)} titles: {counts}.", "",
              "| " + " | ".join(COLUMNS) + " |", "|" + "---|" * len(COLUMNS)]
     lines += ["| " + " | ".join(str(r.get(k, "")).replace("|", "/") for k in COLUMNS) + " |" for r in found]
+    notes = path.with_suffix(".notes.md")  # what was checked by hand, kept above the table
+    if notes.exists():
+        lines[1:1] = ["", notes.read_text().rstrip()]
     path.write_text("\n".join(lines) + "\n")
     path.with_suffix(".json").write_text(json.dumps(found))
 
@@ -466,10 +524,14 @@ def hold_box(api, lock, queue, args, out, link, rows):
             if not target:
                 raise RuntimeError("the box never showed up as a target")
             pid = box(lock, "sh", "systemctl show -P MainPID fliks-app")
-            while queue and time.monotonic() - started < HOLD - 150 and (not args.max or len(rows) < args.max):
+            while queue and time.monotonic() - started < HOLD - 180 and (not args.max or len(rows) < args.max):
                 title = queue.pop(0)
                 row = {"library": title[0], "file": title[1], "mbps": title[4], "build": args.build}
                 lost = False
+                if args.mpv_log:
+                    pathlib.Path(args.mpv_log).mkdir(parents=True, exist_ok=True)
+                    mpv.log = open(pathlib.Path(args.mpv_log, f"{title[0]} {title[1]}.log"), "w")
+                    mpv.command("request_log_messages", "v")
                 try:
                     row |= play_one(api, mpv, lock, target["targetId"], title, args.seconds, len(rows) < args.check)
                 except Lost as e:
@@ -504,7 +566,7 @@ def hold_box(api, lock, queue, args, out, link, rows):
                 print(line, flush=True)
                 out.write(line + "\n")
                 out.flush()
-                report(pathlib.Path(args.report), rows, link[0])
+                report(pathlib.Path(args.report), rows, link[0], api("GET", "/api/system/engine")["version"])
                 if lies:
                     raise SystemExit(f"the picture check is wrong on {title[1]}: flips {row.get('flips')}, paused {row.get('flips_paused')}")
                 if lost:
@@ -523,6 +585,12 @@ def hold_box(api, lock, queue, args, out, link, rows):
                 raise RuntimeError(f"the box runs {now}, it ran {before}")
         except RuntimeError as e:
             raise SystemExit(f"BOX NOT RESTORED: {e}") from None
+
+
+def owner_busy(lock):
+    """Sound open or a video plane up: a film or music is playing on the box."""
+    return box(lock, "sh", "grep -L '^closed' /proc/asound/card*/pcm*p/sub*/status; "
+                           "grep -hE 'format=(NV|YU|P0|Y)' /sys/kernel/debug/dri/*/state; true")
 
 
 def play(args):
@@ -544,11 +612,17 @@ def play(args):
     # A stop or a hang-up goes through the `finally` that gives the box back.
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda *_: sys.exit("stopped"))
+    deadline = time.monotonic() + args.minutes * 60 if args.minutes else float("inf")
     with open(BENCH / "results.tsv", "a") as out:
         out.write("\t".join(COLUMNS) + "\n")
-        while queue and (not args.max or len(rows) < args.max):
+        while queue and (not args.max or len(rows) < args.max) and time.monotonic() < deadline:
             left = len(queue)
             with wait_for_box(pathlib.Path.home() / ".cache/fliks-box.lock") as lock:
+                if busy := owner_busy(lock):
+                    print(f"{time.strftime('%H:%M')} the box is in use, waiting: {busy.splitlines()[0]}", flush=True)
+                    lock.close()
+                    time.sleep(OWNER_WAIT)
+                    continue
                 hold_box(api, lock, queue, args, out, link, rows)
             if len(queue) == left:
                 raise SystemExit("no title could be played in a whole hold")
@@ -567,6 +641,8 @@ def main():
     one = commands.add_parser("play")
     one.add_argument("--seconds", type=int, default=20, help="played before the counters are read")
     one.add_argument("--report", default=str(BENCH / "media-results.md"), help="the table, rewritten after each title")
+    one.add_argument("--minutes", type=int, help="take no new hold after this long")
+    one.add_argument("--mpv-log", help="a folder for mpv's own log of each title")
     one.add_argument("--max", type=int, help="stop once the report holds this many titles")
     one.add_argument("--check", type=int, default=0, help="on the first N titles, check that a paused picture reads as still")
     one.add_argument("--first", action="append", help="titles to play first; repeatable")
