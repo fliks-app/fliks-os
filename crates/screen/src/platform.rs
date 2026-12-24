@@ -7,7 +7,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use slint::platform::femtovg_renderer::{FemtoVGRenderer, OpenGLInterface};
 use slint::platform::{EventLoopProxy, Platform, Renderer, WindowAdapter, WindowEvent};
@@ -15,10 +15,24 @@ use slint::{EventLoopError, PhysicalSize, PlatformError, RenderingState};
 
 use crate::backdrop::Backdrop;
 use crate::egl::Egl;
-use crate::{Context, Result, Shared, drm, error};
+use crate::{Context, Display, Result, Shared, drm, error, hotplug};
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 type Task = Box<dyn FnOnce() + Send>;
+
+/// A screen that drops and comes back within this is left alone.
+const SETTLE: Duration = Duration::from_millis(500);
+/// How often the loop turns at most while there is no screen to draw on.
+const UNPLUGGED: Duration = Duration::from_millis(100);
+/// A page flip that has not come by then is not coming.
+const FLIP: Duration = Duration::from_secs(2);
+/// As many in a row, and only a restart is left to try.
+const LOSSES: u8 = 3;
+/// How long after a frame the display refused the next one is tried.
+const RETRY: Duration = Duration::from_secs(1);
+/// How long, and how many times, a screen is given to say what it takes.
+const DESCRIBE: Duration = Duration::from_secs(2);
+const DESCRIPTIONS: u8 = 3;
 
 struct Gl(Rc<Egl>);
 
@@ -44,7 +58,7 @@ unsafe impl OpenGLInterface for Gl {
 struct Adapter {
     window: slint::Window,
     renderer: FemtoVGRenderer,
-    size: PhysicalSize,
+    size: Cell<PhysicalSize>,
     redraw: Cell<bool>,
 }
 
@@ -54,7 +68,7 @@ impl WindowAdapter for Adapter {
     }
 
     fn size(&self) -> PhysicalSize {
-        self.size
+        self.size.get()
     }
 
     fn renderer(&self) -> &dyn Renderer {
@@ -102,8 +116,28 @@ struct Loop {
     output: drm::Output,
     backdrop: Backdrop,
     signals: OwnedFd,
+    hotplug: OwnedFd,
+    /// When to look at the connectors again.
+    probe_at: Option<Instant>,
+    /// A plug event the app has not heard of.
+    changed: bool,
+    /// Looks spent on a screen that has not described itself.
+    looks: u8,
+    /// Switched off as the app asked.
+    dark: bool,
+    /// The display refused the last frame: nothing more until then.
+    retry_at: Option<Instant>,
+    /// Without the backdrop's planes, until the mode changes: the display could not take them.
+    bare: bool,
+    /// A video was on screen at the last frame.
+    filming: bool,
     proxy: Proxy,
     flip_pending: bool,
+    flip_due: Instant,
+    /// Page flips that never came, in a row.
+    losses: u8,
+    /// A frame holding the film was refused: the film's plane is tried before it is sent.
+    suspect: bool,
     /// Drawn while the previous frame waits for its flip, so that the GPU has a whole period per frame.
     next: Option<drm::Frame>,
 }
@@ -118,11 +152,44 @@ impl Loop {
             if self.proxy.quit.load(Ordering::SeqCst) {
                 return Ok(());
             }
-            if self.shared.video.borrow().as_ref().is_some_and(|(render, _)| render.has_frame()) {
+            if self.probe_at.is_some_and(|at| Instant::now() >= at) {
+                self.probe_at = None;
+                match self.probe() {
+                    // The same screen again: its sound may still need opening anew.
+                    Ok(false) if !self.output.setting_mode() => self.announce(),
+                    Ok(_) => {}
+                    Err(e) => {
+                        eprintln!("screen: {e}");
+                        // The TV may be there: looked at again.
+                        self.probe_at = Some(Instant::now() + DESCRIBE);
+                    }
+                }
+                self.look_again();
+            }
+            let off = self.shared.off.get();
+            if off != self.dark && !self.flip_pending {
+                self.dark = off;
+                if off {
+                    self.next = None;
+                    self.output.blank();
+                } else {
+                    self.output.wake();
+                    self.redraw();
+                }
+            }
+            if !self.output.has_surface() {
+                return Err(error("no buffers to draw the UI in"));
+            }
+            if self.retry_at.is_some_and(|at| Instant::now() >= at) {
+                self.retry_at = None;
+                self.redraw();
+            }
+            if self.shared.video.borrow().as_ref().and_then(|v| v.render.as_ref()).is_some_and(|render| render.has_frame()) {
                 self.shared.dirty.set(true);
             }
             // Left set while a frame waits, so that no redraw asked for in between is lost.
-            if self.next.is_none() {
+            let shown = self.output.plugged() && !off && !self.dark;
+            if self.next.is_none() && shown && self.retry_at.is_none() {
                 let ui = self.shared.ui_visible.get() && (self.adapter.redraw.replace(false) | self.adapter.window.has_active_animations());
                 if ui || self.shared.dirty.get() {
                     self.shared.dirty.set(false);
@@ -135,9 +202,13 @@ impl Loop {
                 }
             }
             let mut timeout = slint::platform::duration_until_next_timer_update();
-            // An animation asks for no wait at all, but nothing can be drawn before the flip.
-            if self.next.is_some() {
-                timeout = timeout.map(|t| t.max(Duration::from_millis(4)));
+            // An animation asks for no wait at all, but nothing can be drawn before the flip, or without a screen.
+            let floor =
+                if !shown || self.retry_at.is_some() { Some(UNPLUGGED) } else { self.next.is_some().then_some(Duration::from_millis(4)) };
+            timeout = timeout.map(|t| floor.map_or(t, |floor| t.max(floor)));
+            if let Some(at) = self.probe_at.into_iter().chain(self.retry_at).chain(self.flip_pending.then_some(self.flip_due)).min() {
+                let left = at.saturating_duration_since(Instant::now());
+                timeout = Some(timeout.map_or(left, |t| t.min(left)));
             }
             if self.wait(timeout)? {
                 return Ok(());
@@ -148,7 +219,8 @@ impl Loop {
     /// Sleeps until something happens; true when a signal asks to stop.
     fn wait(&mut self, timeout: Option<Duration>) -> Result<bool> {
         let ready = |fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
-        let mut fds = [ready(self.signals.as_raw_fd()), ready(self.output.fd()), ready(self.proxy.wake.as_raw_fd())];
+        let mut fds =
+            [ready(self.signals.as_raw_fd()), ready(self.output.fd()), ready(self.proxy.wake.as_raw_fd()), ready(self.hotplug.as_raw_fd())];
         // Rounded up: a timer less than a millisecond away must not spin.
         let timeout = timeout.map_or(-1, |t| t.as_micros().div_ceil(1000).min(60_000) as i32);
         // SAFETY: a valid array of the given length.
@@ -164,28 +236,56 @@ impl Loop {
             // SAFETY: an eventfd reads exactly 8 bytes.
             unsafe { libc::read(self.proxy.wake.as_raw_fd(), (&raw mut count).cast(), 8) };
         }
+        if fds[3].revents != 0 && hotplug::drain(&self.hotplug) {
+            self.probe_at = Some(Instant::now() + SETTLE);
+            (self.changed, self.looks) = (true, 0);
+        }
         if fds[1].revents != 0 && self.output.flipped()? {
-            self.flip_pending = false;
-            if let Some((render, _)) = self.shared.video.borrow().as_ref() {
+            (self.flip_pending, self.losses) = (false, 0);
+            if let Some(render) = self.shared.video.borrow().as_ref().and_then(|v| v.render.as_ref()) {
                 render.report_swap();
             }
-            if let Some(frame) = self.next.take() {
+            if let Some(frame) = self.next.take().filter(|_| !self.shared.off.get()) {
                 self.commit(frame)?;
             }
+        }
+        // Judged after the events were read: a loop held up is not a lost frame.
+        if self.flip_pending && Instant::now() >= self.flip_due {
+            self.losses += 1;
+            if self.losses >= LOSSES {
+                return Err(error("the display takes no frame any more"));
+            }
+            eprintln!("screen: no page flip, setting the mode again");
+            (self.flip_pending, self.next) = (false, None);
+            self.output.landed();
+            self.output.wake();
+            self.redraw();
         }
         Ok(false)
     }
 
     fn render(&mut self) -> Result<drm::Frame> {
         let request = drm::Request::new()?;
-        let surface = self.shared.video.borrow().as_ref().map(|(_, surface)| surface.clone());
+        let surface = self.shared.video.borrow().as_ref().map(|v| v.surface.clone());
         surface.iter().for_each(|s| s.frame_start());
-        if self.backdrop.frame(&self.output, &request, &self.shared.backdrop)? {
+        let filming = surface.as_ref().is_some_and(|s| s.active.get());
+        // The load that was too much may have been the film's.
+        if std::mem::replace(&mut self.filming, filming) && !filming {
+            (self.bare, self.suspect) = (false, false);
+            if self.output.forgive() {
+                self.probe_at = Some(Instant::now());
+            }
+        }
+        if self.bare {
+            self.output.place(&request, 0, None, 0.0, 0.0)?;
+            self.output.place(&request, 1, None, 0.0, 0.0)?;
+        } else if self.backdrop.frame(&self.output, &request, &self.shared.backdrop)? {
             self.shared.dirty.set(true);
         }
-        self.shared.backdrop_visible.set(self.backdrop.visible());
+        self.shared.backdrop_visible.set(!self.bare && self.backdrop.visible());
         // mpv adds its video plane to this request while the frame is drawn.
         self.shared.request.set(request.as_ptr().cast());
+        let planned = request.len();
         let drawn = if self.shared.ui_visible.get() {
             self.adapter.renderer.render().context("drawing the UI")
         } else {
@@ -197,14 +297,122 @@ impl Loop {
         self.shared.request.set(std::ptr::null_mut());
         drawn?;
         surface.iter().for_each(|s| s.frame_end());
-        // Stopped, the plane would keep showing its last picture.
-        self.output.frame(request, !surface.is_some_and(|s| s.active.get()))
+        let (mut film, mut cut) = (request.len() > planned, false);
+        if film && self.suspect {
+            if self.output.setting_mode() {
+                // The mode is not to be blamed for the film's plane: it goes first, without it.
+                request.truncate(planned);
+                film = false;
+                self.shared.dirty.set(true);
+            } else if request.cut_refused(planned, |r| self.output.fits(r)) {
+                (film, cut) = (false, true);
+                eprintln!("screen: the film's plane is refused, the GPU draws it");
+                self.shared.draw_on_gpu();
+            }
+        }
+        // Stopped, or refused, the plane would keep showing its last picture.
+        let mut frame = self.output.frame(request, cut || !surface.is_some_and(|s| s.active.get()))?;
+        frame.film = film;
+        Ok(frame)
     }
 
     fn commit(&mut self, frame: drm::Frame) -> Result<()> {
-        self.output.commit(frame)?;
-        self.flip_pending = true;
+        let film = frame.film;
+        match self.output.commit(frame) {
+            Ok(mode_set) => {
+                (self.flip_pending, self.flip_due) = (true, Instant::now() + FLIP);
+                self.shared.accepted.set(true);
+                self.suspect &= !film;
+                if mode_set {
+                    self.shared.geometry.set(self.output.geometry());
+                    self.announce();
+                }
+                Ok(())
+            }
+            // The last picture stays: a refused frame must never end the app.
+            Err(e) => {
+                eprintln!("screen: {e}");
+                // At once without the backdrop's planes, the usual load too many.
+                let first = !std::mem::replace(&mut self.bare, true);
+                // And a film's frame without the film's plane, before the mode is blamed.
+                if first | (film && !std::mem::replace(&mut self.suspect, true)) {
+                    self.redraw();
+                    self.proxy.wake();
+                    return Ok(());
+                }
+                match self.probe() {
+                    // The screen just left.
+                    Ok(true) => {}
+                    Ok(false) if self.output.refuse() => self.changed_mode()?,
+                    Ok(false) => self.retry_at = Some(Instant::now() + RETRY),
+                    Err(e) => {
+                        eprintln!("screen: {e}");
+                        self.retry_at = Some(Instant::now() + RETRY);
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn redraw(&self) {
+        self.adapter.redraw.set(true);
+        self.shared.dirty.set(true);
+    }
+
+    fn look_again(&mut self) {
+        if !self.output.described() && self.looks < DESCRIPTIONS {
+            self.looks += 1;
+            self.probe_at = Some(Instant::now() + DESCRIBE);
+        }
+    }
+
+    /// Follows a plug or an unplug; true when there was one.
+    fn probe(&mut self) -> Result<bool> {
+        if !self.output.probe()? {
+            return Ok(false);
+        }
+        self.changed = true;
+        self.shared.plugged.set(self.output.plugged());
+        self.shared.connector.set(self.output.connector());
+        self.shared.hdmi.set(self.output.hdmi());
+        if !self.output.plugged() {
+            eprintln!("screen: unplugged");
+            self.next = None;
+            self.announce();
+            return Ok(true);
+        }
+        self.changed_mode()?;
+        Ok(true)
+    }
+
+    /// Lays everything out for the mode the next commit sets.
+    fn changed_mode(&mut self) -> Result<()> {
+        // Drawn for the mode that is gone.
+        self.next = None;
+        self.bare = false;
+        self.shared.drop_stale_render(self.output.geometry());
+        if let Some(size) = self.output.new_ui_size() {
+            self.shared.egl.resize(&mut self.output, |output| output.resize(size))?;
+            self.shared.ui_size.set(size);
+            self.adapter.size.set(PhysicalSize::new(size.0, size.1));
+            let window = &self.adapter.window;
+            window.dispatch_event(WindowEvent::Resized { size: self.adapter.size.get().to_logical(window.scale_factor()) });
+        }
+        self.redraw();
         Ok(())
+    }
+
+    /// Tells the app, once the screen is as it now says.
+    fn announce(&mut self) {
+        let video_reset = self.output.plugged() && self.shared.rebuild_render();
+        if !std::mem::take(&mut self.changed) && !video_reset {
+            return;
+        }
+        let told = self.shared.on_display.borrow().clone();
+        if let Some(told) = told {
+            told(Display { plugged: self.output.plugged(), hdmi: self.output.hdmi(), video_reset });
+        }
     }
 }
 
@@ -232,7 +440,7 @@ impl Platform for Single {
     }
 }
 
-pub fn install(shared: Rc<Shared>, output: drm::Output, signals: OwnedFd) -> Result<()> {
+pub fn install(shared: Rc<Shared>, output: drm::Output, signals: OwnedFd, hotplug: OwnedFd) -> Result<()> {
     // SAFETY: plain syscall, the fd is checked then owned.
     let wake = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
     if wake < 0 {
@@ -242,23 +450,35 @@ pub fn install(shared: Rc<Shared>, output: drm::Output, signals: OwnedFd) -> Res
     let wake = Arc::new(unsafe { OwnedFd::from_raw_fd(wake) });
     let proxy = Proxy { tasks: Arc::default(), quit: Arc::default(), wake };
     let renderer = FemtoVGRenderer::new(Gl(shared.egl.clone())).context("FemtoVG renderer")?;
-    let (width, height) = shared.ui_size;
+    let (width, height) = shared.ui_size.get();
     let adapter = Rc::new_cyclic(|weak: &std::rc::Weak<Adapter>| Adapter {
         window: slint::Window::new(weak.clone()),
         renderer,
-        size: PhysicalSize::new(width, height),
+        size: Cell::new(PhysicalSize::new(width, height)),
         redraw: Cell::new(true),
     });
-    let state = Loop {
+    let mut state = Loop {
         adapter: adapter.clone(),
         shared: shared.clone(),
         output,
         backdrop: Backdrop::new(),
         signals,
+        hotplug,
+        probe_at: None,
+        changed: false,
+        looks: 0,
+        dark: false,
+        retry_at: None,
+        bare: false,
+        filming: false,
         proxy: proxy.clone(),
         flip_pending: false,
+        flip_due: Instant::now(),
+        losses: 0,
+        suspect: false,
         next: None,
     };
+    state.look_again();
     slint::platform::set_platform(Box::new(Single { adapter: adapter.clone(), proxy, state: RefCell::new(state) }))
         .context("Slint platform")?;
     adapter
@@ -269,7 +489,7 @@ pub fn install(shared: Rc<Shared>, output: drm::Output, signals: OwnedFd) -> Res
             }
         })
         .map_err(|e| error(format!("rendering notifier: {e:?}")))?;
-    adapter.window.dispatch_event(WindowEvent::Resized { size: adapter.size.to_logical(1.0) });
+    adapter.window.dispatch_event(WindowEvent::Resized { size: adapter.size.get().to_logical(1.0) });
     Ok(())
 }
 

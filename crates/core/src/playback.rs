@@ -77,6 +77,8 @@ pub enum PlayerEvent {
     Ready,
     Ended,
     Failed,
+    /// The file is open and this device cannot show it.
+    Unplayable,
 }
 
 /// What a player does for the session and the controls. Every call returns at once.
@@ -327,6 +329,9 @@ enum Command {
     PlayerFailed {
         load: u64,
     },
+    Unplayable {
+        load: u64,
+    },
     Audio(usize),
     Subtitle(Option<usize>),
     Quality(Option<String>),
@@ -546,6 +551,10 @@ impl Playback {
                     self.ready = false;
                     self.send(Command::Ended { load });
                     notices.push(Notice::Ended);
+                }
+                PlayerEvent::Unplayable => {
+                    self.ready = false;
+                    self.send(Command::Unplayable { load });
                 }
                 PlayerEvent::Failed => {
                     self.ready = false;
@@ -1012,7 +1021,8 @@ impl Machine {
                 self.seen = None;
             }
             Command::PlayerFailed { load } if load == self.load => self.recover(now),
-            Command::Position { .. } | Command::Ended { .. } | Command::PlayerFailed { .. } => {}
+            Command::Unplayable { load } if load == self.load => self.fail(PlaybackError::Unplayable),
+            Command::Position { .. } | Command::Ended { .. } | Command::PlayerFailed { .. } | Command::Unplayable { .. } => {}
             Command::Audio(index) => {
                 self.info.audio_index = Some(index);
                 self.due = true;

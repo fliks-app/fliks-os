@@ -66,7 +66,12 @@ fn woken() {
 }
 
 /// Tells the system image this version works; without it an update is rolled back.
-fn mark_healthy() {
+fn mark_healthy(screen: Option<fliks_screen::Screen>) {
+    // A TV that took no picture yet: an update with a broken display must not be kept.
+    if screen.as_ref().is_some_and(|s| s.plugged() && !s.accepted()) {
+        Timer::single_shot(Duration::from_secs(1), move || mark_healthy(screen));
+        return;
+    }
     let dir = std::env::var_os("RUNTIME_DIRECTORY").map_or_else(|| "/run/fliks".into(), std::path::PathBuf::from);
     if let Err(e) = std::fs::write(dir.join("healthy"), "") {
         eprintln!("not marked healthy, {}: {e}", dir.display());
@@ -165,7 +170,14 @@ pub fn start(
         no_network: false,
     };
     app.video.set_volume(app.volume.level());
-    app.watch_sound();
+    let sound = app.watch_sound();
+    if let Some(screen) = &app.screen {
+        screen.on_display(move |display| {
+            with(|a| a.tv_changed(display));
+            // It may be on the other port now.
+            let _ = sound.send(display.hdmi.filter(|_| display.plugged));
+        });
+    }
     window.global::<Ui>().set_backdrop_below(app.screen.is_some());
     app.behind(None);
     window.global::<Ui>().set_visit(app.visit.clone().into());
@@ -550,7 +562,8 @@ impl App {
                 window.global::<Ui>().set_booted(true);
                 if a.video.on_box() {
                     // After the logo's fade: the page is then on screen.
-                    Timer::single_shot(Duration::from_millis(600), mark_healthy);
+                    let screen = a.screen.clone();
+                    Timer::single_shot(Duration::from_millis(600), move || mark_healthy(screen));
                 }
             });
         });
