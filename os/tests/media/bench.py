@@ -66,8 +66,7 @@ def setup(names):
     if required:
         api("POST", "/api/auth/setup", {"username": USER, "password": (BENCH / "admin-password").read_text().strip()})
     api.login()
-    # No background analysis: playback does not need it, and it would take the PC.
-    api("POST", "/api/tasks/pause", {})
+    api("POST", "/api/tasks/resume", {})  # a scan is a task: it would wait
     known = {library["name"] for library in api("GET", "/api/libraries")}
     for name in names:
         kind = "album" if name.startswith("music") else "movie"
@@ -88,6 +87,8 @@ def setup(names):
                 failed += 1
                 print(f"  not imported: {group['folderName']}: {e}")
         print(f"{name}: {scan['scannedFiles']} files, {len(scan['groups']) - failed} titles imported")
+    # No background analysis: playback does not need it, and it would take the PC.
+    api("POST", "/api/tasks/pause", {})
 
 
 def titles(api):
