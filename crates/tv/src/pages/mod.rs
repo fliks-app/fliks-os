@@ -6,6 +6,7 @@ mod address;
 mod addressing;
 mod artist;
 mod bluetooth;
+mod choice;
 mod code;
 mod disc;
 mod entry;
@@ -43,6 +44,8 @@ use fliks_system::remotes::{DeviceId, UserMaps};
 use slint::{ComponentHandle, Timer, TimerMode, Weak};
 
 pub use address::AddressPage;
+#[allow(unused_imports)] // For the settings sections to come.
+pub use choice::{ChoicePage, choice};
 pub use code::CodePage;
 pub use grid::GridPage;
 pub use home::HomePage;
@@ -101,6 +104,9 @@ pub enum Cmd {
     Pair,
     /// What the entry page on top typed, for the page below.
     Entered(String),
+    /// What the choice page on top picked, for the page below.
+    #[allow(dead_code)] // Built by `ChoicePage`, unused until a section opens one.
+    Chosen(usize),
     /// Asks before an account leaves this device: `None` is the one in use.
     AskSignOut(Option<Account>),
     /// Someone was chosen.
@@ -288,6 +294,9 @@ pub trait Page: Any {
 
     /// What an entry page opened from here typed.
     fn entered(&mut self, _text: String, _cx: &mut Cx) {}
+
+    /// The option a `ChoicePage` opened from here picked.
+    fn chosen(&mut self, _index: usize, _cx: &mut Cx) {}
 
     /// A remote's button, before it navigates; true when the page took it.
     fn input(&mut self, _event: &input::Event, _cx: &mut Cx) -> bool {
