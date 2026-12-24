@@ -75,11 +75,6 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Client {
     pub fn open(file: PathBuf) -> io::Result<Self> {
-        Self::with_timeout(file, Duration::from_secs(20))
-    }
-
-    /// `whole` bounds one request with its body: long for a download.
-    pub fn with_timeout(file: PathBuf, whole: Duration) -> io::Result<Self> {
         let mut session: Session = match fs::read(&file) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Session::default(),
@@ -91,8 +86,7 @@ impl Client {
         }
         let agent = ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(5)))
-            .timeout_recv_response(Some(Duration::from_secs(20)))
-            .timeout_global(Some(whole))
+            .timeout_global(Some(Duration::from_secs(20)))
             .http_status_as_error(false)
             .build()
             .into();
@@ -121,25 +115,22 @@ impl Client {
     }
 
     /// The update fetcher shares the session file: rotated tokens used twice end the session.
-    fn lock_file(&self) -> Result<fs::File> {
-        let lock = fs::File::options().write(true).create(true).truncate(false).mode(0o600).open(self.file.with_extension("lock"));
+    /// `lock` guards a read-modify-write and is never held over the network; `refresh` is.
+    fn lock_file(&self, extension: &str) -> Result<fs::File> {
+        let lock = fs::File::options().write(true).create(true).truncate(false).mode(0o600).open(self.file.with_extension(extension));
         lock.and_then(|f| f.lock().map(|()| f)).map_err(|e| Error::Offline(e.to_string()))
     }
 
     fn reload(&self) {
+        let mut session = lock(&self.session);
         if let Some(stored) = fs::read(&self.file).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
-            *lock(&self.session) = stored;
+            *session = stored;
         }
     }
 
     fn update(&self, change: impl FnOnce(&mut Session)) -> Result<()> {
-        let _file = self.lock_file()?;
+        let _file = self.lock_file("lock")?;
         self.reload();
-        self.store(change)
-    }
-
-    /// The file lock is held.
-    fn store(&self, change: impl FnOnce(&mut Session)) -> Result<()> {
         let mut session = lock(&self.session);
         change(&mut session);
         save(&self.file, &session).map_err(|e| Error::Offline(e.to_string()))
@@ -243,7 +234,7 @@ impl Client {
     /// `used` is the access token the server just refused.
     fn refresh(&self, used: &str) -> Result<()> {
         let _one = lock(&self.refreshing);
-        let _file = self.lock_file()?;
+        let _others = self.lock_file("refresh")?;
         self.reload();
         let Some(tokens) = lock(&self.session).tokens.clone() else { return Err(Error::SignedOut) };
         if tokens.access_token != used {
@@ -257,7 +248,7 @@ impl Client {
             Err(e) => return Err(e),
         };
         let signed_out = next.is_none();
-        self.store(|s| {
+        self.update(|s| {
             // A sign-out during the refresh wins.
             if s.tokens.as_ref() == Some(&tokens) {
                 s.tokens = next;
@@ -287,10 +278,10 @@ impl Client {
     }
 
     /// The body unread, from byte `from`: for files too large to hold.
-    pub fn download(&self, path: &str, from: u64) -> Result<Response<ureq::Body>> {
+    pub fn download(&self, path: &str, from: u64, whole: Duration) -> Result<Response<ureq::Body>> {
         let range = format!("bytes={from}-");
         let extra = [("Range", range.as_str()), ("Accept-Encoding", "identity")];
-        self.authed_with("GET", path, None, if from > 0 { &extra } else { &extra[1..] })
+        self.authed_with("GET", path, None, if from > 0 { &extra } else { &extra[1..] }, Some(whole))
     }
 
     /// `size`: `thumb`, `medium` or `full`. Images need no session.
@@ -314,10 +305,18 @@ impl Client {
 
     /// The answer is not status-checked: callers do it.
     fn authed(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Response<ureq::Body>> {
-        self.authed_with(method, path, body, &[])
+        self.authed_with(method, path, body, &[], None)
     }
 
-    fn authed_with(&self, method: &str, path: &str, body: Option<&Value>, extra: &[(&str, &str)]) -> Result<Response<ureq::Body>> {
+    /// `whole` replaces the 20 s bound on an answer with its body.
+    fn authed_with(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+        extra: &[(&str, &str)],
+        whole: Option<Duration>,
+    ) -> Result<Response<ureq::Body>> {
         let url = self.url(path)?;
         // Ties a playback to this device, for the apps that drive it.
         let connection = self.target().map(|t| format!("polled:{t}"));
@@ -330,7 +329,7 @@ impl Client {
             let mut headers = vec![("Authorization", bearer.as_str())];
             headers.extend(connection.as_deref().map(|c| ("X-Fliks-Sse-Connection", c)));
             headers.extend_from_slice(extra);
-            let res = self.send(method, &url, &headers, body)?;
+            let res = self.send_within(whole, method, &url, &headers, body)?;
             if res.status() != 401 || replayed {
                 return Ok(res);
             }
@@ -345,6 +344,17 @@ impl Client {
     }
 
     fn send(&self, method: &str, url: &str, headers: &[(&str, &str)], body: Option<&Value>) -> Result<Response<ureq::Body>> {
+        self.send_within(None, method, url, headers, body)
+    }
+
+    fn send_within(
+        &self,
+        whole: Option<Duration>,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<&Value>,
+    ) -> Result<Response<ureq::Body>> {
         let mut req = Request::builder().method(method).uri(url).header("X-Fliks-Client", CLIENT).header("X-Fliks-Kinds", KINDS);
         for (name, value) in headers {
             req = req.header(*name, *value);
@@ -354,7 +364,13 @@ impl Client {
                 // The likes route takes a body on DELETE.
                 self.agent.run(self.agent.configure_request(r).allow_non_standard_methods(true).build())
             }),
-            None => req.body(()).map(|r| self.agent.run(r)),
+            None => req.body(()).map(|r| match whole {
+                Some(whole) => {
+                    let config = self.agent.configure_request(r).timeout_recv_response(Some(Duration::from_secs(20)));
+                    self.agent.run(config.timeout_global(Some(whole)).build())
+                }
+                None => self.agent.run(r),
+            }),
         };
         sent.map_err(|e| Error::Decode(e.to_string()))?.map_err(|e| Error::Offline(e.to_string()))
     }
@@ -471,6 +487,15 @@ pub(crate) mod tests {
 
     pub(crate) fn cleanup(client: &Client) {
         fs::remove_dir_all(client.file.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_refresh_in_flight_never_makes_a_change_wait() {
+        let client = client("locked", "http://localhost", None);
+        let _refresh = client.lock_file("refresh").unwrap();
+        client.forget_server().unwrap();
+        assert_eq!(client.server(), None);
+        cleanup(&client);
     }
 
     #[test]
