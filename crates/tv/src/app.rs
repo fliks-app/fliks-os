@@ -188,6 +188,8 @@ pub fn start(
         app.confirm = Some(Question { ask: Ask::Erase, account: None, yes: false });
     } else if app.cx.sys.storage().dead() {
         app.confirm = Some(Question { ask: Ask::Replace, account: None, yes: false });
+    } else if app.cx.sys.storage().take_reset_failure() {
+        app.confirm = Some(Question { ask: Ask::ResetAgain, account: None, yes: false });
     }
     app.take_input();
     if app.cx.client.server().is_some() && !app.cx.prefs.settings.tv_remote {
@@ -206,6 +208,9 @@ pub enum Ask {
     Erase,
     /// Nothing to do but say it.
     Replace,
+    /// The last reset did not finish.
+    ResetAgain,
+    Restart,
 }
 
 /// What the two backdrop layers hold.
@@ -415,7 +420,8 @@ impl App {
     fn answered(&mut self, question: Question) {
         let asked = match question.ask {
             Ask::SignOut => return self.sign_out(question.account),
-            Ask::Reset => return self.factory_reset(),
+            Ask::Reset | Ask::ResetAgain => return self.factory_reset(),
+            Ask::Restart => return self.restart(),
             Ask::Replace => return,
             // The box erases and restarts by itself.
             Ask::Erase => self.cx.sys.storage().erase(),
@@ -642,7 +648,7 @@ impl App {
                     Cmd::AskReset => self.confirm = Some(Question { ask: Ask::Reset, account: None, yes: false }),
                     Cmd::Sound => self.apply_sound(),
                     Cmd::Standby => self.sleep(),
-                    Cmd::Restart => self.restart(),
+                    Cmd::AskRestart => self.confirm = Some(Question { ask: Ask::Restart, account: None, yes: false }),
                 }
             }
         }

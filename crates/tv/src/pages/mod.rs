@@ -120,7 +120,7 @@ pub enum Cmd {
     Sound,
     AskReset,
     Standby,
-    Restart,
+    AskRestart,
 }
 
 /// The music being looked up; whatever else is asked to play makes its answer late.

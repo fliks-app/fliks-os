@@ -35,6 +35,11 @@ impl Storage {
         let _ = fs::remove_file(self.data.join("reset"));
     }
 
+    /// The last reset left something behind; said once.
+    pub fn take_reset_failure(&self) -> bool {
+        fs::remove_file(self.data.join("reset-failed")).is_ok()
+    }
+
     /// Done by `fliks-reset.service` at the next start.
     pub fn reset(&self) -> io::Result<()> {
         fs::write(self.data.join("reset"), "")
