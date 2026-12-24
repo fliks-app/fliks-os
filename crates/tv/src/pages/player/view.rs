@@ -2,6 +2,7 @@
 
 use std::time::Instant;
 
+use fliks_core::api::User;
 use fliks_core::playback::{Playback, PlaybackError, Quality};
 use fliks_core::tracks::{Subtitle, language};
 use slint::{ComponentHandle, ModelRc};
@@ -189,7 +190,7 @@ impl Session {
         self.list(menu).into_iter().find(|c| c.current).unwrap_or_else(|| PlayerChoice { off: true, ..PlayerChoice::default() })
     }
 
-    pub(super) fn render(&mut self, window: &AppWindow, video: &Video) {
+    pub(super) fn render(&mut self, window: &AppWindow, video: &Video, account: Option<&User>) {
         let picture = video.has_picture();
         let data = window.global::<PlayerData>();
         let trouble = self.trouble.as_ref();
@@ -238,7 +239,8 @@ impl Session {
         {
             data.set_next_season(n.season_number);
             data.set_next_episode(n.episode_number);
-            data.set_next_title(n.title.as_deref().unwrap_or_default().into());
+            // Whether it was seen is not known here: an account that hides titles hides this one.
+            data.set_next_title(next_title(n.title.as_deref(), account).into());
         }
         data.set_stats(self.stats.is_some() && picture);
         let measured = video.watch_health(self.stats.is_some() && picture);
@@ -313,6 +315,11 @@ impl Session {
     }
 }
 
+/// The next episode's name, on the card that offers it.
+fn next_title<'a>(title: Option<&'a str>, account: Option<&User>) -> &'a str {
+    title.filter(|_| !fliks_core::spoiler::hidden(account, false).title).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -337,5 +344,12 @@ mod tests {
         assert_eq!(marked(Some("720p"), Some("original"), &rungs), Some("720p"));
         assert_eq!(marked(Some("1080p"), Some("720p"), &rungs), Some("720p"));
         assert_eq!(marked(None, Some("original"), &rungs), None);
+    }
+
+    #[test]
+    fn the_next_card_names_no_episode_for_an_account_that_hides_titles() {
+        let asks: User = serde_json::from_value(serde_json::json!({"id": 1, "username": "a", "hideSpoilers": true})).unwrap();
+        assert_eq!(next_title(Some("The traitor"), Some(&asks)), "");
+        assert_eq!(next_title(Some("The traitor"), Some(&User::default())), "The traitor");
     }
 }

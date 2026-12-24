@@ -3,6 +3,7 @@ use std::time::Instant;
 use fliks_core::api::Client;
 use fliks_core::focus::{Focus, Key, Vertical};
 use fliks_core::models::{Credit, Likes, List, Media, Resume};
+use fliks_core::spoiler;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use super::cast::Cast;
@@ -251,7 +252,9 @@ impl Page for FilmPage {
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let data = window.global::<FilmData>();
         let on_similar = self.focus.row() == 1;
-        data.set_meta(draw::meta(&mut cx.images, &self.media));
+        let hides = spoiler::hidden(cx.client.user().as_ref(), false).overview;
+        data.set_meta(draw::meta(&mut cx.images, &self.media, hides, self.watched == Some(true)));
+        self.shelf.hides = hides;
         data.set_button(if !on_similar && cx.focused { self.focus.col() as i32 } else { -1 });
         let size = cx.size();
         let items = self.similar.iter().map(|media| Shown { media, resume: None });

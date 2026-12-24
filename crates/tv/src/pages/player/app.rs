@@ -354,7 +354,7 @@ impl App {
             return false;
         };
         window.global::<Ui>().set_confirm(-1);
-        session.render(&window, &self.video);
+        session.render(&window, &self.video, self.cx.client.user().as_ref());
         let data = window.global::<PlayerData>();
         let drawn = !self.video.has_picture()
             || data.get_shown()
