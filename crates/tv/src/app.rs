@@ -32,7 +32,7 @@ use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
 use volume::Volume;
 
 use crate::images::{Images, Spec};
-use crate::nav::Nav;
+use crate::nav::{LastOk, Nav};
 use crate::pages;
 use crate::pages::{
     Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, PhonePage, SearchPage, Section, SettingsPage, Sought, WhoPage, player,
@@ -168,6 +168,7 @@ pub fn start(
         clock: Timer::default(),
         freshener: Timer::default(),
         pressed: Instant::now(),
+        last_ok: Default::default(),
         confirm: None,
         toast: (0, false),
         toast_timer: Timer::default(),
@@ -338,6 +339,7 @@ pub struct App {
     freshener: Timer,
     /// When the last key came.
     pressed: Instant,
+    last_ok: LastOk<(Option<u64>, bool)>,
     confirm: Option<Question>,
     /// Which message, and whether it is up.
     pub toast: (i32, bool),
@@ -956,6 +958,11 @@ impl App {
             return self.sleep_by_choice();
         }
         if self.wake() {
+            return;
+        }
+        // A double press would start the film of a page not seen yet, or the one just stopped.
+        let screen = (self.nav.top().map(|e| e.id), self.playing.is_some());
+        if self.last_ok.doubles(key, screen, Instant::now()) {
             return;
         }
         if self.volume_key(key) || self.separate_key(key) {
