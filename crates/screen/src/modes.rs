@@ -25,6 +25,22 @@ impl Mode {
     fn area(&self) -> u32 {
         self.width * self.height
     }
+
+    /// Not too slow for the menus, which crawl below it.
+    pub(crate) fn smooth(&self) -> bool {
+        self.refresh > 49.0
+    }
+
+    /// Within what is chosen without a trial: a poor cable shows nothing above it, and nothing says so.
+    pub(crate) fn modest(&self) -> bool {
+        self.width <= 1920 && self.height <= 1200
+    }
+
+    /// Close enough not to look stretched: 2560x1080 for 3440x1440, 4096x2160 for 1920x1080.
+    fn shaped_like(&self, other: &Mode) -> bool {
+        let ratio = f64::from(self.width * other.height) / f64::from(self.height * other.width);
+        (1.0 / 1.07..1.07).contains(&ratio)
+    }
 }
 
 /// A mode chosen by hand as [`Mode::key`], and the screen it was chosen on.
@@ -63,23 +79,22 @@ pub(crate) fn would_change(offered: &[Offered], tv: Option<u64>, current: Mode, 
     choose(offered, tv, wanted).is_some_and(|i| offered[i].mode != current)
 }
 
-/// The most chosen without a trial: a poor cable shows nothing above it, and nothing says so.
-const MOST: u32 = 1920 * 1080;
-
-/// What the screen prefers, up to 1080p; never a slow size, on which the menus crawl.
+/// The screen's preferred shape, within [`Mode::modest`] when it has such a size; never a slow one.
 fn automatic(offered: &[Offered]) -> Option<usize> {
-    let smooth = |m: &Mode| m.refresh > 49.0;
     let preferred = offered.iter().position(|o| o.preferred);
-    let largest = |keep: &dyn Fn(&Mode) -> bool| offered.iter().map(|o| o.mode).filter(|m| keep(m)).max_by_key(Mode::area);
     let preference = preferred.map(|i| offered[i].mode);
-    let wished =
-        preference.filter(|m| m.area() <= MOST).or_else(|| largest(&|m| m.area() <= MOST)).or(preference).or_else(|| largest(&|_| true))?;
+    let shaped = |m: &Mode| preference.is_none_or(|p| m.shaped_like(&p));
+    let smooth: Vec<Mode> = offered.iter().map(|o| o.mode).filter(Mode::smooth).collect();
+    let largest = |keep: &dyn Fn(&Mode) -> bool| smooth.iter().copied().filter(|m| keep(m)).max_by_key(Mode::area);
     let same = |m: &Mode, size: &Mode| (m.width, m.height) == (size.width, size.height);
-    let size = if offered.iter().any(|o| same(&o.mode, &wished) && smooth(&o.mode)) {
-        wished
-    } else {
-        largest(&|m| smooth(m) && m.area() <= wished.area()).unwrap_or(wished)
-    };
+    let size = preference
+        .filter(|p| p.modest() && smooth.iter().any(|m| same(m, p)))
+        .or_else(|| largest(&|m| shaped(m) && m.modest()))
+        // A stretched picture is worse than a large one.
+        .or_else(|| smooth.iter().copied().filter(shaped).min_by_key(Mode::area))
+        .or_else(|| largest(&Mode::modest))
+        .or(preference)
+        .or_else(|| offered.iter().map(|o| o.mode).max_by_key(Mode::area))?;
     // Lower is better: the preferred mode, then 60, then 50; a monitor's 120 Hz only doubles the work.
     let rank = |i: usize| match offered[i].mode.refresh {
         r if Some(i) == preferred && r > 49.0 && r < 60.5 => 0,
@@ -150,12 +165,33 @@ mod tests {
         let slow = list(&[(3840, 2160, 30.0), (3840, 2160, 24.0), (1280, 720, 60.0), (1920, 1080, 60.0)]);
         assert_eq!(chosen(&slow, Wanted::default()), (1920, 1080, 6000));
         let monitor = list(&[(3440, 1440, 59.97), (3440, 1440, 99.98), (2560, 1080, 60.0)]);
-        assert_eq!(chosen(&monitor, Wanted::default()), (3440, 1440, 5997));
+        assert_eq!(chosen(&monitor, Wanted::default()), (2560, 1080, 6000));
         let europe = list(&[(1920, 1080, 50.0), (1920, 1080, 60.0)]);
         assert_eq!(chosen(&europe, Wanted::default()), (1920, 1080, 5000));
         let small = list(&[(800, 600, 60.0), (720, 480, 60.0)]);
         assert_eq!(chosen(&small, Wanted::default()), (800, 600, 6000));
         assert_eq!(choose(&[], None, Wanted::default()), None);
+    }
+
+    #[test]
+    fn automatic_keeps_the_screens_shape() {
+        let sizes = |modes: &[(u32, u32)]| list(&modes.iter().map(|&(w, h)| (w, h, 60.0)).collect::<Vec<_>>());
+        let automatic = |modes: &[(u32, u32)]| {
+            let (width, height, _) = chosen(&sizes(modes), Wanted::default());
+            (width, height)
+        };
+        // A 3440x1440 monitor's own list: its 21:9 size under its native one, never a 16:9 one.
+        let wide = [(3440, 1440), (2560, 1080), (1720, 1440), (1920, 1080), (1680, 1050), (1280, 1024), (1280, 720)];
+        assert_eq!(automatic(&wide), (2560, 1080));
+        assert_eq!(automatic(&[(3440, 1440), (1920, 1080), (1280, 720)]), (3440, 1440));
+        assert_eq!(automatic(&[(1920, 1200), (1920, 1080), (1680, 1050)]), (1920, 1200));
+        assert_eq!(automatic(&[(2560, 1600), (1920, 1080), (1920, 1200)]), (1920, 1200));
+        assert_eq!(automatic(&[(1366, 768), (1920, 1080), (1280, 720)]), (1366, 768));
+        assert_eq!(automatic(&[(4096, 2160), (2048, 1080), (1920, 1080)]), (1920, 1080));
+        assert_eq!(automatic(&[(1280, 1024), (1280, 720), (1024, 768)]), (1280, 1024));
+        // No 24 Hz at that size: the film stays at the menus' rate.
+        let film = Wanted { film: Some(24.0), ..Wanted::default() };
+        assert_eq!(chosen(&list(&[(3440, 1440, 60.0), (2560, 1080, 60.0), (1920, 1080, 24.0)]), film), (2560, 1080, 6000));
     }
 
     #[test]

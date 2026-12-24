@@ -541,6 +541,11 @@ impl Output {
             return false;
         }
         self.refused.extend(self.link.raw_mode);
+        // Automatic went past 1080p and was refused: the others past it will not do better.
+        let own = self.wanted.chosen.is_none_or(|c| Some(c.0) != self.link.tv);
+        if own && self.link.raw_mode.is_some_and(|m| !mode_of(&m).modest()) {
+            self.refused.extend(self.link.modes.iter().filter(|m| !mode_of(m).modest()));
+        }
         self.link.modes = left(&self.link.modes, &self.refused);
         self.link.raw_mode = None;
         self.ask(self.wanted)
