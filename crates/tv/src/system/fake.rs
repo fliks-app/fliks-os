@@ -38,6 +38,8 @@ struct World {
     own: Own,
     disks: Vec<Disk>,
     shares: Vec<Share>,
+    /// No machine on the network shares anything.
+    alone: bool,
 }
 
 pub struct Fake {
@@ -142,6 +144,7 @@ impl Fake {
                 Disk { name: "Mac-03AA".into(), label: "Mac".into(), ..Disk::default() },
             ],
             shares: Vec::new(),
+            alone: false,
         };
         Self {
             world: Mutex::new(world),
@@ -437,6 +440,9 @@ impl System for Fake {
     /// A guest share, one behind a password, one that is gone, an empty one, and two with the same name.
     fn machines(&self) -> Vec<Machine> {
         self.busy();
+        if self.lock().alone {
+            return Vec::new();
+        }
         let known = [
             (20, "NAS du salon", "nas"),
             (31, "PC-BUREAU", "computer"),
@@ -529,6 +535,7 @@ impl System for Fake {
                     world.networks.push(network("Voisin", 95, Security::Wpa2, false));
                 }
             }
+            "alone" => self.lock().alone = arg == "on",
             // What the fetcher says of the server, as in its file, or "installed".
             "server" if arg == "installed" => self.lock().own.installed = true,
             "server" => {
