@@ -545,6 +545,7 @@ fn detached() -> (Playback, Receiver<Command>, Sender<Update>) {
         stale: false,
         sent: None,
         seek_to: None,
+        unanswered: false,
     };
     (playback, inbox, out)
 }
@@ -657,6 +658,26 @@ fn a_playback_never_goes_on_as_another_account() {
     m.release();
     assert_eq!(server.log.lock().unwrap().len(), before);
     cleanup(&client);
+}
+
+#[test]
+fn a_server_that_stops_answering_is_told_until_it_answers_again() {
+    let (server, client) = server("unanswered");
+    let (mut machine, updates) = machine(&client, film());
+    let told = || {
+        let all = std::iter::from_fn(|| updates.try_recv().ok());
+        all.filter_map(|u| if let Update::Unanswered(yes) = u { Some(yes) } else { None }).collect::<Vec<_>>()
+    };
+    let t = Instant::now();
+    report(&mut machine, 130.0, false, t);
+    assert!(told().is_empty());
+    server.away.store(true, Ordering::SeqCst);
+    machine.tick(t + BEAT);
+    machine.tick(t + BEAT * 2);
+    assert_eq!(told(), [true], "once, not at each missed beat");
+    server.away.store(false, Ordering::SeqCst);
+    machine.tick(t + BEAT * 3);
+    assert_eq!(told(), [false]);
 }
 
 #[test]
