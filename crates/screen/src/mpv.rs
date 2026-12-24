@@ -264,12 +264,15 @@ impl Mpv {
     }
 
     fn queue(&self, request: u64, args: &[&str]) {
-        let Some(owned) = c_strings(args) else { return };
-        // SAFETY: a NULL-terminated array of C strings, which mpv copies.
-        let code = unsafe { mpv_command_async(self.raw, request, pointers(&owned).as_mut_ptr()) };
-        // Never says what the arguments were: a URL holds a token.
-        if let Err(e) = check(code, args.first().unwrap_or(&"")) {
-            eprintln!("{e}");
+        let queued = c_strings(args).is_some_and(|owned| {
+            // SAFETY: a NULL-terminated array of C strings, which mpv copies.
+            let code = unsafe { mpv_command_async(self.raw, request, pointers(&owned).as_mut_ptr()) };
+            // Never says what the arguments were: a URL holds a token.
+            check(code, args.first().unwrap_or(&"")).map_err(|e| eprintln!("{e}")).is_ok()
+        });
+        // No reply will come for a load: it is answered here.
+        if !queued && request != 0 {
+            self.happened.borrow_mut().push_back(Happened::Loaded { request, entry: -1 });
         }
     }
 
@@ -597,6 +600,15 @@ fn last_data(state: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_load_refused_on_the_spot_is_answered_too() {
+        let mpv = super::Mpv::new(&[("config", "no"), ("vo", "null"), ("ao", "null")]).unwrap();
+        let request = mpv.load(&["loadfile"]);
+        let answered =
+            std::iter::from_fn(|| mpv.next()).any(|h| matches!(h, super::Happened::Loaded { request: r, entry: -1 } if r == request));
+        assert!(answered);
+    }
+
     #[test]
     fn a_file_loaded_behind_a_stop_still_plays() {
         let film = std::env::temp_dir().join(format!("fliks-order-{}.wav", std::process::id()));

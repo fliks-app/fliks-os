@@ -426,7 +426,8 @@ impl Client {
         let id = lock(&self.session).device_id.clone();
         let headers = [("X-Device-Id", id.as_str()), ("X-Fliks-Pairing-Code", "1")];
         let body = json!({"deviceName": device_name, "systemName": "Fliks OS"});
-        read(&mut self.send("POST", &format!("{server}/api/auth/pairing/request"), &headers, Some(&body))?)
+        let res = self.send("POST", &format!("{server}/api/auth/pairing/request"), &headers, Some(&body))?;
+        read(&mut from_server(res)?)
     }
 
     pub fn pairing_status(&self, pairing_id: &str) -> Result<PairingStatus> {
@@ -437,7 +438,8 @@ impl Client {
     pub fn pairing_status_on(&self, server: &str, pairing_id: &str) -> Result<PairingStatus> {
         let id = lock(&self.session).device_id.clone();
         let url = format!("{server}/api/auth/pairing/status?pairingId={pairing_id}");
-        let answer: Value = match read(&mut self.send("GET", &url, &[("X-Device-Id", &id)], None)?) {
+        let res = self.send("GET", &url, &[("X-Device-Id", &id)], None)?;
+        let answer: Value = match read(&mut from_server(res)?) {
             Err(Error::Status(404)) => return Ok(PairingStatus::Over),
             other => other?,
         };
@@ -600,7 +602,7 @@ impl Client {
             }
             if res.status() != 401 || replayed {
                 drop(self.during(turn)?);
-                return Ok(res);
+                return from_server(res);
             }
             self.refresh(&token)?;
             replayed = true;
@@ -656,6 +658,15 @@ fn send_within(
         }),
     };
     sent.map_err(|e| Error::Decode(e.to_string()))?.map_err(|e| Error::Offline(e.to_string()))
+}
+
+/// The server words its own 404s in JSON: another is a proxy's, with the server off.
+fn from_server(res: Response<ureq::Body>) -> Result<Response<ureq::Body>> {
+    let json = res.headers().get("content-type").is_some_and(|t| t.as_bytes().starts_with(b"application/json"));
+    if res.status() == 404 && !json {
+        return Err(Error::Offline("404 without the server".into()));
+    }
+    Ok(res)
 }
 
 fn check(res: &Response<ureq::Body>) -> Result<()> {
@@ -793,7 +804,9 @@ pub(crate) mod tests {
                     let target = first.rsplit_once(' ').unwrap().0;
                     let (status, json) = answer(target, &auth, std::str::from_utf8(&body).unwrap());
                     let mut stream = stream;
-                    write!(stream, "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json}", json.len()).unwrap();
+                    let kind = if json.starts_with(['{', '[']) { "application/json" } else { "text/plain" };
+                    let head = format!("HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nContent-Length: {}", json.len());
+                    write!(stream, "{head}\r\nConnection: close\r\n\r\n{json}").unwrap();
                 });
             }
         });
@@ -1035,6 +1048,24 @@ pub(crate) mod tests {
         let c = client("secure", "http://a.test", Some(("a", "r")));
         c.update(|s| s.moved("http://a.test", "https://a.test")).unwrap();
         assert!(c.signed_in() && c.server().as_deref() == Some("https://a.test"));
+        cleanup(&c);
+    }
+
+    #[test]
+    fn a_proxys_404_is_a_server_that_is_away() {
+        let base = serve(|target, _, _| match target {
+            "GET /api/proxy" => (404, "404 page not found".into()),
+            "GET /api/auth/pairing/status?pairingId=off" => (404, "404 page not found".into()),
+            "POST /api/auth/pairing/request" => (404, "404 page not found".into()),
+            _ => (404, r#"{"statusCode":404}"#.into()),
+        });
+        let c = client("proxy", &base, Some(("a", "r")));
+        assert!(c.get::<Value>("/api/proxy").is_err_and(|e| e.passes()));
+        assert!(matches!(c.get::<Value>("/api/gone"), Err(Error::Status(404))));
+        // The sign-in code is kept through it, on the screen and on the phone.
+        assert!(c.pairing_status_on(&base, "off").is_err_and(|e| e.passes()));
+        assert!(c.pairing_request_on(&base, "Box").is_err_and(|e| e.passes()));
+        assert!(matches!(c.pairing_status_on(&base, "gone"), Ok(PairingStatus::Over)));
         cleanup(&c);
     }
 

@@ -144,9 +144,7 @@ impl DiscPage {
             0 => cx.cmds.push(Cmd::Listen(Queue::new(self.songs(), 0))),
             1 => cx.cmds.push(Cmd::Listen(Queue::mixed(self.songs()))),
             _ => {
-                let method = if self.liked { "DELETE" } else { "POST" };
-                let body = serde_json::json!({"mediaId": self.id});
-                cx.act(method, "/api/likes".into(), body, |page: &mut Self, _| page.liked = !page.liked);
+                cx.like(self.id, !self.liked, |page: &mut Self| &mut page.liked);
             }
         }
     }

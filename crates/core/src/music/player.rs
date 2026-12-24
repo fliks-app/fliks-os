@@ -12,6 +12,8 @@ use crate::profile::DeviceCaps;
 const AHEAD: f64 = 20.0;
 /// Past this many seconds, "previous" starts the track again.
 const RESTART: f64 = 3.0;
+/// Songs in a row that cannot be read before the queue stops.
+const GIVE_UP: u8 = 3;
 
 #[derive(Debug, PartialEq)]
 pub enum News {
@@ -41,6 +43,7 @@ pub struct Music {
     next: Option<(usize, Playback)>,
     /// The next track could not be opened ahead: it is opened in its turn.
     refused: bool,
+    failed: u8,
     position: Position,
     status: Status,
     /// Sessions being released.
@@ -52,7 +55,7 @@ impl Music {
         let position = Position::default();
         let turn = client.turn();
         let mut music =
-            Self { client, turn, caps, queue, current: None, next: None, refused: false, position, status, leaving: Vec::new() };
+            Self { client, turn, caps, queue, current: None, next: None, refused: false, failed: 0, position, status, leaving: Vec::new() };
         music.open(None, start);
         music
     }
@@ -60,7 +63,7 @@ impl Music {
     pub fn replace(&mut self, player: &mut dyn Player, queue: Queue, start: Start, status: Status) {
         self.unchain(player);
         player.stop();
-        (self.queue, self.status) = (queue, status);
+        (self.queue, self.status, self.failed) = (queue, status, 0);
         let old = self.current.take();
         self.open(old, start);
     }
@@ -135,7 +138,15 @@ impl Music {
                     return Some(News::Song);
                 }
                 Notice::Failed(e) => {
-                    self.close(player);
+                    let unread = matches!(e, PlaybackError::FileMissing | PlaybackError::Unplayable | PlaybackError::Truncated);
+                    let failed = self.failed + 1;
+                    match self.queue.next().filter(|_| unread && failed < GIVE_UP) {
+                        Some(at) => {
+                            self.go(player, at);
+                            self.failed = failed;
+                        }
+                        None => self.close(player),
+                    }
                     return Some(News::Failed(e));
                 }
                 Notice::Superseded => return Some(News::Superseded),
@@ -172,6 +183,7 @@ impl Music {
 
     /// A track played to its end.
     fn advance(&mut self, player: &mut dyn Player) {
+        self.failed = 0;
         let Some(at) = self.queue.follows() else { return self.close(player) };
         self.queue.go(at);
         match (self.next.take(), self.current.take()) {
@@ -193,9 +205,11 @@ impl Music {
             self.part(old);
         }
         self.stand(Start { at: 0.0, paused: true });
+        self.failed = 0;
     }
 
     pub fn go(&mut self, player: &mut dyn Player, to: usize) {
+        self.failed = 0;
         self.unchain(player);
         player.stop();
         self.queue.go(to);

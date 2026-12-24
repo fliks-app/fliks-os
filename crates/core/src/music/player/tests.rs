@@ -13,6 +13,8 @@ struct Server {
     log: Mutex<Vec<(String, String)>>,
     /// Answers every opening while it is set.
     refuse: Mutex<Option<u16>>,
+    /// The tracks whose file is gone.
+    gone: Mutex<Vec<i64>>,
 }
 
 impl Server {
@@ -102,6 +104,9 @@ impl Stage {
                         return (status, r#"{"code":"stream_user_at_capacity","limit":1}"#.into());
                     }
                     let item: i64 = p.split('/').nth(3).unwrap().parse().unwrap();
+                    if state.gone.lock().unwrap().contains(&item) {
+                        return (404, "{}".into());
+                    }
                     let file = item + 900;
                     let answer = json!({"sessionId": format!("s{item}"), "playMethod": "DirectPlay", "mediaFileId": file,
                         "playUrl": format!("/api/stream/{file}/parts/0?old=1"), "durationSeconds": 120.0, "startAtSeconds": 0});
@@ -280,6 +285,31 @@ fn an_account_with_one_stream_opens_the_next_track_in_its_turn() {
     s.until(|s| !s.music.waiting());
     s.music.next(&mut s.deck);
     assert_eq!(s.until(|s| s.music.position().paused), [News::Failed(PlaybackError::FileMissing)]);
+    s.done();
+}
+
+#[test]
+fn a_song_that_cannot_be_read_is_skipped() {
+    let mut s = Stage::new("skip", 0);
+    s.server.gone.lock().unwrap().push(2);
+    s.music.next(&mut s.deck);
+    let news = s.until(|s| s.deck.url.contains("/903/") && !s.music.waiting());
+    assert_eq!((news, s.item()), (vec![News::Failed(PlaybackError::FileMissing)], 3));
+    s.done();
+}
+
+#[test]
+fn three_songs_in_a_row_that_cannot_be_read_stop_the_queue() {
+    let mut s = Stage::new("dead", 0);
+    s.music.cycle_repeat(&mut s.deck);
+    assert_eq!(s.music.queue().repeat, super::super::queue::Repeat::All);
+    s.server.gone.lock().unwrap().extend([1, 2, 3]);
+    s.music.next(&mut s.deck);
+    let news = s.until(|s| s.music.position().paused && !s.music.waiting() && s.deck.url.is_empty());
+    assert_eq!(news.len(), 3);
+    for _ in 0..50 {
+        assert_eq!(s.music.tick(&mut s.deck), None);
+    }
     s.done();
 }
 

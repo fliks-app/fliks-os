@@ -909,6 +909,8 @@ struct Machine {
     due: bool,
     /// The last heartbeat found no server.
     unanswered: bool,
+    /// The server took a heartbeat of this load.
+    answered: bool,
     attempts: u32,
     rate: f64,
     loaded_at: f64,
@@ -946,6 +948,7 @@ impl Machine {
             seen: None,
             beaten: None,
             due: false,
+            answered: false,
             unanswered: false,
             attempts: 0,
             down: None,
@@ -1166,6 +1169,7 @@ impl Machine {
         let subtitle = self.subtitle_source()?;
         let sources = self.info.subtitles.iter().map(|s| self.source_of(s)).collect::<Result<_, _>>()?;
         eprintln!("player: answer");
+        (self.down, self.waits) = (None, 0);
         self.update(Update::Open(Box::new(Opened { number: self.load, info: self.info.clone(), load, subtitle, sources })));
         Ok(())
     }
@@ -1349,8 +1353,14 @@ impl Machine {
         }
         match answer {
             Ok(answer) if answer["superseded"] == true => self.superseded(),
-            Ok(answer) if answer["sessionLost"] == true => self.recover(now),
-            Ok(_) => self.queue_told = true,
+            Ok(answer) if answer["sessionLost"] == true => {
+                // A load the server has heard of owes nothing to the losses before it.
+                if std::mem::take(&mut self.answered) {
+                    self.attempts = 0;
+                }
+                self.recover(now);
+            }
+            Ok(_) => (self.queue_told, self.answered) = (true, true),
             Err(PlaybackError::SignedOut) => self.fail(PlaybackError::SignedOut),
             // A missed beat costs nothing: the next one carries the newer position.
             _ => {}
@@ -1434,7 +1444,7 @@ impl Machine {
     /// Ends the current load: what the player still says about it no longer counts.
     fn drop_load(&mut self) {
         self.load += 1;
-        self.unanswered = false;
+        (self.unanswered, self.answered) = (false, false);
         self.seen = None;
         self.update(Update::Reopening);
         self.release();
@@ -1500,9 +1510,8 @@ impl Machine {
             (self.position.paused, self.wanted_paused) = (true, None);
         }
         self.drop_load();
-        match self.open(Some(self.aim())) {
-            Ok(()) => (self.down, self.waits) = (None, 0),
-            Err(e) => self.retry(e, now),
+        if let Err(e) = self.open(Some(self.aim())) {
+            self.retry(e, now);
         }
     }
 

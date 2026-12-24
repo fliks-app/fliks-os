@@ -229,6 +229,15 @@ impl Sought {
     }
 }
 
+/// The heart shows what was asked: two presses before an answer send the same request.
+fn liked<P>(on: bool, heart: fn(&mut P) -> &mut bool) -> impl FnOnce(&mut P, &mut Cx, Result<()>) {
+    move |page, cx, answer| match answer {
+        Ok(()) => *heart(page) = on,
+        Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
+        Err(_) => cx.cmds.push(Cmd::ActionFailed),
+    }
+}
+
 /// Each page's last `fetch`: an older one that fails late says nothing.
 #[derive(Default)]
 pub struct Fetches(HashMap<u64, u64>);
@@ -503,6 +512,12 @@ impl Cx {
         });
     }
 
+    /// Likes a title, or no longer.
+    pub fn like<P: Page>(&self, id: i64, on: bool, heart: fn(&mut P) -> &mut bool) {
+        let method = if on { "POST" } else { "DELETE" };
+        self.change(method, "/api/likes".into(), serde_json::json!({"mediaId": id}), liked(on, heart));
+    }
+
     /// `spawn` for a change on the server: the other pages learn of it even if this one is closed.
     pub fn change<P: Page>(
         &self,
@@ -687,6 +702,15 @@ mod tests {
         let (old, new, other) = (fetches.begin(1), fetches.begin(1), fetches.begin(2));
         assert!(!fetches.fails(1, old));
         assert!(fetches.fails(1, new) && fetches.fails(2, other));
+    }
+
+    #[test]
+    fn two_answers_to_the_same_like_leave_the_heart_on() {
+        let (mut cx, mut heart) = (Cx::test(), false);
+        for _ in 0..2 {
+            liked(true, |heart: &mut bool| heart)(&mut heart, &mut cx, Ok(()));
+        }
+        assert!(heart);
     }
 
     #[test]

@@ -10,7 +10,7 @@ import { Meta } from "components/meta.slint";
 import { TopBar } from "components/topbar.slint";
 import { Notice } from "components/notice.slint";
 import { Dialog, Toast, VolumePopup } from "components/overlay.slint";
-import { StandbyCover, StandbyData } from "components/standby.slint";
+import { SleepNotice, StandbyCover, StandbyData } from "components/standby.slint";
 import { Stage, Backdrop } from "components/stage.slint";
 import { AddressPage, AddressData } from "pages/address.slint";
 import { CodePage, CodeData } from "pages/code.slint";
@@ -121,6 +121,10 @@ export component AppWindow inherits Window {
     }
 
     StandbyCover {
+        width: root.width;
+        height: root.height;
+    }
+    SleepNotice {
         width: root.width;
         height: root.height;
     }
