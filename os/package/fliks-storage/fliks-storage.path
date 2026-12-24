@@ -4,6 +4,8 @@ After=fliks-data.service
 
 [Path]
 PathExists=/data/server
+# Left by a power cut in the middle of a deletion.
+PathExists=/data/server.deleted
 
 [Install]
 WantedBy=multi-user.target
