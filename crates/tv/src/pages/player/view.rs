@@ -15,6 +15,25 @@ use crate::{AppWindow, PlayerChoice, PlayerData, Title};
 
 const MENU_ROWS: usize = 9;
 
+/// How many setting rows end a list of tracks.
+pub(super) fn settings(rows: &[PlayerChoice]) -> usize {
+    rows.iter().rev().take_while(|c| matches!(c.kind, 1 | 7 | 8 | 9)).count()
+}
+
+/// How many rows show at once; fewer tracks fit above more settings.
+fn visible(menu: Menu, settings: usize) -> usize {
+    match (menu, settings) {
+        (Menu::Audio | Menu::Subtitles, 0) => 8,
+        (Menu::Audio | Menu::Subtitles, n) => 7 - n,
+        _ => MENU_ROWS,
+    }
+}
+
+/// The row a list starts at; `first` is where the list before it was left.
+fn first_shown(first: usize, focus: usize, total: usize, visible: usize) -> usize {
+    scroll(first, focus, visible).min(total.saturating_sub(visible))
+}
+
 /// `1×`, `1.25×`.
 fn speed(speed: f64) -> String {
     format!("{speed}×")
@@ -230,14 +249,22 @@ impl Session {
         if let Some(image) = preview {
             data.set_preview(image);
         }
-        let (menu, row) = self.controls.menu.map_or((0, 0), |(m, r)| (m as i32 + 1, r));
-        data.set_menu(menu);
-        if menu != 0 {
-            let first = scroll((data.get_menu_first().max(0)) as usize, row, MENU_ROWS);
+        data.set_menu(self.controls.menu.map_or(0, |(m, _)| m as i32 + 1));
+        if let Some((menu, row)) = self.controls.menu {
+            let mut rows = self.choices();
+            let kept = rows.split_off(rows.len() - settings(&rows));
+            let visible = visible(menu, kept.len());
+            // The focus on a setting leaves the tracks on their last ones.
+            let focus = row.min(rows.len().saturating_sub(1));
+            let first = first_shown(data.get_menu_first().max(0) as usize, focus, rows.len(), visible);
+            data.set_menu_list(menu as i32 + 1);
+            data.set_menu_visible(visible as i32);
             data.set_menu_first(first as i32);
             data.set_menu_row(row as i32);
-            sync(&self.rows, self.choices());
+            sync(&self.rows, rows);
+            sync(&self.settings, kept);
             data.set_rows(ModelRc::from(self.rows.clone()));
+            data.set_settings(ModelRc::from(self.settings.clone()));
         }
     }
 }
@@ -245,6 +272,20 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_settings_are_the_rows_that_end_a_list() {
+        let kinds = |kinds: &[i32]| kinds.iter().map(|&kind| PlayerChoice { kind, ..PlayerChoice::default() }).collect::<Vec<_>>();
+        assert_eq!(settings(&kinds(&[0, 0, 7, 9])), 2);
+        assert_eq!(settings(&kinds(&[0, 0])), 0);
+        assert_eq!(settings(&kinds(&[2, 3, 4, 5])), 0);
+    }
+
+    #[test]
+    fn a_short_list_after_a_long_one_hides_no_row() {
+        assert_eq!(first_shown(6, 1, 2, 5), 0);
+        assert_eq!(first_shown(0, 9, 10, 5), 5);
+    }
 
     #[test]
     fn the_quality_served_is_marked_when_the_kept_one_is_missing() {
