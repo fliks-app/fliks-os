@@ -122,6 +122,10 @@ fn error(what: impl Into<String>) -> Error {
 pub struct Options {
     /// The DRM card; the first one with a connected output when absent.
     pub card: Option<PathBuf>,
+    /// The most lines the UI is drawn with; 1080 when absent.
+    pub ui_lines: Option<u32>,
+    /// The backdrop changes at once, with no zoom nor fade.
+    pub calm: bool,
 }
 
 /// What the app and the event loop share.
@@ -231,7 +235,7 @@ impl Screen {
         let signals = platform::block_signals()?;
         // Before the connectors are read, so that no plug goes unheard.
         let hotplug = hotplug::open()?;
-        let output = drm::Output::open(options.card.as_deref())?;
+        let output = drm::Output::open(options.card.as_deref(), options.ui_lines.unwrap_or(1080))?;
         let egl = Rc::new(egl::Egl::new(&output)?);
         let shared = Rc::new(Shared {
             egl,
@@ -254,6 +258,7 @@ impl Screen {
             reconsider: Cell::new(false),
             modes: RefCell::new(output.modes()),
         });
+        shared.backdrop.calm.set(options.calm);
         platform::install(shared.clone(), output, signals, hotplug)?;
         Ok(Self(shared))
     }

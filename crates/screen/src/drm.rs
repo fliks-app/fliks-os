@@ -41,9 +41,16 @@ pub struct Request(*mut RawRequest);
 /// A drawn frame and the request that shows it.
 pub struct Frame {
     request: Request,
-    buffer: gbm::BufferObject<()>,
+    /// The UI's new picture; `None` leaves the one on screen.
+    buffer: Option<gbm::BufferObject<()>>,
     /// It holds the film's plane.
     pub film: bool,
+}
+
+impl Frame {
+    pub fn planes(request: Request) -> Self {
+        Self { request, buffer: None, film: false }
+    }
 }
 
 impl Request {
@@ -53,14 +60,14 @@ impl Request {
         if request.is_null() { Err(error("out of memory for an atomic request")) } else { Ok(Self(request)) }
     }
 
-    pub fn as_ptr(&self) -> *mut RawRequest {
-        self.0
+    /// How many properties it sets: mpv adding its own shows.
+    pub fn len(&self) -> i32 {
+        // SAFETY: a live request.
+        unsafe { drmModeAtomicGetCursor(self.0) }
     }
 
-    /// How many properties it holds.
-    pub fn len(&self) -> i32 {
-        // SAFETY: the request is live for as long as `self`.
-        unsafe { drmModeAtomicGetCursor(self.0) }
+    pub fn as_ptr(&self) -> *mut RawRequest {
+        self.0
     }
 
     pub fn truncate(&self, len: i32) {
@@ -227,10 +234,12 @@ fn offered(modes: &[drm::control::Mode]) -> Vec<Offered> {
     modes.iter().map(|m| Offered { mode: mode_of(m), preferred: preferred(m) }).collect()
 }
 
-/// The size the UI is drawn at: 1920x1080, longer on one side to take the shape of the screen.
-fn ui_size(mode: &Mode) -> (u32, u32) {
+/// The size the UI is drawn at: the shape of the screen around 1920x1080, with no more pixels than
+/// the screen has, nor than `lines` make.
+fn ui_size(mode: &Mode, lines: u32) -> (u32, u32) {
     let scale = (f64::from(mode.width) / 1920.0).min(f64::from(mode.height) / 1080.0);
-    let side = |pixels: u32| (f64::from(pixels) / scale / 2.0).round() as u32 * 2;
+    let drawn = scale.min(f64::from(lines) / 1080.0).min(1.0);
+    let side = |pixels: u32| (f64::from(pixels) / scale * drawn / 2.0).round() as u32 * 2;
     (side(mode.width), side(mode.height))
 }
 
@@ -370,6 +379,8 @@ pub struct Output {
     mode_blob: u64,
     modeset: bool,
     pub ui_size: (u32, u32),
+    /// The most lines the UI is drawn with on this board.
+    ui_lines: u32,
     surface: Option<gbm::Surface<()>>,
     framebuffers: HashMap<u32, framebuffer::Handle>,
     shown: Option<gbm::BufferObject<()>>,
@@ -394,7 +405,7 @@ fn surface(gbm: &gbm::Device<std::os::fd::OwnedFd>, (width, height): (u32, u32))
 
 impl Output {
     /// Takes the card even with no screen plugged in.
-    pub fn open(path: Option<&Path>) -> Result<Self> {
+    pub fn open(path: Option<&Path>, ui_lines: u32) -> Result<Self> {
         let candidates: Vec<PathBuf> = match path {
             Some(path) => vec![path.into()],
             None => (0..8).map(|n| PathBuf::from(format!("/dev/dri/card{n}"))).filter(|p| p.exists()).collect(),
@@ -418,7 +429,7 @@ impl Output {
 
         let connector = pick(&connectors, |_| false, plugged_in).ok_or_else(|| error("no connector"))?;
         let link = Link::new(&card, connector, &[], Wanted::default(), Mode::NONE)?;
-        let ui_size = ui_size(&link.mode);
+        let ui_size = ui_size(&link.mode, ui_lines);
 
         let gbm = gbm::Device::new(card.as_fd().try_clone_to_owned().context("duplicating the DRM fd")?).context("GBM device")?;
         let surface = surface(&gbm, ui_size)?;
@@ -430,6 +441,7 @@ impl Output {
             mode_blob: 0,
             modeset: true,
             ui_size,
+            ui_lines,
             surface: Some(surface),
             framebuffers: HashMap::new(),
             shown: None,
@@ -495,6 +507,11 @@ impl Output {
         !self.plugged() || self.link.modes.iter().any(preferred)
     }
 
+    /// A picture of the UI is on screen, or on its way.
+    pub fn showing(&self) -> bool {
+        self.shown.is_some() || self.flipping.is_some()
+    }
+
     /// The next commit sets the mode.
     pub fn setting_mode(&self) -> bool {
         self.modeset && self.plugged()
@@ -536,7 +553,7 @@ impl Output {
 
     /// The size the UI should now be drawn at, when a new screen has another shape.
     pub fn new_ui_size(&self) -> Option<(u32, u32)> {
-        Some(ui_size(&self.link.mode)).filter(|&size| size != self.ui_size)
+        Some(ui_size(&self.link.mode, self.ui_lines)).filter(|&size| size != self.ui_size)
     }
 
     /// Replaces the UI's buffers; the EGL surface over the old ones must be gone.
@@ -574,7 +591,7 @@ impl Output {
             request.set(video.handle, &video.properties, "FB_ID", 0)?;
             request.set(video.handle, &video.properties, "CRTC_ID", 0)?;
         }
-        Ok(Frame { request, buffer, film: false })
+        Ok(Frame { request, buffer: Some(buffer), film: false })
     }
 
     /// Puts a framebuffer on one of our planes, over the whole screen; `zoom` cuts its edges off.
@@ -649,7 +666,7 @@ impl Output {
         }
         let mode = self.link.mode;
         frame.request.commit(self.fd(), flags).context(&format!("atomic commit at {}x{}@{:.2}", mode.width, mode.height, mode.refresh))?;
-        self.flipping = Some(frame.buffer);
+        self.flipping = frame.buffer;
         Ok(std::mem::take(&mut self.modeset))
     }
 
@@ -819,8 +836,10 @@ mod tests {
 
     #[test]
     fn the_ui_takes_the_shape_of_the_screen() {
-        let size = |width, height| ui_size(&Mode { width, height, refresh: 60.0 });
-        assert_eq!([size(3840, 2160), size(1366, 768)], [(1920, 1080), (1920, 1080)]);
-        assert_eq!([size(3440, 1440), size(1920, 1200), size(1280, 1024)], [(2580, 1080), (1920, 1200), (1920, 1536)]);
+        let at = |lines, width, height| ui_size(&Mode { width, height, refresh: 60.0 }, lines);
+        let size = |width, height| at(1080, width, height);
+        assert_eq!([size(3840, 2160), size(3440, 1440), size(1920, 1200)], [(1920, 1080), (2580, 1080), (1920, 1200)]);
+        assert_eq!([size(1280, 720), size(1366, 768), size(1280, 1024)], [(1280, 720), (1366, 768), (1280, 1024)]);
+        assert_eq!([at(720, 1920, 1080), at(720, 3440, 1440), at(720, 1280, 720)], [(1280, 720), (1720, 720), (1280, 720)]);
     }
 }
