@@ -2,7 +2,7 @@
 
 use crate::{Btn, Head, Row, RowKind, SheetButton};
 
-const PITCH: f32 = 104.0;
+const PITCH: f32 = 112.0;
 
 #[derive(Default)]
 pub struct Sheet {

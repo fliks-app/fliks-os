@@ -580,7 +580,7 @@ impl GridPage {
             });
         }
         let mut sheet = Sheet::new(480.0);
-        sheet.list(rows, focus, 7, &mut self.offset);
+        sheet.list(rows, focus, 6, &mut self.offset);
         // Each list keeps its rows while it fades.
         if zone == Zone::View {
             data.set_views_height(sheet.height());
