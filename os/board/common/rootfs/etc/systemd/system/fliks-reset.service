@@ -1,0 +1,14 @@
+[Unit]
+Description=Factory reset
+DefaultDependencies=no
+ConditionPathExists=/data/fliks/reset
+Requires=fliks-data.service
+After=fliks-data.service
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/fliks-reset
+
+[Install]
+WantedBy=sysinit.target

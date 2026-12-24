@@ -1,5 +1,7 @@
 //! A believable network and a few devices, all invented. Nothing here reaches the system.
 
+use std::fs;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
@@ -12,6 +14,8 @@ use fliks_system::cec;
 use fliks_system::input;
 use fliks_system::network::{self as net, Address, Connected, Ethernet, Ip, Link, Nearby, Security, Wifi};
 use fliks_system::remotes::{DeviceId, UserMaps};
+use fliks_system::storage::Storage;
+use fliks_system::updates::Updates;
 
 use super::{Abilities, System};
 
@@ -39,6 +43,20 @@ pub struct Fake {
     cancels: AtomicU64,
     /// No window to take keys from: read the input devices.
     pub real_input: bool,
+    /// Stands for `/data` and `/run`.
+    folder: PathBuf,
+}
+
+/// A box with an update on offer; `damaged` for storage that cannot be read.
+fn folder(damaged: bool) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("fliks-fake-{}", std::process::id()));
+    let _ = fs::create_dir_all(&folder);
+    let _ = fs::write(folder.join("release"), "VERSION=1.0.0\n");
+    let _ = fs::write(folder.join("status"), "state=idle\nversion=1.1.0\n");
+    if damaged {
+        let _ = fs::write(folder.join("state"), "state=damaged\n");
+    }
+    folder
 }
 
 /// A TV on CEC that turns the volume buttons down.
@@ -98,7 +116,14 @@ impl Fake {
             search: None,
             input: None,
         };
-        Self { world: Mutex::new(world), delay, stale: has("stale"), cancels: AtomicU64::new(0), real_input: false }
+        Self {
+            world: Mutex::new(world),
+            delay,
+            stale: has("stale"),
+            cancels: AtomicU64::new(0),
+            real_input: false,
+            folder: folder(has("damaged")),
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, World> {
@@ -331,6 +356,23 @@ impl System for Fake {
         }
         self.lock().devices.retain(|d| d.address != address);
         Ok(())
+    }
+
+    fn storage(&self) -> Storage {
+        Storage { data: self.folder.clone(), state: self.folder.join("state") }
+    }
+
+    fn updates(&self) -> Updates {
+        let at = |name| self.folder.join(name);
+        Updates { flags: at("update"), status: at("status"), result: at("result"), release: at("release") }
+    }
+
+    fn set_time_zone(&self, zone: &str) {
+        eprintln!("fake: time zone {zone}");
+    }
+
+    fn log(&self) -> Vec<String> {
+        (1..=80).map(|i| format!("Dec 24 10:{:02} box fliks-tv[412]: line {i} of an invented log", i % 60)).collect()
     }
 
     fn cec(&self) -> Arc<dyn cec::Adapter> {

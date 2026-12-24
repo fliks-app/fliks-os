@@ -43,7 +43,8 @@ impl App {
             }
             Action::Listen(listen) => self.look_up(id, listen),
             Action::Load(load) => {
-                (self.bar, self.confirm) = (None, None);
+                self.bar = None;
+                self.dismiss();
                 self.begin(id, Target { media: load.media, episode: load.episode }, load);
             }
             // Never over a player; the sender does not wait for an answer.

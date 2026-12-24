@@ -1033,3 +1033,120 @@ msgid "Restart"
 msgstr "Redémarrer"
 
 # system
+
+msgid "OK"
+msgstr "OK"
+
+msgid "Installing, the box restarts"
+msgstr "Installation, la box redémarre"
+
+msgid "The memory card is damaged"
+msgstr "La carte mémoire est abîmée"
+
+msgid "Replace the card"
+msgstr "Remplacez la carte"
+
+msgid "TV"
+msgstr "TV"
+
+msgid "Time zone"
+msgstr "Fuseau horaire"
+
+msgid "Check for updates"
+msgstr "Rechercher des mises à jour"
+
+msgid "Update now"
+msgstr "Mettre à jour"
+
+msgid "Try again"
+msgstr "Réessayer"
+
+msgid "Automatic updates"
+msgstr "Mises à jour automatiques"
+
+msgid "Try new versions early"
+msgstr "Essayer les nouveautés en avance"
+
+msgid "The box restarts"
+msgstr "La box redémarre"
+
+msgid "Up to date"
+msgstr "À jour"
+
+msgid "New version"
+msgstr "Nouvelle version"
+
+msgid "Checking…"
+msgstr "Recherche…"
+
+msgid "Ready to install"
+msgstr "Prête à installer"
+
+msgid "Update refused"
+msgstr "Mise à jour refusée"
+
+msgid "No update found"
+msgstr "Aucune mise à jour trouvée"
+
+msgid "The update did not work"
+msgstr "La mise à jour a échoué"
+
+msgid "Update your Fliks server first"
+msgstr "Mettez d’abord à jour le serveur Fliks"
+
+msgid "Not enough space"
+msgstr "Espace insuffisant"
+
+msgid "Download failed"
+msgstr "Téléchargement échoué"
+
+msgid "Damaged download"
+msgstr "Téléchargement abîmé"
+
+msgid "About"
+msgstr "À propos"
+
+msgid "Licences"
+msgstr "Licences"
+
+msgid "Problem report"
+msgstr "Rapport de problème"
+
+msgid "Factory reset"
+msgstr "Réinitialiser la box"
+
+msgid "System version"
+msgstr "Version du système"
+
+msgid "Temperature"
+msgstr "Température"
+
+msgid "Power supply too weak"
+msgstr "Alimentation trop faible"
+
+msgid "Time"
+msgstr "Heure"
+
+msgid "Updates"
+msgstr "Mises à jour"
+
+msgid "Help"
+msgstr "Aide"
+
+msgid "Reset the box?"
+msgstr "Réinitialiser la box ?"
+
+msgid "Storage damaged"
+msgstr "Stockage abîmé"
+
+msgid "Erases the account, Wi-Fi and remote"
+msgstr "Efface le compte, le Wi-Fi et la télécommande"
+
+msgid "Erase"
+msgstr "Effacer"
+
+msgid "Remote battery low"
+msgstr "Pile de la télécommande faible"
+
+msgid "Nothing to show"
+msgstr "Rien à afficher"
