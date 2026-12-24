@@ -10,7 +10,8 @@ const MEDIA: &str = r#"{"id":5,"originalLanguage":"en","files":[
     {"id":11,"episodeId":2},{"id":12,"episodeId":3}],
     "seasons":[{"seasonNumber":1,"episodes":[{"id":3,"episodeNumber":2,"title":"Two"},{"id":2,"episodeNumber":1}]}]}"#;
 const SUBS: &str = r#"[{"id":40,"mediaFileId":9,"language":"fre","codec":"hdmv_pgs_subtitle","streamIndex":3,"burnIn":true},
-    {"id":41,"mediaFileId":9,"language":"fre","codec":"subrip","relativePath":"a.srt"}]"#;
+    {"id":41,"mediaFileId":9,"language":"fre","codec":"subrip","relativePath":"a.srt"},
+    {"id":42,"mediaFileId":9,"language":"ger","codec":"hdmv_pgs_subtitle","streamIndex":4}]"#;
 
 /// What the fake server answers, changed by the tests while it runs.
 #[derive(Default)]
@@ -303,6 +304,21 @@ fn a_subtitle_the_player_cannot_get_is_burned_in() {
     m.handle(Command::Subtitle(Some(0)), Instant::now());
     let next = std::iter::from_fn(|| updates.try_recv().ok()).find(|u| !matches!(u, Update::Reopening | Update::Reconnecting));
     assert!(matches!(next, Some(Update::Subtitle(Some(SubtitleSource::Embedded(3)), Some(0)))));
+    cleanup(&client);
+}
+
+#[test]
+fn a_picture_picked_by_default_never_asks_for_a_conversion() {
+    let (server, client) = server("picture");
+    let prefs = Prefs { subtitle_mode: SubtitleMode::Always, subtitle_language: Some("de".into()), ..Default::default() };
+    let (_m, updates) = machine(&client, Request { prefs: prefs.clone(), ..film() });
+    assert!(matches!(opened(&updates).subtitle, Some(SubtitleSource::Embedded(4))));
+
+    server.transcode.store(true, Ordering::SeqCst);
+    let (_m, updates) = machine(&client, Request { prefs, ..film() });
+    let converted = opened(&updates);
+    assert_eq!((converted.info.subtitle_index, converted.subtitle.is_none()), (None, true));
+    assert!(!server.last("POST /api/stream/9/playback-info").0.contains("burnInSubtitleId"));
     cleanup(&client);
 }
 

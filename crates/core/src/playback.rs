@@ -948,7 +948,14 @@ impl Machine {
             let answer: Answer = request(&self.client, self.turn, "POST", &path, Some(&device_profile(&self.caps)))?;
             self.sid = Some(answer.session_id.clone());
             let direct = answer.play_method == "DirectPlay";
+            let asked = self.request.subtitle.is_some()
+                || self.request.saved_subtitle.as_deref().is_some_and(|s| s.split(':').any(|f| f == "image"));
             match self.subtitle().filter(|s| s.needs_burn_in(direct)) {
+                // A picture nobody asked for is not worth a conversion on the server.
+                Some(sub) if sub.image && !asked => {
+                    self.info.subtitle_index = None;
+                    break answer;
+                }
                 // Only the answer tells whether the player gets the file itself.
                 Some(sub) if burn.is_none() && answer.burn_in_dropped.is_none() => {
                     burn = Some(sub.id);
@@ -1094,6 +1101,7 @@ impl Machine {
             Command::Subtitle(index) => {
                 let index = index.filter(|&i| i < self.info.subtitles.len());
                 self.info.subtitle_index = index;
+                self.request.subtitle = Some(self.subtitle().map(Subtitle::key));
                 self.due = true;
                 let direct = self.info.direct_play;
                 let burn = self.subtitle().filter(|s| s.needs_burn_in(direct)).map(|s| s.id);
