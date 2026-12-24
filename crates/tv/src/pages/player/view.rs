@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use fliks_core::playback::{Playback, PlaybackError};
+use fliks_core::playback::{Playback, PlaybackError, Quality};
 use fliks_core::tracks::{Subtitle, language};
 use slint::{ComponentHandle, ModelRc};
 
@@ -17,6 +17,12 @@ const MENU_ROWS: usize = 9;
 /// `1×`, `1.25×`.
 fn speed(speed: f64) -> String {
     format!("{speed}×")
+}
+
+/// A kept quality this film lacks is served as another one, which is then the one marked.
+fn marked<'a>(picked: Option<&'a str>, served: Option<&'a str>, rungs: &[Quality]) -> Option<&'a str> {
+    let picked = picked?;
+    if rungs.iter().any(|r| r.id == picked) { Some(picked) } else { served }
 }
 
 /// What a subtitle says about itself besides its language.
@@ -70,10 +76,11 @@ impl Session {
             }
             Menu::Quality => {
                 let automatic = PlayerChoice { automatic: true, current: self.quality.is_none(), ..PlayerChoice::default() };
+                let picked = marked(self.quality.as_deref(), info.quality.as_deref(), &info.qualities);
                 let rungs = info.qualities.iter().map(|q| PlayerChoice {
                     label: q.label.as_str().into(),
                     eco: q.low_bandwidth == Some(true),
-                    current: self.quality.as_ref() == Some(&q.id),
+                    current: picked == Some(q.id.as_str()),
                     ..PlayerChoice::default()
                 });
                 std::iter::once(automatic).chain(rungs).collect()
@@ -223,5 +230,18 @@ impl Session {
             sync(&self.rows, self.choices());
             data.set_rows(ModelRc::from(self.rows.clone()));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_quality_served_is_marked_when_the_kept_one_is_missing() {
+        let rungs = [Quality { id: "original".into(), ..Default::default() }, Quality { id: "720p".into(), ..Default::default() }];
+        assert_eq!(marked(Some("720p"), Some("original"), &rungs), Some("720p"));
+        assert_eq!(marked(Some("1080p"), Some("720p"), &rungs), Some("720p"));
+        assert_eq!(marked(None, Some("original"), &rungs), None);
     }
 }
