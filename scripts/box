@@ -35,6 +35,7 @@ box press <button>...   a virtual Fire TV remote: up down left right ok back hom
                         playpause rew ff volup voldown mute, or an evdev code
 box sh <command>        a command on the box
 box take <why> <minutes>, box release
+A run left on the box goes with its reservation: `take` by another tree and `release` restore it.
 HELP
 }
 
@@ -91,16 +92,60 @@ restart='systemctl daemon-reload; systemctl reset-failed fliks-app; rm -f /run/f
 
 running='readlink /proc/$(systemctl show -P MainPID fliks-app)/exe'
 
+# Every step is checked: callers that handle the failure run it without errexit.
 restore() {
     local before now
-    before=$(r "cat $dir/before 2>/dev/null || true")
-    r "rm -rf $dropin $dir $control $settings /run/fliks/shot.png /run/fliks/mpv.sock; $restart"
+    before=$(r "cat $dir/before 2>/dev/null || true") || die "no answer from the box"
+    r "rm -rf $dropin $dir $control $settings /run/fliks/shot.png /run/fliks/mpv.sock; $restart" || die "not restored"
     close_tunnel
     [ -n "$before" ] || return 0
     sleep 3
-    now=$(r "$running")
+    now=$(r "$running") || die "no answer from the box"
     [ "$now" = "$before" ] || die "expected $before, the box runs $now"
     echo "back to $now"
+}
+
+# Whose run is up, empty if none. The drop-in is the fact: a restart of the box forgets both.
+left_by() {
+    local out
+    out=$(r "if [ -e $dropin ]; then echo \"run:\$(cat $dir/owner 2>/dev/null || echo unknown)\"; fi") || die "no answer from the box"
+    sed -n 's/^run://p' <<<"$out"
+}
+
+holds() {
+    local until who
+    [ -f "$taken" ] || return 1
+    { read -r until; read -r who; } <"$taken"
+    [ "$who" = "$owner" ] && [ "$until" -gt "$(date +%s)" ]
+}
+
+# After a command on a run: the reservation is what says the box is still in use.
+ending() {
+    local until who
+    [ -f "$taken" ] || return 0
+    { read -r until; read -r who; } <"$taken"
+    [ "$who" != "$owner" ] || [ $((until - $(date +%s))) -ge 300 ] ||
+        echo "box: your reservation ends at $(date -d "@$until" +%H:%M): take more, or box restore" >&2
+}
+
+take() {
+    local who line
+    who=$(left_by)
+    if [ -n "$who" ] && [ "$who" != "$owner" ]; then
+        line=$(restore) || die "not taken: the run left by $who is still there"
+        echo "removed the run left by $who: ${line:-app restarted}"
+    fi
+    printf '%s\n' $(($(date +%s) + $2 * 60)) "$owner" "$1" >"$taken"
+    echo "yours until $(date -d "+$2 min" +%H:%M)"
+}
+
+release() {
+    local who
+    who=$(left_by)
+    # A run that is mine, or made under my reservation, leaves with it.
+    if [ -n "$who" ] && { [ "$who" = "$owner" ] || holds; }; then restore; fi
+    rm -f "$taken"
+    echo released
 }
 
 # The box's own target directory, profile box.
@@ -147,6 +192,8 @@ run() {
     free
     # What `restore` must bring back: the app running before the first run.
     r "mkdir -p $dir; now=\$($running); [ \"\$now\" = $dir/fliks-tv ] || [ -e $dir/before ] || echo \"\${now% (deleted)}\" > $dir/before"
+    printf '%s\n' "$owner" | r "cat > $dir/owner"
+    echo "$profile" | r "cat > $dir/profile"
     r "mkdir -p $dir ${dropin%/*} && cat > $dir/next && chmod 755 $dir/next && mv $dir/next $dir/fliks-tv" <"$bin"
     # From here on the box is changed: any way out but success puts the app back.
     changed=1
@@ -205,7 +252,21 @@ shot() {
     echo "$1"
 }
 
+# First line: the app that runs, whose run it is, since when.
+running_line() {
+    local out age path who
+    out=$(r "p=\$(systemctl show -P MainPID fliks-app); up=\$(cut -d. -f1 /proc/uptime)
+        echo \$((up - \$(cut -d' ' -f22 /proc/\$p/stat) / 100)); readlink /proc/\$p/exe
+        if [ -e $dropin ]; then echo \"run:\$(cat $dir/owner 2>/dev/null || echo unknown)\"; fi")
+    { read -r age; read -r path; read -r who || who=; } <<<"$out"
+    [[ $age =~ ^[0-9]+$ ]] || die "no app running"
+    who=${who#run:}
+    if [ -n "$who" ]; then who="box run of $who"; else who="not a box run"; fi
+    echo "app $path, $who, since $(date -d "@$(($(date +%s) - age))" +%H:%M)"
+}
+
 state() {
+    running_line
     r 'cat /sys/kernel/debug/dri/0/state | awk '"'"'
         /^plane\[/ { p=$0; on=0 }
         /^\tcrtc=/ && !/null/ { on=1; print p }
@@ -252,6 +313,8 @@ shot) hold; free; shot "$@" ;;
 frames)
     hold; free
     [ $# -ge 2 ] && [[ $1 =~ ^[0-9]+$ ]] || die "frames <seconds> <capture.png> [keys]"
+    [ "$(r "cat $dir/profile 2>/dev/null || true")" = measure ] ||
+        echo "box: not a --release build, do not compare these figures"
     # Nothing is drawn on a still screen: the keys make it move.
     ask "frames start;${3:+$3;}wait $(($1 * 1000));frames ui" "frames ui" $(($1 * 2 + 20))
     shot "$2"
@@ -261,11 +324,12 @@ press) press "$@" ;;
 sh) hold; free; on_box "$@" ;;
 take)
     [ $# -eq 2 ] && [[ $2 =~ ^[0-9]+$ ]] || die "take <why> <minutes>"
-    hold; free
-    printf '%s\n' $(($(date +%s) + $2 * 60)) "$owner" "$1" >"$taken"
-    echo "yours until $(date -d "+$2 min" +%H:%M)"
+    hold; free; take "$@"
     ;;
-release) hold; free; rm -f "$taken"; echo released ;;
+release) hold; free; release ;;
 help | -h | --help) usage ;;
 *) usage >&2; exit 1 ;;
+esac
+case $command in
+run | shot | frames | drops | press) ending ;;
 esac

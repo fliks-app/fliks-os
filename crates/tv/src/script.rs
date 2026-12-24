@@ -1,6 +1,7 @@
 //! Feature `dev`: scripts of keys, screenshots and measures, from `FLIKS_TV_SCRIPT` at start
 //! or written later to the pipe `FLIKS_TV_CONTROL`.
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::CString;
 use std::thread::JoinHandle;
@@ -11,6 +12,70 @@ use slint::{ComponentHandle, Timer, Weak};
 
 use crate::AppWindow;
 use crate::app::{self, App};
+
+/// From a key to the end of what it moves: the only time a long gap is a hitch.
+struct Movement {
+    from: Instant,
+    key: Instant,
+    until: Option<Instant>,
+}
+
+thread_local! {
+    static MOVES: RefCell<Vec<Movement>> = const { RefCell::new(Vec::new()) };
+    static SINCE: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
+
+fn moved(window: &Weak<AppWindow>) {
+    let now = Instant::now();
+    let open = MOVES.with_borrow_mut(|moves| match moves.last_mut() {
+        Some(last) if last.until.is_none() => {
+            last.key = now;
+            true
+        }
+        _ => {
+            moves.push(Movement { from: now, key: now, until: None });
+            false
+        }
+    });
+    if !open {
+        settle(window.clone());
+    }
+}
+
+fn settle(window: Weak<AppWindow>) {
+    Timer::single_shot(Duration::from_millis(16), move || {
+        let animating = window.upgrade().is_some_and(|w| w.window().has_active_animations());
+        let going = MOVES.with_borrow_mut(|moves| match moves.last_mut() {
+            // An animation only starts at the first draw after its key.
+            Some(last) if animating || last.key.elapsed() < Duration::from_millis(100) => true,
+            Some(last) => {
+                last.until = Some(Instant::now());
+                false
+            }
+            None => false,
+        });
+        if going {
+            settle(window);
+        }
+    });
+}
+
+/// The gaps of each movement, in ms with when they started: key to first frame, then frame to frame.
+fn moving_gaps(moves: &[(Instant, Instant)], frames: &[Instant]) -> Vec<(Instant, f32)> {
+    let mut gaps = Vec::new();
+    for &(from, until) in moves {
+        let mut last = from;
+        for &frame in frames.iter().filter(|f| **f > from) {
+            // A stall ends the movement before its frame is drawn: that frame still counts.
+            if frame > until + Duration::from_millis(50) {
+                break;
+            }
+            gaps.push((last, (frame - last).as_secs_f32() * 1000.0));
+            last = frame;
+        }
+    }
+    gaps
+}
 
 pub fn start(window: &AppWindow) {
     if let Ok(path) = std::env::var("FLIKS_TV_CONTROL") {
@@ -71,7 +136,12 @@ fn step(window: Weak<AppWindow>, mut steps: VecDeque<String>, after: Duration, s
             _ => None,
         };
         match (command, key) {
-            (_, Some(key)) => app::with(|a| a.key(key)),
+            (_, Some(key)) => {
+                moved(&window);
+                app::with(|a| a.key(key));
+                // Handling the key can take long: the movement ends no sooner than after it.
+                moved(&window);
+            }
             ("wait", _) => wait = Duration::from_millis(arg.parse().unwrap_or(500)),
             ("tvoff", _) => app::with(|a| a.tv(fliks_system::cec::Event::Standby)),
             // The delays of the screen saver and of the sleep timer, at once.
@@ -86,6 +156,19 @@ fn step(window: Weak<AppWindow>, mut steps: VecDeque<String>, after: Duration, s
             ("frames", _) => {
                 let mut frames = Vec::new();
                 app::with(|a| frames = a.video.frames());
+                let now = Instant::now();
+                let since = SINCE.replace(Some(now)).unwrap_or(now);
+                let moves: Vec<_> = MOVES.take().iter().map(|m| (m.from, m.until.unwrap_or(now))).collect();
+                let starts: Vec<_> = frames.iter().map(|f| f.0).collect();
+                let moving = moving_gaps(&moves, &starts);
+                let hitches = match moving.iter().max_by(|a, b| a.1.total_cmp(&b.1)) {
+                    Some(&(at, ms)) => {
+                        let over = moving.iter().filter(|g| g.1 > 200.0).count();
+                        let at = at.saturating_duration_since(since).as_secs_f32();
+                        format!("longest {ms:.0} ms at {at:.1} s, {over} over 200 ms")
+                    }
+                    None => "no key moved anything".into(),
+                };
                 let mut gaps: Vec<_> = frames.windows(2).map(|w| (w[1].0 - w[0].0).as_secs_f32() * 1000.0).filter(|g| *g < 200.0).collect();
                 let mut costs: Vec<_> = frames.iter().map(|(a, b)| (*b - *a).as_secs_f32() * 1000.0).collect();
                 gaps.sort_by(f32::total_cmp);
@@ -93,7 +176,7 @@ fn step(window: Weak<AppWindow>, mut steps: VecDeque<String>, after: Duration, s
                 let at = |v: &[f32], p: usize| v.get(v.len() * p / 100).copied().unwrap_or(0.0);
                 let late = gaps.iter().filter(|g| **g > 25.0).count();
                 println!(
-                    "frames {arg}: {} drawn, gap {:.1}/{:.1}/{:.1} ms (50/95/99 %), {late} late, cost {:.1}/{:.1}/{:.1} ms",
+                    "frames {arg}: {} drawn, gap {:.1}/{:.1}/{:.1} ms (50/95/99 %), {late} late, draw call {:.1}/{:.1}/{:.1} ms; while moving: {hitches}",
                     frames.len(),
                     at(&gaps, 50),
                     at(&gaps, 95),
@@ -135,4 +218,20 @@ fn step(window: Weak<AppWindow>, mut steps: VecDeque<String>, after: Duration, s
         }
         step(window, steps, wait, started, saving);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_still_screen_is_no_gap_and_a_stall_is() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        // Two movements, one second apart; the second stalls past its end.
+        let moves = [(at(0), at(100)), (at(1100), at(1800))];
+        let frames = [at(16), at(32), at(1116), at(1820), at(3000)];
+        let gaps: Vec<_> = moving_gaps(&moves, &frames).iter().map(|g| g.1.round() as u32).collect();
+        assert_eq!(gaps, [16, 16, 16, 704]);
+    }
 }

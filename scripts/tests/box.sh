@@ -46,4 +46,36 @@ SSH
 chmod +x "$tmp/bin/docker" "$tmp/bin/fliks-heavy"
 ! CROSS_CACHE="$tmp/cross" "$box" run >/dev/null 2>&1 || fail "a run without a first screen succeeds"
 grep -q 'rm -rf /run/systemd/system/fliks-app.service.d/zzzz-box-tool.conf' "$tmp/sent" || fail "no restore after a failed run"
+
+# A run left on the box goes with its reservation.
+cat >"$tmp/bin/ssh" <<'SSH'
+#!/bin/sh
+case $* in
+*"cat /run/boxdev/before"*) echo /run/music/fliks-tv ;;
+*"rm -rf /run/systemd"*) [ ! -e "$HOME/stuck" ] && rm -f "$HOME/run" ;;
+*/proc/uptime*) echo 60; echo /run/boxdev/fliks-tv; echo "run:$(cat "$HOME/run")" ;;
+*'echo "run:'*) [ ! -e "$HOME/run" ] || echo "run:$(cat "$HOME/run")" ;;
+*readlink*) echo /run/music/fliks-tv ;;
+esac
+SSH
+printf '#!/bin/sh\n' >"$tmp/bin/sleep"
+chmod +x "$tmp/bin/sleep"
+rm -f "$tmp/.cache/fliks-box.taken"
+
+echo other >"$tmp/run"
+"$box" state 2>/dev/null | head -n 1 | grep -q '^app /run/boxdev/fliks-tv, box run of other, since ' || fail "state's first line"
+: >"$tmp/stuck"
+! "$box" take mine 9 >/dev/null 2>&1 || fail "taken although the box was not put back"
+[ ! -e "$tmp/.cache/fliks-box.taken" ] || fail "a reservation left by a refused take"
+rm "$tmp/stuck"
+"$box" take mine 9 | grep -q '^removed the run left by other: back to /run/music/fliks-tv' || fail "take does not restore"
+[ ! -e "$tmp/run" ] || fail "the other run is still up"
+echo me >"$tmp/run"
+"$box" take mine 9 >/dev/null
+[ -e "$tmp/run" ] || fail "take removes the taker's own run"
+"$box" release | grep -q '^back to ' || fail "release does not restore"
+[ ! -e "$tmp/run" ] || fail "the run survives its release"
+"$box" frames 1 "$tmp/shot.png" 2>/dev/null | grep -q 'not a --release build' || fail "no word on a fast build"
+"$box" take short 1 >/dev/null
+"$box" drops 2>&1 | grep -q 'your reservation ends at' || fail "no warning near the end"
 echo ok
