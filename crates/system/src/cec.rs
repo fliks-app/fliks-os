@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fliks_core::focus::Key;
 
@@ -24,6 +24,7 @@ const KEY_RELEASED: u8 = 0x45;
 const ACTIVE_SOURCE: u8 = 0x82;
 const SET_STREAM_PATH: u8 = 0x86;
 const ROUTING_CHANGE: u8 = 0x80;
+const ROUTING_INFORMATION: u8 = 0x81;
 const REQUEST_ACTIVE_SOURCE: u8 = 0x85;
 const MENU_REQUEST: u8 = 0x8d;
 const MENU_STATUS: u8 = 0x8e;
@@ -40,6 +41,8 @@ pub enum Event {
     Standby,
     /// The TV switched to the box's input.
     Selected,
+    /// Another source took the screen from the box.
+    Left,
     /// The TV asks who is on screen: it is on again, on whatever input.
     Asked,
     /// Nobody took this volume button.
@@ -68,6 +71,9 @@ enum Command {
     Volume(Key),
 }
 
+/// A TV coming on may name another source before it shows the box.
+const SETTLING: Duration = Duration::from_secs(10);
+
 /// What the answers to the TV depend on.
 #[derive(Default)]
 struct State {
@@ -76,6 +82,38 @@ struct State {
     active: AtomicBool,
     /// A volume button is on its way: a held one must not queue up.
     volume: AtomicBool,
+    /// When the box last took the screen, or the TV last showed a sign of life.
+    claimed: Mutex<Option<Instant>>,
+}
+
+impl State {
+    fn claiming(&self) {
+        *self.claimed.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    }
+
+    fn settled(&self) -> bool {
+        self.claimed.lock().unwrap_or_else(|e| e.into_inner()).is_none_or(|at| at.elapsed() >= SETTLING)
+    }
+
+    /// Follows what is on screen; true when another source has just taken it from the box.
+    fn heard(&self, message: &[u8], own: u8, physical: u16) -> bool {
+        let Some((&header, rest)) = message.split_first() else { return false };
+        let from = header >> 4;
+        if from == own {
+            return false;
+        }
+        match switched(message, physical) {
+            Some(true) => {
+                // A slow TV shows the box long after it was asked to.
+                self.claiming();
+                self.active.store(true, Ordering::SeqCst);
+            }
+            Some(false) => return self.active.swap(false, Ordering::SeqCst) && self.settled(),
+            None if rest == [REQUEST_ACTIVE_SOURCE] => self.claiming(),
+            None => {}
+        }
+        false
+    }
 }
 
 /// Sends happen on a thread: the bus is slow.
@@ -125,6 +163,7 @@ pub fn start(adapter: Arc<dyn Adapter>) -> (Cec, Receiver<Event>) {
         for command in todo {
             match command {
                 Command::Claim(anyway) => {
+                    shared.claiming();
                     if anyway {
                         wait(bus.as_ref());
                     }
@@ -139,8 +178,10 @@ pub fn start(adapter: Arc<dyn Adapter>) -> (Cec, Receiver<Event>) {
                     }
                 }
                 Command::Wake => {
+                    shared.claiming();
                     wait(bus.as_ref());
                     wake(bus.as_ref());
+                    shared.claiming();
                     shared.active.store(true, Ordering::SeqCst);
                     takes = None;
                 }
@@ -160,8 +201,8 @@ pub fn start(adapter: Arc<dyn Adapter>) -> (Cec, Receiver<Event>) {
         loop {
             let Some(message) = adapter.receive() else { continue };
             let Some((own, physical)) = adapter.address() else { continue };
-            if let Some(active) = switched(&message, physical) {
-                shared.active.store(active, Ordering::SeqCst);
+            if shared.heard(&message, own, physical) && events.send(Event::Left).is_err() {
+                return;
             }
             if let Some(answer) = answer(&message, own, physical, &shared) {
                 adapter.transmit(&answer);
@@ -227,11 +268,23 @@ fn volume(bus: &dyn Adapter, takes: &mut Option<u8>, key: Key) -> bool {
 
 /// Whether the TV shows the box after this message; `None` when it says nothing about it.
 fn switched(message: &[u8], physical: u16) -> Option<bool> {
-    let to = match *message {
-        [_, ACTIVE_SOURCE | SET_STREAM_PATH, high, low] | [_, ROUTING_CHANGE, _, _, high, low] => [high, low],
+    let (to, routed) = match *message {
+        [_, ACTIVE_SOURCE | SET_STREAM_PATH, high, low] => ([high, low], false),
+        [_, ROUTING_CHANGE, _, _, high, low] | [_, ROUTING_INFORMATION, high, low] => ([high, low], true),
         _ => return None,
     };
-    Some(u16::from_be_bytes(to) == physical)
+    let to = u16::from_be_bytes(to);
+    // Routed to what the box hangs on, an amplifier say: which of its inputs is not said yet.
+    if routed && above(to, physical) {
+        return None;
+    }
+    Some(to == physical)
+}
+
+/// Whether `to` is a switch between the TV and the box.
+fn above(to: u16, physical: u16) -> bool {
+    let mask = (0..4).map(|n| 0xf000 >> (4 * n)).take_while(|m| to & m != 0).fold(0, |all, m| all | m);
+    to != 0 && to != physical && physical & mask == to
 }
 
 fn answer(message: &[u8], own: u8, physical: u16, state: &State) -> Option<Vec<u8>> {
@@ -446,6 +499,27 @@ mod tests {
         assert_eq!(event(&[0x0f, 0x86, 0x10, 0x00], 0x2000), None, "another input");
         assert_eq!(event(&[0x0f, 0x85], 0x2000), Some(Event::Asked));
         assert_eq!(event(&[0x0f, 0x82, 0x20, 0x00], 0x2000), None);
+    }
+
+    #[test]
+    fn only_a_clear_move_to_another_source_leaves_the_box() {
+        let now_on = |message: &[u8]| switched(message, 0x2100);
+        assert_eq!(now_on(&[0x0f, 0x86, 0x10, 0x00]), Some(false));
+        assert_eq!(now_on(&[0x0f, 0x80, 0x21, 0x00, 0x00, 0x00]), Some(false), "the TV's own tuner");
+        assert_eq!(now_on(&[0x0f, 0x80, 0x10, 0x00, 0x20, 0x00]), None, "the amplifier the box is on");
+        assert_eq!(now_on(&[0x0f, 0x36]), None, "standby says nothing about it");
+        assert_eq!(now_on(&[0x5f, 0x81, 0x21, 0x00]), Some(true), "behind the amplifier");
+        assert_eq!(now_on(&[0x5f, 0x81, 0x22, 0x00]), Some(false));
+
+        let state = State::default();
+        let heard = |message: &[u8]| state.heard(message, 4, 0x2100);
+        let elsewhere = [0x0f, 0x86, 0x10, 0x00];
+        assert!(!heard(&elsewhere), "it was elsewhere already");
+        state.active.store(true, Ordering::SeqCst);
+        assert!(!heard(&[0x4f, 0x82, 0x10, 0x00]), "the box's own message");
+        assert!(heard(&elsewhere));
+        assert!(!heard(&[0x0f, 0x86, 0x21, 0x00]), "back");
+        assert!(!heard(&elsewhere), "the TV has just shown the box: it is settling");
     }
 
     #[test]

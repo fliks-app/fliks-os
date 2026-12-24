@@ -8,8 +8,10 @@ use std::time::{Duration, Instant};
 use fliks_core::api::{Approval, Client};
 use fliks_core::focus::Key;
 use fliks_setup::{Code, Fault, Progress, Status, Step};
+use fliks_system::input::Event;
 use slint::{ComponentHandle, Timer, TimerMode, VecModel};
 
+use super::learn::teach_unknown;
 use super::remote_search::{RemoteSearch, Searches};
 use super::{Cmd, Cx, Page};
 use crate::draw::sync;
@@ -125,6 +127,8 @@ pub struct PhonePage {
     ticks: u32,
     /// Opened from another page, which leaving goes back to.
     again: bool,
+    /// The remote page was opened for a keyboard: once, so that Back stays here.
+    handed_over: bool,
 }
 
 impl PhonePage {
@@ -156,6 +160,7 @@ impl PhonePage {
             remote: RemoteSearch::default(),
             ticks: 0,
             again: false,
+            handed_over: false,
         }
     }
 
@@ -241,6 +246,10 @@ impl PhonePage {
             if !matches!(self.view(), PhoneView::Waiting | PhoneView::Stopped) {
                 // The search would get in the phone's way.
                 self.remote.stop();
+            } else if !self.again && !self.handed_over && self.remote.keyboard_near {
+                // Only the remote page takes a new keyboard, and no button leads there yet.
+                self.handed_over = true;
+                return self.leave(cx);
             } else if self.ticks % 4 == 1 {
                 self.remote.poll::<Self>(cx);
             }
@@ -273,6 +282,11 @@ impl Page for PhonePage {
     /// Back from the remote's way.
     fn returned(&mut self, _changed: bool, _cx: &mut Cx) {
         self.order(true);
+    }
+
+    fn input(&mut self, event: &Event, cx: &mut Cx) -> bool {
+        // Only on the first start, and never over a phone that is setting up.
+        !self.again && matches!(self.status.step, Step::Waiting | Step::Stopped) && teach_unknown(event, cx)
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {

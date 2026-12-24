@@ -11,11 +11,13 @@ use crate::{Btn, Head, Note, Row, RowKind, Title};
 /// Minutes; 0 is never.
 const SAVER: [u32; 5] = [0, 2, 5, 10, 30];
 const SLEEP: [u32; 7] = [0, 15, 30, 45, 60, 90, 120];
+const IDLE: [u32; 4] = [0, 60, 120, 240];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Item {
     Saver,
     Sleep,
+    Idle,
     PauseWithTv,
     WakeTv,
     TvVolume,
@@ -23,7 +25,7 @@ enum Item {
     Restart,
 }
 
-const LIST: [Item; 5] = [Item::Saver, Item::Sleep, Item::PauseWithTv, Item::WakeTv, Item::TvVolume];
+const LIST: [Item; 6] = [Item::Saver, Item::Sleep, Item::Idle, Item::PauseWithTv, Item::WakeTv, Item::TvVolume];
 
 pub struct Power {
     cursor: Cursor<Item>,
@@ -39,12 +41,12 @@ impl Default for Power {
     }
 }
 
-fn minutes(all: &[u32], current: u32) -> Vec<Row> {
+fn minutes(all: &[u32], current: u32, none: Title) -> Vec<Row> {
     all.iter()
         .map(|&m| {
             let check = m == current;
             match m {
-                0 => Row { title: Title::Off, check, ..row() },
+                0 => Row { title: none, check, ..row() },
                 _ => Row { text: format!("{m} min").into(), check, ..row() },
             }
         })
@@ -53,14 +55,16 @@ fn minutes(all: &[u32], current: u32) -> Vec<Row> {
 
 fn options(item: Item, cx: &Cx) -> Vec<Row> {
     match item {
-        Item::Sleep => minutes(&SLEEP, cx.sleep.map_or(0, |s| s.0)),
-        _ => minutes(&SAVER, cx.prefs.settings.power.saver),
+        Item::Sleep => minutes(&SLEEP, cx.sleep.map_or(0, |s| s.0), Title::Off),
+        Item::Idle => minutes(&IDLE, cx.prefs.settings.power.sleep_idle, Title::Never),
+        _ => minutes(&SAVER, cx.prefs.settings.power.saver, Title::Off),
     }
 }
 
 fn title(item: Item) -> Title {
     match item {
         Item::Sleep => Title::SleepTimer,
+        Item::Idle => Title::SleepIdle,
         _ => Title::ScreenSaver,
     }
 }
@@ -73,7 +77,7 @@ impl Pane for Power {
         let Some(&item) = self.cursor.current() else { return true };
         let power = &mut cx.prefs.settings.power;
         match item {
-            Item::Saver | Item::Sleep => {
+            Item::Saver | Item::Sleep | Item::Idle => {
                 self.choosing = item;
                 cx.cmds.push(Cmd::Open(Box::new(ChoicePage::new(title(item), options(item, cx)))));
                 return true;
@@ -94,8 +98,15 @@ impl Pane for Power {
         if self.choosing == Item::Sleep {
             let after = |m: u32| (m, Instant::now() + Duration::from_secs(u64::from(m) * 60));
             cx.sleep = SLEEP.get(index).copied().filter(|&m| m > 0).map(after);
-        } else if let Some(&m) = SAVER.get(index) {
-            cx.prefs.settings.power.saver = m;
+            return;
+        }
+        let power = &mut cx.prefs.settings.power;
+        let (all, kept): (&[u32], _) = match self.choosing {
+            Item::Idle => (&IDLE, &mut power.sleep_idle),
+            _ => (&SAVER, &mut power.saver),
+        };
+        if let Some(&m) = all.get(index) {
+            *kept = m;
             cx.save_prefs();
         }
     }
@@ -107,13 +118,14 @@ impl Pane for Power {
         let mut rows = vec![
             choice(Title::ScreenSaver, &options(Item::Saver, cx)),
             choice(Title::SleepTimer, &options(Item::Sleep, cx)),
+            choice(Title::SleepIdle, &options(Item::Idle, cx)),
             on(Title::PauseWithTv, power.pause_with_tv),
             on(Title::WakeTv, power.wake_tv),
             on(Title::TvVolume, power.tv_volume),
         ];
-        rows.insert(2, Row { kind: RowKind::Header, head: Head::Tv, ..row() });
-        let focus = LIST.iter().position(|&i| current == Some(i)).map(|i| if i < 2 { i } else { i + 1 });
-        sheet.list(rows, focus, 6, &mut 0.0);
+        rows.insert(3, Row { kind: RowKind::Header, head: Head::Tv, ..row() });
+        let focus = LIST.iter().position(|&i| current == Some(i)).map(|i| if i < 3 { i } else { i + 1 });
+        sheet.list(rows, focus, 7, &mut 0.0);
         let button = match current {
             Some(Item::Standby) => Some(Btn::Standby),
             Some(Item::Restart) => Some(Btn::Restart),

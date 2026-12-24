@@ -962,10 +962,13 @@ msgid "Screen saver"
 msgstr "Écran de veille"
 
 msgid "Turn off after"
-msgstr "Arrêt automatique"
+msgstr "Minuterie d’arrêt"
 
-msgid "Pause when the TV turns off"
-msgstr "Pause si la TV s’éteint"
+msgid "Turn off when idle"
+msgstr "Éteindre si inutilisée"
+
+msgid "Pause with the TV"
+msgstr "Pause avec la TV"
 
 msgid "Turn the TV on with the box"
 msgstr "Allumer la TV avec la box"
@@ -1235,6 +1238,9 @@ msgstr "Touches d’origine"
 
 msgid "No such button? Wait"
 msgstr "Touche absente ? Attendez"
+
+msgid "Hold a button to leave"
+msgstr "Maintenez une touche pour quitter"
 
 msgid "Connect"
 msgstr "Connecter"
