@@ -75,7 +75,13 @@ impl App {
             queue.repeat = playing.music.queue().repeat;
         }
         self.close_player();
-        self.start_music(queue, Start::default(), None);
+        // Whatever is asked to play meanwhile wins.
+        let asked = self.cx.sought.mark();
+        self.after_closing(move |a| {
+            if a.cx.sought.awaits(asked) {
+                a.start_music(queue, Start::default(), None);
+            }
+        });
     }
 
     /// `asked` is the command of another app this answers.

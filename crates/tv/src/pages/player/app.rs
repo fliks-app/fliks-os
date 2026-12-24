@@ -85,7 +85,7 @@ impl App {
         // A film ends the music for good, like in every Fliks app.
         match self.take_music() {
             Some(music) => self.closing.push(release(move || music.shutdown(), start)),
-            None => start(self),
+            None => self.after_closing(start),
         }
     }
 
@@ -243,7 +243,7 @@ impl App {
                 self.closing.retain(|h| !h.is_finished());
                 self.closing.push(release(|| playback.shutdown(), start));
             }
-            None => start(self),
+            None => self.after_closing(start),
         }
     }
 

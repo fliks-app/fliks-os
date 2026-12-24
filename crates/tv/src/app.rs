@@ -451,6 +451,14 @@ impl App {
         self.load();
     }
 
+    /// Runs `then` once the server has released what was closed, at once without anything.
+    pub fn after_closing(&mut self, then: impl FnOnce(&mut App) + Send + 'static) {
+        let later = |then| drop(slint::invoke_from_event_loop(move || with(then)));
+        if let Some(then) = unless_closing(&mut self.closing, then, later) {
+            then(self);
+        }
+    }
+
     /// Tells the page now on top that it is back.
     fn returned(&mut self) {
         if let Some(entry) = self.nav.top_mut() {
@@ -1151,14 +1159,25 @@ fn blames_wifi(page_in_the_way: bool, portal: impl FnOnce() -> bool) -> bool {
 const RELEASE_WAIT: Duration = Duration::from_secs(5);
 
 /// Runs `work` on a thread of its own, once what played is released.
-fn after_release(closing: Vec<JoinHandle<()>>, work: impl FnOnce() + Send + 'static) {
+fn after_release(closing: Vec<JoinHandle<()>>, work: impl FnOnce() + Send + 'static) -> JoinHandle<()> {
     std::thread::spawn(move || {
         let asked = Instant::now();
         while asked.elapsed() < RELEASE_WAIT && !closing.iter().all(JoinHandle::is_finished) {
             std::thread::sleep(Duration::from_millis(20));
         }
         work();
-    });
+    })
+}
+
+/// Hands `work` back when nothing is still being released, else gives it to `later` once that is done.
+fn unless_closing<W: Send + 'static>(closing: &mut Vec<JoinHandle<()>>, work: W, later: impl FnOnce(W) + Send + 'static) -> Option<W> {
+    closing.retain(|h| !h.is_finished());
+    if closing.is_empty() {
+        return Some(work);
+    }
+    let held = std::mem::take(closing);
+    closing.push(after_release(held, move || later(work)));
+    None
 }
 
 /// The key to act on; `paused` is the player's state, `None` without one.
@@ -1216,6 +1235,18 @@ mod tests {
         assert_eq!(film.name(), "Sintel");
         let account = fliks_core::api::Account { server: "s".into(), user: None, current: false };
         assert_eq!(Question { account: Some(account), ..Question::new(Ask::SignOut) }.name(), "");
+    }
+
+    #[test]
+    fn nothing_starts_before_what_was_closed_is_released() {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let (done, started) = std::sync::mpsc::channel();
+        let mut closing = vec![std::thread::spawn(move || held.recv().unwrap())];
+        assert!(unless_closing(&mut closing, (), move |()| done.send(()).unwrap()).is_none());
+        assert!(started.recv_timeout(Duration::from_millis(50)).is_err());
+        release.send(()).unwrap();
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(unless_closing(&mut Vec::new(), 1, |_| unreachable!()), Some(1), "at once with nothing left");
     }
 
     #[test]
