@@ -413,6 +413,19 @@ mod tests {
     }
 
     #[test]
+    fn a_tv_that_comes_later_is_used_unless_a_headset_is() {
+        let (tv, a) = (out("tv", Kind::Tv), out("a", Kind::Headset));
+        let (mut sound, choice) = (Sound::default(), Choice::default());
+        assert!(sound.update(Vec::new(), &choice) == Update::Same && sound.mix(&choice).is_none());
+        sound.update(vec![tv.clone()], &choice);
+        assert_eq!(sound.mix(&choice).unwrap().device, tv.device);
+        sound.update(vec![tv.clone(), a.clone()], &choice);
+        sound.update(vec![a.clone()], &choice);
+        sound.update(vec![tv, a.clone()], &choice);
+        assert_eq!(sound.mix(&choice).unwrap().device, a.device);
+    }
+
+    #[test]
     fn the_mix_follows_what_the_output_takes() {
         let tv = Output {
             channels: 8,
