@@ -7,7 +7,8 @@ status=${FLIKS_RUN:-/run}/fliks-data.state
 if [ "${1:-}" = erase ]; then
 	rm -f /data/fliks/erase
 	grep -qsx state=damaged "$status" || exit 0
-	mke2fs -F -q -t ext4 -L data "$dev"
+	# A card that cannot even be formatted has to be replaced.
+	mke2fs -F -q -t ext4 -L data "$dev" || { echo state=replace > "$status"; exit 1; }
 	exec systemctl reboot
 fi
 
@@ -18,7 +19,7 @@ bind() {
 # Called in a condition, where "set -e" is off: one chain, so that any failure is the result.
 setup() {
 	# A card that went read-only mounts all the same.
-	: > /data/.writable && rm /data/.writable &&
+	touch /data/.writable && rm /data/.writable &&
 	install -d -m 0700 -o fliks -g fliks /data/fliks &&
 	install -d -m 0700 -o fliks -g fliks /data/fliks/config /data/fliks/cache /data/fliks/update &&
 	install -d -m 0700 /data/nm /data/nm/connections /data/nm/state /data/bluetooth /data/dropbear &&

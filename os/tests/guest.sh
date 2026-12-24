@@ -39,6 +39,16 @@ echo "=== update on the real partitions"
 	cat work/state
 	head -c 80 /dev/disk/by-partlabel/select >/dev/null; grep -a -A0 -m3 boot_partition /dev/disk/by-partlabel/select
 )
+echo "=== hardening"
+echo "ctrl-alt-del -> $(readlink /etc/systemd/system/ctrl-alt-del.target)"
+echo "started for nothing: $(systemctl list-units --no-legend --plain "systemd-report*" "systemd-pstore*" "systemd-network-generator*" "systemd-journald-audit*" | awk "{print \$1}" | tr "\n" " ")"
+systemctl show -p Restart -p RestartUSec -p StartLimitIntervalUSec bluetooth
+ffmpeg -hide_banner -protocols 2>&1 | tr "\n" " "; echo
+grep -E "Seccomp:|NoNewPrivs" /proc/"$(systemctl show -P MainPID fliks-app)"/status
+echo "=== frozen app"
+pid=$(systemctl show -P MainPID fliks-app)
+kill -STOP "$pid"; sleep 80
+echo "pid $pid -> $(systemctl show -P MainPID fliks-app), restarts $(systemctl show -P NRestarts fliks-app), $(systemctl is-active fliks-app)"
 echo "=== crash loop"
 mount --bind /bin/false /usr/bin/fliks-tv
 systemctl restart fliks-app; sleep 25

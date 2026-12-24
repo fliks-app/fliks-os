@@ -143,6 +143,8 @@ confirm)
 		wait_working
 		"$boot" set-default "$("$boot" booted)"
 		state result=ok "version=$running" tries=0
+		# Tells the card what the update wrote and deleted is free again.
+		fstrim "$work" 2>/dev/null || true
 		echo "fliks-update: confirmed"
 	else
 		settle
