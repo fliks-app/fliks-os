@@ -7,6 +7,7 @@ mod address;
 mod addressing;
 mod artist;
 mod bluetooth;
+mod cast;
 mod choice;
 mod code;
 mod disc;
@@ -110,7 +111,6 @@ pub enum Cmd {
     Home,
     ChangeServer,
     /// Something shown on the root page was changed.
-    Changed,
     Play(player::Target),
     /// Starts music and shows it; `None` when there is nothing to play.
     Listen(Option<Queue>),
@@ -140,6 +140,11 @@ pub enum Cmd {
     AskReset,
     Standby,
     AskRestart,
+    /// Asks before a title leaves "Continue watching": the page on top is told with `chosen`.
+    AskUnresume {
+        name: String,
+        series: bool,
+    },
 }
 
 /// The music being looked up; whatever else is asked to play makes its answer late.
@@ -340,6 +345,11 @@ pub trait Page: Any {
     /// The option a `ChoicePage` opened from here picked.
     fn chosen(&mut self, _index: usize, _cx: &mut Cx) {}
 
+    /// The Menu button on a page with the top bar; false leaves it to the bar.
+    fn menu(&mut self, _cx: &mut Cx) -> bool {
+        false
+    }
+
     /// A remote's button, before it navigates; true when the page took it.
     fn input(&mut self, _event: &input::Event, _cx: &mut Cx) -> bool {
         false
@@ -424,14 +434,33 @@ impl Cx {
 
     /// Something the user asked to change.
     pub fn act<P: Page>(&self, method: &'static str, path: String, body: serde_json::Value, done: fn(&mut P, &mut Cx)) {
-        self.spawn(
-            move |c| c.call(method, &path, &body),
-            move |page, cx, answer| match answer {
-                Ok(()) => done(page, cx),
-                Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
-                Err(_) => cx.cmds.push(Cmd::ActionFailed),
-            },
-        );
+        self.change(method, path, body, move |page: &mut P, cx, answer| match answer {
+            Ok(()) => done(page, cx),
+            Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
+            Err(_) => cx.cmds.push(Cmd::ActionFailed),
+        });
+    }
+
+    /// `spawn` for a change on the server: the other pages learn of it even if this one is closed.
+    pub fn change<P: Page>(
+        &self,
+        method: &'static str,
+        path: String,
+        body: serde_json::Value,
+        done: impl FnOnce(&mut P, &mut Cx, Result<()>) + Send + 'static,
+    ) {
+        let (id, client) = (self.id, self.client.clone());
+        std::thread::spawn(move || {
+            let answer = client.call(method, &path, &body);
+            let _ = slint::invoke_from_event_loop(move || {
+                app::with(|app| {
+                    if answer.is_ok() {
+                        app.changed(id);
+                    }
+                    app.answer(id, done, answer);
+                });
+            });
+        });
     }
 
     /// Calls back into the page after a delay, or each time it elapses.

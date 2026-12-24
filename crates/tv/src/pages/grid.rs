@@ -1,9 +1,10 @@
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
-use fliks_core::api::{Client, Error, MUSIC, Result, encode};
+use fliks_core::api::{Client, Error, MUSIC, Result, VIDEOS, encode};
 use fliks_core::focus::{Focus, Key};
-use fliks_core::models::{Genre, Kind, Library, List, Media, Page as Paged};
+use fliks_core::models::{Collection, Entry, Filmography, Genre, Kind, Library, List, Listed, Media, Page as Paged};
 use fliks_core::music::queue::Queue;
 use fliks_core::music::{self, Artist, Playlist, Track, by};
 use slint::{ComponentHandle, Model, Timer, TimerMode, VecModel};
@@ -26,6 +27,16 @@ const GAP: f32 = 28.0;
 const LEAVE: Duration = Duration::from_millis(130);
 /// How much of the screen the rows have, under the first line of the page.
 const VIEW: f32 = 784.0;
+/// ponytail: the history is read once, its latest entries only; page it if people miss older ones.
+const HISTORY: usize = 100;
+
+/// Titles gathered by something else than a library.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Set {
+    Collection(i64),
+    Playlist(i64),
+    Person(i64),
+}
 
 #[derive(Clone, PartialEq)]
 enum Pick {
@@ -39,12 +50,14 @@ enum Item {
     Artist(Artist),
     Song(Box<Track>),
     Playlist(Playlist),
+    /// A collection or a playlist of films, drawn as a title with its first poster.
+    Set(Set, Box<Media>),
 }
 
 impl Item {
     fn id(&self) -> i64 {
         match self {
-            Self::Title(media) => media.id,
+            Self::Title(media) | Self::Set(_, media) => media.id,
             Self::Artist(artist) => artist.id,
             Self::Song(track) => track.item_id,
             Self::Playlist(list) => list.id,
@@ -62,19 +75,27 @@ enum Zone {
 }
 
 impl View {
-    /// The parts a library has; only `Titles` when there is no music in it.
+    /// The parts a library has.
     fn of(kinds: &[Kind]) -> Vec<Self> {
-        if !kinds.contains(&Kind::Album) {
-            return vec![Self::Titles];
+        let films = [(Kind::Movie, Self::Movies), (Kind::Series, Self::Shows)];
+        let films: Vec<Self> = films.into_iter().filter(|(kind, _)| kinds.contains(kind)).map(|(_, view)| view).collect();
+        let music = kinds.contains(&Kind::Album);
+        let gathered = [Self::Collections, Self::Lists, Self::Favourites, Self::History];
+        let gathered = gathered.into_iter().filter(|_| !films.is_empty());
+        match music {
+            true => films.iter().copied().chain([Self::Albums, Self::Artists, Self::Songs, Self::Playlists]).chain(gathered).collect(),
+            false => std::iter::once(Self::Titles).chain(gathered).collect(),
         }
-        let videos = [(Kind::Movie, Self::Movies), (Kind::Series, Self::Shows)];
-        let videos = videos.into_iter().filter(|(kind, _)| kinds.contains(kind)).map(|(_, view)| view);
-        videos.chain([Self::Albums, Self::Artists, Self::Songs, Self::Playlists]).collect()
     }
 
     fn named(self) -> (Title, RowIcon) {
         match self {
-            Self::Titles => (Title::None, RowIcon::None),
+            Self::Titles => (Title::AllTitles, RowIcon::Film),
+            Self::Collections => (Title::Collections, RowIcon::Collection),
+            Self::Lists => (Title::Playlists, RowIcon::Playlist),
+            Self::Favourites => (Title::Favourites, RowIcon::Heart),
+            Self::History => (Title::History, RowIcon::History),
+            Self::Set => (Title::None, RowIcon::None),
             Self::Movies => (Title::Movies, RowIcon::Film),
             Self::Shows => (Title::Shows, RowIcon::Show),
             Self::Albums => (Title::Albums, RowIcon::Disc),
@@ -95,7 +116,7 @@ impl View {
             Self::Titles | Self::Movies | Self::Shows => &[Title::ByAdded, Title::ByTitle, Title::ByYear],
             Self::Albums => &[Title::ByAdded, Title::ByTitle, Title::ByArtist, Title::ByYear],
             Self::Songs => &[Title::ByTitle, Title::ByAlbum, Title::ByAdded, Title::ByPlays, Title::ByPlayed],
-            Self::Artists | Self::Playlists => &[],
+            _ => &[],
         }
     }
 
@@ -107,15 +128,20 @@ impl View {
     fn shape(self) -> (f32, f32, f32) {
         match self {
             Self::Titles | Self::Movies | Self::Shows => (250.0, 1.5, 66.0),
+            Self::Collections | Self::Lists | Self::Favourites | Self::History | Self::Set => (250.0, 1.5, 66.0),
             Self::Artists => (250.0, 1.0, 48.0),
             _ => (300.0, 1.0, 76.0),
         }
     }
 }
 
-/// A library: all its titles, or one kind of them at a time when it has music.
+/// A library, one of its parts at a time, or the titles of a `Set`.
 pub struct GridPage {
     library: i64,
+    /// What it holds; empty when not known.
+    kinds: Vec<Kind>,
+    set: Option<Set>,
+    heading: String,
     views: Vec<View>,
     view: View,
     /// The view just picked, while the old one leaves.
@@ -155,10 +181,20 @@ fn columns(room: f32, wanted: f32) -> (usize, f32) {
 
 impl GridPage {
     pub fn new(library: Library) -> Self {
-        let views = View::of(&library.media_types);
+        Self { kinds: library.media_types.clone(), ..Self::of(library.id, View::of(&library.media_types)) }
+    }
+
+    pub fn set(set: Set, name: String) -> Self {
+        Self { set: Some(set), heading: name, ..Self::of(0, vec![View::Set]) }
+    }
+
+    fn of(library: i64, views: Vec<View>) -> Self {
         let view = views[0];
         Self {
-            library: library.id,
+            library,
+            kinds: Vec::new(),
+            set: None,
+            heading: String::new(),
             views,
             view,
             coming: None,
@@ -175,7 +211,7 @@ impl GridPage {
             width: 1.0,
             genres: Vec::new(),
             genre: None,
-            sort: view.sorts()[0],
+            sort: view.sorts().first().copied().unwrap_or(Title::None),
             zone: Zone::Items,
             picking: false,
             picks: Cursor::default(),
@@ -212,7 +248,16 @@ impl GridPage {
             View::Albums => titles("&type=album"),
             View::Artists => format!("/api/persons?{range}&role=artist&sortBy=name"),
             View::Songs => format!("/api/tracks?{range}&sortBy={sort}&sortOrder={order}"),
-            View::Playlists => "/api/playlists".into(),
+            View::Playlists | View::Lists => "/api/playlists".into(),
+            View::Collections => format!("/api/collections?libraryId={}", self.library),
+            View::Favourites => format!("/api/likes?libraryId={}", self.library),
+            View::History => format!("/api/playback/history?limit={HISTORY}&libraryId={}", self.library),
+            View::Set => match self.set {
+                Some(Set::Collection(id)) => format!("/api/collections/{id}"),
+                Some(Set::Playlist(id)) => format!("/api/playlists/{id}/items"),
+                Some(Set::Person(id)) => format!("/api/persons/{id}"),
+                None => String::new(),
+            },
         }
     }
 
@@ -230,9 +275,9 @@ impl GridPage {
             return;
         }
         let path = self.path(1, self.pages * PAGE_SIZE);
-        let (asked, view) = (path.clone(), self.view);
+        let (asked, view, set, kinds) = (path.clone(), self.view, self.set, self.kinds.clone());
         cx.extra(
-            move |c| ask(c, view, &path),
+            move |c| ask(c, view, set, &kinds, &path),
             move |page: &mut Self, _, found| {
                 if !page.loading && page.view == view && page.path(1, page.pages * PAGE_SIZE) == asked {
                     page.replace(found);
@@ -276,6 +321,13 @@ impl GridPage {
         self.focus.resize_grid(self.items.len(), self.cols);
     }
 
+    /// Next to the music's playlists, those of the films say so.
+    fn named(&self, view: View) -> (Title, RowIcon) {
+        let (title, icon) = view.named();
+        let twice = view == View::Lists && self.views.contains(&View::Playlists);
+        (if twice { Title::VideoPlaylists } else { title }, icon)
+    }
+
     /// What is above the items, from left to right.
     fn controls(&self) -> Vec<Zone> {
         let view = self.coming.unwrap_or(self.view);
@@ -284,7 +336,10 @@ impl GridPage {
     }
 
     fn zone(&self) -> Zone {
-        if self.zone == Zone::Items && self.items.is_empty() { self.controls()[0] } else { self.zone }
+        match self.zone {
+            Zone::Items if self.items.is_empty() => self.controls().first().copied().unwrap_or(Zone::Items),
+            zone => zone,
+        }
     }
 
     /// The old items leave, then those of `view` come.
@@ -313,6 +368,7 @@ impl GridPage {
             Some(Item::Title(media)) => title((**media).clone()),
             Some(Item::Artist(artist)) => Box::new(ArtistPage::new(artist.clone())),
             Some(Item::Playlist(list)) => Box::new(DiscPage::playlist(list.clone())),
+            Some(Item::Set(set, media)) => Box::new(GridPage::set(*set, media.title.clone())),
             Some(Item::Song(track)) if track.playable() => {
                 let songs =
                     |items: &[Item]| items.iter().filter_map(|i| if let Item::Song(t) = i { t.song() } else { None }).collect::<Vec<_>>();
@@ -421,7 +477,7 @@ impl GridPage {
             }
             rows.push(match pick {
                 Pick::View(view) => {
-                    let (title, icon) = view.named();
+                    let (title, icon) = self.named(*view);
                     Row { title, icon, check: self.coming.unwrap_or(self.view) == *view, ..row() }
                 }
                 Pick::Genre(None) => Row { title: Title::EveryGenre, check: self.genre.is_none(), ..row() },
@@ -479,12 +535,12 @@ impl GridPage {
             };
             let ((x, row), focused) = (place(i), focused && i == at);
             let (thing, kind) = match item {
-                Item::Title(media) if media.kind != Kind::Album => {
+                Item::Title(media) | Item::Set(_, media) if media.kind != Kind::Album => {
                     let (image, loaded) = draw::ready(&mut cx.images, draw::poster(media, width.round() as u32));
                     cells.push(Card { title: media.title.as_str().into(), image, loaded, x, row, shown: true, focused, ..Card::default() });
                     continue;
                 }
-                Item::Title(media) => (Thing::from(&**media), CoverKind::Cover),
+                Item::Title(media) | Item::Set(_, media) => (Thing::from(&**media), CoverKind::Cover),
                 Item::Artist(artist) => (Thing::from(artist), CoverKind::Round),
                 Item::Playlist(list) => (Thing::from(list), CoverKind::Cover),
                 Item::Song(_) => continue,
@@ -504,9 +560,70 @@ fn unknown(items: Vec<Item>) -> (Vec<Item>, Option<usize>) {
     (items, more.then_some(usize::MAX))
 }
 
+/// A server without the library filter answers for all: at least the kind fits.
+fn fits(kinds: &[Kind], kind: Kind) -> bool {
+    kinds.is_empty() || kinds.contains(&kind)
+}
+
+/// Each title once, in the order met, as the whole list.
+fn titles(list: impl IntoIterator<Item = Media>) -> (Vec<Item>, Option<usize>) {
+    let mut seen = HashSet::new();
+    let list = list.into_iter().filter(|m| m.kind.supported() && m.kind != Kind::Album && seen.insert(m.id));
+    whole(list.map(|m| Item::Title(Box::new(m))).collect())
+}
+
+fn whole(items: Vec<Item>) -> (Vec<Item>, Option<usize>) {
+    let total = items.len();
+    (items, Some(total))
+}
+
+/// The collections or the playlists with something to watch.
+fn sets(lists: Vec<Playlist>, of: fn(i64) -> Set) -> (Vec<Item>, Option<usize>) {
+    let set = |l: Playlist| {
+        let poster_url = l.cover_image_url.or_else(|| l.posters.into_iter().next());
+        Item::Set(of(l.id), Box::new(Media { id: l.id, title: l.name, poster_url, ..Media::default() }))
+    };
+    whole(lists.into_iter().map(set).collect())
+}
+
+/// The titles of a `Set`; of a person's work behind the camera, only what they directed.
+fn members(c: &Client, set: Set, path: &str) -> Result<Vec<Media>> {
+    let of = |entries: Vec<Entry>| entries.into_iter().map(|e| e.media);
+    Ok(match set {
+        Set::Collection(_) => of(c.get::<Collection>(path)?.entries).collect(),
+        Set::Playlist(_) => of(c.get_of::<List<Entry>>(VIDEOS, path)?.0).collect(),
+        Set::Person(_) => {
+            let work = c.get::<Filmography>(path)?;
+            let directed = work.crew.into_iter().filter(|e| e.job.as_deref().is_some_and(|j| j.eq_ignore_ascii_case("director")));
+            of(work.cast).chain(directed.map(|e| e.media)).collect()
+        }
+    })
+}
+
 /// One page of a view, and how many items there are when it is known.
-fn ask(c: &Client, view: View, path: &str) -> Result<(Vec<Item>, Option<usize>)> {
+fn ask(c: &Client, view: View, set: Option<Set>, kinds: &[Kind], path: &str) -> Result<(Vec<Item>, Option<usize>)> {
     Ok(match view {
+        View::Set => match set {
+            Some(set) => titles(members(c, set, path)?),
+            None => whole(Vec::new()),
+        },
+        // As the web: a saga with one film here is not worth a page.
+        View::Collections => {
+            let lists = c.get_of::<List<Playlist>>(VIDEOS, path)?.0;
+            sets(lists.into_iter().filter(|l| l.item_count > 1).collect(), Set::Collection)
+        }
+        View::Lists => {
+            let lists = c.get_of::<List<Playlist>>(VIDEOS, path)?.0;
+            sets(lists.into_iter().filter(|l| l.item_count > 0).collect(), Set::Playlist)
+        }
+        View::Favourites => {
+            let liked = c.get_of::<List<Listed>>(VIDEOS, path)?.0;
+            titles(liked.into_iter().filter(|l| l.season_id.is_none() && l.episode_id.is_none()).map(Media::from))
+        }
+        View::History => {
+            let played = c.get_of::<Paged<Listed>>(VIDEOS, path)?.data.into_iter().map(Media::from);
+            titles(played.filter(|m| fits(kinds, m.kind)))
+        }
         View::Artists => unknown(c.get::<List<Artist>>(path)?.0.into_iter().map(Item::Artist).collect()),
         View::Songs => unknown(c.get::<List<Track>>(path)?.0.into_iter().map(|t| Item::Song(Box::new(t))).collect()),
         View::Playlists => {
@@ -527,26 +644,27 @@ impl Page for GridPage {
     }
 
     fn section(&self) -> Option<Section> {
-        Some(Section::Library(self.library))
+        self.set.is_none().then_some(Section::Library(self.library))
     }
 
     fn load(&mut self, cx: &mut Cx) {
         self.take_sort(cx.prefs.settings.sorts.get(&prefs::account(&cx.client)).copied().unwrap_or(0));
         self.loading = true;
         let path = self.query();
-        let (asked, view) = (path.clone(), self.view);
-        let work = move |c: &Client| ask(c, view, &path);
+        let (asked, view, set, kinds) = (path.clone(), self.view, self.set, self.kinds.clone());
+        let work = move |c: &Client| ask(c, view, set, &kinds, &path);
         // An answer to an older choice is stale.
         if self.pages == 0 {
             cx.fetch(work, move |page: &mut Self, _, found| {
-                if page.query() == asked {
+                // Two answers for a first page would list it twice.
+                if page.pages == 0 && page.view == view && page.query() == asked {
                     page.add(found);
                 }
             });
         } else {
             // The titles shown stay when the next ones cannot be had: the next key asks again.
             cx.spawn(work, move |page: &mut Self, cx, found| {
-                if page.query() != asked {
+                if page.view != view || page.query() != asked {
                     return;
                 }
                 match found {
@@ -556,7 +674,7 @@ impl Page for GridPage {
                 }
             });
         }
-        if self.genres.is_empty() {
+        if self.genres.is_empty() && self.set.is_none() {
             let path = format!("/api/media/genres?libraryId={}", self.library);
             cx.spawn(
                 move |c| c.get::<List<Genre>>(&path),
@@ -579,7 +697,7 @@ impl Page for GridPage {
             Key::Ok => self.open(cx),
             Key::Back if self.focus.row() > 0 => self.focus.set(0, 0),
             Key::Back => cx.cmds.push(Cmd::Back),
-            Key::Up if self.focus.row() == 0 => self.zone = self.controls()[0],
+            Key::Up if self.focus.row() == 0 => self.zone = self.controls().first().copied().unwrap_or(Zone::Items),
             _ => {
                 if self.focus.press(key) || matches!(key, Key::Rewind | Key::Forward) && self.jump(key) {
                     self.follow.moved(cx, |page: &mut Self, _| page.follow.settle());
@@ -619,12 +737,13 @@ impl Page for GridPage {
         data.set_pitch_y(self.pitch());
         data.set_scroll(if self.view == View::Songs { 0.0 } else { self.scroll() });
         data.set_loaded(self.loaded);
+        data.set_heading(self.heading.as_str().into());
         data.set_count(if self.view == View::Titles { self.total } else { self.items.len() } as i32);
         data.set_genre(self.genre.as_deref().unwrap_or_default().into());
         data.set_sort(self.sort);
         data.set_sorted(self.view.sorts().first().is_some_and(|&first| first != self.sort));
         data.set_view(self.view);
-        data.set_name(self.coming.unwrap_or(self.view).named().0);
+        data.set_name(self.named(self.coming.unwrap_or(self.view)).0);
         data.set_turn(self.turn.clone().into());
         data.set_leaving(self.coming.is_some());
         let controls = self.controls();
@@ -694,6 +813,25 @@ mod tests {
     }
 
     #[test]
+    fn a_list_shows_each_title_once_and_no_album() {
+        let media = |id, kind| Media { id, kind, ..Media::default() };
+        let (items, total) = titles([media(2, Kind::Series), media(1, Kind::Movie), media(2, Kind::Series), media(3, Kind::Album)]);
+        assert_eq!((items.iter().map(Item::id).collect::<Vec<_>>(), total), (vec![2, 1], Some(2)));
+    }
+
+    #[test]
+    fn the_history_of_a_films_library_holds_no_series() {
+        assert!(fits(&[Kind::Movie], Kind::Movie) && !fits(&[Kind::Movie], Kind::Series) && fits(&[], Kind::Series));
+    }
+
+    #[test]
+    fn a_page_without_controls_keeps_the_focus_on_its_titles() {
+        let mut page = GridPage::set(Set::Person(1), "Someone".into());
+        page.add(titles([]));
+        assert!(page.zone() == Zone::Items && page.section().is_none());
+    }
+
+    #[test]
     fn the_columns_fill_the_page() {
         for (room, wanted, count) in [(1728.0, 250.0, 7), (2388.0, 250.0, 10), (1728.0, 300.0, 6)] {
             let (cols, width) = columns(room, wanted);
@@ -713,8 +851,9 @@ mod tests {
     }
 
     #[test]
-    fn only_a_library_with_music_has_views() {
-        assert_eq!(View::of(&[Kind::Movie, Kind::Series]), [View::Titles]);
+    fn films_have_their_gathered_views_and_music_has_none() {
+        let films = [View::Titles, View::Collections, View::Lists, View::Favourites, View::History];
+        assert_eq!(View::of(&[Kind::Movie, Kind::Series]), films);
         assert_eq!(View::of(&[]), [View::Titles]);
         assert_eq!(View::of(&[Kind::Album]), [View::Albums, View::Artists, View::Songs, View::Playlists]);
         assert_eq!(View::of(&[Kind::Album, Kind::Movie])[..2], [View::Movies, View::Albums]);

@@ -10,11 +10,14 @@ import { Spinner } from "../components/spinner.slint";
 import { Reveal } from "../components/reveal.slint";
 
 // `titles`: every film and show, in a library that has no music.
-export enum View { titles, movies, shows, albums, artists, songs, playlists }
+// `lists`: the playlists of films and shows. `set`: the titles of a collection, a playlist or a person.
+export enum View { titles, movies, shows, albums, artists, songs, playlists, collections, lists, favourites, history, set }
 
 export global GridData {
     in property <bool> loaded;
     in property <int> count;
+    // The name of the collection, playlist or person shown.
+    in property <string> heading;
     in property <[Card]> cells;
     in property <length> cell-width;
     in property <length> pitch-y;
@@ -178,9 +181,29 @@ export component GridPage inherits Rectangle {
         width: parent.width - 2 * Theme.page-margin;
         height: 64px;
         animate y { duration: Motion.base; easing: Motion.enter; }
-        if root.several: ViewName { x: 0; y: 0; }
-        if !root.several && GridData.loaded: Label {
+        if root.several: HorizontalLayout {
             x: 0;
+            width: self.preferred-width;
+            height: 64px;
+            // The name grows when focused.
+            spacing: 56px;
+            ViewName { }
+            if GridData.loaded && GridData.view == View.titles && GridData.count > 0: Label {
+                color: Theme.mu;
+                text: @tr("{n} title" | "{n} titles" % GridData.count);
+            }
+        }
+        if GridData.heading != "": Label {
+            x: 0;
+            width: parent.width - 320px;
+            height: 64px;
+            font-size: Theme.heading;
+            font-weight: 700;
+            overflow: elide;
+            text: GridData.heading;
+        }
+        if !root.several && GridData.loaded: Label {
+            x: GridData.heading == "" ? 0px : parent.width - self.width;
             height: 64px;
             color: Theme.mu;
             text: GridData.count == 0 ? @tr("Nothing here yet") : @tr("{n} title" | "{n} titles" % GridData.count);

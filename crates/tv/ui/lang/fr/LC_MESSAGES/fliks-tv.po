@@ -1248,9 +1248,6 @@ msgstr "OK pour confirmer"
 msgid "Mark as unwatched"
 msgstr "Marquer comme non vu"
 
-msgid "Resume S{} E{}"
-msgstr "Reprendre S{} É{}"
-
 msgid "Play S{} E{}"
 msgstr "Regarder S{} É{}"
 
@@ -1277,3 +1274,27 @@ msgstr "Nouvel essai automatique"
 
 msgid "Server unreachable"
 msgstr "Serveur injoignable"
+
+msgid "All titles"
+msgstr "Tous les titres"
+
+msgid "Collections"
+msgstr "Collections"
+
+msgid "Video playlists"
+msgstr "Playlists vidéo"
+
+msgid "Favorites"
+msgstr "Favoris"
+
+msgid "History"
+msgstr "Historique"
+
+msgid "Cast and crew"
+msgstr "Distribution"
+
+msgid "Remove from Continue watching?"
+msgstr "Retirer de « Reprendre la lecture » ?"
+
+msgid "The whole series, until you play it again"
+msgstr "Toute la série, jusqu’à la prochaine lecture"

@@ -16,6 +16,8 @@ export component Button inherits Rectangle {
     in property <bool> quiet;
     // What a button with only an icon does, written under it while it has focus.
     in property <string> hint;
+    // Where nothing may stick out to the right, the hint ends with the button.
+    in property <bool> hint-inward;
     private property <bool> lit: focused && !quiet;
     private property <length> inset: text == "" || quiet ? 0px : 34px;
     in property <color> icon-color: lit ? Theme.bg : Theme.tx;
@@ -56,7 +58,7 @@ export component Button inherits Rectangle {
         }
     }
     if hint != "": Label {
-        x: (parent.width - self.width) / 2;
+        x: (parent.width - self.width) / (root.hint-inward ? 1 : 2);
         y: parent.height + 8px;
         height: 32px;
         font-size: Theme.caption;
@@ -94,4 +96,10 @@ export component LikeButton inherits Button {
     icon: liked ? @image-url("../icons/heart-filled.svg") : @image-url("../icons/heart.svg");
     hint: liked ? @tr("Unlike") : @tr("Like");
     icon-color: liked ? Theme.pr : self.focused ? Theme.bg : Theme.tx;
+}
+
+export component CastButton inherits Button {
+    has-icon: true;
+    icon: @image-url("../icons/user.svg");
+    hint: @tr("Cast and crew");
 }

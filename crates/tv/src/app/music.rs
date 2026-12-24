@@ -98,7 +98,7 @@ impl App {
     pub fn take_music(&mut self) -> Option<Music> {
         let playing = self.cx.music.take()?;
         self.cx.sought.give_up(playing.asked);
-        self.changed = true;
+        self.nav.due_again(0);
         self.video.stop();
         self.popup = false;
         // The bar loses its sign.
@@ -122,7 +122,9 @@ impl App {
         let waiting = playing.music.waiting();
         let news = playing.music.tick(&mut self.video);
         // Home lists what was heard.
-        self.changed |= waiting && !playing.music.waiting() || news == Some(News::Song);
+        if waiting && !playing.music.waiting() || news == Some(News::Song) {
+            self.nav.due_again(0);
+        }
         let asked = if playing.music.waiting() { None } else { playing.asked.take() };
         if let (Some(News::Failed(_)), Some(id)) = (&news, asked) {
             self.settle(id, Some("load_failed"));

@@ -85,6 +85,8 @@ pub struct HomePage {
     button: usize,
     loaded: bool,
     follow: Follow,
+    /// The title asked about leaving "Continue watching".
+    leaving: Option<i64>,
     /// Why a row of this read is missing.
     unread: Option<Error>,
     /// Full records of "continue watching" titles, and those being asked for.
@@ -106,6 +108,7 @@ impl HomePage {
             button: 0,
             loaded: false,
             follow: Follow::default(),
+            leaving: None,
             unread: None,
             details: HashMap::new(),
             asked: HashSet::new(),
@@ -245,6 +248,11 @@ impl HomePage {
         }
     }
 
+    /// The focused card of "Continue watching", which can leave that row.
+    fn removable(&self) -> Option<i64> {
+        self.item(self.at()).filter(|i| !self.on_top && i.resume.is_some()).map(|i| i.media.id)
+    }
+
     /// The title on top is the first card.
     fn go_top(&mut self) {
         self.focus.set(0, 0);
@@ -302,6 +310,19 @@ impl Page for HomePage {
 
     fn plays(&self) -> bool {
         self.item(self.at()).is_some_and(Self::playable)
+    }
+
+    fn menu(&mut self, cx: &mut Cx) -> bool {
+        self.leaving = self.removable();
+        let asked = self.leaving.and(self.item(self.at()));
+        cx.cmds.extend(asked.map(|i| Cmd::AskUnresume { name: i.media.title.clone(), series: i.media.kind == Kind::Series }));
+        self.leaving.is_some()
+    }
+
+    fn chosen(&mut self, _index: usize, cx: &mut Cx) {
+        if let Some(id) = self.leaving.take() {
+            cx.act("DELETE", format!("/api/playback/hide/{id}"), serde_json::Value::Null, |page: &mut Self, cx| page.load(cx));
+        }
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
@@ -506,6 +527,22 @@ mod tests {
 
     fn row(items: Vec<Item>) -> Rc<Row> {
         Rc::new(Row { key: (Source::Recent, 0), kind: 1, name: String::new(), items })
+    }
+
+    #[test]
+    fn only_a_started_card_in_the_rows_can_be_removed() {
+        let resumed = Item {
+            resume: Some(Resumed { episode: None, label: String::new(), minutes: 1, progress: 0.5, seconds: 1.0 }),
+            ..plain(vec![Media { id: 4, kind: Kind::Movie, ..Media::default() }]).remove(0)
+        };
+        let mut page = HomePage::new();
+        page.rows = vec![row(vec![resumed]), row(plain(vec![Media { id: 5, kind: Kind::Movie, ..Media::default() }]))];
+        page.focus = Focus::new(&[1, 1], Vertical::Remember);
+        assert_eq!(page.removable(), None, "the title on top keeps Menu for the bar");
+        page.on_top = false;
+        assert_eq!(page.removable(), Some(4));
+        page.focus.set(1, 0);
+        assert_eq!(page.removable(), None);
     }
 
     #[test]

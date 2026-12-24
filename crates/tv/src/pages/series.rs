@@ -7,6 +7,7 @@ use fliks_core::focus::{Focus, Key, Vertical};
 use fliks_core::models::{Likes, Media, Resume};
 use slint::{ComponentHandle, VecModel};
 
+use super::cast::Cast;
 use super::player::Target;
 use super::{Cmd, Cx, Page, Sought, confirmed};
 use crate::draw::{self, scroll, slots, sync};
@@ -30,6 +31,9 @@ pub struct SeriesPage {
     asked: Option<u64>,
     /// One of the two answers that name the episode did not come.
     failed: bool,
+    cast: Cast,
+    /// "From the start" is among the buttons.
+    restart: bool,
     season: usize,
     /// Row 0: the two buttons, then one row per season.
     left: Focus,
@@ -70,6 +74,8 @@ impl SeriesPage {
             resume_read: false,
             asked: None,
             failed: false,
+            cast: Cast::default(),
+            restart: false,
             season: 0,
             left: Focus::new(&[2], Vertical::Remember),
             episodes: Focus::new(&[], Vertical::Align),
@@ -164,6 +170,16 @@ impl SeriesPage {
             move |c| c.get::<HashMap<i64, f32>>(&format!("/api/playback/media/{id}/episode-progress")),
             |page: &mut Self, _, found| page.progress = found,
         );
+        // It does not change while the page is open.
+        if self.cast.is_empty() {
+            cx.extra(
+                move |c| Cast::read(c, id),
+                |page: &mut Self, _, found| {
+                    page.cast = found;
+                    page.lay();
+                },
+            );
+        }
         cx.extra(move |c| c.get::<Likes>(&format!("/api/likes/state/{id}")), |page: &mut Self, _, found| page.liked = found.media);
         cx.spawn(
             move |c| c.get::<Option<Resume>>(&format!("/api/playback/media/{id}")),
@@ -241,15 +257,23 @@ impl SeriesPage {
 
     /// The buttons, the seasons, then "mark all".
     fn lay(&mut self) {
-        // The button under the focus goes: Play takes it, not the one beside.
-        if !self.resumes() && self.left.col_of(0) == 2 {
-            let row = self.left.row();
-            self.left.set(0, 0);
-            self.left.set(row, 0);
-        }
-        let mut lens = vec![2 + usize::from(self.resumes())];
+        let col = self.left.col_of(0);
+        let (on_cast, gone) = (col == self.cast_at(), self.restart && !self.resumes() && col == 2);
+        self.restart = self.resumes();
+        let mut lens = vec![2 + usize::from(self.restart) + usize::from(!self.cast.is_empty())];
         lens.resize(1 + self.media.seasons.len() + usize::from(self.markable()), 1);
         self.left.resize(&lens);
+        // The focus stays on the cast; a button that goes leaves it to Play, not to the one beside.
+        if on_cast || gone {
+            let row = self.left.row();
+            self.left.set(0, if on_cast { self.cast_at() } else { 0 });
+            self.left.set(row, self.left.col_of(row));
+        }
+    }
+
+    /// The cast comes last: what arrives late moves no other button.
+    fn cast_at(&self) -> usize {
+        2 + usize::from(self.restart)
     }
 
     /// Every episode there is to see has been.
@@ -323,19 +347,15 @@ impl SeriesPage {
     }
 
     fn toggle(&self, path: String, body: serde_json::Value, cx: &mut Cx, done: impl FnOnce(&mut Self) + Send + 'static) {
-        cx.spawn(
-            move |c| c.call("POST", &path, &body),
-            move |page: &mut Self, cx, answer| match answer {
-                Ok(()) => {
-                    page.held = true;
-                    page.apply(done);
-                    cx.cmds.push(Cmd::Changed);
-                    page.load(cx);
-                }
-                Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
-                Err(_) => cx.cmds.push(Cmd::ActionFailed),
-            },
-        );
+        cx.change("POST", path, body, move |page: &mut Self, cx, answer| match answer {
+            Ok(()) => {
+                page.held = true;
+                page.apply(done);
+                page.load(cx);
+            }
+            Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
+            Err(_) => cx.cmds.push(Cmd::ActionFailed),
+        });
     }
 
     fn play(&self, (season, episode): (usize, usize), cx: &mut Cx) {
@@ -358,8 +378,10 @@ impl SeriesPage {
     fn button(&mut self, cx: &mut Cx) {
         if self.left.col() == 0 {
             self.play_next(cx);
-        } else if self.left.col() == 2 {
+        } else if self.left.col() == 2 && self.restart {
             cx.cmds.extend(self.next_id().map(|id| Cmd::Restart(Target { media: self.media.id, episode: Some(id) })));
+        } else if self.left.col() >= 2 {
+            self.cast.open(cx);
         } else if self.loaded {
             let method = if self.liked { "DELETE" } else { "POST" };
             let body = serde_json::json!({"mediaId": self.media.id});
@@ -430,6 +452,10 @@ impl Page for SeriesPage {
         }
     }
 
+    fn chosen(&mut self, index: usize, cx: &mut Cx) {
+        self.cast.chosen(index, cx);
+    }
+
     fn picture(&self, size: (f32, f32)) -> Option<Spec> {
         draw::behind(&self.media, size)
     }
@@ -477,6 +503,7 @@ impl Page for SeriesPage {
         data.set_season_first(self.season_first as i32);
         data.set_first(self.first as i32);
         data.set_liked(self.liked);
+        data.set_cast_button(if self.cast.is_empty() { -1 } else { self.cast_at() as i32 });
         data.set_all_shown(self.markable());
         let all = left && self.left.row() > self.media.seasons.len();
         data.set_all_focused(all);

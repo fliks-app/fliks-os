@@ -117,6 +117,13 @@ impl<P> Nav<P> {
         self.stack.iter_mut().chain(&mut self.parked).find(|e| e.id == id)
     }
 
+    /// What every page but `but` holds is out of date: each reads again when next on screen.
+    pub fn due_again(&mut self, but: u64) {
+        for entry in self.stack.iter_mut().chain(&mut self.parked).filter(|e| e.id != but) {
+            entry.read = None;
+        }
+    }
+
     pub fn kind(&self) -> Transition {
         self.kind
     }
@@ -165,6 +172,16 @@ mod tests {
         assert!(nav.show_top());
         assert!(nav.back(Transition::Back));
         assert!(nav.leaving() && !nav.back(Transition::Back));
+    }
+
+    #[test]
+    fn a_change_leaves_every_other_page_due() {
+        let mut nav = Nav::default();
+        nav.reset("home");
+        nav.switch(Transition::Fade, |p| *p == "library", || "library");
+        let film = nav.push("film", Transition::Forward);
+        nav.due_again(film);
+        assert!(nav.stack[0].read.is_none() && nav.stack[1].read.is_some() && nav.parked[0].read.is_none());
     }
 
     #[test]
