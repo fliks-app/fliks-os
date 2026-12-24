@@ -100,8 +100,6 @@ pub struct GLItemRenderer<'a, R: femtovg::Renderer + TextureImporter> {
     /// track the state manually since femtovg don't have accessor for its state
     state: Vec<State>,
     metrics: RenderingMetrics,
-    /// The target is still transparent: nothing is drawn yet.
-    blank: bool,
 }
 
 fn append_rect_with_radius_to_path(
@@ -299,7 +297,6 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
         // Since we're filling a straight rectangle with either color or gradient, save
         // the extra stroke triangle strip around the edges
         .with_anti_alias(false);
-        self.blank = false;
         self.canvas.borrow_mut().fill_path(&path, &paint);
     }
 
@@ -324,11 +321,7 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
         } else {
             None
         };
-        if fill_paint.is_none() && border_paint.is_none() {
-            return;
-        }
 
-        self.blank = false;
         let mut canvas = self.canvas.borrow_mut();
         if let Some(paint) = fill_paint {
             let background_path =
@@ -393,7 +386,6 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
             text_input.horizontal_alignment(),
             text_input.vertical_alignment(),
         );
-        self.blank = false;
         let restore = Self::pixel_align_origin(&mut self.canvas.borrow_mut(), anchor);
         sharedparley::draw_text_input(self, text_input, self_rc, size, self.text_layout_cache);
         if restore {
@@ -407,7 +399,6 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
             None => return,
         };
 
-        self.blank = false;
         let mut femtovg_path = femtovg::Path::new();
 
         /// Contrary to the SVG spec, femtovg does not use the orientation of the path to
@@ -543,7 +534,6 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
         if box_shadow.color().alpha() == 0 {
             return;
         }
-        self.blank = false;
 
         let current_render_target = self.current_render_target();
         // femtovg's Gaussian kernel reaches `ceil(3 * sigma)`, and sigma is blur / 2.
@@ -697,7 +687,9 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
     ) -> RenderingResult {
         let opacity = opacity_item.opacity();
         if Opacity::need_layer(item_rc, opacity) {
-            if self.blank && self.fills_target(item_rc) {
+            if self.fills_target(item_rc) {
+                // Each part fades by itself: a layer, or one fade over the screen, costs the Pi's GPU 7 ms.
+                self.apply_opacity(opacity);
                 self.layer_cache.release(item_rc);
                 // On whole pixels: at each fraction the glyphs would be made again.
                 let aligned = Self::pixel_align_origin(
@@ -714,7 +706,6 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
                 if aligned {
                     self.canvas.borrow_mut().restore();
                 }
-                self.fade_target(opacity);
                 return RenderingResult::ContinueRenderingWithoutChildren;
             }
             if opacity_item.wraps_backdrop_blur() {
@@ -871,7 +862,6 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
         item_rc: &ItemRc,
         update_fn: &dyn Fn(&mut dyn FnMut(u32, u32, &[u8])),
     ) {
-        self.blank = false;
         let canvas = &self.canvas;
 
         let cache_entry = self.graphics_cache.get_or_update_cache_entry(item_rc, || {
@@ -921,7 +911,6 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
             return;
         }
 
-        self.blank = false;
         let image_inner: &ImageInner = (&image).into();
 
         let target_size_for_scalable_source = image_inner.is_svg().then(|| target_size.cast());
@@ -1094,7 +1083,6 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GlyphRenderer for GLItemRendere
         y_offset: sharedparley::PhysicalLength,
         glyphs_it: &mut dyn Iterator<Item = parley::layout::Glyph>,
     ) {
-        self.blank = false;
         let font_id = font_cache::FONT_CACHE.with(|cache| cache.borrow_mut().font(font));
 
         // femtovg samples its glyph atlas with nearest-neighbor filtering, which is unstable
@@ -1240,7 +1228,6 @@ impl<'a, R: femtovg::Renderer + TextureImporter> LayerRenderer<'a> for GLItemRen
         item_rc: &ItemRc,
         bounding_rect: LogicalRect,
     ) -> Self::Image {
-        self.blank = false;
         let render_target = layer_image.as_render_target();
         let size = layer_image.size().unwrap_or_default();
         let previous_render_target = self.current_render_target();
@@ -1297,7 +1284,6 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
         width: u32,
         height: u32,
         render_target: femtovg::RenderTarget,
-        blank: bool,
     ) -> Self {
         let scale_factor = ScaleFactor::new(window.scale_factor());
         Self {
@@ -1320,7 +1306,6 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
                 current_render_target: render_target,
             }],
             metrics: RenderingMetrics { layers_created: Some(0), ..Default::default() },
-            blank,
         }
     }
 
@@ -1422,7 +1407,6 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
         if sigma <= 0. {
             return;
         }
-        self.blank = false;
         let path = rect_with_radius_to_path(
             PhysicalRect::from_size(size * self.scale_factor),
             backdrop_blur.logical_border_radius() * self.scale_factor,
@@ -1431,7 +1415,7 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
         let _ = self.canvas.borrow_mut().blur_path(&path, femtovg::FillRule::NonZero, sigma);
     }
 
-    /// Whether the children, not scaled, take at least half of the target: a smaller layer costs less than `fade_target`.
+    /// Whether the children, not scaled, take at least half of the target.
     fn fills_target(&self, item_rc: &ItemRc) -> bool {
         let area = |size: LogicalSize| size.width * size.height;
         self.translation_origin().is_some()
@@ -1444,18 +1428,6 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
                     .intersection(&self.get_current_clip())
                     .is_some_and(|seen| 2. * area(seen.size) >= area(self.state[0].scissor.size))
             })
-    }
-
-    /// Multiplies all that is drawn so far by `opacity`.
-    fn fade_target(&mut self, opacity: f32) {
-        self.canvas.borrow_mut().save_with(|canvas| {
-            canvas.reset();
-            canvas.global_composite_operation(femtovg::CompositeOperation::DestinationOut);
-            let mut all = femtovg::Path::new();
-            all.rect(0., 0., canvas.width() as f32, canvas.height() as f32);
-            let paint = femtovg::Paint::color(femtovg::Color::rgbaf(0., 0., 0., 1. - opacity));
-            canvas.fill_path(&all, &paint.with_anti_alias(false));
-        });
     }
 
     fn render_and_blend_layer(&mut self, alpha_tint: f32, item_rc: &ItemRc) -> RenderingResult {
@@ -1669,7 +1641,6 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
             break cached_image.as_texture().clone();
         };
 
-        self.blank = false;
         let image_id = cached_image.id;
         let orig_size = image.size().cast::<f32>();
         let buf_size = cached_image.size().unwrap_or_default().cast::<f32>();
