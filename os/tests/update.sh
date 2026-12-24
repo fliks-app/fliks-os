@@ -349,6 +349,9 @@ echo state=damaged > "$t/fliks-data.state"; data erase && code=0 || code=$?
 ok "on trial: erase refused" 'called "systemctl reboot" && ! called mke2fs'
 dt partition 2; dt tryboot 0; touch "$t/broken"; printf '#!/bin/sh\nexit 0\n' > "$t/databin/install"; data
 ok "back on the confirmed system, a damaged card is asked about" 'grep -qx state=damaged "$t/fliks-data.state" && ! called mke2fs'
+rm "$t/fliks-data.state"; dt partition 3; dt tryboot 1; mv "$t/parts/select" "$t/select.gone"; data && code=0 || code=$?
+ok "cannot tell if on trial: the card is not judged" 'went_back'
+mv "$t/select.gone" "$t/parts/select"; dt partition 2; dt tryboot 0; echo state=damaged > "$t/fliks-data.state"
 
 rm "$t/fliks-data.state"; touch "$t/unknown"; data
 ok "data cannot be told: left alone, runs from memory" '! grep -qE "^(e2fsck|mke2fs|resize2fs|mount -t ext4)" "$t/calls" && called "mount -t tmpfs" && grep -qx state=replace "$t/fliks-data.state"'

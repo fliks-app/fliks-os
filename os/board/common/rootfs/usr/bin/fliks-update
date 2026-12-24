@@ -305,8 +305,8 @@ try_server() {
 case ${1:-} in
 server)
 	work=$home/update installing=${FLIKS_RUN:-/run}/fliks-server.installing
-	# A system on trial may restart at any moment, and is nothing to judge a server on.
-	while "$boot" on-trial; do sleep 10; done
+	# A system on trial, or that cannot tell (2), may restart at any moment: no server is judged on it.
+	until trial=0; "$boot" on-trial || trial=$?; [ $trial = 1 ]; do sleep 10; done
 	if [ -n "${2:-}" ]; then install_server "$2"; elif [ -e "$work/trial" ]; then try_server; fi ;;
 install) install_bundle "${2:?bundle}" ;;
 confirm)

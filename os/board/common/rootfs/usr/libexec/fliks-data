@@ -4,8 +4,8 @@ set -e
 fpart=${FLIKS_PART:-/usr/libexec/fliks-part}
 status=${FLIKS_RUN:-/run}/fliks-data.state
 boot=${FLIKS_BOOT:-/usr/libexec/fliks-boot}
-# A system on trial never judges the card: the confirmed one does.
-leave_trial() { ! "$boot" on-trial || { systemctl reboot; exit 1; }; }
+# A system on trial, or one that cannot tell (2), never judges the card: the confirmed one does.
+leave_trial() { trial=0; "$boot" on-trial || trial=$?; [ $trial = 1 ] || { systemctl reboot; exit 1; }; }
 
 if [ "${1:-}" = erase ]; then
 	rm -f /data/fliks/erase
