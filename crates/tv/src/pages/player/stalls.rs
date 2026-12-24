@@ -21,18 +21,18 @@ impl Stalls {
         (self.waiting, self.disturbed) = (None, Some(now));
     }
 
-    /// True when a stall ends and makes three within the window.
-    pub fn tick(&mut self, now: Instant, stalled: bool) -> bool {
+    pub fn tick(&mut self, now: Instant, stalled: bool) {
         if stalled {
             self.waiting.get_or_insert(self.disturbed.is_none_or(|at| now - at >= GRACE));
-            return false;
+        } else if self.waiting.take() == Some(true) {
+            self.past.retain(|&at| now - at < WINDOW);
+            self.past.push(now);
         }
-        if self.waiting.take() != Some(true) {
-            return false;
-        }
-        self.past.retain(|&at| now - at < WINDOW);
-        self.past.push(now);
-        self.past.len() >= MANY
+    }
+
+    /// Three stalls within the window.
+    pub fn many(&self, now: Instant) -> bool {
+        self.past.iter().filter(|&&at| now - at < WINDOW).count() >= MANY
     }
 }
 
@@ -42,7 +42,8 @@ mod tests {
 
     fn stall(stalls: &mut Stalls, at: Instant) -> bool {
         stalls.tick(at, true);
-        stalls.tick(at + Duration::from_secs(1), false)
+        stalls.tick(at + Duration::from_secs(1), false);
+        stalls.many(at + Duration::from_secs(1))
     }
 
     #[test]
@@ -65,10 +66,11 @@ mod tests {
         stalls.disturbed(at(60));
         stalls.tick(at(62), true);
         stalls.tick(at(80), true);
-        assert!(!stalls.tick(at(81), false), "a long wait after a jump");
+        stalls.tick(at(81), false);
+        assert!(stalls.past.is_empty(), "a long wait after a jump");
         stalls.tick(at(100), true);
         stalls.disturbed(at(101));
-        assert!(!stalls.tick(at(102), false), "the server went silent meanwhile");
-        assert!(stalls.past.is_empty());
+        stalls.tick(at(102), false);
+        assert!(stalls.past.is_empty(), "the server went silent meanwhile");
     }
 }

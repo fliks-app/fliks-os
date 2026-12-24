@@ -29,7 +29,7 @@ export enum Title {
     very-small, small, medium, large, very-large, huge, largest, white, yellow, green, cyan, no-background, translucent, black,
     next-episode, skip-intro, skip-credits, still-watching,
     // power
-    off, screen-saver, sleep-timer, sleep-idle, pause-with-tv, wake-tv, tv-volume,
+    off, timer-off, screen-saver, sleep-timer, sleep-idle, pause-with-tv, wake-tv, tv-volume,
     // system
     time-zone, check-now, update-now, try-again, automatic-updates, channel, box-restarts,
     up-to-date, update-available, update-checking, update-ready, update-refused, update-no-source,
@@ -153,8 +153,9 @@ export global TitleText {
             : title == Title.still-watching ? @tr("Still watching?")
             // power
             : title == Title.off ? @tr("Off")
+            : title == Title.timer-off ? @tr("timer" => "Off")
             : title == Title.screen-saver ? @tr("Screen saver")
-            : title == Title.sleep-timer ? @tr("Turn off after")
+            : title == Title.sleep-timer ? @tr("Sleep timer")
             : title == Title.sleep-idle ? @tr("Turn off when idle")
             : title == Title.pause-with-tv ? @tr("Pause with the TV")
             : title == Title.wake-tv ? @tr("Turn the TV on with the box")

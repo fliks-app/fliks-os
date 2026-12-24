@@ -7,7 +7,7 @@ use fliks_core::tracks::{Subtitle, language};
 use slint::{ComponentHandle, ModelRc};
 
 use super::controls::Menu;
-use super::{More, SPEEDS, STATS, Session, TIMERS, Trouble, look_row, stats};
+use super::{More, SPEEDS, STATS, Session, Trouble, look_row, stats};
 use crate::draw::{clock, scroll, sync};
 use crate::pages::Sleep;
 use crate::pages::settings::{BACKGROUNDS, COLORS, SIZES, SLEEP};
@@ -164,7 +164,7 @@ impl Session {
             Menu::Timer => {
                 let chosen = |m| matches!(self.sleep, Some(Sleep::At(at, _)) if at == m);
                 let off = PlayerChoice { kind: 11, flags: 2, current: self.sleep.is_none(), ..PlayerChoice::default() };
-                let minutes = SLEEP[1..TIMERS].iter().map(|&m| PlayerChoice {
+                let minutes = SLEEP[1..].iter().map(|&m| PlayerChoice {
                     label: format!("{m} min").into(),
                     current: chosen(m),
                     ..PlayerChoice::default()

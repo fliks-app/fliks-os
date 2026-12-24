@@ -70,9 +70,6 @@ enum More {
     Timer,
 }
 
-/// The minutes the player's timer offers: the Power setting's, up to an hour and a half.
-const TIMERS: usize = 6;
-
 /// A lower quality offered and left alone goes after this.
 const OFFERED: Duration = Duration::from_secs(20);
 
@@ -339,6 +336,15 @@ impl Session {
         lower(self.playback.as_ref()?.info(), self.quality.as_deref())
     }
 
+    fn offers(&self, now: Instant, skip_shows: bool) -> bool {
+        !self.offered && !skip_shows && self.stalls.many(now)
+    }
+
+    /// Someone pressed something: they are still there.
+    pub fn watched(&mut self) {
+        self.watching = Watching::new(Instant::now());
+    }
+
     /// Moves events between the player and the session, and lets time pass.
     pub fn tick(&mut self, video: &mut Video, sheet_wanted: &mut Option<i64>) -> Option<Leave> {
         let now = Instant::now();
@@ -396,8 +402,13 @@ impl Session {
         let away = self.reconnecting || self.reopening || self.playback.as_ref().is_some_and(Playback::unanswered);
         if away || video.seeking() || self.position.paused {
             self.stalls.disturbed(now);
-        } else if self.stalls.tick(now, video.stalled()) && !self.offered && self.lower().is_some() {
-            (self.offer, self.offered) = (Some(now), true);
+        } else {
+            self.stalls.tick(now, video.stalled());
+            // OK is the intro's while its button shows.
+            let skip = self.context().skip && !self.controls.skip_dismissed();
+            if self.offers(now, skip) && self.lower().is_some() {
+                (self.offer, self.offered) = (Some(now), true);
+            }
         }
         if self.offer.is_some_and(|at| now - at >= OFFERED) {
             self.offer = None;
@@ -552,12 +563,7 @@ impl Session {
                 self.seek_exact(video, at);
             }
             Action::Choose(Menu::Timer, row) => {
-                let chosen = match row {
-                    0 => None,
-                    row if row < TIMERS => SLEEP.get(row).copied().map(Sleep::after),
-                    _ => Some(Sleep::End),
-                };
-                return Some(Leave::Timer(chosen));
+                return Some(Leave::Timer(timer_row(row)));
             }
             Action::Choose(Menu::Versions, row) => {
                 let info = self.playback.as_ref()?.info();
@@ -732,6 +738,14 @@ impl Session {
 struct Lighter {
     row: usize,
     same_name: bool,
+}
+
+/// The timer's list: off, the Power setting's minutes, then the end of the title.
+fn timer_row(row: usize) -> Option<Sleep> {
+    match row {
+        0 => None,
+        row => Some(SLEEP.get(row).copied().map_or(Sleep::End, Sleep::after)),
+    }
 }
 
 /// The first rung under the one playing that is truly lighter; `picked` is none on automatic.
@@ -934,6 +948,35 @@ mod tests {
         assert!(!next.offered && next.lowered.is_none());
         again.pick_quality(0, &[]);
         assert!(again.lowered.is_none(), "a pick from the list replaces it");
+    }
+
+    #[test]
+    fn the_offer_waits_for_the_skip_button_to_go() {
+        let (mut session, now) = (Session::new(1, Target { media: 1, episode: None }), Instant::now());
+        for i in 0..3 {
+            let at = now + Duration::from_secs(i * 10);
+            session.stalls.tick(at, true);
+            session.stalls.tick(at, false);
+        }
+        let later = now + Duration::from_secs(60);
+        assert!(!session.offers(later, true));
+        assert!(session.offers(later, false), "no new stall needed");
+    }
+
+    #[test]
+    fn every_minute_of_the_settings_timer_is_in_the_list() {
+        assert_eq!(timer_row(0), None);
+        assert!(matches!(timer_row(SLEEP.len() - 1), Some(Sleep::At(120, _))));
+        assert_eq!(timer_row(SLEEP.len()), Some(Sleep::End));
+    }
+
+    #[test]
+    fn a_button_starts_the_count_of_still_watching_again() {
+        let mut session = Session::new(1, Target { media: 1, episode: None });
+        (0..3).for_each(|_| session.watching.chained());
+        assert!(session.watching.asks(Instant::now()));
+        session.watched();
+        assert!(!session.watching.asks(Instant::now()));
     }
 
     #[test]

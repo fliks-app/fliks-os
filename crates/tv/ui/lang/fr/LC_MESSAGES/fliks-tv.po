@@ -986,9 +986,6 @@ msgstr "stéréo"
 msgid "Screen saver"
 msgstr "Écran de veille"
 
-msgid "Turn off after"
-msgstr "Minuterie d’arrêt"
-
 msgid "Turn off when idle"
 msgstr "Éteindre si inutilisée"
 
