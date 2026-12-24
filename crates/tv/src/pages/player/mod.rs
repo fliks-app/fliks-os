@@ -24,8 +24,7 @@ use fliks_core::tracks::{remembered_audio, remembered_subtitle};
 use fliks_system::audio::DELAY_STEP;
 use slint::{Timer, VecModel};
 
-use crate::pages::Sleep;
-use crate::pages::settings::{SLEEP, raised};
+use crate::pages::settings::raised;
 use crate::prefs::{self, SubtitleStyle};
 use crate::video::Video;
 use crate::{PlayerChoice, StatLine};
@@ -58,9 +57,6 @@ pub enum Leave {
     Night,
     /// Clearer voices, likewise.
     Voices,
-    Timer(Option<Sleep>),
-    /// The title ended under the sleep timer; true when nothing is left to show.
-    SleepNow(bool),
 }
 
 #[derive(Clone, Copy)]
@@ -69,7 +65,6 @@ enum More {
     Zoom,
     Chapters,
     Versions,
-    Timer,
 }
 
 /// A lower quality offered and left alone goes after this.
@@ -164,8 +159,6 @@ pub struct Session {
     ended: bool,
     skipped_intro: bool,
     skipped_credits: bool,
-    /// The sleep timer, as the app keeps it.
-    pub sleep: Option<Sleep>,
     stalls: Stalls,
     /// Since when a lower quality is offered.
     offer: Option<Instant>,
@@ -219,7 +212,6 @@ impl Session {
             ended: false,
             skipped_intro: false,
             skipped_credits: false,
-            sleep: None,
             stalls: Stalls::default(),
             offer: None,
             offered: false,
@@ -309,7 +301,7 @@ impl Session {
 
     /// Whether the next episode may start by itself.
     fn chains(&self) -> bool {
-        self.sleep != Some(Sleep::End) && self.habits.next_episode && !(self.habits.still_watching && self.watching.asks(Instant::now()))
+        self.habits.next_episode && !(self.habits.still_watching && self.watching.asks(Instant::now()))
     }
 
     /// Why the next episode waits: 1 the setting, 2 nobody may be watching.
@@ -339,13 +331,6 @@ impl Session {
         }
     }
 
-    /// Real time until the title ends, at the speed it plays.
-    pub fn left(&self) -> Option<Duration> {
-        let cx = self.context();
-        let known = self.picture_since.is_some() && self.trouble.is_none() && cx.duration > 0.0;
-        known.then(|| Duration::from_secs_f64((cx.duration - cx.position).max(0.0) / SPEEDS[self.speed]))
-    }
-
     fn lower(&self) -> Option<Lighter> {
         lower(self.playback.as_ref()?.info(), self.quality.as_deref())
     }
@@ -355,7 +340,7 @@ impl Session {
     }
 
     /// Someone pressed something: they are still there.
-    pub fn watched(&mut self) {
+    fn watched(&mut self) {
         self.watching = Watching::new(Instant::now());
     }
 
@@ -393,7 +378,6 @@ impl Session {
         }
         if ended {
             let next = self.next().filter(|_| !self.controls.countdown.cancelled() && self.habits.next_episode);
-            let sleeps = self.sleep == Some(Sleep::End);
             return match next {
                 Some(next) if self.chains() && self.controls.menu.is_none() => Some(self.chain(next)),
                 Some(_) => {
@@ -401,9 +385,8 @@ impl Session {
                     self.ended = true;
                     // Off the screen now: the backdrop takes its place, not mpv's black.
                     video.halt();
-                    sleeps.then_some(Leave::SleepNow(false))
+                    None
                 }
-                None if sleeps => Some(Leave::SleepNow(true)),
                 None => Some(Leave::Close),
             };
         }
@@ -457,8 +440,7 @@ impl Session {
             }
         }
         let credits = credits_start(outro, cx.duration);
-        let stops_here = self.sleep == Some(Sleep::End);
-        let near_end = !stops_here && self.next().is_some() && cx.duration > 0.0 && cx.position >= credits;
+        let near_end = self.next().is_some() && cx.duration > 0.0 && cx.position >= credits;
         let auto = self.chains();
         // The count waits while a list is open or a button has the focus.
         let held = self.position.paused || self.controls.menu.is_some() || self.controls.button.is_some();
@@ -544,7 +526,7 @@ impl Session {
     }
 
     pub fn key(&mut self, key: Key, client: &Client, memory: &mut Memory, video: &mut Video) -> Option<Leave> {
-        self.watching = Watching::new(Instant::now());
+        self.watched();
         if self.ended {
             return match key {
                 Key::Ok | Key::PlayPause => self.next().map(Leave::Next),
@@ -613,7 +595,6 @@ impl Session {
                     let menu = match item {
                         More::Chapters => Menu::Chapters,
                         More::Versions => Menu::Versions,
-                        More::Timer => Menu::Timer,
                         _ => Menu::Speed,
                     };
                     self.controls.open(menu);
@@ -630,9 +611,6 @@ impl Session {
             Action::Choose(Menu::Chapters, row) => {
                 let at = self.playback.as_ref()?.info().chapters.get(row)?.start_seconds;
                 self.seek_chapter(video, at);
-            }
-            Action::Choose(Menu::Timer, row) => {
-                return Some(Leave::Timer(timer_row(row)));
             }
             Action::Choose(Menu::Versions, row) => {
                 let info = self.playback.as_ref()?.info();
@@ -701,7 +679,6 @@ impl Session {
         let mut rows = vec![More::Speed, More::Zoom];
         rows.extend((info.chapters.len() > 1).then_some(More::Chapters));
         rows.extend((info.versions.len() > 1).then_some(More::Versions));
-        rows.push(More::Timer);
         rows
     }
 
@@ -713,7 +690,7 @@ impl Session {
         memory: &mut Memory,
         video: &mut Video,
     ) -> Result<Option<Leave>, &'static str> {
-        self.watching = Watching::new(Instant::now());
+        self.watched();
         if self.ended && action == remote::Action::Next {
             return self.next().map(|n| Some(Leave::Next(n))).ok_or("no_next");
         }
@@ -783,7 +760,7 @@ impl Session {
                 return Some(self.pick_quality(row, &rungs));
             }
             // Handled where the key is.
-            Menu::More | Menu::Speed | Menu::Chapters | Menu::Versions | Menu::Timer => return None,
+            Menu::More | Menu::Speed | Menu::Chapters | Menu::Versions => return None,
         };
         if let Err(e) = stored {
             eprintln!("cannot remember the choice: {e}");
@@ -809,14 +786,6 @@ impl Session {
 struct Lighter {
     row: usize,
     same_name: bool,
-}
-
-/// The timer's list: off, the Power setting's minutes, then the end of the title.
-fn timer_row(row: usize) -> Option<Sleep> {
-    match row {
-        0 => None,
-        row => Some(SLEEP.get(row).copied().map_or(Sleep::End, Sleep::after)),
-    }
 }
 
 /// The first rung under the one playing that is truly lighter; `picked` is none on automatic.
@@ -971,17 +940,6 @@ mod tests {
         std::fs::remove_file(file).unwrap();
     }
 
-    #[test]
-    fn the_timer_keeps_to_the_end_of_the_episode_it_plays() {
-        let mut session = Session::new(1, Target { media: 1, episode: Some(2) });
-        session.habits.next_episode = true;
-        assert!(session.chains());
-        session.sleep = Some(Sleep::End);
-        assert!(!session.chains(), "no next episode by itself");
-        session.sleep = Some(Sleep::after(15));
-        assert!(session.chains(), "minutes run over episodes");
-    }
-
     /// The engine's answer for a 4K HDR film.
     fn film_4k(playing: &str) -> Info {
         let rungs = [
@@ -1039,13 +997,6 @@ mod tests {
         let later = now + Duration::from_secs(60);
         assert!(!session.offers(later, true));
         assert!(session.offers(later, false), "no new stall needed");
-    }
-
-    #[test]
-    fn every_minute_of_the_settings_timer_is_in_the_list() {
-        assert_eq!(timer_row(0), None);
-        assert!(matches!(timer_row(SLEEP.len() - 1), Some(Sleep::At(120, _))));
-        assert_eq!(timer_row(SLEEP.len()), Some(Sleep::End));
     }
 
     #[test]

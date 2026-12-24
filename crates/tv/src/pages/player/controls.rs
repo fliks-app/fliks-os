@@ -35,7 +35,6 @@ pub enum Menu {
     Speed,
     Chapters,
     Versions,
-    Timer,
 }
 
 #[derive(Debug, PartialEq)]
@@ -186,7 +185,7 @@ impl Controls {
                 }
                 Key::Down => self.menu = Some((menu, (row + 1).min(rows.saturating_sub(1)))),
                 Key::Back => {
-                    let nested = matches!(menu, Menu::Speed | Menu::Chapters | Menu::Versions | Menu::Timer);
+                    let nested = matches!(menu, Menu::Speed | Menu::Chapters | Menu::Versions);
                     self.menu = nested.then_some((Menu::More, 0));
                     return nested.then_some(Action::Open(Menu::More));
                 }

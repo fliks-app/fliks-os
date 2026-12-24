@@ -10,7 +10,6 @@ mod sound;
 mod system;
 
 pub(super) use playback::{BACKGROUNDS, COLORS, SIZES, raised};
-pub(super) use power::SLEEP;
 
 use std::any::Any;
 use std::rc::Rc;
