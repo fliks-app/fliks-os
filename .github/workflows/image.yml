@@ -70,15 +70,16 @@ jobs:
           path: ~/.cache/fliks-os/cross
           key: cross-${{ hashFiles('Cargo.lock', 'scripts/pi.Dockerfile') }}
           restore-keys: cross-
+      # No rootfs: hashFiles fails on its symlinks, which only resolve on the box.
       - id: br
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cache/fliks-os/buildroot/dl
             ~/.cache/fliks-os/buildroot/ccache
-          key: buildroot-${{ hashFiles('os/configs/**', 'os/board/**', 'scripts/mpv-source.sh') }}-${{ github.run_id }}
+          key: buildroot-${{ hashFiles('os/configs/**', 'os/board/**', '!os/board/*/rootfs/**', 'scripts/mpv-source.sh') }}-${{ github.run_id }}
           restore-keys: |
-            buildroot-${{ hashFiles('os/configs/**', 'os/board/**', 'scripts/mpv-source.sh') }}-
+            buildroot-${{ hashFiles('os/configs/**', 'os/board/**', '!os/board/*/rootfs/**', 'scripts/mpv-source.sh') }}-
             buildroot-
       - name: App
         run: scripts/build-pi.sh
