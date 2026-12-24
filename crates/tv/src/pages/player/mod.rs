@@ -15,7 +15,7 @@ use fliks_core::api::Client;
 use fliks_core::focus::Key;
 use fliks_core::memory::{self, Memory, Picks};
 use fliks_core::models::Media;
-use fliks_core::playback::{Marker, Notice, Playback, PlaybackError, Player, Position, Quality, Request, Status};
+use fliks_core::playback::{Info, Marker, Notice, Playback, PlaybackError, Player, Position, Quality, Request, Status};
 use fliks_core::profile::DeviceCaps;
 use fliks_core::remote::{self, Asked, Load};
 use fliks_core::tracks::{remembered_audio, remembered_subtitle};
@@ -46,6 +46,10 @@ pub enum Leave {
     SoundDelay(i32),
     /// The quality to keep for what plays after.
     Quality(Option<String>),
+    /// A place in [`prefs::SIZES`], the Playback setting.
+    SubtitleSize(usize),
+    /// Night mode, the Sound setting, to the other side.
+    Night,
 }
 
 #[derive(Clone, Copy)]
@@ -118,10 +122,14 @@ pub struct Session {
     stat_lines: Rc<VecModel<StatLine>>,
     /// Where the chapters start on the bar.
     marks: Rc<VecModel<f32>>,
-    /// Tenths of a second the subtitles are moved by.
+    /// The delay the player was last told, in tenths of a second; [`Memory`] keeps it.
     delay: i32,
     /// Milliseconds the output in use holds the sound back.
     pub sound_delay: i32,
+    /// The subtitle size setting.
+    pub size: usize,
+    /// The night mode setting.
+    pub night: bool,
     /// A place in [`SPEEDS`]; this and `zoom` carry over to the next episode, like the player's own state.
     speed: usize,
     zoom: bool,
@@ -164,6 +172,8 @@ impl Session {
             marks: Rc::default(),
             delay: 0,
             sound_delay: 0,
+            size: 0,
+            night: false,
             speed: NORMAL,
             zoom: false,
             habits: Habits::default(),
@@ -190,7 +200,7 @@ impl Session {
         status: Status,
         load: Load,
     ) {
-        let Picks { audio, subtitle } = memory.get(&key(&client, self.target.media));
+        let Picks { audio, subtitle, .. } = memory.get(&key(&client, self.target.media));
         self.start_at = load.at;
         self.quality = habits.quality.clone();
         let request = Request {
@@ -470,17 +480,23 @@ impl Session {
                 return Some(Leave::Version(file));
             }
             Action::Choose(menu, row) if self.is_delay(menu, row) => {
-                self.shift_subtitles(video, -self.delay);
+                self.shift_subtitles(client, memory, video, -self.delay);
                 self.controls.menu = Some((menu, row));
             }
             Action::Choose(menu, row) if self.is_sound_delay(menu, row) => {
                 self.controls.menu = Some((menu, row));
                 return Some(Leave::SoundDelay(-self.sound_delay / DELAY_STEP));
             }
-            Action::Choose(menu, row) => return self.choose(menu, row, client, memory, video),
-            Action::Adjust(menu, row, way) if self.is_delay(menu, row) => self.shift_subtitles(video, way),
+            Action::Choose(menu, row) => {
+                if let Some(leave) = comfort(self.playback.as_ref()?.info(), self.size, menu, row, None) {
+                    self.controls.menu = Some((menu, row));
+                    return Some(leave);
+                }
+                return self.choose(menu, row, client, memory, video);
+            }
+            Action::Adjust(menu, row, way) if self.is_delay(menu, row) => self.shift_subtitles(client, memory, video, way),
             Action::Adjust(menu, row, way) if self.is_sound_delay(menu, row) => return Some(Leave::SoundDelay(way)),
-            Action::Adjust(..) => {}
+            Action::Adjust(menu, row, way) => return comfort(self.playback.as_ref()?.info(), self.size, menu, row, Some(way)),
         }
         None
     }
@@ -502,9 +518,20 @@ impl Session {
     }
 
     /// `by` in tenths of a second.
-    fn shift_subtitles(&mut self, video: &Video, by: i32) {
-        self.delay = (self.delay + by).clamp(-600, 600);
-        video.set_subtitle_delay(f64::from(self.delay) / 10.0);
+    fn shift_subtitles(&mut self, client: &Client, memory: &mut Memory, video: &Video, by: i32) {
+        let Some(track) = self.playback.as_ref().and_then(|p| track(p.info())) else { return };
+        let delay = (self.delay + by).clamp(-600, 600);
+        memory.change_later(&key(client, self.target.media), |p| p.set_delay(track, delay));
+        self.follow_delay(client, memory, video);
+    }
+
+    /// Gives the player the delay kept for the track on screen.
+    pub fn follow_delay(&mut self, client: &Client, memory: &Memory, video: &Video) {
+        let Some(info) = self.playback.as_ref().map(Playback::info) else { return };
+        let picks = memory.get(&key(client, self.target.media));
+        if let Some(seconds) = newly_kept(&mut self.delay, info, &picks) {
+            video.set_subtitle_delay(seconds);
+        }
     }
 
     /// What the More menu holds for this file.
@@ -574,7 +601,7 @@ impl Session {
                 memory.change(&title, |p| p.audio = Some(value))
             }
             Menu::Subtitles => {
-                let index = row.checked_sub(1);
+                let index = picked(playback.info(), row)?;
                 let value = remembered_subtitle(index.and_then(|i| playback.info().subtitles.get(i)));
                 playback.select_subtitle(index);
                 memory.change(&title, |p| p.subtitle = Some(value))
@@ -610,13 +637,68 @@ fn within(marker: Option<Marker>, at: Option<f64>) -> Option<Marker> {
     marker.filter(|m| at.is_some_and(|at| at >= m.start_seconds && at < m.end_seconds))
 }
 
+/// What a delay is kept under: it belongs to one file.
+fn track(info: &Info) -> Option<String> {
+    let sub = info.subtitles.get(info.subtitle_index?)?;
+    Some(format!("{}/{}", info.file_id, sub.key()))
+}
+
+/// The seconds to tell the player when the track on screen wants another delay than `told`.
+fn newly_kept(told: &mut i32, info: &Info, picks: &Picks) -> Option<f64> {
+    let delay = track(info).map_or(0, |t| picks.delay(&t));
+    (delay != std::mem::replace(told, delay)).then(|| f64::from(delay) / 10.0)
+}
+
+/// The track a row of the subtitle list picks; `None` for a setting's row, gone since.
+fn picked(info: &Info, row: usize) -> Option<Option<usize>> {
+    let index = row.checked_sub(1);
+    index.is_none_or(|i| i < info.subtitles.len()).then_some(index)
+}
+
+/// The night mode row, under the sound delay.
+fn night_row(info: &Info) -> usize {
+    info.audio.len() + 1
+}
+
+/// The size row under the delay, for a track the size applies to.
+fn size_row(info: &Info) -> Option<usize> {
+    info.plain_subtitle().then(|| info.subtitles.len() + 2)
+}
+
+/// What a key on a row of a setting asks of the app; `way` is Left or Right, `None` is OK.
+fn comfort(info: &Info, size: usize, menu: Menu, row: usize, way: Option<i32>) -> Option<Leave> {
+    match menu {
+        Menu::Subtitles if size_row(info) == Some(row) => {
+            let last = prefs::SIZES.len() - 1;
+            // OK has one way only, so it goes round.
+            let next = way.map_or_else(|| (size + 1) % (last + 1), |way| size.saturating_add_signed(way as isize).min(last));
+            (next != size).then_some(Leave::SubtitleSize(next))
+        }
+        Menu::Audio if way.is_none() && night_row(info) == row => Some(Leave::Night),
+        _ => None,
+    }
+}
+
 fn key(client: &Client, media: i64) -> String {
     memory::key(&client.server().unwrap_or_default(), client.user().map(|u| u.id), media)
 }
 
 #[cfg(test)]
 mod tests {
+    use fliks_core::tracks::Subtitle;
+
     use super::*;
+
+    fn with(subtitle: Subtitle) -> Info {
+        Info { direct_play: true, subtitles: vec![subtitle], subtitle_index: Some(0), ..Info::default() }
+    }
+
+    fn resized(info: &Info, size: usize, way: Option<i32>) -> Option<usize> {
+        match comfort(info, size, Menu::Subtitles, 3, way)? {
+            Leave::SubtitleSize(size) => Some(size),
+            _ => None,
+        }
+    }
 
     #[test]
     fn a_marker_acts_only_where_the_film_is() {
@@ -624,5 +706,45 @@ mod tests {
         assert_eq!(within(outro, Some(290.0)), outro);
         assert_eq!(within(outro, None), None, "only asked for");
         assert_eq!(within(outro, Some(200.0)), None);
+    }
+
+    #[test]
+    fn a_text_subtitle_is_resized_from_its_list() {
+        let text = with(Subtitle { codec: "subrip".into(), ..Subtitle::default() });
+        assert_eq!(size_row(&text), Some(3), "after Off, the track and the delay");
+        assert_eq!((resized(&text, 4, Some(1)), resized(&text, 4, Some(-1))), (Some(5), Some(3)));
+        assert_eq!((resized(&text, 6, Some(1)), resized(&text, 6, None)), (None, Some(0)), "arrows stop, OK goes round");
+        assert_eq!(size_row(&with(Subtitle { image: true, ..Subtitle::default() })), None, "a picture has its own size");
+    }
+
+    #[test]
+    fn a_kept_delay_comes_back_on_resume_for_its_file_only() {
+        let file = std::env::temp_dir().join(format!("fliks-tv-delay-{}.json", std::process::id()));
+        // Two episodes, the same stream number in each.
+        let episode = |file_id| Info { file_id, ..with(Subtitle { stream_index: Some(3), ..Subtitle::default() }) };
+        let mut memory = Memory::open(file.clone());
+        memory.change("s#1", |p| p.set_delay(track(&episode(9)).unwrap(), 7)).unwrap();
+        let picks = Memory::open(file.clone()).get("s#1");
+        let mut told = Session::new(1, Target { media: 1, episode: None }).delay;
+        assert_eq!(newly_kept(&mut told, &episode(9), &picks), Some(0.7));
+        assert_eq!(newly_kept(&mut told, &episode(9), &picks), None, "told once");
+        assert_eq!(newly_kept(&mut told, &episode(11), &picks), Some(0.0));
+        assert_eq!(newly_kept(&mut told, &Info::default(), &picks), None, "subtitles off");
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn a_row_that_is_gone_picks_nothing() {
+        let info = with(Subtitle::default());
+        assert_eq!((picked(&info, 0), picked(&info, 1)), (Some(None), Some(Some(0))));
+        assert_eq!((picked(&info, 2), picked(&info, 3)), (None, None), "delay and size, not Off");
+    }
+
+    #[test]
+    fn night_mode_is_switched_under_the_sound_delay() {
+        let info = Info { audio: vec![Default::default(); 2], ..Info::default() };
+        assert!(matches!(comfort(&info, 4, Menu::Audio, 3, None), Some(Leave::Night)));
+        assert!(comfort(&info, 4, Menu::Audio, 2, None).is_none(), "that one is the delay");
+        assert!(comfort(&info, 4, Menu::Audio, 3, Some(1)).is_none());
     }
 }

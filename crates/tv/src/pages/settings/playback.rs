@@ -22,7 +22,8 @@ const SUBTITLE_MODES: [(SubtitleMode, Title); 4] = [
 ];
 const HEARING: [(HearingImpaired, Title); 3] =
     [(HearingImpaired::Avoid, Title::Avoid), (HearingImpaired::Any, Title::Either), (HearingImpaired::Prefer, Title::Prefer)];
-const SIZES: [Title; 7] = [Title::VerySmall, Title::Small, Title::Medium, Title::Large, Title::VeryLarge, Title::Huge, Title::Largest];
+pub(crate) const SIZES: [Title; 7] =
+    [Title::VerySmall, Title::Small, Title::Medium, Title::Large, Title::VeryLarge, Title::Huge, Title::Largest];
 const COLORS: [Title; 4] = [Title::White, Title::Yellow, Title::Green, Title::Cyan];
 const BACKGROUNDS: [Title; 3] = [Title::NoBackground, Title::Translucent, Title::Black];
 const VISIBLE: usize = 7;
