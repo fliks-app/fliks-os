@@ -304,23 +304,23 @@ impl<'a> Device<'a> {
 }
 
 /// What the box's own server says, `watched`, `ready` or `liveness`. It may have been broken into: ten seconds, a few bytes.
-pub fn ask(server: &Path, what: &str) -> bool {
+/// `None`: it does not say whether someone watches.
+pub fn ask(server: &Path, what: &str) -> Option<bool> {
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).max_redirects(0).build().into();
     // The first one reads the database and asks for no account.
     let path = if what == "ready" { "auth/setup" } else { "system/liveness" };
     if what != "watched" {
-        return agent.get(format!("{OWN}/api/{path}")).call().is_ok_and(|res| res.status() == 200);
+        return Some(agent.get(format!("{OWN}/api/{path}")).call().is_ok_and(|res| res.status() == 200));
     }
     let token = fliks_files::read_inside(&server.join("app"), "conf/.engine-token", 256).unwrap_or_default();
     let token = token.trim();
     if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
-        return false;
+        return None;
     }
-    let Ok(res) = agent.get("http://127.0.0.1:4850/v1/sessions").header("Authorization", format!("Bearer {token}")).call() else {
-        return false;
-    };
+    let res = agent.get("http://127.0.0.1:4850/v1/sessions").header("Authorization", format!("Bearer {token}")).call().ok()?;
     let mut sessions = String::new();
-    res.into_body().into_reader().take(8).read_to_string(&mut sessions).is_ok() && sessions.trim() != "[]"
+    res.into_body().into_reader().take(8).read_to_string(&mut sessions).ok()?;
+    Some(sessions.trim() != "[]")
 }
 
 /// Is there a source to update from? The updater asks before and after an update.

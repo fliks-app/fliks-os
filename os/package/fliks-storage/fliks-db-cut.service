@@ -2,6 +2,8 @@
 Description=Cut the database short when the box turns off
 DefaultDependencies=no
 Before=shutdown.target
+# Once the server has stopped: it writes to its database until then.
+After=fliks-server.service
 
 [Service]
 Type=oneshot

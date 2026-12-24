@@ -588,6 +588,12 @@ fn hosts(b: &Bench, version: &str) {
 }
 
 #[test]
+fn a_server_that_does_not_answer_is_not_said_unwatched() {
+    let b = server_bench("server-silent");
+    assert_eq!(super::fetch::ask(&b.cfg.server, "watched"), None);
+}
+
+#[test]
 fn a_server_is_brought_only_where_it_is_wanted() {
     let mut b = server_bench("server-first");
     let bundle = b.publish(&SERVER);

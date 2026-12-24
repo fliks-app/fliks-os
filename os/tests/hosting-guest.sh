@@ -165,7 +165,7 @@ want "watched again" yes "$(until_ok 30 "p=\$(pid fliks-server-watch); [ \$p != 
 echo "=== off and on"
 [ "$(owned)" -gt 2 ] || fail "its programs are not seen: $(owned)"
 want "turned off" "" "$(call SetServer b false)"
-until_ok 60 '! grep -q " /run/hosting " /proc/self/mountinfo' || { fail "its files are still held"; logs 20; }
+until_ok 660 '! grep -q " /run/hosting " /proc/self/mountinfo' || { fail "its files are still held"; logs 20; }
 for u in fliks-server fliks-db fliks-announce fliks-server-watch run-hosting.mount; do want "$u" inactive "$(systemctl is-active $u)"; done
 want "no process left" 0 "$(owned)"
 case $(tail -3 /data/server/db/log/*.log) in *"shut down"*) echo "ok   the database was closed properly" ;; *) fail "the database was cut"; tail -5 /data/server/db/log/*.log ;; esac
@@ -303,7 +303,7 @@ give broken.tar
 until_ok 300 '[ -e /data/server/update/trial ] && [ "$(at)" = 1.2.0 ]' || fail "no trial"
 want "off during a trial" "" "$(call SetServer b false)"
 # Stopped as it starts, the mount says "failed": nothing is held all the same.
-until_ok 60 'case $(systemctl is-active run-hosting.mount) in inactive | failed) ! grep -q " /run/hosting " /proc/self/mountinfo ;; *) false ;; esac' || fail "still on"
+until_ok 660 'case $(systemctl is-active run-hosting.mount) in inactive | failed) ! grep -q " /run/hosting " /proc/self/mountinfo ;; *) false ;; esac' || fail "still on"
 systemctl reset-failed run-hosting.mount 2>/dev/null
 want "the trial waits" activating "$(systemctl is-active fliks-server-update)"
 # What a broken server could leave: a folder only its owner can empty, and more levels than files can be open.

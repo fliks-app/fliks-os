@@ -81,17 +81,26 @@ before=$(cpu); sleep 10; used=$((($(cpu) - before) / 1000000))
 echo "=== eject"
 a=$(echo /media/usb/PartA-*) b=$(echo /media/usb/PartB-*)
 call SetWritable sb "${b##*/}" true
-exec 3< "$b"
-case $(call Eject s "${a##*/}") in *busy*) ;; *) fail "ejected while the server may write to it" ;; esac
-[ -n "$(at "$a")" ] && [ -n "$(at "$b")" ] && echo "ok   one part in use: both still there" || fail "one part in use: a part was lost"
-exec 3<&-
-exec 3< "$a"
-want "eject both parts, films of one being analysed" "" "$(call Eject s "${b##*/}")"
+# What the server says: 0 someone watches, 1 nobody, 2 no answer.
+says() { printf '#!/bin/sh\nexit %s\n' "$1" > /run/says; }
+says 1; chmod 755 /run/says; mount --bind /run/says /usr/libexec/fliks-fetch
+# $1: why it is refused. Both parts stay, each as it was.
+refused() {
+	case $(call Eject s "${a##*/}") in *busy*) ;; *) fail "ejected: $1" ;; esac
+	want "$1: still there, as they were" "ro rw" "$(for p in "$a" "$b"; do at "$p" | sed 's/.* //; s/,.*//'; done | tr '\n' ' ' | sed 's/ $//')"
+	touch "$b/y" || fail "$1: no longer writable"
+}
+exec 3>> "$b/x"; refused "a file being written"; exec 3>&-
+exec 3< "$a" 4< "$b/x"
+says 0; refused "someone watches"
+says 2; refused "the server does not say"
+says 1; want "eject both parts, films being analysed, one may be written to" "" "$(call Eject s "${b##*/}")"
 until_ok 10 "[ ! -e '$a' ] && [ ! -e '$b' ]" || fail "a part is still there"
-exec 3<&-
+exec 3<&- 4<&-
+umount /usr/libexec/fliks-fetch
 sh -c 'exec 3<"$1"; sleep 5' - "$ext4/film" &
 sleep 1
-case $(call Eject s "${ext4##*/}") in *busy*) echo "ok   not while it is used" ;; *) fail "ejected while it is used" ;; esac
+case $(call Eject s "${ext4##*/}") in *busy*) echo "ok   not while it is read, with no server to ask" ;; *) fail "ejected while it is used" ;; esac
 wait $!
 systemctl stop reader
 want "eject" "" "$(call Eject s "${ext4##*/}")"
