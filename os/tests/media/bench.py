@@ -1,0 +1,485 @@
+"""The media bench: `setup` fills the throwaway server, `play` measures every title on the box."""
+
+import argparse
+import datetime
+import fcntl
+import http.server
+import json
+import os
+import pathlib
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+HERE = pathlib.Path(__file__).resolve().parent
+BOX = HERE.parents[2] / "scripts" / "box"
+BENCH = pathlib.Path(os.environ.get("BENCH_DIR", pathlib.Path.home() / ".cache/fliks-os/media/bench"))
+PORT = os.environ.get("BENCH_PORT", "4870")
+USER = "bench"
+HOLD = 14 * 60  # seconds the box is kept before it goes back to its owner
+NETWORK_SHARE = 0.7  # a title needing more of the link than this is the network's fault, not the box's
+RATE_PORT = int(PORT) + 1
+RATE_BYTES = 32 << 20
+SLOW = 3  # seconds, from the server opening the session to the first picture, or to a picture after a seek
+
+
+class Api:
+    def __init__(self):
+        self.base = f"http://127.0.0.1:{PORT}"
+        self.token = None
+
+    def __call__(self, method, path, body=None):
+        headers = {"Content-Type": "application/json", "X-Fliks-Client": "bench",
+                   "X-Fliks-Kinds": "movie,series,album"}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        data = None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request(self.base + path, data, headers, method=method)
+        try:
+            with urllib.request.urlopen(request, timeout=600) as answer:
+                raw = answer.read()
+        except urllib.error.HTTPError as e:
+            raise RuntimeError(f"{method} {path}: {e.code} {e.read()[:300].decode(errors='replace')}") from None
+        return json.loads(raw) if raw else None
+
+    def login(self):
+        password = (BENCH / "admin-password").read_text().strip()
+        tokens = self("POST", "/api/auth/login", {"username": USER, "password": password})
+        self.token = tokens["accessToken"]
+        return tokens
+
+
+def setup(names):
+    api = Api()
+    for _ in range(120):
+        try:
+            required = api("GET", "/api/auth/setup")["required"]
+            break
+        except (RuntimeError, OSError):
+            time.sleep(1)  # the server answers 503 while it starts
+    else:
+        raise SystemExit("the server did not start")
+    if required:
+        api("POST", "/api/auth/setup", {"username": USER, "password": (BENCH / "admin-password").read_text().strip()})
+    api.login()
+    api("POST", "/api/tasks/resume", {})  # a scan is a task: it would wait
+    known = {library["name"] for library in api("GET", "/api/libraries")}
+    for name in names:
+        kind = "album" if name.startswith("music") else "movie"
+        if name not in known:
+            api("POST", "/api/libraries", {"name": name, "mediaTypes": [kind], "path": f"/libraries/{name}"})
+        library = next(l["id"] for l in api("GET", "/api/libraries") if l["name"] == name)
+        scan = api("POST", f"/api/imports/library/{library}/orphans/scan")
+        failed = 0
+        for group in scan["groups"]:
+            # No provider: the title is the folder's name and nothing is asked of the Internet.
+            body = {"libraryId": library, "type": kind, "title": group["folderName"] or group["guessTitle"],
+                    "folderName": group["folderName"], "files": [{"filePath": f["filePath"]} for f in group["files"]]}
+            if group.get("folderId"):
+                body["folderId"] = group["folderId"]
+            try:
+                api("POST", "/api/imports/library/orphans/relink", body)
+            except RuntimeError as e:
+                failed += 1
+                print(f"  not imported: {group['folderName']}: {e}")
+        print(f"{name}: {scan['scannedFiles']} files, {len(scan['groups']) - failed} titles imported")
+    # No background analysis: playback does not need it, and it would take the PC.
+    api("POST", "/api/tasks/pause", {})
+
+
+def titles(api):
+    """Every video file the server holds, as (library, label, media id, file id, Mb/s)."""
+    for library in api("GET", "/api/libraries"):
+        page = api("GET", f"/api/media?libraryId={library['id']}&limit=500")
+        for media in page["data"]:
+            if media.get("type") not in (None, "movie"):
+                continue
+            for file in api("GET", f"/api/media/{media['id']}").get("files", []):
+                seconds = (file.get("streamInfo") or {}).get("durationSeconds") or 0
+                mbps = round(file.get("size", 0) * 8 / seconds / 1e6, 1) if seconds else 0
+                yield library["name"], pathlib.PurePath(file["relativePath"]).name, media["id"], file["id"], mbps
+
+
+def box(lock, *args, check=True):
+    # The lock's descriptor goes along, so the box tool knows the hold is ours.
+    run = subprocess.run([str(BOX), *args], capture_output=True, text=True, pass_fds=[lock.fileno()], timeout=900)
+    if check and run.returncode:
+        raise RuntimeError(f"box {args[0]}: {run.stderr.strip()[-500:]}")
+    return run.stdout.strip()
+
+
+class Lost(Exception):
+    """mpv's socket is gone: the app crashed or was replaced, the hold is over."""
+
+
+def box_destination():
+    # The same order as scripts/box.
+    config = pathlib.Path.home() / ".config/fliks-os"
+    saved = config / "box"
+    dest = os.environ.get("FLIKS_BOX") or (saved.read_text().strip() if saved.exists() else "fliks-box")
+    known = config / "box_known"
+    return (["-o", f"UserKnownHostsFile={known}"] if known.exists() else []) + [dest]
+
+
+class Mpv:
+    """mpv's JSON socket on the box, forwarded here: events carry the time they arrived."""
+
+    def __init__(self, path):
+        self.sock = socket.socket(socket.AF_UNIX)
+        deadline = time.monotonic() + 10
+        while self.sock.connect_ex(path):
+            if time.monotonic() > deadline:
+                raise RuntimeError("no mpv socket")
+            time.sleep(0.2)
+        self.buffer, self.events, self.request = b"", [], 0
+
+    def line(self, deadline):
+        while b"\n" not in self.buffer:
+            self.sock.settimeout(max(0.05, deadline - time.monotonic()))
+            try:
+                data = self.sock.recv(65536)
+            except TimeoutError:
+                return None
+            except OSError as e:
+                raise Lost(str(e)) from None
+            if not data:
+                raise Lost("mpv went away")
+            self.buffer += data
+        line, self.buffer = self.buffer.split(b"\n", 1)
+        message = json.loads(line)
+        if "event" in message:
+            self.events.append((time.monotonic(), message))
+        return message
+
+    def wait(self, name, timeout):
+        """The time of the next event `name`, or of an `end-file` that failed."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            while self.events:
+                at, event = self.events.pop(0)
+                if event["event"] == name:
+                    return at
+                if event["event"] == "end-file" and event.get("reason") == "error":
+                    raise RuntimeError(event.get("file_error", "playback failed"))
+            self.line(deadline)
+        raise RuntimeError(f"no {name} in {timeout} s")
+
+    def get(self, name):
+        self.request += 1
+        try:
+            self.sock.sendall(json.dumps({"command": ["get_property", name], "request_id": self.request}).encode() + b"\n")
+        except OSError as e:
+            raise Lost(str(e)) from None
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            message = self.line(deadline)
+            if message and message.get("request_id") == self.request:
+                return message.get("data")
+        return None
+
+
+class Zeros(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Length", str(RATE_BYTES))
+        self.end_headers()
+        for _ in range(RATE_BYTES >> 16):
+            self.wfile.write(bytes(1 << 16))
+
+    def log_message(self, *_):
+        pass
+
+
+def rate_server():
+    """Serves zeros on a free port; the tunnel shows it to the box."""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Zeros)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def link_rate(lock):
+    """Mb/s from this PC to the box through the tunnel, SSH's cost on the box included."""
+    took = box(lock, "sh", f"a=$(cut -d' ' -f1 /proc/uptime); wget -q -O /dev/null http://127.0.0.1:{RATE_PORT}/ || exit 1; "
+                           "b=$(cut -d' ' -f1 /proc/uptime); awk \"BEGIN{print $b-$a}\"")
+    return round(RATE_BYTES * 8 / float(took) / 1e6, 1)
+
+
+# Over the window: CPU of the whole box, the app's memory, the SoC's temperature, and the most
+# framebuffers one plane showed across ten looks (1: the picture on screen never changed).
+MEASURE = """set -- $(head -1 /proc/stat); a=$(($2+$3+$4+$7+$8)); b=$(($a+$5+$6)); s=/tmp/bench.fb; : >$s
+for i in 0 1 2 3 4 5 6 7 8 9; do
+awk '/^plane/{{p=$1}} /fb=/ && $1!="fb=0"{{print p, $1}}' /sys/kernel/debug/dri/*/state >>$s; sleep {pause}; done
+set -- $(head -1 /proc/stat); c=$(($2+$3+$4+$7+$8)); d=$(($c+$5+$6))
+echo $((100*(c-a)/(d-b))) $(awk '/VmRSS/{{print int($2/1024)}}' /proc/$(systemctl show -P MainPID fliks-app)/status) $(($(cat /sys/class/thermal/thermal_zone0/temp)/1000)) $(sort -u $s | cut -d' ' -f1 | uniq -c | sort -rn | awk 'NR==1{{print $1}}'); rm $s"""
+
+
+def session_of(api, file):
+    return next((s for s in api("GET", "/api/system/streams") or [] if s.get("mediaFileId") == file), {})
+
+
+def play_one(api, mpv, lock, target, title, seconds):
+    _, _, media, file, _ = title
+    command = lambda body: api("POST", f"/api/remote/{urllib.parse.quote(target, safe='')}/command", body)
+    row = {}
+    mpv.events.clear()
+    sent = time.monotonic()
+    command({"action": "load", "mediaId": media, "mediaFileId": file, "positionSeconds": 0})
+    mpv.wait("start-file", 30)
+    shown = mpv.wait("playback-restart", 45)
+    wall = time.time() - (time.monotonic() - shown)
+    # `total` includes the up to 2 s the box takes to ask for its commands; `start` does not.
+    row["total_s"] = round(shown - sent, 2)
+    session = session_of(api, file)
+    if session.get("startedAt"):
+        opened = datetime.datetime.fromisoformat(session["startedAt"].replace("Z", "+00:00")).timestamp()
+        row["start_s"] = round(wall - opened, 2)
+    duration = mpv.get("duration") or 0
+    window = min(seconds, max(3, int(duration) - 3)) if duration else seconds
+    read = lambda: (mpv.get("time-pos"), mpv.get("estimated-frame-number"), mpv.get("audio-pts"), time.monotonic())
+    before = read()
+    measured = box(lock, "sh", MEASURE.format(pause=window / 10)).split()
+    after = read()
+    row["cpu_pct"], row["rss_mb"], row["temp_c"] = measured[:3]
+    row["flips"] = int(measured[3]) if len(measured) > 3 else 0
+    took = after[3] - before[3]
+    row["window_s"] = round(took)
+    if before[0] is not None and after[0] is not None:
+        row["speed"] = round((after[0] - before[0]) / took, 2)
+    fps = mpv.get("container-fps")
+    row["fps"] = round(fps, 3) if fps else ""
+    if before[1] is not None and after[1] is not None and fps:
+        row["frames_pct"] = round(100 * (after[1] - before[1]) / (fps * took))
+    moved = before[2] is not None and after[2] is not None and after[2] > before[2]
+    row["sound"] = "yes" if moved and mpv.get("current-ao") not in (None, "null") else "no"
+    for key, name in (("decoder", "hwdec-current"), ("dropped", "frame-drop-count"), ("dec_dropped", "decoder-frame-drop-count"),
+                      ("late", "vo-delayed-frame-count"), ("width", "video-params/w"), ("audio_out", "audio-out-params/channel-count"),
+                      ("avsync_s", "avsync")):
+        row[key] = mpv.get(name)
+    session = session_of(api, file) or session
+    row["method"] = session.get("mode", "")
+    row["reasons"] = ",".join(sorted({str(r.get("flag", r) if isinstance(r, dict) else r)
+                                      for k in ("videoReasons", "audioReasons", "containerReasons") for r in session.get(k) or []}))
+    duration = mpv.get("duration") or duration
+    if duration > 12:
+        for key, at in (("seek_mid_s", duration / 2), ("seek_end_s", duration - 8)):
+            mpv.events.clear()
+            try:
+                command({"action": "seek", "positionSeconds": at})
+                asked = mpv.wait("seek", 15)
+                row[key] = round(mpv.wait("playback-restart", 30) - asked, 2)
+            except RuntimeError as e:
+                row[key], row["error"] = "fail", f"{key}: {e}"
+    switches(api, mpv, command, media, file, row)
+    command({"action": "stop"})
+    return row
+
+
+def switches(api, mpv, command, media, file, row):
+    """One change of audio track and one of subtitle, where the file has a choice."""
+    streams = next((f.get("streamInfo") or {} for f in api("GET", f"/api/media/{media}").get("files", []) if f["id"] == file), {})
+    subtitles = [s for s in api("GET", f"/api/media/{media}/subtitles") or [] if s.get("mediaFileId") in (None, file)]
+    wanted = []
+    if len(streams.get("audio") or []) > 1:
+        wanted.append(("audio_switch", {"action": "audio", "trackId": "audio-1"}, "current-tracks/audio/id"))
+    if subtitles:
+        first = subtitles[0]
+        key = f"emb-{first['streamIndex']}" if first.get("streamIndex") is not None else f"ext-{first['id']}"
+        wanted.append(("sub_switch", {"action": "subtitle", "subtitleId": key}, "current-tracks/sub/id"))
+    for column, body, prop in wanted:
+        command({"action": "seek", "positionSeconds": 2})
+        time.sleep(3)
+        before, path = mpv.get(prop), mpv.get("path")
+        command(body)
+        time.sleep(5)
+        position = mpv.get("time-pos")
+        time.sleep(1)
+        moving = position is not None and (mpv.get("time-pos") or 0) > position
+        # A switch shows as another track, or as a new stream when the server has to convert.
+        changed = mpv.get(prop) not in (None, before) or mpv.get("path") != path
+        row[column] = "stalled" if not moving else "ok" if changed else "no change"
+
+
+def verdict(row, link):
+    faults = []
+    stuck = row.get("flips", 2) < 2 or row.get("speed", 1) < 0.8 or row.get("frames_pct", 100) < 80
+    mute = row.get("sound") == "no" and not row["file"].startswith("no sound")
+    switch = any(row.get(k) in ("stalled", "no change") for k in ("audio_switch", "sub_switch"))
+    if row.get("error") or stuck or mute or switch:
+        faults.append("fails")
+    frames = float(row.get("fps") or 24) * row.get("window_s", 20)
+    if (row.get("dropped") or 0) + (row.get("dec_dropped") or 0) > frames / 100:
+        faults.append("drops frames")
+    if any(isinstance(row.get(k), float) and row[k] > SLOW for k in ("start_s", "seek_mid_s", "seek_end_s")):
+        faults.append("slow")
+    if faults and row["mbps"] > NETWORK_SHARE * link:
+        return "network"
+    return faults[0] if faults else "works"
+
+
+ORDER = ["fails", "drops frames", "slow", "network", "works"]
+COLUMNS = ["verdict", "library", "file", "mbps", "method", "reasons", "decoder", "width", "fps", "start_s", "total_s",
+           "seek_mid_s", "seek_end_s", "speed", "frames_pct", "flips", "dropped", "dec_dropped", "late", "sound", "avsync_s",
+           "audio_out", "audio_switch", "sub_switch", "cpu_pct", "rss_mb", "temp_c", "error"]
+
+
+def report(path, rows, link):
+    """The table, failures first; rewritten after every title so it is there if the run stops."""
+    found = sorted(rows.values(), key=lambda r: (ORDER.index(r["verdict"]), r["library"], r["file"]))
+    counts = ", ".join(f"{sum(r['verdict'] == v for r in found)} {v}" for v in ORDER)
+    lines = ["# Media bench on the box", "", f"Link {link} Mb/s. {len(found)} titles: {counts}.", "",
+             "| " + " | ".join(COLUMNS) + " |", "|" + "---|" * len(COLUMNS)]
+    lines += ["| " + " | ".join(str(r.get(k, "")).replace("|", "/") for k in COLUMNS) + " |" for r in found]
+    path.write_text("\n".join(lines) + "\n")
+
+
+def sign_in(api, folder):
+    """A test config holding the box's own session, so the owner's is never touched."""
+    tokens = api.login()
+    config = pathlib.Path(folder) / "fliks-tv"
+    config.mkdir()
+    session = {"server": f"http://127.0.0.1:{PORT}", "tokens": {k: tokens[k] for k in ("accessToken", "refreshToken")}}
+    for name, content in (("session.json", session), ("settings.json", {"language": "en", "name": "Bench"})):
+        (config / name).write_text(json.dumps(content))
+
+
+def hold_box(api, lock, queue, args, out, link, rows):
+    """One hold: the bench app and sign-in go on, titles play until the time is up, the owner's app comes back."""
+    started = time.monotonic()
+    running = "readlink /proc/$(systemctl show -P MainPID fliks-app)/exe"
+    before = box(lock, "sh", running)
+    forward, zeros = None, rate_server()
+    try:
+        with tempfile.TemporaryDirectory() as config:
+            sign_in(api, config)
+            box(lock, "run", "--release", "--server", f"127.0.0.1:{PORT}", "--config", config)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = f"{tmp}/mpv.sock"
+            # mpv's socket comes here, and the box reaches the zeros of the rate measure.
+            forward = subprocess.Popen(["ssh", "-N", "-o", "BatchMode=yes", "-o", "ControlPath=none", "-o", "ExitOnForwardFailure=yes",
+                                        "-L", f"{path}:/run/fliks/mpv.sock", "-R", f"127.0.0.1:{RATE_PORT}:127.0.0.1:{zeros.server_port}",
+                                        *box_destination()])
+            time.sleep(1.5)
+            if forward.poll() is not None:
+                raise SystemExit("no tunnel to the box")
+            if not link:
+                link.append(link_rate(lock))
+                print(f"link: {link[0]} Mb/s")
+                out.write(f"# link {link[0]} Mb/s\n")
+            mpv = Mpv(path)
+            target = None
+            for _ in range(20):
+                target = next((t for t in api("GET", "/api/remote/targets") if t.get("deviceName") == "Bench"), None)
+                if target:
+                    break
+                time.sleep(1)
+            if not target:
+                raise RuntimeError("the box never showed up as a target")
+            pid = box(lock, "sh", "systemctl show -P MainPID fliks-app")
+            while queue and time.monotonic() - started < HOLD - 150:
+                title = queue.pop(0)
+                row = {"library": title[0], "file": title[1], "mbps": title[4]}
+                lost = False
+                try:
+                    row |= play_one(api, mpv, lock, target["targetId"], title, args.seconds)
+                except Lost as e:
+                    lost, row["error"] = True, f"app gone: {e}"
+                except (RuntimeError, subprocess.TimeoutExpired) as e:
+                    row["error"] = str(e).replace("\t", " ").replace("\n", " ")
+                if not lost and box(lock, "sh", "systemctl show -P MainPID fliks-app") != pid:
+                    lost, row["error"] = True, f"app restarted. {row.get('error', '')}"
+                if lost:
+                    log = box(lock, "sh", "journalctl -u fliks-app --since -60s --no-pager -o cat | "
+                                          "grep -iE 'panic|error|abort|signal|fail|memory' | tail -3; true")
+                    row["error"] += " | " + log.replace("\n", " / ")[:400]
+                row["verdict"] = verdict(row, link[0])
+                if args.shots and row["verdict"] != "works" and not lost:
+                    pathlib.Path(args.shots).mkdir(parents=True, exist_ok=True)
+                    box(lock, "shot", "--video", f"{args.shots}/{title[0]} {title[1]}.png", check=False)
+                if "error" in row and not lost:
+                    try:
+                        api("POST", f"/api/remote/{urllib.parse.quote(target['targetId'], safe='')}/command", {"action": "stop"})
+                    except RuntimeError:
+                        pass
+                rows[title[0], title[1]] = row
+                line = "\t".join(str(row.get(c, "")) for c in COLUMNS)
+                print(line, flush=True)
+                out.write(line + "\n")
+                out.flush()
+                report(pathlib.Path(args.report), rows, link[0])
+                if lost:
+                    break
+                time.sleep(2)
+    finally:
+        zeros.shutdown()
+        zeros.server_close()
+        if forward:
+            forward.terminate()
+        try:
+            box(lock, "restore")
+            now = box(lock, "sh", running)
+            if now != before:
+                raise RuntimeError(f"the box runs {now}, it ran {before}")
+        except RuntimeError as e:
+            raise SystemExit(f"BOX NOT RESTORED: {e}") from None
+
+
+def play(args):
+    api = Api()
+    api.login()
+    queue = [t for t in titles(api) if not args.only or any(o in f"{t[0]}/{t[1]}" for o in args.only)]
+    print(f"{len(queue)} titles")
+    lock_file = pathlib.Path.home() / ".cache/fliks-box.lock"
+    # Built before the box is taken: `box run` then only has to copy it.
+    heavy = shutil.which("fliks-heavy")
+    subprocess.run([*([heavy] if heavy else []), str(BOX.parent / "build-pi.sh"), "-p", "fliks-tv", "--features", "dev"],
+                   env=os.environ | {"PROFILE": "measure"}, check=True)
+    link, rows = [], {}
+    # A stop or a hang-up goes through the `finally` that gives the box back.
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, lambda *_: sys.exit("stopped"))
+    with open(BENCH / "results.tsv", "a") as out:
+        out.write("\t".join(COLUMNS) + "\n")
+        while queue:
+            left = len(queue)
+            with open(lock_file, "a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                hold_box(api, lock, queue, args, out, link, rows)
+            if len(queue) == left:
+                raise SystemExit("no title could be played in a whole hold")
+            time.sleep(120)  # lets the other batches in
+    print(BENCH / "results.tsv")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("setup").add_argument("names", nargs="+")
+    one = commands.add_parser("play")
+    one.add_argument("--seconds", type=int, default=20, help="played before the counters are read")
+    one.add_argument("--report", default=str(BENCH / "media-results.md"), help="the table, rewritten after each title")
+    one.add_argument("--shots", help="a folder for a picture of each title that does not work")
+    one.add_argument("--only", action="append", help="titles whose library/file holds this text; repeatable")
+    commands.add_parser("list")
+    args = parser.parse_args()
+    if args.command == "setup":
+        setup(args.names)
+    elif args.command == "play":
+        play(args)
+    else:
+        api = Api()
+        api.login()
+        for title in titles(api):
+            print(*title, sep="\t")
+
+
+if __name__ == "__main__":
+    main()
