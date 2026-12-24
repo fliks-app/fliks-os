@@ -295,6 +295,8 @@ component Choices inherits Rectangle {
     // Audio and Subtitles: the tracks under one heading, their settings at the bottom.
     private property <bool> grouped: PlayerData.menu == 1 || PlayerData.menu == 2;
     private property <length> settings-y: 724px - PlayerData.settings.length * 80px;
+    // Grouped, the list ends halfway down the next track, which shows there are more.
+    private property <length> list-height: PlayerData.menu-visible * 80px + (root.grouped ? 36px : -8px);
     background: Theme.s1;
     border-radius: Theme.radius-field;
     clip: true;
@@ -321,7 +323,7 @@ component Choices inherits Rectangle {
             x: 0;
             y: root.grouped ? 44px : 0;
             width: parent.width;
-            height: PlayerData.menu-visible * 80px - 8px;
+            height: root.list-height;
             clip: true;
             Rectangle {
                 x: 0;
@@ -339,7 +341,7 @@ component Choices inherits Rectangle {
         }
         if PlayerData.settings.length > 0: Rectangle {
             x: 30px;
-            y: root.settings-y - 62px;
+            y: 44px + root.list-height;
             width: parent.width - 60px;
             height: 2px;
             background: Theme.track.with-alpha(0.5);
