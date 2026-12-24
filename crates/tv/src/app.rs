@@ -657,14 +657,25 @@ impl App {
         self.booting || self.started.elapsed() >= NETWORK_WAIT
     }
 
+    /// Something says the server may be back: the page on screen forgets its long delay.
+    pub(super) fn ask_again(&mut self, delay: Duration) {
+        let top = self.nav.top_mut().filter(|e| matches!(e.failure, 1 | 3)).map(|e| {
+            e.tries = 0;
+            e.id
+        });
+        if let Some(id) = top {
+            self.retry_later(id, delay);
+        }
+    }
+
     /// An unreachable page loads again by itself once it is the one on screen.
     pub fn retry_later(&mut self, id: u64, delay: Duration) {
         let Some(entry) = self.nav.get_mut(id) else { return };
         entry.retry.start(TimerMode::SingleShot, delay, move || {
             with(|a| {
-                // Nothing is asked in standby.
-                if a.standby.asleep || a.playing.is_some() || a.nav.top().is_none_or(|e| e.id != id) {
-                    return a.retry_later(id, delay);
+                // Nothing is asked in standby, but the boot goes on: it is what keeps an update.
+                if a.standby.asleep && a.booting || a.playing.is_some() || a.nav.top().is_none_or(|e| e.id != id) {
+                    return a.retry_later(id, delay.max(RETRY));
                 }
                 a.cx.images.retry_failed();
                 a.load();
@@ -702,7 +713,7 @@ impl App {
             }
             let _ = slint::invoke_from_event_loop(move || {
                 with(|a| {
-                    if a.playing.is_none() && a.nav.top().is_some_and(|e| e.id == id) {
+                    if a.playing.is_none() && a.confirm.is_none() && a.nav.top().is_some_and(|e| e.id == id) {
                         a.open(Box::new(NetworkStep::lost()), Transition::Forward);
                     }
                 });
@@ -1099,10 +1110,16 @@ fn blames_wifi(page_in_the_way: bool, portal: impl FnOnce() -> bool) -> bool {
     page_in_the_way && portal()
 }
 
+/// A silent server holds a release for long: past this, the account changes anyway.
+const RELEASE_WAIT: Duration = Duration::from_secs(5);
+
 /// Runs `work` on a thread of its own, once what played is released.
 fn after_release(closing: Vec<JoinHandle<()>>, work: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
-        closing.into_iter().for_each(|c| drop(c.join()));
+        let asked = Instant::now();
+        while asked.elapsed() < RELEASE_WAIT && !closing.iter().all(JoinHandle::is_finished) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         work();
     });
 }
