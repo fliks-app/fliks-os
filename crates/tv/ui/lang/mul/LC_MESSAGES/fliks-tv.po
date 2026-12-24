@@ -14,7 +14,7 @@ msgid "Bring the remote close to the TV."
 msgstr "Rapprochez la télécommande de la TV.\nBring the remote close to the TV."
 
 msgid "Hold its pairing button (often Home, 10 s)."
-msgstr "Maintenez sa touche d’association (souvent Accueil, 10 s).\nHold its pairing button (often Home, 10 s)."
+msgstr "Maintenez sa touche de connexion (souvent Accueil, 10 s).\nHold its pairing button (often Home, 10 s)."
 
 msgid "Remote reset? Press OK on the TV’s remote"
 msgstr "Télécommande réinitialisée ? Appuyez sur OK sur celle de la TV\nRemote reset? Press OK on the TV’s remote"
@@ -34,17 +34,17 @@ msgstr "Mot de passe incorrect · Wrong password"
 msgid "Network not found"
 msgstr "Réseau introuvable · Network not found"
 
-msgid "No address received"
-msgstr "Aucune adresse reçue · No address received"
+msgid "Restart your router"
+msgstr "Redémarrez votre box Internet · Restart your router"
 
 msgid "Connection failed"
 msgstr "Connexion impossible · Connection failed"
 
-msgid "Server unreachable"
-msgstr "Serveur injoignable · Server unreachable"
+msgid "Fliks is not answering"
+msgstr "Fliks ne répond pas · Fliks is not answering"
 
-msgid "Sign-in not approved"
-msgstr "Connexion non approuvée · Sign-in not approved"
+msgid "Account not linked"
+msgstr "Compte non relié · Account not linked"
 
 msgid "Update the app"
 msgstr "Mettez l’application à jour · Update the app"
@@ -52,8 +52,8 @@ msgstr "Mettez l’application à jour · Update the app"
 msgid "Bring your phone closer"
 msgstr "Rapprochez votre téléphone · Bring your phone closer"
 
-msgid "Too many codes"
-msgstr "Trop de codes · Too many codes"
+msgid "Too many tries"
+msgstr "Trop d’essais · Too many tries"
 
 msgid "Time is up"
 msgstr "Temps écoulé · Time is up"
@@ -74,7 +74,7 @@ msgid "In Settings, tap “Add a Fliks device”."
 msgstr "Dans Paramètres, touchez « Ajouter un appareil Fliks ».\nIn Settings, tap “Add a Fliks device”."
 
 msgid "Remote: hold Home (or its pairing button)"
-msgstr "Télécommande : maintenez Accueil (ou sa touche d’association)\nRemote: hold Home (or its pairing button)"
+msgstr "Télécommande : maintenez Accueil (ou sa touche de connexion)\nRemote: hold Home (or its pairing button)"
 
 msgid "Enter this code on your phone"
 msgstr "Saisissez ce code sur votre téléphone\nEnter this code on your phone"
@@ -124,20 +124,20 @@ msgstr "Recommencer · Start again"
 msgid "Connecting…"
 msgstr "Connexion… · Connecting…"
 
-msgid "No answer"
-msgstr "Pas de réponse · No answer"
+msgid "The network is not answering. Try again"
+msgstr "Le réseau ne répond pas. Réessayez · The network is not answering. Try again"
 
-msgid "Connection refused"
-msgstr "Connexion refusée · Connection refused"
+msgid "Could not connect. Check the password"
+msgstr "Connexion impossible. Vérifiez le mot de passe · Could not connect. Check the password"
 
 msgid "Network not supported"
 msgstr "Réseau non pris en charge · Network not supported"
 
-msgid "Wi-Fi unavailable"
-msgstr "Wi-Fi indisponible · Wi-Fi unavailable"
+msgid "No Wi-Fi here. Plug in a network cable"
+msgstr "Pas de Wi-Fi ici. Branchez un câble réseau · No Wi-Fi here. Plug in a network cable"
 
-msgid "That did not work"
-msgstr "Cela n’a pas fonctionné · That did not work"
+msgid "It failed. Try again"
+msgstr "Échec. Réessayez · It failed. Try again"
 
 msgid "Cancelled"
 msgstr "Annulé · Cancelled"
@@ -151,9 +151,6 @@ msgstr "Adresse non valide · Invalid address"
 msgid "Searching…"
 msgstr "Recherche… · Searching…"
 
-msgid "Pairing…"
-msgstr "Association… · Pairing…"
-
 msgid "Type {} on the keyboard, then Enter"
 msgstr "Tapez {0} sur le clavier, puis Entrée · Type {0} on the keyboard, then Enter"
 
@@ -163,20 +160,20 @@ msgstr "Presque prêt… · Almost ready…"
 msgid "Ready"
 msgstr "Prêt · Ready"
 
-msgid "Buttons not received. Try again"
-msgstr "Touches non reçues. Réessayez · Buttons not received. Try again"
+msgid "The remote is not answering. Try again"
+msgstr "La télécommande ne répond pas. Réessayez · The remote is not answering. Try again"
 
 msgid "Could not connect"
 msgstr "Connexion impossible · Could not connect"
 
-msgid "Pairing refused"
-msgstr "Association refusée · Pairing refused"
+msgid "Could not connect. Try again"
+msgstr "Connexion impossible. Réessayez · Could not connect. Try again"
 
-msgid "Another pairing is running"
-msgstr "Une association est déjà en cours · Another pairing is running"
+msgid "Please wait, connecting"
+msgstr "Patientez, connexion en cours · Please wait, connecting"
 
-msgid "Your only remote: add another first"
-msgstr "Votre seule télécommande : ajoutez-en une autre · Your only remote: add another first"
+msgid "Your only remote: connect another first"
+msgstr "Votre seule télécommande : connectez-en une autre · Your only remote: connect another first"
 
 msgid "No device found"
 msgstr "Aucun appareil trouvé · No device found"
@@ -184,5 +181,11 @@ msgstr "Aucun appareil trouvé · No device found"
 msgid "Saved"
 msgstr "Enregistré · Saved"
 
-msgid "Arrows, OK and Back need a button"
-msgstr "Il faut une touche pour les flèches, OK et Retour · Arrows, OK and Back need a button"
+msgid "OK again: back to the original buttons"
+msgstr "Encore OK : revenir aux touches d’origine · OK again: back to the original buttons"
+
+msgid "Or plug a network cable into the box"
+msgstr "Ou branchez un câble réseau à la box · Or plug a network cable into the box"
+
+msgid "Arrows, OK and Back are required"
+msgstr "Flèches, OK et Retour obligatoires · Arrows, OK and Back are required"

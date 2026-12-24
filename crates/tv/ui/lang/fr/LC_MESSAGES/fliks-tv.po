@@ -131,9 +131,6 @@ msgstr "Se déconnecter"
 msgid "Remote connected"
 msgstr "Télécommande connectée"
 
-msgid "That did not work"
-msgstr "Cela n’a pas fonctionné"
-
 msgid "Network"
 msgstr "Réseau"
 
@@ -142,12 +139,6 @@ msgstr "Paramètres"
 
 msgid "Fliks server"
 msgstr "Serveur Fliks"
-
-msgid "Other network"
-msgstr "Autre réseau"
-
-msgid "Device name"
-msgstr "Nom de l’appareil"
 
 msgid "Language"
 msgstr "Langue"
@@ -166,9 +157,6 @@ msgstr "Adresse IP"
 
 msgid "Advanced"
 msgstr "Avancé"
-
-msgid "Add a device"
-msgstr "Ajouter un appareil"
 
 msgid "Rename"
 msgstr "Renommer"
@@ -208,12 +196,6 @@ msgstr "Non pris en charge"
 
 msgid "Saved"
 msgstr "Enregistré"
-
-msgid "Reachable"
-msgstr "Joignable"
-
-msgid "Unreachable"
-msgstr "Injoignable"
 
 msgid "Connecting…"
 msgstr "Connexion…"
@@ -268,9 +250,6 @@ msgstr "Automatique"
 msgid "Fixed address"
 msgstr "Adresse fixe"
 
-msgid "Connection"
-msgstr "Connexion"
-
 msgid "Wi-Fi networks"
 msgstr "Réseaux Wi-Fi"
 
@@ -286,20 +265,11 @@ msgstr "Autres appareils"
 msgid "Server and account"
 msgstr "Serveur et compte"
 
-msgid "This device"
-msgstr "Cet appareil"
-
 msgid "{}%"
 msgstr "{} %"
 
-msgid "Connect"
-msgstr "Se connecter"
-
 msgid "Forget"
 msgstr "Oublier"
-
-msgid "Set up buttons"
-msgstr "Régler les touches"
 
 msgid "Done"
 msgstr "Terminé"
@@ -316,20 +286,8 @@ msgstr "Mot de passe incorrect"
 msgid "Network not found"
 msgstr "Réseau introuvable"
 
-msgid "No address received"
-msgstr "Aucune adresse reçue"
-
-msgid "No answer"
-msgstr "Pas de réponse"
-
-msgid "Connection refused"
-msgstr "Connexion refusée"
-
 msgid "Network not supported"
 msgstr "Réseau non pris en charge"
-
-msgid "Wi-Fi unavailable"
-msgstr "Wi-Fi indisponible"
 
 msgid "Cancelled"
 msgstr "Annulé"
@@ -340,9 +298,6 @@ msgstr "Le Wi-Fi est désactivé"
 msgid "Invalid address"
 msgstr "Adresse non valide"
 
-msgid "Pairing…"
-msgstr "Association…"
-
 msgid "Type {} on the keyboard, then Enter"
 msgstr "Tapez {} sur le clavier, puis Entrée"
 
@@ -352,20 +307,8 @@ msgstr "Presque prêt…"
 msgid "Ready"
 msgstr "Prêt"
 
-msgid "Buttons not received. Try again"
-msgstr "Touches non reçues. Réessayez"
-
 msgid "Could not connect"
 msgstr "Connexion impossible"
-
-msgid "Pairing refused"
-msgstr "Association refusée"
-
-msgid "Another pairing is running"
-msgstr "Une association est déjà en cours"
-
-msgid "Your only remote: add another first"
-msgstr "Votre seule télécommande : ajoutez-en une autre"
 
 msgid "No device found"
 msgstr "Aucun appareil trouvé"
@@ -460,23 +403,14 @@ msgstr "Rapprochez la télécommande de la TV."
 msgid "{} of {}"
 msgstr "{} sur {}"
 
-msgid "Wait to skip. Hold a button to cancel."
-msgstr "Attendez pour passer. Maintenez une touche pour annuler."
-
 msgid "Connection failed"
 msgstr "Connexion impossible"
-
-msgid "Sign-in not approved"
-msgstr "Connexion non approuvée"
 
 msgid "Update the app"
 msgstr "Mettez l’application à jour"
 
 msgid "Bring your phone closer"
 msgstr "Rapprochez votre téléphone"
-
-msgid "Too many codes"
-msgstr "Trop de codes"
 
 msgid "Time is up"
 msgstr "Temps écoulé"
@@ -505,14 +439,6 @@ msgstr "Configurez avec la télécommande"
 msgid "Start again"
 msgstr "Recommencer"
 
-msgid "Arrows, OK and Back need a button"
-msgstr "Il faut une touche pour les flèches, OK et Retour"
-
-msgid "Reset"
-msgstr "Réinitialiser"
-
-msgid "Add"
-msgstr "Ajouter"
 msgid "Off"
 msgstr "Aucun"
 
@@ -566,8 +492,6 @@ msgstr "La lecture s’est interrompue"
 
 msgid "Playing on another device"
 msgstr "Lecture reprise sur un autre appareil"
-
-
 
 msgid "In use on {}"
 msgstr "En cours sur {}"
@@ -1092,7 +1016,7 @@ msgid "Connect your remote"
 msgstr "Connectez votre télécommande"
 
 msgid "Hold its pairing button (often Home, 10 s)."
-msgstr "Maintenez sa touche d’association (souvent Accueil, 10 s)."
+msgstr "Maintenez sa touche de connexion (souvent Accueil, 10 s)."
 
 msgid "Or press OK on the TV’s remote"
 msgstr "Ou appuyez sur OK sur celle de la TV"
@@ -1101,7 +1025,7 @@ msgid "TV remote not answering? Turn on Anynet+, Simplink or Bravia Sync"
 msgstr "La télécommande de la TV ne répond pas ? Activez Anynet+, Simplink ou Bravia Sync"
 
 msgid "Remote: hold Home (or its pairing button)"
-msgstr "Télécommande : maintenez Accueil (ou sa touche d’association)"
+msgstr "Télécommande : maintenez Accueil (ou sa touche de connexion)"
 
 msgid "Enter this number on the phone"
 msgstr "Saisissez ce nombre sur le téléphone"
@@ -1114,3 +1038,78 @@ msgstr "Télécommande réinitialisée ? Appuyez sur OK sur celle de la TV"
 
 msgid "{} s left"
 msgstr "Encore {} s"
+
+msgid "Restart your router"
+msgstr "Redémarrez votre box Internet"
+
+msgid "The network is not answering. Try again"
+msgstr "Le réseau ne répond pas. Réessayez"
+
+msgid "Could not connect. Check the password"
+msgstr "Connexion impossible. Vérifiez le mot de passe"
+
+msgid "No Wi-Fi here. Plug in a network cable"
+msgstr "Pas de Wi-Fi ici. Branchez un câble réseau"
+
+msgid "It failed. Try again"
+msgstr "Échec. Réessayez"
+
+msgid "The remote is not answering. Try again"
+msgstr "La télécommande ne répond pas. Réessayez"
+
+msgid "Could not connect. Try again"
+msgstr "Connexion impossible. Réessayez"
+
+msgid "Please wait, connecting"
+msgstr "Patientez, connexion en cours"
+
+msgid "Your only remote: connect another first"
+msgstr "Votre seule télécommande : connectez-en une autre"
+
+msgid "Arrows, OK and Back are required"
+msgstr "Flèches, OK et Retour obligatoires"
+
+msgid "OK again: back to the original buttons"
+msgstr "Encore OK : revenir aux touches d’origine"
+
+msgid "Or plug a network cable into the box"
+msgstr "Ou branchez un câble réseau à la box"
+
+msgid "Account not linked"
+msgstr "Compte non relié"
+
+msgid "Too many tries"
+msgstr "Trop d’essais"
+
+msgid "Box name"
+msgstr "Nom de la box"
+
+msgid "Connect a device"
+msgstr "Connecter un appareil"
+
+msgid "This box"
+msgstr "Cette box"
+
+msgid "Answering"
+msgstr "Répond"
+
+msgid "Not answering"
+msgstr "Ne répond pas"
+
+msgid "Hidden network"
+msgstr "Réseau masqué"
+
+msgid "Buttons"
+msgstr "Touches"
+
+msgid "Original buttons"
+msgstr "Touches d’origine"
+
+msgid "No such button? Wait"
+msgstr "Touche absente ? Attendez"
+
+msgid "Connect"
+msgstr "Connecter"
+
+msgid "Reset"
+msgstr "Réinitialiser"

@@ -79,6 +79,8 @@ impl BluetoothPane {
             }
             Some(Item::Add) => cx.cmds.push(Cmd::Open(Box::new(AddPage::new()))),
             Some(Item::Learn) => cx.cmds.push(Cmd::Open(Box::new(LearnPage::default()))),
+            // Asked first: it can take away the only OK or Back.
+            Some(Item::Reset) if self.note != Note::ResetAgain => self.note = Note::ResetAgain,
             Some(Item::Reset) => {
                 let mut maps = cx.maps.write().unwrap_or_else(|e| e.into_inner());
                 self.inputs.iter().for_each(|i| maps.reset(i.id));

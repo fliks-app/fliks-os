@@ -499,7 +499,9 @@ impl App {
 
     fn show_toast(&mut self, toast: i32) {
         self.toast = (toast, true);
-        self.toast_timer.start(TimerMode::SingleShot, Duration::from_millis(2500), || with(|a| a.toast.1 = false));
+        // A failure takes longer to read than "Remote connected".
+        let shown = Duration::from_millis(if toast == 2 { 6000 } else { 2500 });
+        self.toast_timer.start(TimerMode::SingleShot, shown, || with(|a| a.toast.1 = false));
     }
 
     fn run_commands(&mut self) {

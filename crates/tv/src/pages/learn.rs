@@ -1,6 +1,6 @@
 //! "Set up buttons": each key is asked for in turn, and the button pressed is kept for it.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fliks_core::focus::Key;
 use fliks_system::input::{Action, Event};
@@ -13,17 +13,17 @@ use crate::{AppWindow, Note, Screen, WelcomeData};
 const KEYS: [Key; 11] =
     [Key::Up, Key::Down, Key::Left, Key::Right, Key::Ok, Key::Back, Key::Home, Key::Menu, Key::PlayPause, Key::Rewind, Key::Forward];
 /// Without a press for this long, the key is skipped.
-const IDLE: Duration = Duration::from_secs(8);
-/// Repeats of a held button that mean "cancel".
-const HELD: u32 = 3;
+const IDLE: Duration = Duration::from_secs(20);
+/// A button held this long means "cancel".
+const HELD: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 pub struct LearnPage {
     at: usize,
     /// The remote being set up: the first one that sends a button.
     device: Option<DeviceId>,
-    pressed: Option<u16>,
-    repeats: u32,
+    /// The button down, and since when.
+    pressed: Option<(u16, Instant)>,
     learnt: Vec<(u16, Key)>,
     timer: Timer,
     over: bool,
@@ -108,19 +108,18 @@ impl Page for LearnPage {
         }
         match action {
             Action::Press => {
-                (self.pressed, self.repeats) = (Some(code), 0);
+                self.pressed = Some((code, Instant::now()));
                 self.wait(cx);
             }
             Action::Repeat => {
-                self.repeats += 1;
-                if self.repeats == HELD {
+                if self.pressed.is_some_and(|(_, since)| since.elapsed() >= HELD) {
                     self.over = true;
                     cx.cmds.push(Cmd::Back);
                 }
             }
             Action::Release => {
                 // A release without its press is the button that opened this page.
-                if self.pressed.take() == Some(code) && !self.learnt.iter().any(|l| l.0 == code) {
+                if self.pressed.take().is_some_and(|(down, _)| down == code) && !self.learnt.iter().any(|l| l.0 == code) {
                     self.device = Some(device);
                     self.learnt.push((code, KEYS[self.at]));
                     self.advance(cx);
