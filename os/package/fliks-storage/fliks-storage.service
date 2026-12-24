@@ -16,7 +16,7 @@ LimitCORE=0
 UMask=0077
 # What it mounts must be seen by the others: nothing here may give it a mount namespace of its own.
 NoNewPrivileges=yes
-CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_OVERRIDE CAP_CHOWN
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER
 RestrictNamespaces=yes
 RestrictSUIDSGID=yes
 RestrictRealtime=yes

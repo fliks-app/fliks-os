@@ -81,7 +81,7 @@ pub fn delete(server: &Path) -> Result<(), Error> {
 }
 
 fn delete_stopped(bus: &zbus::blocking::Connection, server: &Path) -> Result<(), Error> {
-    remove(Path::new(OFFERS)).map_err(failed)?;
+    fs::remove_dir_all(OFFERS).or_else(absent).map_err(failed)?;
     set(server, false)?;
     stop(bus, FILES)?;
     // At once for whoever looks: a power cut leaves no half of a server.
@@ -109,12 +109,51 @@ pub fn clear(server: &Path) -> io::Result<()> {
     remove(&deleted(server))
 }
 
+/// The factory reset, before anything has started.
+pub fn reset(server: &Path) -> io::Result<()> {
+    remove(server).and(clear(server))
+}
+
 fn deleted(server: &Path) -> std::path::PathBuf {
     server.with_extension("deleted")
 }
 
+/// All that can go goes, whatever a broken server left: its folders come up one by one, so no depth stops it.
+/// Only for a folder of root's, with nobody left to write in it.
 fn remove(folder: &Path) -> io::Result<()> {
-    fs::remove_dir_all(folder).or_else(absent)
+    let (mut done, mut todo, mut name) = (Ok(()), vec![folder.to_path_buf()], 0u64);
+    while let Some(dir) = todo.pop() {
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) => {
+                done = done.and(absent(error));
+                continue;
+            }
+        };
+        for entry in entries {
+            let tried = entry.and_then(|entry| {
+                let path = entry.path();
+                if !entry.file_type()?.is_dir() {
+                    return fs::remove_file(path);
+                }
+                if dir == folder {
+                    todo.push(path);
+                    return Ok(());
+                }
+                let mut up = folder.join(name.to_string());
+                while up.symlink_metadata().is_ok() {
+                    name += 1;
+                    up = folder.join(name.to_string());
+                }
+                fs::rename(path, &up).map(|()| todo.push(up))
+            });
+            done = done.and(tried);
+        }
+        if dir != folder {
+            done = done.and(fs::remove_dir(&dir));
+        }
+    }
+    done.and_then(|()| fs::remove_dir(folder).or_else(absent))
 }
 
 fn absent(error: io::Error) -> io::Result<()> {
@@ -157,6 +196,38 @@ fn ids(passwd: &str, user: &str) -> Option<(u32, u32)> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    #[test]
+    fn a_server_goes_whatever_it_left() {
+        let top = std::env::temp_dir().join(format!("fliks-remove-{}", std::process::id()));
+        let _ = super::remove(&top);
+        let deep = top.join("server/app");
+        fs::create_dir_all(top.join("server/shares")).unwrap();
+        fs::write(top.join("server/shares/nas"), "password").unwrap();
+        fs::write(top.join("film"), "").unwrap();
+        fs::create_dir_all(&deep).unwrap();
+        std::os::unix::fs::symlink(&top, deep.join("link")).unwrap();
+        // Named as the folders that come up are.
+        fs::create_dir_all(top.join("server/0/x/0")).unwrap();
+        // Deeper than a path can say, and than files can be open: made from the inside, each one moved into the next.
+        let (chain, next) = (top.join("chain"), top.join("next"));
+        fs::create_dir(&chain).unwrap();
+        for _ in 0..5000 {
+            fs::create_dir(&next).unwrap();
+            fs::rename(&chain, next.join("d")).unwrap();
+            fs::rename(&next, &chain).unwrap();
+        }
+        fs::rename(&chain, deep.join("d")).unwrap();
+
+        super::reset(&top.join("server")).unwrap();
+        assert!(!top.join("server").exists() && top.join("film").exists());
+        super::remove(&top).unwrap();
+        super::remove(&top).unwrap();
+        assert!(!Path::new(&top).exists());
+    }
+
     #[test]
     fn a_user_is_found_by_its_whole_name() {
         let passwd = "fliks-server-old:x:1:2::/:/bin/false\nfliks-server:x:971:972::/:/bin/false\n";

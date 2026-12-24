@@ -4,9 +4,9 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d)
 trap 'chmod -R u+w "$t"; rm -rf "$t"' EXIT
-mkdir -p "$t/fliks/config/fliks-tv" "$t/nm/connections" "$t/bluetooth/AA" "$t/server/shares" "$t/update" "$t/lost+found"
+mkdir -p "$t/fliks/config/fliks-tv" "$t/nm/connections" "$t/bluetooth/AA" "$t/server/shares" "$t/server.deleted/shares" "$t/update" "$t/lost+found"
 touch "$t/fliks/config/fliks-tv/session.json" "$t/nm/connections/home" "$t/update/state"
-touch "$t/server/shares/nas" "$t/fliks/.asoundrc" "$t/fliks/config/.hidden"
+touch "$t/server/shares/nas" "$t/server.deleted/shares/nas" "$t/fliks/.asoundrc" "$t/fliks/config/.hidden"
 # What a disk check recovered, and the dev image's logs: names and addresses.
 touch "$t/lost+found/#12" "$t/boot.log" "$t/boot.1.log"
 # The image's BusyBox has no `find -delete`.
@@ -15,14 +15,16 @@ printf '#!/bin/sh\nfor a in "$@"; do [ "$a" != -delete ] || exit 1; done\nexec %
 # The trim counts only after a sync of the erasing, and with the request still there.
 printf '#!/bin/sh\n[ -e "%s/nm/connections/home" ] || : >"%s/synced"\n' "$t" "$t" > "$t/bin/sync"
 printf '#!/bin/sh\n[ -e "%s/synced" ] && [ -e "%s/fliks/reset" ] && echo "$@" >>"%s/trimmed"\n' "$t" "$t" "$t" > "$t/bin/fstrim"
-chmod +x "$t/bin/find" "$t/bin/sync" "$t/bin/fstrim"
-reset() { PATH=$t/bin:$PATH FLIKS_DATA=$t sh "$here/../board/common/rootfs/usr/libexec/fliks-reset"; }
+# The helper's own test deletes what a broken server leaves.
+printf '#!/bin/sh\n[ "$1" = reset ] && exec /bin/rm -rf "$2" "$2.deleted"\n' > "$t/bin/storage"
+chmod +x "$t/bin/find" "$t/bin/sync" "$t/bin/fstrim" "$t/bin/storage"
+reset() { PATH=$t/bin:$PATH FLIKS_DATA=$t FLIKS_STORAGE=$t/bin/storage sh "$here/../board/common/rootfs/usr/libexec/fliks-reset"; }
 reset
 [ -e "$t/nm/connections/home" ] || { echo "FAIL: erased without being asked"; exit 1; }
 touch "$t/fliks/reset"
 reset
 [ -z "$(find "$t/fliks" "$t/nm/connections" "$t/bluetooth" "$t/lost+found" -mindepth 1)" ] || { echo "FAIL: something is left"; exit 1; }
-[ ! -e "$t/server" ] || { echo "FAIL: the server is left"; exit 1; }
+[ ! -e "$t/server" ] && [ ! -e "$t/server.deleted" ] || { echo "FAIL: the server is left"; exit 1; }
 [ -e "$t/update/state" ] && [ ! -e "$t/fliks/reset" ] || { echo "FAIL: update state or flag"; exit 1; }
 [ ! -e "$t/fliks/reset-failed" ] || { echo "FAIL: said it failed"; exit 1; }
 [ ! -e "$t/boot.log" ] && [ ! -e "$t/boot.1.log" ] || { echo "FAIL: logs left"; exit 1; }
@@ -56,4 +58,10 @@ reset 2>/dev/null
 # Root erases it all the same.
 [ "$(id -u)" = 0 ] || [ -e "$t/fliks/reset-failed" ] || { echo "FAIL: nothing said"; exit 1; }
 [ ! -e "$t/fliks/reset" ] || { echo "FAIL: request left behind"; exit 1; }
+
+# A server that cannot be deleted: the rest goes, and the app is told.
+mkdir -p "$t/server" "$t/fliks/config"; touch "$t/fliks/reset" "$t/fliks/config/session.json"
+printf '#!/bin/sh\nexit 1\n' > "$t/bin/storage"
+reset
+[ -e "$t/fliks/reset-failed" ] && [ ! -e "$t/fliks/config/session.json" ] || { echo "FAIL: a server left in silence"; exit 1; }
 echo "ok: factory reset"
