@@ -22,6 +22,8 @@ const SMALL: u64 = 64 << 10;
 const WHOLE_DOWNLOAD: Duration = Duration::from_secs(15 * 60);
 /// A server that stalls here must not outlast the trial of a new system.
 const MANIFEST_DOWNLOAD: Duration = Duration::from_secs(60);
+/// The longest a server that is preparing the bundle is left alone.
+const LONGEST_WAIT: u64 = 15 * 60;
 /// After a download that got nowhere.
 const HOLD: u64 = 3600;
 
@@ -366,6 +368,7 @@ fn advance(cfg: &Config, now: &Now, mem: &mut Memory, asked: bool) -> io::Result
                     if fs::read(&offer).ok().as_deref() != Some(&*m.text) {
                         forget();
                         mem.verified = false;
+                        mem.held_until = 0;
                     }
                     fs::write(&offer, &m.text)?;
                     fs::write(&offer_sig, sig)?;
@@ -400,22 +403,28 @@ fn advance(cfg: &Config, now: &Now, mem: &mut Memory, asked: bool) -> io::Result
             return Ok(());
         }
         let before = have.unwrap_or(0);
-        if let Err(reason) = fetch(&b, &m, &part, now.app_failed) {
-            if reason == "playing" {
-                return status(cfg, "idle", &m.version, "");
+        match fetch(&b, &m, &part, now.app_failed) {
+            Ok(None) => mem.verified = true,
+            // No error: the server is still bringing the bundle over.
+            Ok(Some(wait)) => {
+                mem.held_until = now.uptime + wait;
+                return status(cfg, "checking", &m.version, "");
             }
-            eprintln!("<4>fliks-fetch: {} {reason}", m.version);
-            // A wrong bundle waits for the next check: anyone on the path can send one.
-            if matches!(reason, "corrupted" | "oversized") {
-                forget();
-            } else if reason == "download" && fs::metadata(&part).map_or(0, |f| f.len()) <= before {
-                mem.held_until = now.uptime + HOLD;
+            Err("playing") => return status(cfg, "idle", &m.version, ""),
+            Err(reason) => {
+                eprintln!("<4>fliks-fetch: {} {reason}", m.version);
+                // A wrong bundle waits for the next check: anyone on the path can send one.
+                if matches!(reason, "corrupted" | "oversized") {
+                    take(&part);
+                    mem.held_until = mem.next_check;
+                } else if reason == "download" && fs::metadata(&part).map_or(0, |f| f.len()) <= before {
+                    mem.held_until = now.uptime + HOLD;
+                }
+                // "Update now" does not retry every minute what cannot work.
+                mem.now &= reason == "download";
+                return status(cfg, "error", &m.version, &format!("reason={reason}\n"));
             }
-            // "Update now" does not retry every minute what cannot work.
-            mem.now &= reason == "download";
-            return status(cfg, "error", &m.version, &format!("reason={reason}\n"));
         }
-        mem.verified = true;
     }
     status(cfg, "ready", &m.version, "")?;
 
@@ -433,7 +442,8 @@ fn advance(cfg: &Config, now: &Now, mem: &mut Memory, asked: bool) -> io::Result
 }
 
 /// Completes `part` from the manifest's address, then from the server, and checks it.
-fn fetch(b: &Device, m: &Manifest, part: &Path, app_failed: bool) -> Result<(), Reason> {
+/// `Some` is how long a server that is still preparing the bundle asks to wait.
+fn fetch(b: &Device, m: &Manifest, part: &Path, app_failed: bool) -> Result<Option<u64>, Reason> {
     let have = || fs::metadata(part).map_or(0, |f| f.len());
     if have() > m.size {
         take(part);
@@ -444,12 +454,18 @@ fn fetch(b: &Device, m: &Manifest, part: &Path, app_failed: bool) -> Result<(), 
     if disk.f_bavail.saturating_mul(disk.f_frsize) < wanted {
         return Err("space");
     }
+    let mut preparing = None;
     for server in [false, true] {
         let from = have();
         if from == m.size {
             break;
         }
-        let res = if server { b.server_get("bundle", from, WHOLE_DOWNLOAD) } else { b.internet(&m.url, from, WHOLE_DOWNLOAD) };
+        // The server's copy is named by version: a resumed part never mixes two.
+        let res = if server {
+            b.server_get(&format!("bundle?version={}", m.version), from, WHOLE_DOWNLOAD)
+        } else {
+            b.internet(&m.url, from, WHOLE_DOWNLOAD)
+        };
         let Some(res) = res else { continue };
         let append = match res.status().as_u16() {
             206 => true,
@@ -458,18 +474,22 @@ fn fetch(b: &Device, m: &Manifest, part: &Path, app_failed: bool) -> Result<(), 
                 take(part);
                 continue;
             }
+            503 if server => {
+                preparing = res.headers().get("retry-after").and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+                continue;
+            }
             _ => continue,
         };
         receive(b.cfg, m, part, res.into_body().into_reader(), append, app_failed)?;
     }
     if have() != m.size {
-        return Err("download");
+        return preparing.map(|wait| Some(wait.min(LONGEST_WAIT))).ok_or("download");
     }
     if !intact(m, part) {
         take(part);
         return Err("corrupted");
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Appends what comes, never past the signed size. A cut keeps what arrived.
