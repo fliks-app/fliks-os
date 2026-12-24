@@ -303,7 +303,11 @@ pub fn remote_key(key: Key) -> RemoteKey {
         Key::PlayPause | Key::Play | Key::Pause => RemoteKey::Play,
         Key::Rewind => RemoteKey::Rewind,
         Key::Forward => RemoteKey::Forward,
-        Key::VolumeUp | Key::VolumeDown | Key::Mute | Key::Power | Key::Stop => RemoteKey::None,
+        Key::VolumeUp => RemoteKey::VolumeUp,
+        Key::VolumeDown => RemoteKey::VolumeDown,
+        Key::Mute => RemoteKey::Mute,
+        Key::Power => RemoteKey::Power,
+        Key::Stop => RemoteKey::None,
     }
 }
 
