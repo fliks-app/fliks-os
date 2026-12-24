@@ -3,28 +3,29 @@ import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
 import { Icon, Label, Languages } from "basics.slint";
 import { Button } from "button.slint";
+import { KeyName, RemoteKey } from "remote.slint";
 
 export enum RowKind { card, item, header }
 export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, language, name, address, gateway, dns, mode, version, film, show, disc, song, playlist, screen, speaker, collection, heart, history }
-export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output, audio-track, subtitles, tv, time, updates, help, episodes, accepts, adjustments }
+export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output, audio-track, subtitles, tv, time, updates, help, episodes, actions, adjustments }
 export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
-    reachable, unreachable, auto, fixed, going-back, replay, hides-spoilers,
+    reachable, unreachable, auto, fixed, going-back, replay, hides-spoilers, set-on, asks-then-sleeps, asks-then-stops,
 }
 export enum Title {
     none, server, account, network, device-name, language, version, wired, wifi, address, gateway, dns, mode,
     addressing, choose-language, add-device, rename, network-name, password-of, forget,
-    every-genre, unwatched, by-added, by-title, by-year, by-artist, by-album, by-plays, by-played,
+    buttons, every-genre, unwatched, by-added, by-title, by-year, by-artist, by-album, by-plays, by-played,
     movies, shows, albums, artists, songs, playlists,
     all-titles, collections, video-playlists, favourites, history, cast,
     // One block per settings section: add under its own comment.
     // picture
-    resolution, automatic, match-rate, hdr, reduce-motion, current-picture, keep-picture, black-screen,
+    resolution, automatic, match-rate, hdr, reduce-motion, keep-picture, manual,
     // sound
     tv-screen, speakers, sound-auto, stereo, surround, passthrough, night, voices, level,
     // playback
-    quality, quality-eco, audio-mode, audio-language, subtitle-mode, subtitle-language, hearing, sub-size, sub-color, sub-background, sub-height,
-    language-code, any-language, audio-default, audio-original, audio-preferred, audio-first,
+    quality, quality-eco, audio-language, subtitle-mode, subtitle-language, hearing, sub-size, sub-color, sub-background, sub-height,
+    language-code, any-language, audio-default, audio-original, first-track, not-chosen,
     never, forced-only, when-needed, always, avoid, either, prefer,
     very-small, small, medium, large, very-large, huge, largest, white, yellow, green, cyan, no-background, translucent, black,
     next-episode, skip-intro, skip-credits, still-watching,
@@ -44,9 +45,11 @@ export struct Row {
     lock: bool, chevron: bool, check: bool, battery: int, focused: bool, shown: bool,
     // On the right: the current value of a choice or stepper row (`value-text` wins), or a switch.
     value: Title, value-text: string, switch: bool, on: bool, stepper: bool,
+    // Names the row in place of a title.
+    key: RemoteKey,
 }
 
-export enum Btn { none, connect, forget, rename, cancel, other-network, advanced, add-device, sign-out, learn, done, search-again, continue, apply, reset-buttons, standby, restart, yes, no }
+export enum Btn { none, connect, forget, rename, cancel, other-network, advanced, add-device, sign-out, learn, done, search-again, continue, apply, reset-buttons, undo, standby, restart, yes, no }
 export struct SheetButton { label: Btn, focused: bool }
 
 // Static titles of rows and pages; `text` wins when it holds a name.
@@ -72,7 +75,8 @@ export global TitleText {
             : title == Title.mode ? @tr("Addressing")
             : title == Title.addressing ? @tr("Advanced")
             : title == Title.choose-language ? "Langue · Language"
-            : title == Title.add-device ? @tr("Connect a device")
+            : title == Title.add-device ? @tr("Add a device")
+            : title == Title.buttons ? @tr("Set up buttons")
             : title == Title.rename ? @tr("Rename")
             : title == Title.network-name ? @tr("Network name")
             : title == Title.every-genre ? @tr("All")
@@ -98,43 +102,42 @@ export global TitleText {
             : title == Title.match-rate ? @tr("Match the film's frame rate")
             : title == Title.hdr ? "HDR"
             : title == Title.reduce-motion ? @tr("Reduce motion")
-            : title == Title.current-picture ? @tr("Current picture")
             : title == Title.keep-picture ? @tr("Does the picture look right?")
-            : title == Title.black-screen ? @tr("Black screen? Hold Back for 10 s")
+            : title == Title.manual ? @tr("Manual")
             // sound
             : title == Title.tv-screen ? @tr("TV")
-            : title == Title.speakers ? @tr("Speakers")
+            : title == Title.speakers ? @tr("Number of channels")
             : title == Title.sound-auto ? @tr("Automatic")
             : title == Title.stereo ? @tr("Stereo")
             : title == Title.surround ? "5.1"
-            : title == Title.passthrough ? @tr("Cinema sound on the amplifier")
+            : title == Title.passthrough ? @tr("Original Dolby and DTS")
             : title == Title.night ? @tr("Reduce loud sounds")
             : title == Title.voices ? @tr("Clearer voices")
             : title == Title.level ? @tr("Even volume")
             // playback
             : title == Title.quality ? @tr("Quality")
             : title == Title.quality-eco ? text + " · " + @tr("Slow connection")
-            : title == Title.audio-mode ? @tr("Audio track")
-            : title == Title.audio-language || title == Title.subtitle-language ? @tr("Preferred language")
-            : title == Title.subtitle-mode ? @tr("Show")
-            : title == Title.hearing ? @tr("For hard of hearing")
+            : title == Title.audio-language ? @tr("Audio language")
+            : title == Title.subtitle-language ? @tr("Subtitle language")
+            : title == Title.subtitle-mode ? @tr("When to show them")
+            : title == Title.hearing ? @tr("Subtitles for the hard of hearing")
             : title == Title.sub-size ? @tr("Size")
             : title == Title.sub-color ? @tr("Color")
             : title == Title.sub-background ? @tr("Background")
             : title == Title.sub-height ? @tr("Height")
             : title == Title.language-code ? Languages.name(text)
             : title == Title.any-language ? @tr("Any")
-            : title == Title.audio-default ? @tr("The film's own")
+            : title == Title.audio-default ? @tr("Default")
             : title == Title.audio-original ? @tr("Original version")
-            : title == Title.audio-preferred ? @tr("Preferred")
-            : title == Title.audio-first ? @tr("First")
+            : title == Title.first-track ? @tr("First track")
+            : title == Title.not-chosen ? @tr("Not chosen")
             : title == Title.never ? @tr("Never")
             : title == Title.forced-only ? @tr("Foreign parts only")
             : title == Title.when-needed ? @tr("When needed")
             : title == Title.always ? @tr("Always")
-            : title == Title.avoid ? @tr("Avoid")
+            : title == Title.avoid ? @tr("Preferably without")
             : title == Title.either ? @tr("Either")
-            : title == Title.prefer ? @tr("Prefer")
+            : title == Title.prefer ? @tr("Preferably with")
             : title == Title.very-small ? @tr("Very small")
             : title == Title.small ? @tr("Small")
             : title == Title.medium ? @tr("Medium")
@@ -149,26 +152,26 @@ export global TitleText {
             : title == Title.no-background ? @tr("None")
             : title == Title.translucent ? @tr("Translucent")
             : title == Title.black ? @tr("Black")
-            : title == Title.next-episode ? @tr("Next episode")
+            : title == Title.next-episode ? @tr("Play the next episode by itself")
             : title == Title.skip-intro ? @tr("Skip intros")
-            : title == Title.skip-credits ? @tr("Skip credits")
-            : title == Title.still-watching ? @tr("Still watching?")
+            : title == Title.skip-credits ? @tr("Skip end credits")
+            : title == Title.still-watching ? @tr("Ask if you are still watching")
             : title == Title.replay-subtitles ? @tr("Subtitles when going back")
             : title == Title.hide-spoilers ? @tr("Hide spoilers")
             // power
             : title == Title.off ? @tr("Off")
             : title == Title.screen-saver ? @tr("Screen saver")
             : title == Title.sleep-idle ? @tr("Turn off when idle")
-            : title == Title.pause-with-tv ? @tr("Pause with the TV")
-            : title == Title.wake-tv ? @tr("Turn the TV on with the box")
-            : title == Title.tv-volume ? @tr("Volume buttons control the TV")
+            : title == Title.pause-with-tv ? @tr("Pause when the TV turns off")
+            : title == Title.wake-tv ? @tr("Turn the TV on and off with the box")
+            : title == Title.tv-volume ? @tr("Control the TV's volume")
             // system
             : title == Title.time-zone ? @tr("Time zone")
             : title == Title.check-now ? @tr("Check for updates")
             : title == Title.update-now ? @tr("Update now")
             : title == Title.try-again ? @tr("Try again")
             : title == Title.automatic-updates ? @tr("Automatic updates")
-            : title == Title.channel ? @tr("Try new versions early")
+            : title == Title.channel ? @tr("Get new versions early")
             : title == Title.box-restarts ? @tr("The box restarts")
             : title == Title.up-to-date ? @tr("Up to date")
             : title == Title.update-available ? @tr("New version")
@@ -187,12 +190,44 @@ export global TitleText {
             : title == Title.app-version ? @tr("App version")
             : title == Title.about ? @tr("About")
             : title == Title.licences ? @tr("Licences")
-            : title == Title.report ? @tr("Problem report")
+            : title == Title.report ? @tr("Troubleshooting details")
             : title == Title.reset ? @tr("Factory reset")
             : title == Title.system-version ? @tr("System version")
             : title == Title.temperature ? @tr("Temperature")
             : title == Title.weak-power ? @tr("Power supply too weak")
             : text;
+    }
+}
+
+// The line under a row that needs one; `Row.sub` and `detail` come first.
+export global RowHint {
+    public pure function of(title: Title) -> string {
+        return title == Title.match-rate ? @tr("Smoother movement. The screen may go black for a moment at the start")
+            : title == Title.hdr ? @tr("More light and contrast in HDR films")
+            : title == Title.reduce-motion ? @tr("Fewer fades and zooms in the menus")
+            : title == Title.speakers ? @tr("To match your speakers")
+            : title == Title.passthrough ? @tr("Sent as they are to the TV or amplifier, which then sets the volume")
+            : title == Title.night ? @tr("Less difference between voices and explosions")
+            : title == Title.voices ? @tr("Dialogue stands out more")
+            : title == Title.level ? @tr("Less difference from one film to the next")
+            : title == Title.quality ? @tr("Lower it if playback often stops")
+            : title == Title.audio-default ? @tr("The one chosen by the film's file")
+            : title == Title.audio-original ? @tr("The language it was filmed in, else the first")
+            : title == Title.forced-only ? @tr("Only what is spoken in another language")
+            : title == Title.when-needed ? @tr("When the sound is not in the subtitle language")
+            : title == Title.hearing ? @tr("They also describe noises and music")
+            : title == Title.sub-height ? @tr("Above the bottom of the picture")
+            : title == Title.next-episode ? @tr("It starts after a 10 s countdown")
+            : title == Title.skip-intro ? @tr("As soon as they start, when Fliks has found them")
+            : title == Title.skip-credits ? @tr("Straight to the next episode, or to the scene after them")
+            : title == Title.screen-saver ? @tr("When nobody presses anything. Never while a film plays")
+            : title == Title.sleep-idle ? @tr("The box sleeps when nothing plays and nobody presses anything")
+            : title == Title.pause-with-tv ? @tr("Also when you switch input. With the TV off, the box sleeps too")
+            : title == Title.wake-tv ? @tr("When you wake the box and when you put it to sleep")
+            : title == Title.tv-volume ? @tr("The volume buttons act on the TV, no longer on the box")
+            : title == Title.automatic-updates ? @tr("Installed once the box has not been used for 2 h")
+            : title == Title.channel ? @tr("Less tested versions, sometimes with faults")
+            : "";
     }
 }
 
@@ -221,8 +256,16 @@ export component RowView inherits Rectangle {
         : data.sub == Sub.going-back ? @tr("Going back in {} s", data.text)
         : data.sub == Sub.replay ? @tr("Even when off, shown after going back up to 30 s")
         : data.sub == Sub.hides-spoilers ? @tr("For films and episodes not watched yet, on all your devices")
+        : data.sub == Sub.set-on ? @tr("Set on “{}”", data.text)
+        : data.sub == Sub.asks-then-sleeps ? @tr("After 3 episodes or 4 h without a button. With no answer, the box turns off later")
+        : data.sub == Sub.asks-then-stops ? @tr("After 3 episodes or 4 h without a button. With no answer, playback stops")
         : "";
-    private property <string> second: sub-text == "" ? data.detail : data.detail == "" ? sub-text : sub-text + " · " + data.detail;
+    private property <string> said: sub-text == "" ? data.detail : data.detail == "" ? sub-text : sub-text + " · " + data.detail;
+    private property <string> second: said == "" ? RowHint.of(data.title) : said;
+    // What cannot be pressed has no card.
+    private property <bool> plain: data.kind == RowKind.card;
+    private property <length> inset: plain ? 0px : 30px;
+    private property <length> text-x: data.icon == RowIcon.none ? inset : inset + 66px;
 
     if data.kind == RowKind.header: Label {
         width: parent.width;
@@ -232,15 +275,16 @@ export component RowView inherits Rectangle {
         text: data.head == Head.connection ? @tr("Network")
             : data.head == Head.nearby ? @tr("Wi-Fi networks")
             : data.head == Head.remotes ? @tr("Remotes and keyboards")
-            : data.head == Head.sound ? @tr("Sound")
+            : data.head == Head.sound ? @tr("Headphones and speakers")
             : data.head == Head.others ? @tr("Other devices")
             : data.head == Head.language ? @tr("Language")
             : data.head == Head.adjustments ? @tr("player" => "Settings")
-            : data.head == Head.server ? @tr("Server and account")
+            : data.head == Head.server ? @tr("Server in use")
+            : data.head == Head.actions ? @tr("What should the button do?")
             : data.head == Head.device ? @tr("This box")
             : data.head == Head.genre ? @tr("Genre")
             : data.head == Head.sort ? @tr("Sort by")
-            : data.head == Head.output ? @tr("Output")
+            : data.head == Head.output ? @tr("Listen on")
             : data.head == Head.audio-track ? @tr("Audio")
             : data.head == Head.subtitles ? @tr("Subtitles")
             : data.head == Head.tv ? @tr("TV")
@@ -248,15 +292,14 @@ export component RowView inherits Rectangle {
             : data.head == Head.updates ? @tr("Updates")
             : data.head == Head.help ? @tr("Help")
             : data.head == Head.episodes ? @tr("Episodes")
-            : data.head == Head.accepts ? @tr("This TV accepts")
             : "";
     }
     if data.kind != RowKind.header: Rectangle {
         border-radius: Theme.radius-key;
-        background: data.focused ? Theme.tx : root.selected ? Theme.s2 : root.idle;
+        background: data.focused ? Theme.tx : root.selected ? Theme.s2 : root.plain ? transparent : root.idle;
         animate background { duration: Motion.quick; easing: Motion.enter; }
         if data.icon != RowIcon.none: Icon {
-            x: 30px;
+            x: root.inset;
             y: (parent.height - self.height) / 2;
             colorize: root.fg;
             source: data.icon == RowIcon.ethernet ? @image-url("../icons/cable.svg")
@@ -286,7 +329,7 @@ export component RowView inherits Rectangle {
                 : @image-url("../icons/monitor.svg");
         }
         Label {
-            x: data.icon == RowIcon.none ? 30px : 96px;
+            x: root.text-x;
             y: root.second == "" ? 0px : root.top;
             width: parent.width - self.x - tail.width - 40px;
             height: root.second == "" ? parent.height : 38px;
@@ -294,10 +337,10 @@ export component RowView inherits Rectangle {
             font-weight: 600;
             color: root.fg;
             overflow: elide;
-            text: TitleText.of(data.title, data.text);
+            text: data.key != RemoteKey.none ? KeyName.of(data.key) : TitleText.of(data.title, data.text);
         }
         if root.second != "": Label {
-            x: data.icon == RowIcon.none ? 30px : 96px;
+            x: root.text-x;
             y: root.top + 40px;
             width: parent.width - self.x - tail.width - 40px;
             height: 32px;
@@ -394,20 +437,23 @@ export component Sheet inherits Rectangle {
         spacing: 20px;
         for button in root.buttons: Button {
             focused: button.focused;
+            has-icon: button.label == Btn.add-device;
+            icon: @image-url("../icons/plus.svg");
             text: button.label == Btn.connect ? @tr("Connect")
                 : button.label == Btn.forget ? @tr("Forget")
                 : button.label == Btn.rename ? @tr("Rename")
                 : button.label == Btn.cancel ? @tr("Cancel")
                 : button.label == Btn.other-network ? @tr("Hidden network")
                 : button.label == Btn.advanced ? @tr("Advanced")
-                : button.label == Btn.add-device ? @tr("Connect")
+                : button.label == Btn.add-device ? @tr("Add")
                 : button.label == Btn.sign-out ? @tr("Sign out")
-                : button.label == Btn.learn ? @tr("Buttons")
+                : button.label == Btn.learn ? @tr("Set up buttons")
                 : button.label == Btn.done ? @tr("Done")
                 : button.label == Btn.search-again ? @tr("Search again")
                 : button.label == Btn.continue ? @tr("Continue")
                 : button.label == Btn.apply ? @tr("Apply")
                 : button.label == Btn.reset-buttons ? @tr("Original buttons")
+                : button.label == Btn.undo ? @tr("Undo")
                 : button.label == Btn.standby ? @tr("Sleep now")
                 : button.label == Btn.restart ? @tr("Restart")
                 : button.label == Btn.yes ? @tr("Yes")

@@ -6,7 +6,7 @@ export enum Note {
     none, connecting, wrong-password, not-found, no-address, timeout, refused, unsupported, unavailable, failed, cancelled,
     wifi-off, invalid-address,
     searching, pairing, passkey, trusting, linking, waiting-input, ready, no-input, connect-failed, pairing-refused,
-    busy, last-control, no-device, bluetooth-missing, saved, needed-buttons, reset-again, cable, sign-in-page,
+    busy, last-control, no-device, bluetooth-missing, saved, needed-buttons, reset-again, cable, sign-in-page, black-screen, no-press,
 }
 
 export component StatusLine inherits Label {
@@ -14,7 +14,8 @@ export component StatusLine inherits Label {
     in property <string> code;
     private property <bool> bad: note != Note.none && note != Note.connecting && note != Note.searching && note != Note.pairing
         && note != Note.passkey && note != Note.trusting && note != Note.linking && note != Note.waiting-input
-        && note != Note.ready && note != Note.saved && note != Note.cancelled && note != Note.no-device && note != Note.reset-again && note != Note.cable;
+        && note != Note.ready && note != Note.saved && note != Note.cancelled && note != Note.no-device && note != Note.reset-again && note != Note.cable
+        && note != Note.black-screen && note != Note.no-press;
     height: 40px;
     color: bad ? Theme.error : Theme.mu;
     overflow: elide;
@@ -41,12 +42,14 @@ export component StatusLine inherits Label {
         : note == Note.connect-failed ? @tr("Could not connect")
         : note == Note.pairing-refused ? @tr("Could not connect. Try again")
         : note == Note.busy ? @tr("Please wait, connecting")
-        : note == Note.last-control ? @tr("Your only remote: connect another first")
+        : note == Note.last-control ? @tr("Your only remote: add another first")
         : note == Note.no-device ? @tr("No device found")
         : note == Note.bluetooth-missing ? @tr("Bluetooth unavailable")
         : note == Note.saved ? @tr("Saved")
         : note == Note.reset-again ? @tr("OK again: back to the original buttons")
         : note == Note.cable ? @tr("Or plug a network cable into the box")
+        : note == Note.black-screen ? @tr("Black screen? Hold the Back button for 10 s")
+        : note == Note.no-press ? @tr("No button received. Some buttons send nothing to the box")
         : note == Note.needed-buttons ? @tr("Arrows, OK and Back are required")
         : note == Note.sign-in-page ? @tr("This Wi-Fi won't work here. Choose another")
         : "";

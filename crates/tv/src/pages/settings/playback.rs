@@ -14,7 +14,6 @@ const LANGUAGES: [&str; 37] = [
     "en", "fr", "de", "es", "it", "pt", "ja", "ko", "zh", "ru", "ar", "nl", "pl", "tr", "sv", "da", "no", "fi", "hi", "cs", "ro", "hu",
     "th", "vi", "he", "el", "uk", "bg", "hr", "sr", "sl", "sk", "ca", "eu", "gl", "id", "ms",
 ];
-const AUDIO_MODES: [Title; 4] = [Title::AudioDefault, Title::AudioOriginal, Title::AudioPreferred, Title::AudioFirst];
 const SUBTITLE_MODES: [(SubtitleMode, Title); 4] = [
     (SubtitleMode::Off, Title::Never),
     (SubtitleMode::OnlyForced, Title::ForcedOnly),
@@ -37,8 +36,7 @@ pub(crate) fn raised(margin: u32, way: i32) -> u32 {
 #[derive(Clone, Copy, PartialEq)]
 enum Item {
     Quality,
-    AudioMode,
-    AudioLanguage,
+    Audio,
     Mode,
     Language,
     Replay,
@@ -54,10 +52,9 @@ enum Item {
     Spoilers,
 }
 
-const ITEMS: [Item; 16] = [
+const ITEMS: [Item; 15] = [
     Item::Quality,
-    Item::AudioMode,
-    Item::AudioLanguage,
+    Item::Audio,
     Item::Mode,
     Item::Language,
     Item::Replay,
@@ -86,7 +83,7 @@ impl Default for Playback {
     fn default() -> Self {
         let mut cursor = Cursor::default();
         cursor.set(ITEMS.to_vec(), Vec::new());
-        Self { cursor, open: Item::AudioMode, offset: 0.0, asked: None }
+        Self { cursor, open: Item::Audio, offset: 0.0, asked: None }
     }
 }
 
@@ -101,37 +98,41 @@ fn switched(item: Item, settings: &mut Settings) -> Option<(Title, &mut bool)> {
     }
 }
 
-/// The mode as a place in `AUDIO_MODES`; the language is its own row.
-fn audio_mode(tracks: &Prefs) -> usize {
-    match tracks.audio {
-        AudioMode::Default => 0,
-        AudioMode::Original => 1,
-        AudioMode::Language(_) => 2,
-        AudioMode::First => 3,
-    }
-}
-
 fn checked(titles: &[Title], current: usize) -> Vec<Row> {
     titles.iter().enumerate().map(|(i, &title)| Row { title, check: i == current, ..row() }).collect()
 }
 
-fn languages(current: Option<&str>) -> Vec<Row> {
-    let current = language(current);
-    let any = Row { title: Title::AnyLanguage, check: current.is_none(), ..row() };
-    let named = LANGUAGES.iter().map(|&code| Row {
-        title: Title::LanguageCode,
-        text: code.into(),
-        check: current.as_deref() == Some(code),
-        ..row()
-    });
-    std::iter::once(any).chain(named).collect()
+fn language_row(code: &str, check: bool) -> Row {
+    Row { title: Title::LanguageCode, text: code.into(), check, ..row() }
 }
 
-fn audio_language(tracks: &Prefs) -> Option<&str> {
-    match &tracks.audio {
-        AudioMode::Language(l) if !l.is_empty() => Some(l),
+/// Default, original, the languages, then a kept "first track".
+fn audio_languages(audio: &AudioMode) -> Vec<Row> {
+    // A "preferred" without a language plays the original.
+    let current = match audio {
+        AudioMode::Language(l) => language(Some(l)),
         _ => None,
+    };
+    let original = *audio == AudioMode::Original || matches!(audio, AudioMode::Language(_)) && current.is_none();
+    let mut rows = vec![
+        Row { title: Title::AudioDefault, check: *audio == AudioMode::Default, ..row() },
+        Row { title: Title::AudioOriginal, check: original, ..row() },
+    ];
+    rows.extend(LANGUAGES.iter().map(|&code| language_row(code, current.as_deref() == Some(code))));
+    if *audio == AudioMode::First {
+        rows.push(Row { title: Title::FirstTrack, check: true, ..row() });
     }
+    rows
+}
+
+/// The languages; "not chosen" only while it is what is kept.
+fn subtitle_languages(current: Option<&str>) -> Vec<Row> {
+    let current = language(current);
+    let mut rows: Vec<Row> = LANGUAGES.iter().map(|&code| language_row(code, current.as_deref() == Some(code))).collect();
+    if current.is_none() {
+        rows.push(Row { title: Title::NotChosen, check: true, ..row() });
+    }
+    rows
 }
 
 /// Automatic, three heights the server maps to what a film has, and the kept one when it is another.
@@ -157,13 +158,12 @@ fn options(item: Item, tracks: &Prefs, style: &SubtitleStyle, quality: Option<&s
             let rows = qualities(quality).into_iter().map(|q| Row { check: q == quality, ..quality_row(q) });
             (Title::Quality, rows.collect())
         }
-        Item::AudioMode => (Title::AudioMode, checked(&AUDIO_MODES, audio_mode(tracks))),
-        Item::AudioLanguage => (Title::AudioLanguage, languages(audio_language(tracks))),
+        Item::Audio => (Title::AudioLanguage, audio_languages(&tracks.audio)),
         Item::Mode => {
             let current = SUBTITLE_MODES.iter().position(|m| m.0 == tracks.subtitle_mode).unwrap_or(0);
             (Title::SubtitleMode, checked(&SUBTITLE_MODES.map(|m| m.1), current))
         }
-        Item::Language => (Title::SubtitleLanguage, languages(tracks.subtitle_language.as_deref())),
+        Item::Language => (Title::SubtitleLanguage, subtitle_languages(tracks.subtitle_language.as_deref())),
         Item::Hearing => {
             let current = HEARING.iter().position(|h| h.0 == tracks.hearing_impaired).unwrap_or(0);
             (Title::Hearing, checked(&HEARING.map(|h| h.1), current))
@@ -176,24 +176,16 @@ fn options(item: Item, tracks: &Prefs, style: &SubtitleStyle, quality: Option<&s
 }
 
 fn pick(item: Item, index: usize, tracks: &mut Prefs, style: &mut SubtitleStyle) {
-    let code = index.checked_sub(1).and_then(|i| LANGUAGES.get(i)).map(|l| l.to_string());
+    let code = |i: usize| LANGUAGES.get(i).map(|l| l.to_string());
     match item {
-        Item::AudioMode => {
-            let known = match &tracks.audio {
-                AudioMode::Language(l) => l.clone(),
-                _ => String::new(),
-            };
-            tracks.audio = match index {
-                1 => AudioMode::Original,
-                2 => AudioMode::Language(known),
-                3 => AudioMode::First,
-                _ => AudioMode::Default,
-            };
-        }
-        // Choosing a language is asking for it.
-        Item::AudioLanguage => tracks.audio = code.map_or(AudioMode::Default, AudioMode::Language),
+        Item::Audio => match index {
+            0 => tracks.audio = AudioMode::Default,
+            1 => tracks.audio = AudioMode::Original,
+            // Past the languages is the kept "first track".
+            _ => tracks.audio = code(index - 2).map_or(AudioMode::First, AudioMode::Language),
+        },
         Item::Mode => tracks.subtitle_mode = SUBTITLE_MODES.get(index).map_or_else(Default::default, |m| m.0),
-        Item::Language => tracks.subtitle_language = code,
+        Item::Language => tracks.subtitle_language = code(index).or(tracks.subtitle_language.take()),
         Item::Hearing => tracks.hearing_impaired = HEARING.get(index).map_or_else(Default::default, |h| h.0),
         Item::Size => style.size = index,
         Item::Color => style.color = index,
@@ -269,7 +261,7 @@ impl Pane for Playback {
         let mut focus = None;
         for item in ITEMS {
             let head = match item {
-                Item::AudioMode => Some(Head::AudioTrack),
+                Item::Audio => Some(Head::AudioTrack),
                 Item::Mode => Some(Head::Subtitles),
                 Item::NextEpisode => Some(Head::Episodes),
                 _ => None,
@@ -323,6 +315,10 @@ mod tests {
         for item in ITEMS.into_iter().skip(1).take_while(|&i| i != Item::Height) {
             let count = options(item, &tracks, &style, None).1.len();
             for index in 0..count {
+                // "Not chosen" leaves the list once a language is.
+                if index >= options(item, &tracks, &style, None).1.len() {
+                    continue;
+                }
                 pick(item, index, &mut tracks, &mut style);
                 let checked = options(item, &tracks, &style, None).1.iter().position(|o| o.check);
                 // "Preferred" without a language reads as itself, "Any" language leaves that mode.

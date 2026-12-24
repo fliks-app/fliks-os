@@ -193,7 +193,7 @@ msgid "Addressing"
 msgstr "Adresse IP"
 
 msgid "Advanced"
-msgstr "Avancé"
+msgstr "Réglages avancés"
 
 msgid "Rename"
 msgstr "Renommer"
@@ -432,13 +432,13 @@ msgid "Fast forward"
 msgstr "Avance rapide"
 
 msgid "Volume up"
-msgstr "Volume plus"
+msgstr "Volume +"
 
 msgid "Volume down"
-msgstr "Volume moins"
+msgstr "Volume −"
 
 msgid "Mute"
-msgstr "Muet"
+msgstr "Couper le son"
 
 msgid "Power"
 msgstr "Veille"
@@ -790,17 +790,8 @@ msgstr "Arrêter la musique"
 
 # sound
 
-msgid "Speakers"
-msgstr "Enceintes"
-
 msgid "Stereo"
 msgstr "Stéréo"
-
-msgid "Cinema sound on the amplifier"
-msgstr "Son cinéma sur l'ampli"
-
-msgid "Output"
-msgstr "Sortie"
 
 msgid "Reduce loud sounds"
 msgstr "Réduire les sons forts"
@@ -809,7 +800,7 @@ msgid "Clearer voices"
 msgstr "Voix plus claires"
 
 msgid "Even volume"
-msgstr "Même volume partout"
+msgstr "Volume régulier"
 
 # playback
 
@@ -818,15 +809,6 @@ msgstr "Reconnexion"
 
 msgid "Delay"
 msgstr "Décalage"
-
-msgid "Audio track"
-msgstr "Piste audio"
-
-msgid "Preferred language"
-msgstr "Langue préférée"
-
-msgid "For hard of hearing"
-msgstr "Sourds et malentendants"
 
 msgid "Size"
 msgstr "Taille"
@@ -840,17 +822,8 @@ msgstr "Fond"
 msgid "Height"
 msgstr "Hauteur"
 
-msgid "The film's own"
-msgstr "Celle du film"
-
 msgid "Original version"
 msgstr "Version originale"
-
-msgid "Preferred"
-msgstr "Préférée"
-
-msgid "First"
-msgstr "La première"
 
 msgid "Never"
 msgstr "Jamais"
@@ -864,14 +837,8 @@ msgstr "Si nécessaire"
 msgid "Always"
 msgstr "Toujours"
 
-msgid "Avoid"
-msgstr "Éviter"
-
 msgid "Either"
 msgstr "Peu importe"
-
-msgid "Prefer"
-msgstr "Préférer"
 
 msgid "Very small"
 msgstr "Très petite"
@@ -969,9 +936,6 @@ msgstr "Généré automatiquement"
 msgid "Skip intros"
 msgstr "Passer les intros"
 
-msgid "Skip credits"
-msgstr "Passer les génériques"
-
 msgid "Episodes"
 msgstr "Épisodes"
 
@@ -994,15 +958,6 @@ msgstr "Écran de veille"
 
 msgid "Turn off when idle"
 msgstr "Éteindre si inutilisée"
-
-msgid "Pause with the TV"
-msgstr "Pause avec la TV"
-
-msgid "Turn the TV on with the box"
-msgstr "Allumer la TV avec la box"
-
-msgid "Volume buttons control the TV"
-msgstr "Le volume agit sur la TV"
 
 msgid "Sleep now"
 msgstr "Mettre en veille"
@@ -1057,9 +1012,6 @@ msgstr "Réessayer"
 msgid "Automatic updates"
 msgstr "Mises à jour automatiques"
 
-msgid "Try new versions early"
-msgstr "Essayer les nouveautés en avance"
-
 msgid "The box restarts"
 msgstr "La box redémarre"
 
@@ -1091,19 +1043,16 @@ msgid "Not enough space"
 msgstr "Espace insuffisant"
 
 msgid "Download failed"
-msgstr "Téléchargement échoué"
+msgstr "Échec du téléchargement"
 
 msgid "Damaged download"
-msgstr "Téléchargement abîmé"
+msgstr "Téléchargement endommagé"
 
 msgid "About"
 msgstr "À propos"
 
 msgid "Licences"
 msgstr "Licences"
-
-msgid "Problem report"
-msgstr "Rapport de problème"
 
 msgid "Factory reset"
 msgstr "Réinitialiser la box"
@@ -1228,12 +1177,6 @@ msgstr "Connexion impossible. Réessayez"
 msgid "Please wait, connecting"
 msgstr "Patientez, connexion en cours"
 
-msgid "Your only remote: connect another first"
-msgstr "Votre seule télécommande : connectez-en une autre"
-
-msgid "Arrows, OK and Back are required"
-msgstr "Flèches, OK et Retour obligatoires"
-
 msgid "OK again: back to the original buttons"
 msgstr "Encore OK : revenir aux touches d’origine"
 
@@ -1249,9 +1192,6 @@ msgstr "Trop d’essais"
 msgid "Box name"
 msgstr "Nom de la box"
 
-msgid "Connect a device"
-msgstr "Connecter un appareil"
-
 msgid "This box"
 msgstr "Cette box"
 
@@ -1264,20 +1204,8 @@ msgstr "Ne répond pas"
 msgid "Hidden network"
 msgstr "Réseau masqué"
 
-msgid "Buttons"
-msgstr "Touches"
-
 msgid "Original buttons"
 msgstr "Touches d’origine"
-
-msgid "No such button? Wait"
-msgstr "Touche absente ? Attendez"
-
-msgid "No such button? Press OK"
-msgstr "Touche absente ? Appuyez sur OK"
-
-msgid "Hold a button to leave"
-msgstr "Maintenez une touche pour quitter"
 
 msgid "Connect"
 msgstr "Connecter"
@@ -1355,16 +1283,10 @@ msgid "Resolution"
 msgstr "Résolution"
 
 msgid "Match the film's frame rate"
-msgstr "Suivre la cadence du film"
-
-msgid "Current picture"
-msgstr "Image actuelle"
+msgstr "Adapter la TV au rythme du film"
 
 msgid "Does the picture look right?"
 msgstr "L’image s’affiche bien ?"
-
-msgid "Black screen? Hold Back for 10 s"
-msgstr "Écran noir ? Maintenir Retour 10 s"
 
 msgid "Going back in {} s"
 msgstr "Retour automatique dans {} s"
@@ -1374,9 +1296,6 @@ msgstr "Oui"
 
 msgid "No"
 msgstr "Non"
-
-msgid "This TV accepts"
-msgstr "Cette TV accepte"
 
 msgid "Switch to {}"
 msgstr "Passer en {}"
@@ -1398,3 +1317,223 @@ msgstr "Masquer les spoilers"
 
 msgid "For films and episodes not watched yet, on all your devices"
 msgstr "Pour les films et épisodes pas encore vus, sur tous vos appareils"
+
+msgctxt "round"
+msgid "“{}” is set"
+msgstr "« {} » : enregistré"
+
+msgid "Control the TV's volume"
+msgstr "Régler le volume de la TV"
+
+msgid "The one chosen by the film's file"
+msgstr "Celle choisie par le fichier du film"
+
+msgid "Above the bottom of the picture"
+msgstr "Au-dessus du bas de l’image"
+
+msgid "Add a device"
+msgstr "Ajouter un appareil"
+
+msgid "After 3 episodes or 4 h without a button. With no answer, playback stops"
+msgstr "Après 3 épisodes ou 4 h sans rien toucher. Sans réponse, la lecture s’arrête"
+
+msgid "After 3 episodes or 4 h without a button. With no answer, the box turns off later"
+msgstr "Après 3 épisodes ou 4 h sans rien toucher. Sans réponse, la box s’éteint plus tard"
+
+msgid "Also when you switch input. With the TV off, the box sleeps too"
+msgstr "Aussi quand vous changez de source. TV éteinte, la box se met en veille"
+
+msgid "As soon as they start, when Fliks has found them"
+msgstr "Dès qu’elles commencent, quand Fliks les a repérées"
+
+msgid "Ask if you are still watching"
+msgstr "Demander si vous regardez toujours"
+
+msgid "Audio language"
+msgstr "Langue audio"
+
+msgid "Before, this button did “{}”"
+msgstr "Avant, cette touche servait à « {} »"
+
+msgid "Black screen? Hold the Back button for 10 s"
+msgstr "Écran noir ? Maintenez la touche Retour pendant 10 s"
+
+msgid "Default"
+msgstr "Par défaut"
+
+msgid "Dialogue stands out more"
+msgstr "Les dialogues ressortent mieux"
+
+msgid "Fewer fades and zooms in the menus"
+msgstr "Moins de fondus et de zooms dans les menus"
+
+msgid "First track"
+msgstr "Première piste du film"
+
+msgid "Get new versions early"
+msgstr "Recevoir les nouveautés en avance"
+
+msgid "Headphones and speakers"
+msgstr "Casques et enceintes"
+
+msgid "Installed once the box has not been used for 2 h"
+msgstr "Installées quand la box n’a pas servi depuis 2 h"
+
+msgid "It starts after a 10 s countdown"
+msgstr "Le suivant démarre seul, après un compte à rebours de 10 s"
+
+msgid "Less difference between voices and explosions"
+msgstr "Moins d’écart entre les dialogues et les explosions"
+
+msgid "Less difference from one film to the next"
+msgstr "Moins d’écart d’un film à l’autre"
+
+msgid "Less tested versions, sometimes with faults"
+msgstr "Versions moins éprouvées, avec parfois des défauts"
+
+msgid "Listen on"
+msgstr "Écouter sur"
+
+msgid "Lower it if playback often stops"
+msgstr "À baisser si la lecture se coupe souvent"
+
+msgid "Manual"
+msgstr "Manuelle"
+
+msgid "More light and contrast in HDR films"
+msgstr "Plus de lumière et de contraste dans les films en HDR"
+
+msgid "No Back button? Wait {} s"
+msgstr "Pas de touche Retour ? Attendez {} s"
+
+msgid "No button received. Some buttons send nothing to the box"
+msgstr "Aucune touche reçue. Certaines touches n’envoient rien à la box"
+
+msgid "Not chosen"
+msgstr "Non choisie"
+
+msgid "Number of channels"
+msgstr "Nombre de canaux"
+
+msgid "On the remote you want to set up"
+msgstr "Sur la télécommande que vous voulez régler"
+
+msgid "Only what is spoken in another language"
+msgstr "Seulement ce qui est dit dans une autre langue"
+
+msgid "Original Dolby and DTS"
+msgstr "Dolby et DTS d’origine"
+
+msgid "Pause when the TV turns off"
+msgstr "Pause quand la TV s’éteint"
+
+msgid "Play the next episode by itself"
+msgstr "Enchaîner les épisodes"
+
+msgid "Preferably with"
+msgstr "Plutôt avec"
+
+msgid "Preferably without"
+msgstr "Plutôt sans"
+
+msgid "Press the button to use for “{}”"
+msgstr "Appuyez sur la touche à utiliser pour « {} »"
+
+msgid "Sent as they are to the TV or amplifier, which then sets the volume"
+msgstr "Envoyés tels quels à la TV ou à l’ampli, qui règle alors le volume"
+
+msgid "Server in use"
+msgstr "Serveur utilisé"
+
+msgid "Set on “{}”"
+msgstr "Réglée sur « {} »"
+
+msgid "Set up buttons"
+msgstr "Régler les touches"
+
+msgid "Skip end credits"
+msgstr "Passer les génériques de fin"
+
+msgid "Smoother movement. The screen may go black for a moment at the start"
+msgstr "Mouvements plus réguliers. L’écran peut devenir noir un instant au début"
+
+msgid "Straight to the next episode, or to the scene after them"
+msgstr "Pour aller droit à l’épisode suivant ou à la scène d’après"
+
+msgid "Subtitle language"
+msgstr "Langue des sous-titres"
+
+msgid "Subtitles for the hard of hearing"
+msgstr "Sous-titres pour malentendants"
+
+msgid "The box sleeps when nothing plays and nobody presses anything"
+msgstr "La box se met en veille si rien ne joue et si personne ne touche à rien"
+
+msgid "The language it was filmed in, else the first"
+msgstr "La langue du tournage, sinon la première"
+
+msgid "The volume buttons act on the TV, no longer on the box"
+msgstr "Les touches de volume agissent sur la TV et non plus sur la box"
+
+msgid "They also describe noises and music"
+msgstr "Ils décrivent aussi les bruits et la musique"
+
+msgid "This button already does “{}”"
+msgstr "Cette touche fait déjà « {} »"
+
+msgid "This button is already “{}”. Press another one"
+msgstr "Cette touche est déjà « {} ». Appuyez sur une autre"
+
+msgid "This is the only button for “{}”. Press another one"
+msgstr "Cette touche est la seule pour « {} ». Appuyez sur une autre"
+
+msgid "To cancel, wait {} s"
+msgstr "Pour annuler, attendez {} s"
+
+msgid "To match your speakers"
+msgstr "Selon vos enceintes"
+
+msgid "Troubleshooting details"
+msgstr "Informations de dépannage"
+
+msgid "Turn the TV on and off with the box"
+msgstr "Allumer et éteindre la TV avec la box"
+
+msgid "Undo"
+msgstr "Annuler"
+
+msgid "What should the button do?"
+msgstr "Que doit faire la touche ?"
+
+msgid "When nobody presses anything. Never while a film plays"
+msgstr "Quand personne ne touche à rien. Jamais pendant un film"
+
+msgid "When the sound is not in the subtitle language"
+msgstr "Quand le son n’est pas dans la langue des sous-titres"
+
+msgid "When to show them"
+msgstr "Quand les afficher"
+
+msgid "When you wake the box and when you put it to sleep"
+msgstr "Quand vous réveillez la box et quand vous la mettez en veille"
+
+msgid "Your only remote: add another first"
+msgstr "C’est votre seule télécommande : ajoutez-en d’abord une autre"
+
+msgid "Your remote is ready"
+msgstr "Votre télécommande est prête"
+
+msgid "“{}” is set"
+msgstr "« {} » : c’est enregistré"
+
+msgid "Arrows, OK and Back are required"
+msgstr "Flèches, OK et Retour obligatoires"
+
+msgid "No such button? Wait"
+msgstr "Touche absente ? Attendez"
+
+msgid "No such button? Press OK"
+msgstr "Touche absente ? Appuyez sur OK"
+
+msgid "Hold a button to leave"
+msgstr "Maintenez une touche pour quitter"

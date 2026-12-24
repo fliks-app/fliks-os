@@ -43,6 +43,7 @@ fn minutes(all: &[u32], current: u32, none: Title) -> Vec<Row> {
             let check = m == current;
             match m {
                 0 => Row { title: none, check, ..row() },
+                _ if m % 60 == 0 => Row { text: format!("{} h", m / 60).into(), check, ..row() },
                 _ => Row { text: format!("{m} min").into(), check, ..row() },
             }
         })
