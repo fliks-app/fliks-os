@@ -35,7 +35,8 @@ box press <button>...   a virtual Fire TV remote: up down left right ok back hom
                         playpause rew ff volup voldown mute, or an evdev code
 box sh <command>        a command on the box
 box take <why> <minutes>, box release
-A run left on the box goes with its reservation: `take` by another tree and `release` restore it.
+A run left on the box goes with its reservation: `take` by another tree and `release` restore it,
+and the box puts itself back when the reservation ends, after 15 minutes without one.
 HELP
 }
 
@@ -92,11 +93,31 @@ restart='systemctl daemon-reload; systemctl reset-failed fliks-app; rm -f /run/f
 
 running='readlink /proc/$(systemctl show -P MainPID fliks-app)/exe'
 
+# The box's own timer: a killed command or a lost network leaves nothing behind for long.
+back=fliks-box-back
+undo="rm -rf $dropin $dir $control $settings /run/fliks/shot.png /run/fliks/mpv.sock; $restart"
+
+arm() {
+    r "systemctl stop $back.timer 2>/dev/null; systemd-run -q --collect --unit=$back --on-active=$1 \
+        --timer-property=AccuracySec=1s sh -c '$undo'" || die "no return timer on the box"
+}
+
+# Seconds a run may stay: my reservation, else 15 minutes.
+lease() {
+    local until
+    if holds; then
+        read -r until <"$taken"
+        echo $((until - $(date +%s)))
+    else
+        echo 900
+    fi
+}
+
 # Every step is checked: callers that handle the failure run it without errexit.
 restore() {
     local before now
     before=$(r "cat $dir/before 2>/dev/null || true") || die "no answer from the box"
-    r "rm -rf $dropin $dir $control $settings /run/fliks/shot.png /run/fliks/mpv.sock; $restart" || die "not restored"
+    r "systemctl stop $back.timer 2>/dev/null; $undo" || die "not restored"
     close_tunnel
     [ -n "$before" ] || return 0
     sleep 3
@@ -125,7 +146,7 @@ ending() {
     [ -f "$taken" ] || return 0
     { read -r until; read -r who; } <"$taken"
     [ "$who" != "$owner" ] || [ $((until - $(date +%s))) -ge 300 ] ||
-        echo "box: your reservation ends at $(date -d "@$until" +%H:%M): take more, or box restore" >&2
+        echo "box: your reservation ends at $(date -d "@$until" +%H:%M), the run goes with it: take more" >&2
 }
 
 take() {
@@ -136,6 +157,7 @@ take() {
         echo "removed the run left by $who: ${line:-app restarted}"
     fi
     printf '%s\n' $(($(date +%s) + $2 * 60)) "$owner" "$1" >"$taken"
+    [ "$who" != "$owner" ] || arm $(($2 * 60))
     echo "yours until $(date -d "+$2 min" +%H:%M)"
 }
 
@@ -199,6 +221,7 @@ run() {
     changed=1
     trap '[ -z "$changed" ] || { changed=""; restore; } || true' EXIT
     trap 'exit 130' INT TERM HUP
+    arm "$(lease)"
     close_tunnel
     r "rm -rf $settings"
     if [ -n "$env" ]; then
