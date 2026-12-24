@@ -945,7 +945,7 @@ impl App {
             return;
         }
         // Play and Pause are one button to the pages; a player is only told what changes it.
-        let paused = self.playing.is_some().then(|| self.video.position().paused);
+        let paused = self.playing.as_ref().map(|s| s.ended() || self.video.position().paused);
         let Some(key) = transport(key, paused) else { return };
         if self.playing.is_some() {
             if key == Key::Stop {

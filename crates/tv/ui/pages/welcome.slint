@@ -91,7 +91,7 @@ export component WelcomePage inherits Rectangle {
     if WelcomeData.learning && WelcomeData.phase == LearnPhase.waiting && !WelcomeData.round && WelcomeData.refused != RemoteKey.none: Line {
         y: 468px;
         color: Theme.error;
-        text: @tr("This is the only button for “{}”. Press another one", KeyName.of(WelcomeData.refused));
+        text: @tr("Set another button to “{}” first", KeyName.of(WelcomeData.refused));
     }
     if WelcomeData.learning && WelcomeData.phase == LearnPhase.waiting: Line {
         y: 532px;

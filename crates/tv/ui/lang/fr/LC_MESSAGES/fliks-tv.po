@@ -1481,8 +1481,8 @@ msgstr "Cette touche fait déjà « {} »"
 msgid "This button is already “{}”. Press another one"
 msgstr "Cette touche est déjà « {} ». Appuyez sur une autre"
 
-msgid "This is the only button for “{}”. Press another one"
-msgstr "Cette touche est la seule pour « {} ». Appuyez sur une autre"
+msgid "Set another button to “{}” first"
+msgstr "Réglez d’abord une autre touche sur « {} »"
 
 msgid "To cancel, wait {} s"
 msgstr "Pour annuler, attendez {} s"

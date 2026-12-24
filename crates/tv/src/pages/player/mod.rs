@@ -343,7 +343,7 @@ impl Session {
     }
 
     /// Someone pressed something: they are still there.
-    fn watched(&mut self) {
+    pub fn watched(&mut self) {
         self.watching = Watching::new(Instant::now());
     }
 
@@ -535,27 +535,45 @@ impl Session {
         card && !covered && self.waits() == Some(2)
     }
 
-    /// Every button is the question's: none may count as watching before it is answered.
-    fn answer(&mut self, key: Key) -> Option<Leave> {
+    /// While the credits still play, Play and Pause stay what they are.
+    fn answers(&self, key: Key) -> bool {
+        self.asks() && (self.ended || key != Key::PlayPause)
+    }
+
+    /// Every other button is the question's: none may count as watching before it is answered.
+    fn answer(&mut self, key: Key, next: Option<Target>) -> Option<Leave> {
         match key {
             Key::Left => self.stop_focused = false,
             Key::Right => self.stop_focused = true,
             Key::Back => return Some(Leave::Close),
-            Key::Ok | Key::PlayPause if self.stop_focused => return Some(Leave::Close),
+            Key::Ok if self.stop_focused => return Some(Leave::Close),
             Key::Ok | Key::PlayPause => {
                 self.watched();
-                return self.next().map(Leave::Next);
+                return next.map(Leave::Next);
             }
             _ => {}
         }
         None
     }
 
-    pub fn key(&mut self, key: Key, client: &Client, memory: &mut Memory, video: &mut Video) -> Option<Leave> {
-        if self.asks() {
-            return self.answer(key);
+    /// A phone answers the question only by starting something or seeking.
+    fn heard(&mut self, action: &remote::Action) {
+        if matches!(action, remote::Action::Next | remote::Action::Seek(_)) || !self.asks() {
+            self.watched();
         }
-        self.watched();
+    }
+
+    pub fn ended(&self) -> bool {
+        self.ended
+    }
+
+    pub fn key(&mut self, key: Key, client: &Client, memory: &mut Memory, video: &mut Video) -> Option<Leave> {
+        if self.answers(key) {
+            return self.answer(key, self.next());
+        }
+        if !self.asks() {
+            self.watched();
+        }
         if self.ended {
             return match key {
                 Key::Ok | Key::PlayPause => self.next().map(Leave::Next),
@@ -719,7 +737,7 @@ impl Session {
         memory: &mut Memory,
         video: &mut Video,
     ) -> Result<Option<Leave>, &'static str> {
-        self.watched();
+        self.heard(&action);
         if self.ended && action == remote::Action::Next {
             return self.next().map(|n| Some(Leave::Next(n))).ok_or("no_next");
         }
@@ -1046,8 +1064,8 @@ mod tests {
         (0..3).for_each(|_| session.watching.chained());
         session.ended = true;
         assert!(session.asks());
-        assert!(session.answer(Key::Right).is_none() && session.asks(), "the question stays");
-        assert!(session.answer(Key::Up).is_none() && session.asks());
+        assert!(session.answer(Key::Right, None).is_none() && session.asks(), "the question stays");
+        assert!(session.answer(Key::Up, None).is_none() && session.asks());
         // What the idle rule reads: nothing plays, so its delay runs out.
         let plays = running(session.runs(), false).0;
         let idle = |minutes: u64| Duration::from_secs(minutes * 60);
@@ -1055,12 +1073,45 @@ mod tests {
         assert!(!sleep_due(0, plays, idle(600)), "set to never, the box stays on");
     }
 
-    #[test]
-    fn stop_and_back_close_the_player() {
+    /// A session whose card asks during the credits.
+    fn asking() -> Session {
         let mut session = Session::new(1, Target { media: 1, episode: Some(2) });
-        assert!(matches!(session.answer(Key::Back), Some(Leave::Close)));
-        session.answer(Key::Right);
-        assert!(matches!(session.answer(Key::Ok), Some(Leave::Close)));
+        (session.habits.next_episode, session.habits.still_watching) = (true, true);
+        (0..3).for_each(|_| session.watching.chained());
+        session.controls.countdown.tick(true, false, false, Duration::from_secs(1));
+        assert!(session.asks());
+        session
+    }
+
+    #[test]
+    fn continue_starts_the_next_episode_and_stop_or_back_close() {
+        let next = Some(Target { media: 1, episode: Some(3) });
+        for key in [Key::Ok, Key::PlayPause] {
+            assert!(matches!(asking().answer(key, next), Some(Leave::Next(t)) if t.episode == Some(3)));
+        }
+        assert!(matches!(asking().answer(Key::Back, next), Some(Leave::Close)));
+        let mut session = asking();
+        session.answer(Key::Right, next);
+        assert!(matches!(session.answer(Key::Ok, next), Some(Leave::Close)));
+    }
+
+    #[test]
+    fn play_and_pause_stay_themselves_during_the_credits() {
+        let mut session = asking();
+        assert!(!session.answers(Key::PlayPause) && session.answers(Key::Ok));
+        session.ended = true;
+        assert!(session.answers(Key::PlayPause));
+    }
+
+    #[test]
+    fn a_phone_answers_only_by_starting_or_seeking() {
+        use remote::Action;
+
+        let mut session = asking();
+        [Action::Pause, Action::Play, Action::Toggle, Action::Audio(0)].iter().for_each(|a| session.heard(a));
+        assert!(session.asks(), "the question holds");
+        session.heard(&Action::Seek(1.0));
+        assert!(!session.asks());
     }
 
     #[test]
