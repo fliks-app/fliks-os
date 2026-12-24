@@ -771,7 +771,7 @@ msgid "Clearer voices"
 msgstr "Voix plus claires"
 
 msgid "Even volume"
-msgstr "Volume égal"
+msgstr "Même volume partout"
 
 # playback
 

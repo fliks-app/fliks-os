@@ -25,13 +25,11 @@ pub struct Sound {
     settings_offset: f32,
 }
 
-/// The rows under the outputs. A compressed stream goes through as it is: only its delay can change.
+/// The rows under the outputs.
 fn settings(cx: &Cx) -> Vec<Item> {
-    let passes = cx.sound.passes_through();
-    let decoded = !(cx.prefs.settings.sound.passthrough && passes);
-    let filters = [Item::Night, Item::Voices, Item::Level].into_iter().filter(move |_| decoded);
-    let speakers = [Some(Item::Channels), passes.then_some(Item::Passthrough), Some(Item::Delay)];
-    speakers.into_iter().flatten().chain(filters).collect()
+    let passthrough = cx.sound.passes_through().then_some(Item::Passthrough);
+    let rest = [Item::Delay, Item::Night, Item::Voices, Item::Level];
+    [Item::Channels].into_iter().chain(passthrough).chain(rest).collect()
 }
 
 fn setting_row(item: &Item, cx: &Cx) -> Row {
