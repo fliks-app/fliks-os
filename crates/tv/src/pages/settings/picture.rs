@@ -18,11 +18,9 @@ enum Item {
     Rate,
 }
 
-/// The mode shown until it is kept.
+/// The mode shown until it is kept; the stored one stays until then.
 struct Trial {
     chosen: Option<Choice>,
-    /// What was stored before, put back unless the new one is kept.
-    before: Option<Choice>,
     keep: bool,
 }
 
@@ -94,8 +92,10 @@ impl Pane for Picture {
                     if !trial.keep {
                         screen.revert();
                     }
-                    cx.prefs.settings.resolution = if kept { trial.chosen } else { trial.before };
-                    cx.save_prefs();
+                    if kept {
+                        cx.prefs.settings.resolution = trial.chosen;
+                        cx.save_prefs();
+                    }
                     self.trial = None;
                 }
                 _ => {}
@@ -126,11 +126,8 @@ impl Pane for Picture {
         let Some(screen) = &cx.screen else { return };
         let mode = index.checked_sub(1).and_then(|i| self.offered.get(i).copied());
         let chosen = mode.zip(screen.tv()).map(|(mode, tv)| (tv, mode));
-        // Nothing stored during the trial: a restart in the middle of it is automatic.
-        let before = std::mem::take(&mut cx.prefs.settings.resolution);
         screen.try_mode(chosen);
-        cx.save_prefs();
-        self.trial = Some(Trial { chosen, before, keep: false });
+        self.trial = Some(Trial { chosen, keep: false });
     }
 
     fn draw(&mut self, sheet: &mut Sheet, focused: bool, cx: &mut Cx) -> Note {
@@ -138,11 +135,8 @@ impl Pane for Picture {
         let (modes, current) = screen.modes();
         let left = screen.trial_left();
         // Ran out, or the screen refused it.
-        if left.is_none()
-            && let Some(trial) = self.trial.take()
-        {
-            cx.prefs.settings.resolution = trial.before;
-            cx.save_prefs();
+        if left.is_none() {
+            self.trial = None;
         }
         let chosen = self.trial.as_ref().map_or(cx.prefs.settings.resolution, |t| t.chosen);
         let chosen = here(chosen, screen.tv());
