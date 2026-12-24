@@ -46,6 +46,8 @@ pub struct Standby {
     /// Asleep because the TV went off: the TV coming back ends it.
     by_tv: bool,
     saver: bool,
+    /// Since when the box says it is about to sleep: any button calls it off.
+    warned: Option<Instant>,
     /// The last button, command or second of playback.
     busy: Instant,
     /// The last second of a film or of music.
@@ -77,9 +79,9 @@ impl Standby {
         let idle_file = run.join("idle");
         // Kept from before: an app that crashes in a loop must still look idle.
         let _ = OpenOptions::new().write(true).create_new(true).open(&idle_file);
-        let (asleep, by_tv, saver, waking, refused, place) = (false, false, false, None, false, 0);
+        let (asleep, by_tv, saver, warned, waking, refused, place) = (false, false, false, None, None, false, 0);
         let (played, busy, told, moved) = (now, now, now, now);
-        Self { cec, asleep, by_tv, saver, played, busy, told, idle_file, waking, refused, place, moved, _timer: timer }
+        Self { cec, asleep, by_tv, saver, warned, played, busy, told, idle_file, waking, refused, place, moved, _timer: timer }
     }
 }
 
@@ -134,6 +136,18 @@ pub(crate) fn sleep_due(minutes: u32, plays: bool, idle: Duration) -> bool {
     minutes > 0 && !plays && idle >= Duration::from_secs(u64::from(minutes) * 60)
 }
 
+/// The notice before the box sleeps when idle.
+const WARN: Duration = Duration::from_secs(30);
+
+/// Since when the notice is up, and whether the box sleeps now; `due` says the idle delay is that close.
+fn warning(since: Option<Instant>, due: bool, now: Instant) -> (Option<Instant>, bool) {
+    match since.filter(|_| due) {
+        None => (due.then_some(now), false),
+        Some(since) if now.saturating_duration_since(since) >= WARN => (None, true),
+        since => (since, false),
+    }
+}
+
 /// An asleep box sends no order: the TV may show something else by now.
 fn turns_tv_off(was_asleep: bool, wake_tv: bool) -> bool {
     wake_tv && !was_asleep
@@ -164,12 +178,17 @@ impl App {
             (self.cx.plays, standby.told) = (plays, standby.busy);
             say_idle(&standby.idle_file, plays);
         }
-        if !self.standby.asleep
-            && sleep_due(self.cx.prefs.settings.power.sleep_idle, plays, quiet(now, self.standby.busy, self.standby.played))
-            && !self.stays_up()
-        {
+        let soon = quiet(now, self.standby.busy, self.standby.played) + WARN;
+        let due = !self.standby.asleep && sleep_due(self.cx.prefs.settings.power.sleep_idle, plays, soon) && !self.stays_up();
+        let warned = self.standby.warned;
+        let (next, sleeps) = warning(warned, due, now);
+        self.standby.warned = next;
+        if sleeps {
             // The TV is told nothing: it may show something else without having said so.
             self.sleep();
+            return true;
+        }
+        if next.is_some() != warned.is_some() {
             return true;
         }
         let standby = &mut self.standby;
@@ -228,6 +247,7 @@ impl App {
     }
 
     fn screen_off(&mut self) {
+        self.standby.warned = None;
         // A Play still waiting would start in the dark, also with music left on another output.
         self.cx.sought.forget();
         if self.standby.asleep {
@@ -281,11 +301,12 @@ impl App {
         self.standby.busy = Instant::now();
     }
 
-    /// A button or a command: ends standby or the screen saver, false when there was neither.
+    /// A button or a command: ends standby, the screen saver or the sleep notice, false when there was none.
     pub fn wake(&mut self) -> bool {
         self.used();
         let standby = &mut self.standby;
-        if !standby.asleep && !standby.saver {
+        let warned = standby.warned.take().is_some();
+        if !standby.asleep && !standby.saver && !warned {
             return false;
         }
         standby.saver = false;
@@ -322,7 +343,7 @@ impl App {
             }
             self.standby.waking = None;
         }
-        if !self.standby.asleep && !self.standby.saver {
+        if !self.standby.asleep && !self.standby.saver && self.standby.warned.is_none() {
             return false;
         }
         if action == Action::Press {
@@ -404,12 +425,13 @@ impl App {
         data.set_asleep(self.standby.asleep);
         data.set_saver(self.standby.saver);
         data.set_place(self.standby.place);
+        data.set_warning(self.standby.warned.is_some());
         if self.standby.saver
             && let Some(image) = self.backdrop.spec.clone().and_then(|spec| self.cx.images.get(spec))
         {
             data.set_art(image);
         }
-        if self.standby.asleep || self.standby.saver {
+        if self.standby.asleep || self.standby.saver || self.standby.warned.is_some() {
             // The cover is drawn by the UI, which the box stops drawing over a video.
             self.video.overlay(true);
         }
@@ -419,6 +441,16 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_idle_box_says_so_thirty_seconds_before_it_sleeps() {
+        let now = Instant::now();
+        let after = |s| now + Duration::from_secs(s);
+        assert_eq!(warning(None, true, now), (Some(now), false), "however long it had idled");
+        assert_eq!(warning(Some(now), true, after(29)), (Some(now), false));
+        assert_eq!(warning(Some(now), true, after(30)), (None, true));
+        assert_eq!(warning(Some(now), false, after(10)), (None, false), "a button, or something plays");
+    }
 
     #[test]
     fn the_saver_waits_and_never_covers_a_film() {

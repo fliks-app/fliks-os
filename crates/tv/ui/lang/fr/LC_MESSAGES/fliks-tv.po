@@ -1684,3 +1684,6 @@ msgstr "Ajoutez vos films"
 
 msgid "From your phone or your computer"
 msgstr "Depuis votre téléphone ou votre ordinateur"
+
+msgid "Going to sleep · any button cancels"
+msgstr "Mise en veille · une touche annule"
