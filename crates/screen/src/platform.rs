@@ -135,6 +135,8 @@ struct Loop {
     moving: bool,
     /// The last drawn frame had the video on a plane of its own.
     overlaid: bool,
+    /// Since when the ended film's picture is held, and the frames sent meanwhile.
+    held: Option<(Instant, u32)>,
     proxy: Proxy,
     flip_pending: bool,
     flip_due: Instant,
@@ -179,6 +181,7 @@ impl Loop {
                 if off {
                     self.next = None;
                     self.output.blank();
+                    self.hold(None);
                 } else {
                     self.output.wake();
                     self.redraw();
@@ -296,12 +299,24 @@ impl Loop {
         let filming = surface.as_ref().is_some_and(|s| s.active.get());
         // The load that was too much may have been the film's.
         if std::mem::replace(&mut self.filming, filming) && !filming {
+            if self.overlaid {
+                self.hold(Some((Instant::now(), 0)));
+            } else if self.held.is_none() {
+                // Nothing to hold for a film the GPU drew: fading in from nothing would be a black step.
+                self.backdrop.cover_now();
+            }
             (self.bare, self.suspect) = (false, false);
             if self.output.forgive() {
-                self.probe_at = Some(self.shared.asked.get().look_at(Instant::now()));
+                self.probe_at = Some(Instant::now());
             }
         }
         self.place_backdrop(&request)?;
+        if let Some((since, frames)) = self.held.filter(|_| self.bare || self.backdrop.covers()) {
+            eprintln!("screen: film covered after {} ms, {frames} frames held", since.elapsed().as_millis());
+            self.hold(None);
+            // The next film may already be waiting for the backdrop to leave.
+            self.shared.dirty.set(true);
+        }
         self.shared.egl.set_signal(self.output.signal().map(|s| s.transfer));
         // mpv adds its video plane to this request while the frame is drawn.
         self.shared.request.set(request.as_ptr().cast());
@@ -332,9 +347,15 @@ impl Loop {
             }
         }
         // Stopped, or refused, the plane would keep showing its last picture.
-        let mut frame = self.output.frame(request, cut || !surface.is_some_and(|s| s.active.get()))?;
+        let off = !surface.is_some_and(|s| s.active.get()) && self.held.is_none();
+        let mut frame = self.output.frame(request, cut || off)?;
         frame.film = film;
         Ok(frame)
+    }
+
+    fn hold(&mut self, since: Option<(Instant, u32)>) {
+        self.held = since;
+        self.shared.held.set(since.is_some());
     }
 
     /// Puts the backdrop on its planes; true when that shows or hides it, which the UI draws by.
@@ -344,7 +365,7 @@ impl Loop {
             self.output.place(request, 0, None, 0.0, 0.0)?;
             self.output.place(request, 1, None, 0.0, 0.0)?;
         } else {
-            self.moving = self.backdrop.frame(&self.output, request, &self.shared.backdrop)?;
+            self.moving = self.backdrop.frame(&self.output, request, &self.shared.backdrop, self.held.is_some())?;
         }
         let visible = !self.bare && self.backdrop.visible();
         Ok(self.shared.backdrop_visible.replace(visible) != visible)
@@ -373,6 +394,10 @@ impl Loop {
         self.shared.draw_video();
         self.shared.request.set(std::ptr::null_mut());
         surface.iter().for_each(|s| s.frame_end());
+        // Only a whole frame takes the held film off its plane.
+        if self.held.is_some() && self.backdrop.covers() {
+            self.redraw();
+        }
         // mpv added no plane: the video is now drawn into the UI's picture, as in software decoding.
         if video && request.len() == planned {
             return self.render();
@@ -387,6 +412,9 @@ impl Loop {
         let film = frame.film;
         match self.output.commit(frame) {
             Ok(mode_set) => {
+                if let Some((_, frames)) = &mut self.held {
+                    *frames += 1;
+                }
                 (self.flip_pending, self.flip_due) = (true, Instant::now() + FLIP);
                 self.shared.accepted.set(true);
                 self.suspect &= !film;
@@ -400,6 +428,14 @@ impl Loop {
             // The last picture stays: a refused frame must never end the app.
             Err(e) => {
                 eprintln!("screen: {e}");
+                // A held film goes before anything else: the backdrop takes its place.
+                if self.held.is_some() {
+                    self.hold(None);
+                    self.backdrop.cover_now();
+                    self.redraw();
+                    self.proxy.wake();
+                    return Ok(());
+                }
                 // At once without the backdrop's planes, the usual load too many.
                 let first = !std::mem::replace(&mut self.bare, true);
                 // And a film's frame without the film's plane, before the mode is blamed.
@@ -490,6 +526,7 @@ impl Loop {
         // Drawn for the mode that is gone.
         self.next = None;
         self.bare = false;
+        self.hold(None);
         *self.shared.modes.borrow_mut() = self.output.modes();
         let mode = self.output.modes().1;
         eprintln!("screen: {}x{} at {:.3} Hz", mode.width, mode.height, mode.refresh);
@@ -582,6 +619,7 @@ pub fn install(shared: Rc<Shared>, output: drm::Output, signals: OwnedFd, hotplu
         filming: false,
         moving: false,
         overlaid: false,
+        held: None,
         proxy: proxy.clone(),
         flip_pending: false,
         flip_due: Instant::now(),

@@ -127,6 +127,11 @@ impl<P> Nav<P> {
         }
     }
 
+    /// For a change that is not a move in the stack: a film opening or closing over the page.
+    pub fn set_kind(&mut self, kind: Transition) {
+        self.kind = kind;
+    }
+
     pub fn kind(&self) -> Transition {
         self.kind
     }
@@ -175,6 +180,16 @@ mod tests {
         assert!(nav.show_top());
         assert!(nav.back(Transition::Back));
         assert!(nav.leaving() && !nav.back(Transition::Back));
+    }
+
+    #[test]
+    fn a_film_closes_the_way_it_opened_until_the_next_move() {
+        let mut nav = Nav::default();
+        nav.reset("home");
+        nav.push("film", Transition::Open);
+        nav.set_kind(Transition::Player);
+        assert!(nav.kind() == Transition::Player);
+        assert!(nav.back(Transition::Close) && nav.kind() == Transition::Close);
     }
 
     #[test]

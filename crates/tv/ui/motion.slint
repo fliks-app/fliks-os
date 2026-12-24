@@ -2,6 +2,8 @@
 export global Motion {
     // A weak board: no full-screen fade layer and no scaled picture. Same places, same focus ring.
     in property <bool> calm;
+    // A weak board: a page is never faded, only what the display fades itself.
+    in property <bool> still;
     out property <duration> quick: 160ms;
     out property <duration> base: 280ms;
     out property <duration> slow: 400ms;
@@ -19,7 +21,7 @@ export global Motion {
 }
 
 // `open` and `close`: a title's page, whose parts arrive one after the other.
-export enum Transition { fade, forward, back, open, close, section-right, section-left }
+export enum Transition { fade, forward, back, open, close, section-right, section-left, player }
 
 export global StageState {
     // The page on screen is gone.

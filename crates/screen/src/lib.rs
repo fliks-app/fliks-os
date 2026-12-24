@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+pub use backdrop::MOVE;
 pub use backdrop::Pixels;
 pub use drm::{Signal, Transfer};
 pub use modes::Choice;
@@ -38,9 +39,6 @@ type OnDisplay = Rc<dyn Fn(Display)>;
 
 /// How long a picture on trial stays before the one before it comes back.
 pub const TRIAL: Duration = Duration::from_secs(15);
-/// The menus' rate comes back this long after a film: the next one may want the film's again.
-const RESTORE: Duration = Duration::from_secs(2);
-
 /// The choice and HDR screen to go back to, and when.
 type Trial = ((Option<Choice>, Option<u64>), Instant);
 
@@ -54,20 +52,12 @@ struct Asked {
     trial: Option<Trial>,
     /// The HDR signal of the film on screen.
     signal: Option<Signal>,
-    /// When the film's rate and signal are let go.
-    restore: Option<Instant>,
 }
 
 impl Asked {
     /// Applies what is due; true when `wanted` changed.
     fn tick(&mut self, now: Instant) -> bool {
-        let mut changed = self.trial.is_some_and(|(_, until)| now >= until) && self.revert();
-        if self.restore.take_if(|at| now >= *at).is_some() {
-            self.wanted.film = None;
-            self.signal = None;
-            changed = true;
-        }
-        changed
+        self.trial.is_some_and(|(_, until)| now >= until) && self.revert()
     }
 
     /// Back to the choice before the trial; false when none was on.
@@ -96,25 +86,14 @@ impl Asked {
         self.signal.or(trying.then_some(Signal { transfer: Transfer::Pq, light: [0; 4] }))
     }
 
-    /// The film on screen, its rate and HDR signal; with none, what it asked for is let go a moment later.
-    fn film(&mut self, film: Option<(Option<f64>, Option<Signal>)>, now: Instant) {
-        match film {
-            Some((rate, signal)) => {
-                let rate = rate.filter(|r| self.match_rate && *r > 0.0);
-                (self.wanted.film, self.signal, self.restore) = (rate, signal, None);
-            }
-            None if self.wanted.film.is_some() || self.signal.is_some() => self.restore = Some(now + RESTORE),
-            None => {}
-        }
-    }
-
-    /// When to look at the modes again once a film is gone: not before its rate is let go.
-    fn look_at(&self, now: Instant) -> Instant {
-        self.restore.unwrap_or(now)
+    /// The film on screen, its rate and HDR signal, or none.
+    fn film(&mut self, film: Option<(Option<f64>, Option<Signal>)>) {
+        let (rate, signal) = film.unwrap_or_default();
+        (self.wanted.film, self.signal) = (rate.filter(|r| self.match_rate && *r > 0.0), signal);
     }
 
     fn deadline(&self) -> Option<Instant> {
-        [self.trial.map(|t| t.1), self.restore].into_iter().flatten().min()
+        self.trial.map(|t| t.1)
     }
 }
 
@@ -168,6 +147,8 @@ struct Shared {
     /// Size the UI is drawn at; the display hardware scales it to the mode.
     ui_size: Cell<(u32, u32)>,
     ui_visible: Cell<bool>,
+    /// The plane shows the last picture of a film that ended: mpv is not drawn over it.
+    held: Cell<bool>,
     /// The UI's visibility or the video changed: a frame is due.
     dirty: Cell<bool>,
     video: RefCell<Option<Video>>,
@@ -201,7 +182,7 @@ impl Shared {
     /// Draws the video, when one is on and this frame goes to the display.
     fn draw_video(&self) -> bool {
         let video = self.video.borrow();
-        let drawn = video.as_ref().filter(|v| v.surface.active.get() && !self.request.get().is_null());
+        let drawn = video.as_ref().filter(|v| v.surface.active.get() && !self.held.get() && !self.request.get().is_null());
         match drawn.and_then(|v| v.render.as_ref()) {
             Some(render) => {
                 render.draw(self.ui_size.get());
@@ -279,6 +260,7 @@ impl Screen {
             egl,
             ui_size: Cell::new(output.ui_size),
             ui_visible: Cell::new(true),
+            held: Cell::new(false),
             dirty: Cell::new(false),
             video: RefCell::new(None),
             backdrop: Default::default(),
@@ -438,7 +420,7 @@ impl Screen {
     /// about to change for it.
     pub fn film(&self, film: Option<(Option<f64>, Option<Signal>)>) -> bool {
         let before = self.0.asked.get().signal;
-        self.ask(|a| a.film(film, Instant::now()));
+        self.ask(|a| a.film(film));
         if film.is_none() {
             return false;
         }
@@ -498,12 +480,10 @@ mod tests {
         let (now, later) = (Instant::now(), Instant::now() + Duration::from_secs(60));
         let choice = Some((1, (1920, 1080, 6000)));
         let mut asked = Asked::default();
-        (asked.wanted.chosen, asked.trial, asked.restore) = (choice, Some(((None, None), later)), Some(later));
-        asked.wanted.film = Some(24.0);
+        (asked.wanted.chosen, asked.trial) = (choice, Some(((None, None), later)));
         assert!(!asked.tick(now));
-        assert!(asked.look_at(now) == later, "no return to the film's rate on the way");
         assert!(asked.tick(later));
-        assert!(asked.wanted.chosen.is_none() && asked.wanted.film.is_none() && asked.deadline().is_none());
+        assert!(asked.wanted.chosen.is_none() && asked.deadline().is_none());
         // A refused mode ends the trial the same way, and only a trial.
         (asked.wanted.chosen, asked.trial) = (choice, Some(((None, None), later)));
         assert!(asked.revert() && asked.wanted.chosen.is_none());
@@ -531,14 +511,13 @@ mod tests {
 
     #[test]
     fn a_film_with_no_signal_is_not_the_same_as_no_film() {
-        let now = Instant::now();
-        let mut asked = Asked::default();
-        asked.film(Some((Some(24.0), Some(PQ))), now);
-        asked.film(None, now);
-        assert!(asked.signal == Some(PQ) && asked.restore.is_some(), "held for the next film");
-        // An SDR film drops it at once, rate matched or not.
-        asked.film(Some((Some(24.0), None)), now);
-        assert!(asked.signal.is_none() && asked.restore.is_none() && asked.wanted.film.is_none());
+        let mut asked = Asked { match_rate: true, ..Asked::default() };
+        asked.film(Some((Some(24.0), Some(PQ))));
+        assert!(asked.signal == Some(PQ) && asked.wanted.film == Some(24.0));
+        asked.film(Some((Some(24.0), None)));
+        assert!(asked.signal.is_none() && asked.wanted.film == Some(24.0));
+        asked.film(None);
+        assert!(asked.signal.is_none() && asked.wanted.film.is_none());
     }
 
     #[test]
