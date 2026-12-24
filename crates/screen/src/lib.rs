@@ -36,6 +36,9 @@ pub const TRIAL: Duration = Duration::from_secs(15);
 /// The menus' rate comes back this long after a film: the next one may want the film's again.
 const RESTORE: Duration = Duration::from_secs(2);
 
+/// The choice to go back to, and when.
+type Trial = (Option<(u32, u32, u32)>, Instant);
+
 /// What is asked of the screen.
 #[derive(Clone, Copy, Default)]
 struct Asked {
@@ -43,7 +46,7 @@ struct Asked {
     /// Whether a film gets the screen's rate to match its own.
     match_rate: bool,
     /// The mode on trial, what to go back to and when.
-    trial: Option<(Option<(u32, u32, u32)>, Instant)>,
+    trial: Option<Trial>,
     /// When the film's rate is let go.
     restore: Option<Instant>,
 }
