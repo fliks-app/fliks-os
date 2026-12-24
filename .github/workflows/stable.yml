@@ -1,0 +1,30 @@
+# Moves the stable channel to a release, after its week on beta. Also the way back from a bad one.
+name: Stable
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Published version, e.g. 1.2.0'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  stable:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pages: write
+    concurrency:
+      group: pages
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: .github/scripts/pointer.sh stable "v$VERSION"
