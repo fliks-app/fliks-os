@@ -24,7 +24,7 @@ impl Real {
         let network = Network::system().ok();
         // Nothing else on the box could turn Wi-Fi back on.
         let _ = network.as_ref().map(Network::enable_wifi);
-        Self { product, network, bluetooth: Bluetooth::system().ok(), bus: audio::Connection::system().ok() }
+        Self { product, network, bluetooth: Bluetooth::system().ok(), bus: audio::bus() }
     }
 
     fn net(&self) -> Result<&Network, net::Error> {
@@ -48,6 +48,10 @@ impl System for Real {
 
     fn outputs(&self, hdmi: Option<u32>) -> Vec<audio::Output> {
         audio::list(hdmi, self.bus.as_ref())
+    }
+
+    fn output_changes(&self) -> Option<audio::Changes> {
+        self.bus.as_ref().and_then(audio::changes)
     }
 
     fn network(&self) -> Result<net::State, net::Error> {
