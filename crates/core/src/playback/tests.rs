@@ -102,7 +102,7 @@ fn machine(client: &Arc<Client>, request: Request) -> (Machine, Receiver<Update>
 }
 
 fn opened(updates: &Receiver<Update>) -> Box<Opened> {
-    match std::iter::from_fn(|| updates.try_recv().ok()).find(|u| !matches!(u, Update::Reopening)) {
+    match std::iter::from_fn(|| updates.try_recv().ok()).find(|u| !matches!(u, Update::Reopening | Update::Reconnecting)) {
         Some(Update::Open(opened)) => opened,
         _ => panic!("no load"),
     }
@@ -293,7 +293,7 @@ fn a_subtitle_the_player_cannot_get_is_burned_in() {
     assert!(matches!(&second.subtitle, Some(SubtitleSource::Url(u)) if u.ends_with(sidecar)));
     // In direct play the same bitmap is mpv's to draw.
     m.handle(Command::Subtitle(Some(0)), Instant::now());
-    let next = std::iter::from_fn(|| updates.try_recv().ok()).find(|u| !matches!(u, Update::Reopening));
+    let next = std::iter::from_fn(|| updates.try_recv().ok()).find(|u| !matches!(u, Update::Reopening | Update::Reconnecting));
     assert!(matches!(next, Some(Update::Subtitle(Some(SubtitleSource::Embedded(3)), Some(0)))));
     cleanup(&client);
 }
@@ -535,7 +535,8 @@ fn an_outage_is_waited_out_and_the_position_kept() {
     assert!(!m.done);
     *server.refuse.lock().unwrap() = None;
     m.tick(t + Duration::from_secs(10));
-    assert_eq!(opened(&updates).load.start, 300.0);
+    let load = opened(&updates).load;
+    assert_eq!((load.start, load.paused), (300.0, true), "paused after a long one");
     assert_eq!((m.down, m.waits), (None, 0));
 
     // Longer than that, it gives up; leaving still keeps the position.
