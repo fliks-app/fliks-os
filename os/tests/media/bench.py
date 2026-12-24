@@ -339,6 +339,7 @@ def report(path, rows, link):
              "| " + " | ".join(COLUMNS) + " |", "|" + "---|" * len(COLUMNS)]
     lines += ["| " + " | ".join(str(r.get(k, "")).replace("|", "/") for k in COLUMNS) + " |" for r in found]
     path.write_text("\n".join(lines) + "\n")
+    path.with_suffix(".json").write_text(json.dumps(found))
 
 
 def sign_in(api, folder):
@@ -436,13 +437,17 @@ def play(args):
     api = Api()
     api.login()
     queue = [t for t in titles(api) if not args.only or any(o in f"{t[0]}/{t[1]}" for o in args.only)]
-    print(f"{len(queue)} titles")
+    # A run that stopped goes on where it was: the titles already in the report are left out.
+    saved = pathlib.Path(args.report).with_suffix(".json")
+    rows = {(r["library"], r["file"]): r for r in json.loads(saved.read_text())} if saved.exists() else {}
+    queue = [t for t in queue if (t[0], t[1]) not in rows]
+    print(f"{len(queue)} titles to play, {len(rows)} already done")
     lock_file = pathlib.Path.home() / ".cache/fliks-box.lock"
     # Built before the box is taken: `box run` then only has to copy it.
     heavy = shutil.which("fliks-heavy")
     subprocess.run([*([heavy] if heavy else []), str(BOX.parent / "build-pi.sh"), "-p", "fliks-tv", "--features", "dev"],
                    env=os.environ | {"PROFILE": "measure"}, check=True)
-    link, rows = [], {}
+    link = []
     # A stop or a hang-up goes through the `finally` that gives the box back.
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda *_: sys.exit("stopped"))
