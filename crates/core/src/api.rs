@@ -35,6 +35,9 @@ struct Session {
     device_id: String,
     server: Option<String>,
     tokens: Option<Tokens>,
+    /// What a newer version wrote: a returned update must not lose it.
+    #[serde(flatten)]
+    newer: serde_json::Map<String, Value>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -82,7 +85,10 @@ impl Client {
         };
         if session.device_id.is_empty() {
             session.device_id = fs::read_to_string("/proc/sys/kernel/random/uuid")?.trim().into();
-            save(&file, &session)?;
+            // A full card must not keep the app from starting.
+            if let Err(e) = save(&file, &session) {
+                eprintln!("<3>session not saved: {e}");
+            }
         }
         let agent = ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(5)))
@@ -624,6 +630,26 @@ pub(crate) mod tests {
         assert_eq!(c.get::<Option<i32>>("/api/x").unwrap(), None);
         assert!(matches!(c.get::<Vec<i32>>("/api/x"), Err(Error::Decode(_))));
         cleanup(&c);
+    }
+
+    #[test]
+    fn what_a_newer_version_wrote_is_kept() {
+        let c = client("newer", "http://a", None);
+        fs::write(&c.file, r#"{"device_id":"d","server":"http://a","tokens":null,"others":[1]}"#).unwrap();
+        c.forget_server().unwrap();
+        assert!(fs::read_to_string(&c.file).unwrap().contains(r#""others":[1]"#));
+        cleanup(&c);
+    }
+
+    #[test]
+    fn a_session_that_cannot_be_saved_still_opens() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("fliks-core-full-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+        let opened = Client::open(dir.join("session.json"));
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(opened.is_ok());
     }
 
     #[test]
