@@ -176,7 +176,7 @@ pub struct App {
     pub nav: Nav<Box<dyn Page>>,
     pub cx: Cx,
     /// The section with focus in the top bar.
-    bar: Option<usize>,
+    bar: Option<Section>,
     tab_timer: Timer,
     clock: Timer,
     /// When the last key came.
@@ -236,8 +236,18 @@ impl App {
         entry.page.load(&mut self.cx);
     }
 
+    /// Loads the top page again after a failure.
+    fn try_again(&mut self) {
+        if let Some(entry) = self.nav.top_mut() {
+            entry.failure = 0;
+        }
+        self.cx.images.retry_failed();
+        self.load();
+    }
+
     fn reset(&mut self, page: Box<dyn Page>) {
         self.bar = None;
+        self.cx.libraries.clear();
         self.confirm = None;
         self.changed = false;
         self.close_player();
@@ -311,7 +321,13 @@ impl App {
                 Section::Home | Section::Account => Box::new(HomePage::new()),
             },
         );
-        if made { self.load() } else { self.returned() }
+        if made {
+            self.load();
+        } else if self.nav.top().is_some_and(|e| e.failure != 0) {
+            self.try_again();
+        } else {
+            self.returned();
+        }
     }
 
     fn sign_out(&mut self) {
@@ -566,11 +582,7 @@ impl App {
             Key::Left => entry.failure_focus = entry.failure_focus.saturating_sub(1),
             Key::Right => entry.failure_focus = (entry.failure_focus + 1).min(2),
             Key::Back => self.back(),
-            Key::Ok if entry.failure_focus == 0 => {
-                entry.failure = 0;
-                self.cx.images.retry_failed();
-                entry.page.load(&mut self.cx);
-            }
+            Key::Ok if entry.failure_focus == 0 => self.try_again(),
             Key::Ok if entry.failure_focus == 1 && signed_in => self.section(Section::Settings),
             Key::Ok if entry.failure_focus == 1 => self.open(Box::new(NetworkStep::new(false)), Transition::Forward),
             Key::Ok => self.change_server(),

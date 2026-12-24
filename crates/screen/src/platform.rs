@@ -186,6 +186,7 @@ impl Loop {
         self.shared.backdrop_visible.set(self.backdrop.visible());
         // mpv adds its video plane to this request while the frame is drawn.
         self.shared.request.set(request.as_ptr().cast());
+        self.adapter.renderer.set_nothing_below(!surface.as_ref().is_some_and(|s| s.active.get()));
         let drawn = if self.shared.ui_visible.get() {
             self.adapter.renderer.render().context("drawing the UI")
         } else {

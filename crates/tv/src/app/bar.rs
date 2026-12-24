@@ -22,20 +22,24 @@ impl App {
         std::iter::once(Section::Home).chain(libraries).chain(TOOLS).collect()
     }
 
-    /// Where the page on screen is in the bar.
-    fn place(&self) -> Option<usize> {
-        let section = self.nav.root()?.page.section()?;
+    fn position(&self, section: Section) -> Option<usize> {
         self.sections().iter().position(|&s| s == section)
     }
 
-    pub(super) fn open_bar(&mut self) {
-        self.bar = self.place();
+    /// Where the page on screen is in the bar.
+    fn place(&self) -> Option<usize> {
+        self.position(self.nav.root()?.page.section()?)
     }
 
-    pub(super) fn bar_key(&mut self, at: usize, key: Key) {
+    pub(super) fn open_bar(&mut self) {
+        self.bar = self.place().map(|at| self.sections()[at]);
+    }
+
+    pub(super) fn bar_key(&mut self, focus: Section, key: Key) {
         let sections = self.sections();
         let (count, tabs) = (sections.len(), sections.len() - TOOLS.len());
-        let at = at.min(count - 1);
+        // A library that is gone leaves the focus on Home.
+        let at = self.position(focus).unwrap_or(0);
         match key {
             Key::Left | Key::Right => {
                 let to = if key == Key::Left { (at + count - 1) % count } else { (at + 1) % count };
@@ -43,7 +47,7 @@ impl App {
                 if self.cx.running && at.abs_diff(to) > 1 {
                     return;
                 }
-                self.bar = Some(to);
+                self.bar = Some(sections[to]);
                 if to < tabs {
                     self.tab_timer.start(TimerMode::SingleShot, REST, || with(App::follow_tab));
                 } else if at < tabs {
@@ -64,7 +68,7 @@ impl App {
             Key::Down | Key::Menu => self.bar = None,
             Key::Back if self.place() == Some(0) && at == 0 => self.bar = None,
             Key::Back => {
-                self.bar = Some(0);
+                self.bar = Some(Section::Home);
                 self.section(Section::Home);
             }
             _ => {}
@@ -72,8 +76,7 @@ impl App {
     }
 
     fn follow_tab(&mut self) {
-        let section = self.bar.and_then(|at| self.sections().get(at).copied());
-        if let Some(section) = section.filter(|s| !TOOLS.contains(s)) {
+        if let Some(section) = self.bar.filter(|s| !TOOLS.contains(s)) {
             self.section(section);
         }
     }
@@ -97,7 +100,7 @@ impl App {
         let (tab, tool) = split(place);
         ui.set_tab(tab);
         ui.set_tool(tool);
-        let (tab, tool) = split(self.bar);
+        let (tab, tool) = split(self.bar.map(|s| self.position(s).unwrap_or(0)));
         ui.set_tab_focus(tab);
         ui.set_tool_focus(tool);
     }

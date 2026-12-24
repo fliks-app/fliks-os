@@ -24,6 +24,13 @@ export global GridData {
 }
 
 export component GridPage inherits Rectangle {
+    // In rows from the first one on screen: the cards are made over a few frames, the nearest first.
+    private property <float> made;
+    Timer {
+        interval: 16ms;
+        running: GridData.loaded && root.made < 3;
+        triggered => { root.made += 0.2; }
+    }
     if !GridData.loaded: Spinner { }
     Rectangle {
         x: Theme.page-margin;
@@ -31,6 +38,33 @@ export component GridPage inherits Rectangle {
         width: parent.width - 2 * Theme.page-margin;
         height: 0;
         animate y { duration: Motion.base; easing: Motion.enter; }
+        if GridData.loaded: Reveal {
+            // Its whole place from the start: a layer that grows with each card is made again each time.
+            y: 0;
+            height: 1080px;
+            for card in GridData.cells: Rectangle {
+                x: card.x;
+                y: 266px + card.row * GridData.pitch-y;
+                width: GridData.cell-width;
+                height: GridData.pitch-y - 28px;
+                visible: card.shown;
+                if root.made >= 3 || root.made > abs(card.row - GridData.scroll / GridData.pitch-y) + card.x / root.width: Rectangle {
+                    Tile { x: 0; y: 0; width: parent.width; height: parent.height - 56px; card: card; }
+                    Label {
+                        x: 0;
+                        // Under a focused tile the text moves out of the ring.
+                        y: parent.height - 56px + (card.focused ? 24px : 14px);
+                        width: parent.width;
+                        height: 34px;
+                        text: card.title;
+                        font-size: Theme.caption;
+                        color: card.focused ? Theme.tx : Theme.mu;
+                        overflow: elide;
+                        animate y { duration: Motion.quick; easing: Motion.enter; }
+                    }
+                }
+            }
+        }
         if GridData.loaded: Label {
             x: 0;
             y: Theme.page-top;
@@ -49,28 +83,6 @@ export component GridPage inherits Rectangle {
             focused: GridData.filter-focused;
             text: GridData.genre == "" ? (GridData.sort == Title.by-added ? @tr("Sort and filter") : self.order)
                 : GridData.sort == Title.by-added ? GridData.genre : GridData.genre + " · " + self.order;
-        }
-        if GridData.loaded: Reveal {
-            for card in GridData.cells: Rectangle {
-                x: card.x;
-                y: 266px + card.row * GridData.pitch-y;
-                width: GridData.cell-width;
-                height: GridData.pitch-y - 28px;
-                visible: card.shown;
-                Tile { x: 0; y: 0; width: parent.width; height: parent.height - 56px; card: card; }
-                Label {
-                    x: 0;
-                    // Under a focused tile the text moves out of the ring.
-                    y: parent.height - 56px + (card.focused ? 24px : 14px);
-                    width: parent.width;
-                    height: 34px;
-                    text: card.title;
-                    font-size: Theme.caption;
-                    color: card.focused ? Theme.tx : Theme.mu;
-                    overflow: elide;
-                    animate y { duration: Motion.quick; easing: Motion.enter; }
-                }
-            }
         }
     }
     Rectangle {

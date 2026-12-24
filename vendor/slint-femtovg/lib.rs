@@ -132,6 +132,7 @@ pub struct FemtoVGRenderer<B: GraphicsBackend> {
     text_layout_cache: sharedparley::TextLayoutCache,
     rendering_metrics_collector: RefCell<Option<Rc<RenderingMetricsCollector>>>,
     rendering_first_time: Cell<bool>,
+    nothing_below: Cell<bool>,
     // Last field, so that it's dropped last and for example the OpenGL context exists and is current when destroying the FemtoVG canvas
     graphics_backend: B,
 }
@@ -151,8 +152,14 @@ impl<B: GraphicsBackend> FemtoVGRenderer<B> {
             text_layout_cache: Default::default(),
             rendering_metrics_collector: Default::default(),
             rendering_first_time: Cell::new(true),
+            nothing_below: Cell::new(false),
             graphics_backend,
         }
+    }
+
+    /// Whether the rendering notifier leaves the target as it was cleared: a fade then needs no layer.
+    pub fn set_nothing_below(&self, nothing: bool) {
+        self.nothing_below.set(nothing);
     }
 
     /// Render the scene using OpenGL.
@@ -278,6 +285,8 @@ impl<B: GraphicsBackend> FemtoVGRenderer<B> {
                     window_size.width,
                     window_size.height,
                     render_target,
+                    self.nothing_below.get()
+                        && matches!(&window_background_brush, Some(Brush::SolidColor(c)) if c.alpha() == 0),
                 );
 
                 if let Some(window_item_rc) = window_inner.window_item_rc() {
@@ -490,6 +499,7 @@ impl<B: GraphicsBackend> FemtoVGRendererExt for FemtoVGRenderer<B> {
             text_layout_cache: Default::default(),
             rendering_metrics_collector: Default::default(),
             rendering_first_time: Cell::new(true),
+            nothing_below: Cell::new(false),
             graphics_backend: B::new_suspended(),
         }
     }

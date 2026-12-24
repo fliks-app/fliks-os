@@ -130,6 +130,11 @@ impl GridPage {
         self.load(cx);
     }
 
+    /// Not before the first titles: they would take the keys from the list.
+    fn open_picks(&mut self) {
+        (self.on_filter, self.picking) = (self.loaded, self.loaded);
+    }
+
     fn filter_key(&mut self, key: Key, cx: &mut Cx) {
         if self.picking {
             match key {
@@ -140,7 +145,7 @@ impl GridPage {
             return;
         }
         match key {
-            Key::Ok => self.picking = true,
+            Key::Ok => self.open_picks(),
             Key::Up => cx.cmds.push(Cmd::OpenBar),
             Key::Down if !self.items.is_empty() => {
                 self.on_filter = false;
@@ -299,5 +304,15 @@ mod tests {
             assert_eq!(cols, count);
             assert!((cols as f32 * (width + GAP) - GAP - room).abs() < 0.01);
         }
+    }
+
+    #[test]
+    fn the_sort_list_waits_for_the_first_titles() {
+        let mut page = GridPage::new(1);
+        page.open_picks();
+        assert!(!page.picking && !page.on_filter);
+        page.add(Paged { data: Vec::new(), total: 0 });
+        page.open_picks();
+        assert!(page.picking && page.on_filter);
     }
 }

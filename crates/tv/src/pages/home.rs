@@ -143,8 +143,13 @@ impl HomePage {
         self.on_top = true;
     }
 
+    /// The first button of the title on top: "Play" is not there when nothing plays.
+    fn first_button(&self) -> usize {
+        usize::from(!self.item((0, 0)).is_some_and(Self::playable))
+    }
+
     fn top_key(&mut self, key: Key, cx: &mut Cx) {
-        let first = usize::from(!self.item((0, 0)).is_some_and(Self::playable));
+        let first = self.first_button();
         self.button = self.button.max(first);
         match key {
             Key::Left => self.button = first,
@@ -224,7 +229,7 @@ impl Page for HomePage {
             data.set_resume_seconds(item.resume.as_ref().map_or(0, |r| r.seconds as i32));
         }
         data.set_on_top(self.on_top && !self.rows.is_empty());
-        data.set_button(if self.on_top && cx.focused { self.button as i32 } else { -1 });
+        data.set_button(if self.on_top && cx.focused { self.button.max(self.first_button()) as i32 } else { -1 });
 
         let mut shelves = std::mem::take(&mut self.shelves);
         shelves.resize_with(self.rows.len(), Shelf::default);
@@ -296,4 +301,19 @@ fn load(c: &Client) -> Result<Loaded> {
     }
     rows.retain(|r| !r.items.is_empty());
     Ok(Loaded { rows, libraries })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_show_not_started_has_no_play_button() {
+        let mut page = HomePage::new();
+        let media = Media { kind: Kind::Series, ..Media::default() };
+        page.rows = vec![Row { kind: 1, name: String::new(), items: vec![Item { media, resume: None }] }];
+        assert_eq!(page.first_button(), 1);
+        page.rows[0].items[0].media.kind = Kind::Movie;
+        assert_eq!(page.first_button(), 0);
+    }
 }
