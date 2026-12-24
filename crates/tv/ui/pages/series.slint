@@ -13,6 +13,8 @@ export struct EpisodeRow { number: int, title: string, overview: string, image: 
 export global SeriesData {
     in property <Meta> meta;
     in property <bool> loaded;
+    // The season on screen, or the whole series, has no episode.
+    in property <bool> empty;
     // Where its button is, -1 when there is none.
     in property <int> cast-button: -1;
     in property <int> unresume-button: -1;
@@ -199,6 +201,13 @@ export component SeriesPage inherits Rectangle {
                 };
             }
         }
+    }
+    if SeriesData.loaded && SeriesData.empty: Label {
+        x: 722px;
+        y: 96px;
+        height: 40px;
+        color: Theme.mu;
+        text: @tr("Nothing here yet");
     }
     if SeriesData.loaded: Reveal {
         index: 4;

@@ -45,17 +45,20 @@ export component TabStrip inherits Rectangle {
             init => { self.mark(); }
             changed here => { self.mark(); }
             changed center => { self.mark(); }
-            width: name.preferred-width + 52px;
+            width: name.width + 52px;
             Choice {
                 x: 26px;
-                width: name.preferred-width;
+                width: name.width;
                 focused: root.current == i;
                 selected: root.selected == i;
                 passed-over: root.current >= 0;
                 // A name the edge cuts fades out as it goes.
                 seen: clamp(1 - max(-cell.from, cell.from + cell.width - root.width) / cell.width, 0, 1);
                 name := Label {
+                    // Its focus lift (1.18) stays inside the 26px each side.
+                    width: min(self.preferred-width, 288px);
                     height: parent.height;
+                    overflow: elide;
                     font-weight: 700;
                     text: tab != "" ? tab : @tr("Home");
                 }
@@ -128,8 +131,11 @@ export component TopBar inherits Rectangle {
                 Icon { size: 34px; source: tool.icon; colorize: Theme.tx; }
             }
             Label {
-                x: (parent.width - self.width) / 2;
+                // Centred under its tool, never past the page margin.
+                x: min((parent.width - self.width) / 2, 184px - self.width);
                 y: 72px;
+                width: min(self.preferred-width, 420px);
+                overflow: elide;
                 height: 34px;
                 font-size: Theme.caption;
                 font-weight: 600;

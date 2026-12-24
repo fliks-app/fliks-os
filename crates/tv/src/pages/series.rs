@@ -485,6 +485,7 @@ impl Page for SeriesPage {
         let left = !self.on_episodes && cx.focused;
         data.set_meta(draw::meta(&mut cx.images, &self.media));
         data.set_loaded(self.loaded);
+        data.set_empty(self.episode_count() == 0);
         data.set_button(if left && self.left.row() == 0 { self.left.col() as i32 } else { -1 });
         let seasons = self.media.seasons.iter().enumerate().map(|(i, season)| SeasonRow {
             number: season.season_number,

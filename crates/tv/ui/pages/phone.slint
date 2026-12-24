@@ -45,8 +45,9 @@ export global PhoneData {
 }
 
 component Title inherits Heading {
-    x: 0;
-    width: 1920px;
+    x: Theme.page-margin;
+    width: 1920px - 2 * Theme.page-margin;
+    overflow: elide;
     height: 78px;
     horizontal-alignment: center;
     font-size: Theme.title;
@@ -75,7 +76,7 @@ export component PhonePage inherits Rectangle {
         Label { x: 96px; y: 452px; height: 88px; font-size: Theme.code-text; text: @tr("Open Fliks on your phone."); }
         Label { x: 96px; y: 552px; height: 88px; font-size: Theme.code-text; text: @tr("In Settings, tap “Add a Fliks device”."); }
         if PhoneData.name != "": Icon { x: 96px; y: 650px; source: @image-url("../icons/bluetooth.svg"); colorize: Theme.mu; }
-        Label { x: 160px; y: 646px; height: 48px; font-size: Theme.lead; text: PhoneData.name; }
+        Label { x: 160px; y: 646px; width: 880px; height: 48px; font-size: Theme.lead; overflow: elide; text: PhoneData.name; }
         Remote { x: 96px; y: 750px; }
         if PhoneData.pair-hint: Label {
             x: 96px; y: 868px; height: 88px; color: Theme.mu;
@@ -144,7 +145,7 @@ export component PhonePage inherits Rectangle {
                     color: row.reached ? Theme.tx : Theme.mu;
                     text: i == 0 ? (PhoneData.ethernet ? @tr("Network cable") : "Wi-Fi") : i == 1 ? @tr("Fliks server") : @tr("Your account");
                 }
-                if row.sub != "": Label { color: row.bad ? Theme.error : Theme.mu; text: row.sub; }
+                if row.sub != "": Label { color: row.bad ? Theme.error : Theme.mu; text: row.sub; overflow: elide; }
             }
         }
         if PhoneData.approval: Centred { y: 756px; text: @tr("Number: {}", PhoneData.check); }

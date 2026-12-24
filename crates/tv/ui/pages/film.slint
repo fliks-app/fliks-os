@@ -59,7 +59,7 @@ export component FilmPage inherits Rectangle {
                     if FilmData.cast != "": Label { font-size: Theme.small; text: FilmData.cast; overflow: elide; min-width: 0px; }
                     if FilmData.cast != "" && FilmData.directors != "": Rectangle { width: 14px; }
                     if FilmData.directors != "": Label { font-size: Theme.small; color: Theme.mu; text: @tr("Directed by"); }
-                    if FilmData.directors != "": Label { font-size: Theme.small; text: FilmData.directors; }
+                    if FilmData.directors != "": Label { font-size: Theme.small; text: FilmData.directors; width: min(self.preferred-width, 320px); overflow: elide; }
                 }
             }
             Reveal {

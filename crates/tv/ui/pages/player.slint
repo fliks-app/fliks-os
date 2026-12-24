@@ -135,7 +135,8 @@ component Controls inherits Rectangle {
         Label {
             x: Theme.page-margin;
             y: 700px;
-            width: root.width - 420px;
+            // Clear of "Skip intro".
+            width: root.width - 480px;
             height: 66px;
             font-size: Theme.display;
             font-weight: 700;
@@ -143,12 +144,19 @@ component Controls inherits Rectangle {
             text: PlayerData.season < 0 ? PlayerData.title
                 : @tr("S{} E{}", PlayerData.season, PlayerData.episode) + " · " + PlayerData.episode-title;
         }
-        Label {
+        HorizontalLayout {
             x: Theme.page-margin;
             y: 772px;
+            width: root.width - 480px;
             height: 40px;
-            text: (PlayerData.season >= 0 ? PlayerData.title + " · " : PlayerData.year > 0 ? PlayerData.year + " · " : "")
-                + @tr("Ends at {}", PlayerData.ends);
+            alignment: start;
+            // A long series title gives way to the end time.
+            if PlayerData.season >= 0 || PlayerData.year > 0: Label {
+                text: PlayerData.season >= 0 ? PlayerData.title : PlayerData.year;
+                min-width: 0px;
+                overflow: elide;
+            }
+            Label { text: (PlayerData.season >= 0 || PlayerData.year > 0 ? " · " : "") + @tr("Ends at {}", PlayerData.ends); }
         }
     }
     if PlayerData.cursor >= 0: Rectangle {
