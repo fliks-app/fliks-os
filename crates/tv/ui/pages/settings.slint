@@ -58,7 +58,7 @@ export component SettingsPage inherits Rectangle {
         buttons: SettingsData.buttons;
         buttons-y: SettingsData.buttons-y;
     }
-    if SettingsData.waiting: Spinner { x: 640px + (1184px - self.width) / 2; y: 496px; }
+    if SettingsData.waiting: Spinner { x: 640px + (1184px - self.width) / 2; y: 504px; }
     StatusLine { x: 640px; y: 992px; width: 1184px; note: SettingsData.note; }
     if SettingsData.section == 1: Rectangle {
         x: 1396px;

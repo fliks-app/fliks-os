@@ -3,7 +3,7 @@ import { Motion } from "../motion.slint";
 
 // An arc running on a faint ring. Only put it on screen while something is awaited: it redraws every frame.
 export component Spinner inherits Rectangle {
-    in property <length> size: 80px;
+    in property <length> size: 64px;
     width: size;
     height: size;
     // One turn a second; the arc breathes between an eighth and a third of the ring.
