@@ -93,6 +93,9 @@ want "slice" "20 hosting.slice hosting.slice" "$(systemctl show -P CPUWeight hos
 total=$(awk '/^MemTotal/ { print $2 * 1024 }' /proc/meminfo) max=$(cat /sys/fs/cgroup/hosting.slice/memory.max)
 echo "limit $((max / 1048576)) MB of $((total / 1048576)), used $(($(cat /sys/fs/cgroup/hosting.slice/memory.current) / 1048576))"
 [ "$max" -lt $((total * 55 / 100)) ] && echo "ok   memory" || fail "memory limit: $max"
+# Without swap, a soft limit only slows the server to a stop, well before the hard one.
+want "no soft limit" max "$(cat /sys/fs/cgroup/hosting.slice/memory.high)"
+want "the server reads its limit" "$max" "$(cat "/proc/$s/root/sys/fs/cgroup/hosting.slice/memory.max")"
 want "falls before the app" "500 300" "$(cat "/proc/$s/oom_score_adj") $(cat "/proc/$d/oom_score_adj")"
 
 echo "=== killed"
