@@ -110,9 +110,7 @@ impl FilmPage {
                     cx.cmds.push(Cmd::ActionFailed);
                     return self.ask_liked(cx);
                 };
-                let method = if liked { "DELETE" } else { "POST" };
-                let body = serde_json::json!({"mediaId": id});
-                cx.act(method, "/api/likes".into(), body, |page: &mut Self, _| page.liked = page.liked.map(|l| !l));
+                cx.like(id, !liked, |page: &mut Self| page.liked.get_or_insert_default());
             }
             Some(TitleButton::Watched) if self.watched.is_none() => {
                 cx.cmds.push(Cmd::ActionFailed);
