@@ -21,10 +21,9 @@ on:
 permissions:
   contents: read
 
-# A newer push of a pull request replaces the build in progress.
+# A newer push waits: the build in progress takes hours and is let finish.
 concurrency:
   group: image-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   image:
