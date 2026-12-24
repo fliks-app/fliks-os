@@ -21,6 +21,7 @@ impl App {
         let (id, action) = match event {
             Event::Command { id, action } => (id, action),
             Event::Superseded(sid) => return self.playing.iter().for_each(|p| p.taken_over(&sid)),
+            Event::Reachable => return self.cx.images.retry_failed(),
         };
         match action {
             Action::Load(load) => {

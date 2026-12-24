@@ -1,9 +1,9 @@
 //! Pictures: fetched, resized and rounded on worker threads, kept in a bounded cache.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fliks_core::api::Client;
 use image::imageops::FilterType;
@@ -97,11 +97,39 @@ type Queue = Arc<(Mutex<VecDeque<Spec>>, Condvar)>;
 /// What the workers made, and whether a hand-over to the UI thread is already on its way.
 type Inbox = Arc<Mutex<(Vec<(Spec, Option<Pixels>)>, bool)>>;
 
+/// Before a failed picture is asked for again, doubled at each failure.
+const RETRY: Duration = Duration::from_secs(120);
+const RETRY_MAX: Duration = Duration::from_secs(3600);
+
+/// The pictures that did not come: when to ask again, and how often it was tried.
+#[derive(Default)]
+struct Failures(HashMap<Spec, (Instant, u32)>);
+
+impl Failures {
+    fn waiting(&self, spec: &Spec, now: Instant) -> bool {
+        self.0.get(spec).is_some_and(|&(again, _)| now < again)
+    }
+
+    /// Returns how long until it is worth asking again.
+    fn add(&mut self, spec: Spec, now: Instant) -> Duration {
+        let entry = self.0.entry(spec).or_insert((now, 0));
+        entry.1 += 1;
+        let wait = RETRY.saturating_mul(1 << (entry.1 - 1).min(8)).min(RETRY_MAX);
+        entry.0 = now + wait;
+        wait
+    }
+
+    /// Every one may be asked for again now; one that fails again still waits longer.
+    fn retry_now(&mut self, now: Instant) {
+        self.0.values_mut().for_each(|(again, _)| *again = now);
+    }
+}
+
 pub struct Images {
     cache: Cache<Spec, Image>,
     /// Asked for and not there yet, with when a page last wanted it.
     pending: HashMap<Spec, u64>,
-    failed: HashSet<Spec>,
+    failed: Failures,
     queue: Queue,
     inbox: Inbox,
     budget: usize,
@@ -148,7 +176,7 @@ impl Images {
         Self {
             cache: Cache::new(able.picture_bytes),
             pending: HashMap::new(),
-            failed: HashSet::new(),
+            failed: Failures::default(),
             queue,
             inbox,
             budget: able.picture_bytes,
@@ -164,7 +192,7 @@ impl Images {
         if let Some(image) = self.cache.get(&spec) {
             return Some(image);
         }
-        if self.failed.contains(&spec) {
+        if self.failed.waiting(&spec, Instant::now()) {
             return None;
         }
         self.clock += 1;
@@ -195,16 +223,17 @@ impl Images {
     }
 
     pub fn failed(&self, spec: &Spec) -> bool {
-        self.failed.contains(spec)
+        self.failed.0.contains_key(spec)
     }
 
     /// Lets every picture go, to be asked for again when a page shows it.
     pub fn clear(&mut self) {
         self.cache = Cache::new(self.budget);
+        self.failed = Failures::default();
     }
 
     pub fn retry_failed(&mut self) {
-        self.failed.clear();
+        self.failed.retry_now(Instant::now());
     }
 
     /// Takes in what arrived, the last wanted first, up to one frame's uploads; the rest comes next frame.
@@ -230,9 +259,12 @@ impl Images {
     fn store(&mut self, spec: Spec, pixels: Option<Pixels>) -> usize {
         self.pending.remove(&spec);
         let Some(pixels) = pixels else {
-            self.failed.insert(spec);
+            // A page drawn then asks for it again.
+            let (wait, deliver) = (self.failed.add(spec, Instant::now()), self.deliver);
+            Timer::single_shot(wait, deliver);
             return 1;
         };
+        self.failed.0.remove(&spec);
         let bytes = pixels.as_bytes().len();
         self.cache.put(spec, Image::from_rgba8(pixels), bytes);
         bytes
@@ -349,5 +381,19 @@ mod tests {
         }
         assert_eq!(image.get_pixel(10, 0).0[3], 255);
         assert_eq!(image.get_pixel(8, 8).0, [9, 9, 9, 255]);
+    }
+
+    #[test]
+    fn a_failed_picture_is_asked_again_later_and_later() {
+        let (mut failed, spec, now) = (Failures::default(), Spec::new("/a", 1, 1, Fit::Contain), Instant::now());
+        assert_eq!(failed.add(spec.clone(), now), RETRY);
+        assert!(failed.waiting(&spec, now) && !failed.waiting(&spec, now + RETRY));
+        assert_eq!(failed.add(spec.clone(), now), RETRY * 2);
+        failed.retry_now(now);
+        assert!(!failed.waiting(&spec, now));
+        for _ in 0..40 {
+            failed.add(spec.clone(), now);
+        }
+        assert_eq!(failed.add(spec, now), RETRY_MAX);
     }
 }

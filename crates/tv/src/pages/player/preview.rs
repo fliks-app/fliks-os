@@ -26,7 +26,7 @@ pub struct Sheet {
     /// JPEG: raw, the tiles of a film weigh tens of MiB.
     tiles: Vec<Vec<u8>>,
     /// The tile last shown, so that standing on it costs no decoding.
-    shown: RefCell<Option<(usize, Image)>>,
+    shown: RefCell<Option<(usize, SharedPixelBuffer<Rgb8Pixel>)>>,
 }
 
 impl Sheet {
@@ -62,9 +62,8 @@ impl Sheet {
         let mut shown = self.shown.borrow_mut();
         if shown.as_ref().is_none_or(|(at, _)| *at != i) {
             let tile = image::load_from_memory(&self.tiles[i]).ok()?.into_rgb8();
-            let pixels = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(tile.as_raw(), tile.width(), tile.height());
-            *shown = Some((i, Image::from_rgb8(pixels)));
+            *shown = Some((i, SharedPixelBuffer::clone_from_slice(tile.as_raw(), tile.width(), tile.height())));
         }
-        shown.as_ref().map(|(_, image)| image.clone())
+        shown.as_ref().map(|(_, pixels)| Image::from_rgb8(pixels.clone()))
     }
 }
