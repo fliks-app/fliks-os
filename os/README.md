@@ -124,6 +124,10 @@ SMB or NFS folders under `/media/net/<name>`. The same disk always gets the same
 - `/data/server/shares/`: one file per network folder with its password, for root only.
 - A disk pulled out loses its folder at once. A silent NAS gives read errors, and is tried again.
 
+A USB controller the kernel gives up, often after a drop of the voltage, is started again by `fliks-usb@.service`:
+three times in an hour at most. `/run/fliks-usb.state` says so to the app: `result=ok|dead`, `power=1` when the voltage
+had dropped in the minute before, `count`, and `at`, the uptime.
+
 Only root and `fliks` may call it, on the system bus: `media.fliks.Storage`, object
 `/media/fliks/Storage`.
 

@@ -55,7 +55,7 @@ if [ $variant = dev ]; then
 
 		[Service]
 		ExecStartPre=-/bin/mv -f /data/boot.log /data/boot.1.log
-		ExecStart=/bin/sh -c 'journalctl -b -f -n all -o short-monotonic > /data/boot.log & while sleep 5; do sync; done'
+		ExecStart=/bin/sh -c 'journalctl -b -f -n all -o short-monotonic > /data/boot.log & while sleep 60; do sync; done'
 		UMask=0022
 	UNIT
 	ln -sfn ../fliks-log.service "$t/etc/systemd/system/multi-user.target.wants/fliks-log.service"
