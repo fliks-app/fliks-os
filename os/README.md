@@ -183,7 +183,7 @@ It has its own updates, signed with the same keys: `make-update.sh` on a folder 
 
 Nothing is installed over a server that is turned off: it could not be tried. It waits until nobody watches,
 on the TV or elsewhere, a day at most if only the server says so, stops the old server, and keeps the new one when
-`/api/auth/setup` answers: up to an hour, since it saves its database before it changes it. A server that
+`/api/auth/setup` has answered for a minute: up to an hour, since it saves its database before it changes it. A server that
 stays silent for three minutes is replaced by the old one, which finds that save in `/data/restore.dump`,
 kept as `restore.failed.dump` if it cannot be put back.
 
@@ -191,8 +191,13 @@ The `Server` workflow makes one from a Fliks release: `server-vX.Y.Z`, on `beta`
 It signs, so it starts from a system release that holds this workflow, never from `main`:
 
 ```sh
-gh workflow run server.yml --ref vX.Y.Z -f version=7.9.0
+docker buildx imagetools inspect ghcr.io/fliks-app/fliks:7.9.0 --format '{{.Manifest.Digest}}'
+gh workflow run server.yml --ref vX.Y.Z -f version=7.9.0 -f digest=sha256:...
 ```
+
+The digest is in the title of the run: compare it before letting the signature go.
+
+The last gigabyte of `/data` is kept for root and the app, so an update still fits when the server has filled the card.
 
 ## Updates
 
