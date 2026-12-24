@@ -169,6 +169,8 @@ pub struct GridPage {
     zone: Zone,
     /// The place in the list of the last title "Surprise me" opened.
     surprised: Option<usize>,
+    /// The press whose title is still wanted: any other button takes it back.
+    surprising: Option<u64>,
     /// The list of the views, or that of "Sort and filter", is open.
     picking: bool,
     picks: Cursor<Pick>,
@@ -223,6 +225,7 @@ impl GridPage {
             sort: view.sorts().first().copied().unwrap_or(Title::None),
             zone: Zone::Items,
             surprised: None,
+            surprising: None,
             picking: false,
             picks: Cursor::default(),
             offset: 0.0,
@@ -388,19 +391,42 @@ impl GridPage {
 
     /// Opens one title of the list as filtered, asked for alone.
     fn surprise(&mut self, cx: &mut Cx) {
-        let at = another(self.total, self.surprised, random);
+        let number = cx.sought.begin(cx.id);
+        self.surprising = Some(number);
+        self.ask_surprise(another(self.total, self.surprised, random), number, true, cx);
+    }
+
+    fn ask_surprise(&mut self, at: usize, number: u64, again: bool, cx: &mut Cx) {
         self.surprised = Some(at);
         let path = self.path(at + 1, 1);
-        let number = cx.sought.begin(cx.id);
         cx.spawn(
             move |c| c.get::<Paged<Media>>(&path),
-            move |_: &mut Self, cx, found| match found {
-                _ if !cx.sought.end(number) => {}
-                Ok(found) => cx.cmds.extend(found.data.into_iter().find(|m| m.kind.supported()).map(|m| Cmd::Open(title(m)))),
-                Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
-                Err(_) => cx.cmds.push(Cmd::ActionFailed),
+            move |page: &mut Self, cx, found| {
+                let wanted = page.wants(number, cx.id == cx.top);
+                // The count was that of the filter before: once more, within the new one.
+                if let Ok(found) = &found
+                    && wanted
+                    && again
+                    && found.data.is_empty()
+                    && found.total > 0
+                {
+                    return page.ask_surprise(random(found.total), number, false, cx);
+                }
+                if !cx.sought.end(number) || !wanted {
+                    return;
+                }
+                match found {
+                    Ok(found) => cx.cmds.extend(found.data.into_iter().find(|m| m.kind.supported()).map(|m| Cmd::Open(title(m)))),
+                    Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
+                    Err(_) => cx.cmds.push(Cmd::ActionFailed),
+                }
             },
         );
+    }
+
+    /// Whether the answer to that press may still open a page.
+    fn wants(&self, number: u64, on_top: bool) -> bool {
+        on_top && self.surprising == Some(number)
     }
 
     /// The old items leave, then those of `view` come.
@@ -775,12 +801,14 @@ impl Page for GridPage {
     }
 
     fn returned(&mut self, changed: bool, cx: &mut Cx) {
+        self.surprising = None;
         if changed {
             self.refresh(cx);
         }
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
+        self.surprising = None;
         if self.zone() != Zone::Items {
             return self.control_key(key, self.zone(), cx);
         }
@@ -978,6 +1006,17 @@ mod tests {
             }
         }
         assert_eq!(another(3, None, |n| n - 1), 2);
+    }
+
+    #[test]
+    fn a_late_random_title_opens_only_on_the_page_that_asked_and_untouched() {
+        let mut page = page();
+        page.surprising = Some(3);
+        assert!(page.wants(3, true));
+        assert!(!page.wants(3, false), "another page is on top");
+        assert!(!page.wants(2, true), "an older press");
+        page.surprising = None;
+        assert!(!page.wants(3, true), "a button was pressed since");
     }
 
     #[test]
