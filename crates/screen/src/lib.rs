@@ -357,9 +357,15 @@ impl Screen {
     }
 
     /// For a picture nobody can see: 1080p60, or automatic on a screen without it.
-    pub fn recover(&self) {
+    /// Returns what has to be kept, on a screen where automatic goes past what is safe.
+    pub fn recover(&self) -> Option<Choice> {
         let safe = self.tv().zip(modes::safe(&self.0.modes.borrow().0));
+        let higher = {
+            let offered = &self.0.modes.borrow().0;
+            modes::choose(offered, self.tv(), Default::default()).is_some_and(|i| !offered[i].mode.modest())
+        };
         self.ask(|a| (a.wanted.chosen, a.wanted.film, a.trial) = (safe, None, None));
+        safe.filter(|_| higher)
     }
 
     /// A film of `rate` images per second is on screen; true when the screen is about to change for it.

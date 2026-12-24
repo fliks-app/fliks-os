@@ -140,7 +140,10 @@ impl Pane for Picture {
         }
         let chosen = self.trial.as_ref().map_or(cx.prefs.settings.resolution, |t| t.chosen);
         let chosen = here(chosen, screen.tv());
-        let resolution = choice(Title::Resolution, &options(&offered(&modes), chosen));
+        let mut resolution = choice(Title::Resolution, &options(&offered(&modes), chosen));
+        if resolution.value == Title::Automatic {
+            resolution.detail = format!("{} · {} Hz", size(current.key()), hertz(current.key())).into();
+        }
         let rate = Row { title: Title::MatchRate, switch: true, on: cx.prefs.match_rate(), ..row() };
         let current = current.key();
         let focus = self.cursor.current().filter(|_| focused && self.trial.is_none());
