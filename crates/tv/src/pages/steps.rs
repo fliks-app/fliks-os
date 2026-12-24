@@ -105,12 +105,16 @@ impl NetworkStep {
         self.busy = true;
         self.ticks += 1;
         let (sys, scan) = (cx.sys.clone(), self.ticks % 5 == 1);
+        // Until it has been online for good.
+        let check = self.was_online != Some(true);
         cx.run(
             move || {
                 if scan {
                     sys.scan();
                 }
-                network::snapshot(sys.as_ref())
+                let mut snapshot = network::snapshot(sys.as_ref());
+                snapshot.sign_in_page = check && snapshot.online() && sys.sign_in_page();
+                snapshot
             },
             |page: &mut Self, cx, snapshot| {
                 page.busy = false;
@@ -170,7 +174,7 @@ mod tests {
     #[test]
     fn the_cursor_never_reaches_a_button_that_is_not_drawn() {
         let mut page = NetworkStep::new(true);
-        page.show(Snapshot { state: Err(net::Error::Unavailable), nearby: Vec::new() });
+        page.show(Snapshot { state: Err(net::Error::Unavailable), nearby: Vec::new(), sign_in_page: false });
         page.pane.cursor.press(Key::Right);
         page.pane.cursor.press(Key::Down);
         assert!(page.pane.cursor.current() == Some(&Item::Other));

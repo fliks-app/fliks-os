@@ -35,6 +35,10 @@ impl Real {
 }
 
 impl System for Real {
+    fn sign_in_page(&self) -> bool {
+        fliks_core::lan::sign_in_page()
+    }
+
     fn product(&self) -> &str {
         &self.product
     }

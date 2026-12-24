@@ -334,15 +334,17 @@ impl App {
                 if entry.failure == 0 {
                     eprintln!("page load failed: {e:?}");
                 }
-                if !matches!(e, Error::Offline(_)) {
+                if !e.passes() {
                     entry.failure = 2;
                     return;
                 }
+                // A server that answers is not asked again as fast.
+                let delay = if matches!(e, Error::Offline(_)) { app::RETRY } else { app::RETRY * 5 };
                 // The network comes a few seconds after the app: the boot logo waits for it.
-                if shown {
-                    entry.failure = 1;
+                if shown && std::mem::replace(&mut entry.failure, 1) == 0 {
+                    self.diagnose(id);
                 }
-                self.retry_later(id);
+                self.retry_later(id, delay);
             }
         }
     }

@@ -20,7 +20,7 @@ impl App {
                 phone: sys.phone_offered(),
                 control: !controls(&devices, &sys.inputs(), &heard).is_empty(),
                 language,
-                online: sys.network().is_ok_and(|n| n.active.is_some()),
+                online: sys.network().is_ok_and(|n| n.active.is_some()) && !sys.sign_in_page(),
                 server: client.server().is_some(),
                 signed_in: client.signed_in(),
             };
@@ -59,20 +59,10 @@ impl App {
         }
     }
 
+    /// The server in use stays until another one is found.
     pub(super) fn change_server(&mut self) {
         let old = self.cx.client.server().unwrap_or_default();
-        // The accounts of the old server stay: Back leads to them.
-        if !self.cx.client.accounts().is_empty() {
-            return self.open(Box::new(AddressPage::new(old.trim_start_matches("http://"))), Transition::Forward);
-        }
-        match self.cx.client.forget_server() {
-            // Above the network, so that Back leads to it.
-            Ok(()) => {
-                self.reset(Box::new(NetworkStep::new(true)));
-                self.open(Box::new(AddressPage::new(old.trim_start_matches("http://"))), Transition::Fade);
-            }
-            Err(_) => self.show_toast(2),
-        }
+        self.open(Box::new(AddressPage::new(old.trim_start_matches("http://"))), Transition::Forward);
     }
 
     /// Dev script only: the fake backend's levers and the phone screens.

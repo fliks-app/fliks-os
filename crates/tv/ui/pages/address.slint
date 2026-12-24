@@ -7,27 +7,40 @@ import { KeyboardData, KeyboardLine, KeyboardHints } from "../components/keyboar
 export global AddressData {
     // 0 none, 1 not found, 2 searching
     in property <int> state;
+    // The servers announced on this network, and the focused one or -1.
+    in property <[string]> found;
+    in property <int> at: -1;
 }
 
 export component AddressPage inherits Rectangle {
+    // Makes room for the servers found.
+    private property <length> up: AddressData.found.length > 0 ? 70px : 0px;
     Heading {
         x: 0;
-        y: 190px;
+        y: 190px - root.up;
         width: parent.width;
         height: 70px;
         horizontal-alignment: center;
         font-size: Theme.title;
-        text: @tr("Server address");
+        text: @tr("Your Fliks address");
     }
-    Field { x: (parent.width - self.width) / 2; y: 308px; placeholder: @tr("Example: 192.168.1.10:3000"); }
+    Field { x: (parent.width - self.width) / 2; y: 308px - root.up; placeholder: @tr("Example: 192.168.1.10:3000"); }
     Label {
         x: 0;
-        y: 432px;
+        y: 432px - root.up;
         width: parent.width;
         height: 36px;
         horizontal-alignment: center;
-        text: AddressData.state == 1 ? @tr("Server not found") : AddressData.state == 2 ? @tr("Searching…") : "";
+        text: AddressData.state == 1 ? @tr("Address not found. Check it") : AddressData.state == 2 ? @tr("Searching…") : "";
         color: AddressData.state == 1 ? Theme.error : Theme.mu;
+    }
+    HorizontalLayout {
+        x: (parent.width - self.preferred-width) / 2;
+        y: 416px;
+        width: self.preferred-width;
+        height: 72px;
+        spacing: 24px;
+        for name[i] in AddressData.found: Button { text: name; height: 72px; focused: AddressData.at == i; }
     }
     KeyboardLine { x: Theme.page-margin; y: 500px; width: parent.width - 2 * Theme.page-margin; }
     Button {

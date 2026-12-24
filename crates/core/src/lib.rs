@@ -3,6 +3,7 @@
 pub mod api;
 pub mod focus;
 pub mod keyboard;
+pub mod lan;
 pub mod memory;
 pub mod models;
 pub mod playback;

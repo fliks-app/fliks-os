@@ -49,14 +49,14 @@ msgstr "Titre d’un film ou d’une série"
 msgid "No results"
 msgstr "Aucun résultat"
 
-msgid "Server address"
-msgstr "Adresse du serveur"
+msgid "Your Fliks address"
+msgstr "Adresse de votre Fliks"
 
 msgid "Example: 192.168.1.10:3000"
 msgstr "Exemple : 192.168.1.10:3000"
 
-msgid "Server not found"
-msgstr "Serveur introuvable"
+msgid "Address not found. Check it"
+msgstr "Adresse introuvable. Vérifiez-la"
 
 msgid "Searching…"
 msgstr "Recherche…"
@@ -122,8 +122,8 @@ msgstr "Indisponible"
 msgid "Watched"
 msgstr "Vu"
 
-msgid "Server unreachable"
-msgstr "Serveur injoignable"
+msgid "Fliks is not answering"
+msgstr "Fliks ne répond pas"
 
 msgid "Something went wrong"
 msgstr "Un problème est survenu"
@@ -754,3 +754,21 @@ msgstr "Avec"
 
 msgid "Directed by"
 msgstr "De"
+
+msgid "Try again"
+msgstr "Réessayer"
+
+msgid "Choose Wi-Fi"
+msgstr "Choisir le Wi-Fi"
+
+msgid "Change address"
+msgstr "Changer d'adresse"
+
+msgid "This network needs a sign-in page"
+msgstr "Ce réseau demande une connexion web"
+
+msgid "Choose another network"
+msgstr "Choisissez un autre réseau"
+
+msgid "Trying again by itself"
+msgstr "Nouvel essai automatique"

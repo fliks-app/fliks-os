@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::io::{self, Write};
+use std::net::IpAddr;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -25,6 +26,13 @@ pub enum Error {
     SignedOut,
     Status(u16),
     Decode(String),
+}
+
+impl Error {
+    /// The server is away, starting or busy: asking again later may work.
+    pub fn passes(&self) -> bool {
+        matches!(self, Self::Offline(_) | Self::Status(429 | 502..=504))
+    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -236,13 +244,6 @@ impl Client {
     /// Whether the stored server answers now.
     pub fn reachable(&self) -> bool {
         self.server().is_some_and(|server| self.probe(&server).is_ok())
-    }
-
-    pub fn forget_server(&self) -> Result<()> {
-        self.update(|s| {
-            s.park();
-            s.server = None;
-        })
     }
 
     // ---- accounts ----
@@ -515,7 +516,22 @@ fn save(file: &Path, session: &Session) -> io::Result<()> {
     fs::rename(tmp, file)
 }
 
-/// What a typed address can mean: without a scheme, a home server first, then https.
+/// A name or an address that only means something on a home network.
+fn at_home(typed: &str) -> bool {
+    let authority = typed.split('/').next().unwrap_or_default();
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None if authority.matches(':').count() > 1 => authority,
+        None => authority.split(':').next().unwrap_or_default(),
+    };
+    match host.parse() {
+        Ok(IpAddr::V4(ip)) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
+        Ok(IpAddr::V6(ip)) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+        Err(_) => !host.contains('.') || [".local", ".lan", ".home", ".home.arpa"].iter().any(|end| host.ends_with(end)),
+    }
+}
+
+/// What a typed address can mean: without a scheme, http first at home and https first elsewhere.
 fn candidates(typed: &str) -> Vec<String> {
     let typed = typed.trim().trim_end_matches('/');
     let lower = typed.to_ascii_lowercase();
@@ -524,7 +540,11 @@ fn candidates(typed: &str) -> Vec<String> {
     } else if lower.starts_with("http://") || lower.starts_with("https://") {
         vec![typed.into()]
     } else {
-        vec![format!("http://{typed}"), format!("https://{typed}")]
+        let mut both = vec![format!("http://{typed}"), format!("https://{typed}")];
+        if !at_home(&lower) {
+            both.reverse();
+        }
+        both
     }
 }
 
@@ -730,6 +750,39 @@ pub(crate) mod tests {
         c.use_server(found).unwrap();
         assert_eq!(c.server().as_deref(), Some(base.as_str()));
         assert!(!c.signed_in());
+        cleanup(&c);
+    }
+
+    #[test]
+    fn a_public_name_is_tried_over_https_first() {
+        let first = |typed| candidates(typed).remove(0);
+        for home in ["192.168.1.10:3000", "10.0.0.2", "[fd00::1]:3000", "nas:3000", "Fliks.local", "box.home.arpa/x"] {
+            assert!(first(home).starts_with("http://"), "{home}");
+        }
+        for public in ["fliks.example.org", "example.org:3000/fliks", "203.0.113.7"] {
+            assert!(first(public).starts_with("https://"), "{public}");
+        }
+    }
+
+    #[test]
+    fn a_new_address_never_receives_the_sign_in() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let seen = log.clone();
+        let base = serve(move |target, auth, body| {
+            seen.lock().unwrap().push(format!("{target} {auth} {body}"));
+            match target {
+                "GET /api/auth/branding" => (200, r#"{"seasonal":[]}"#.into()),
+                _ => (401, "{}".into()),
+            }
+        });
+        let c = client("moved", "http://old.test", Some(("secret-a", "secret-r")));
+        c.use_server(c.find(&base).unwrap()).unwrap();
+        assert!(!c.signed_in());
+        assert!(matches!(c.get::<Value>("/api/x"), Err(Error::SignedOut)));
+        let _ = c.pairing_request("Box");
+        assert!(log.lock().unwrap().iter().all(|l| !l.contains("secret")));
+        // Kept, for the address it was made at.
+        assert_eq!(c.accounts()[0].server, "http://old.test");
         cleanup(&c);
     }
 

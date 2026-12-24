@@ -23,17 +23,19 @@ pub enum Item {
 pub struct Snapshot {
     pub(super) state: Result<net::State, net::Error>,
     pub(super) nearby: Vec<Nearby>,
+    /// The link is up behind a sign-in page.
+    pub(super) sign_in_page: bool,
 }
 
 impl Snapshot {
     pub fn online(&self) -> bool {
-        self.state.as_ref().is_ok_and(|s| s.active.is_some())
+        !self.sign_in_page && self.state.as_ref().is_ok_and(|s| s.active.is_some())
     }
 }
 
 /// Blocking: to be called off the UI thread.
 pub fn snapshot(sys: &dyn System) -> Snapshot {
-    Snapshot { state: sys.network(), nearby: sys.nearby().unwrap_or_default() }
+    Snapshot { state: sys.network(), nearby: sys.nearby().unwrap_or_default(), sign_in_page: false }
 }
 
 #[derive(Default)]
@@ -163,6 +165,7 @@ impl NetworkPane {
             Some(Err(e)) => notes::network(e),
             Some(Ok(s)) if s.wifi.is_none() => Note::Unavailable,
             Some(Ok(s)) if s.wifi.as_ref().is_some_and(|w| !w.enabled) => Note::WifiOff,
+            Some(Ok(_)) if self.snapshot.as_ref().is_some_and(|s| s.sign_in_page) => Note::SignInPage,
             Some(Ok(_)) => self.note,
         }
     }
@@ -187,7 +190,7 @@ mod tests {
     fn a_live_list_keeps_its_order_and_focus() {
         let mut pane = NetworkPane::default();
         let update = |pane: &mut NetworkPane, nearby| {
-            pane.update(Snapshot { state: Err(net::Error::Unavailable), nearby }, &[Item::Other]);
+            pane.update(Snapshot { state: Err(net::Error::Unavailable), nearby, sign_in_page: false }, &[Item::Other]);
         };
         update(&mut pane, vec![network("a", 90), network("b", 80), network("c", 70)]);
         pane.cursor.press(Key::Down);

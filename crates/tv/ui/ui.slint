@@ -11,6 +11,8 @@ export global Ui {
     // 0 none, 1 server unreachable, 2 other failure
     in property <int> failure;
     in property <int> failure-focus;
+    // The network wants a sign-in before the server can be reached.
+    in property <bool> sign-in-page;
     // -1 none, 0 cancel, 1 sign out or remove
     in property <int> confirm: -1;
     // An account is removed, instead of the one in use signing out.

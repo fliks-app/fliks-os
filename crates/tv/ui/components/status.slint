@@ -6,7 +6,7 @@ export enum Note {
     none, connecting, wrong-password, not-found, no-address, timeout, refused, unsupported, unavailable, failed, cancelled,
     wifi-off, invalid-address,
     searching, pairing, passkey, trusting, linking, waiting-input, ready, no-input, connect-failed, pairing-refused,
-    busy, last-control, no-device, bluetooth-missing, saved, needed-buttons,
+    busy, last-control, no-device, bluetooth-missing, saved, needed-buttons, sign-in-page,
 }
 
 export component StatusLine inherits Label {
@@ -46,5 +46,6 @@ export component StatusLine inherits Label {
         : note == Note.bluetooth-missing ? @tr("Bluetooth unavailable")
         : note == Note.saved ? @tr("Saved")
         : note == Note.needed-buttons ? @tr("Arrows, OK and Back need a button")
+        : note == Note.sign-in-page ? @tr("This network needs a sign-in page")
         : "";
 }

@@ -1,5 +1,7 @@
 //! The page stack, and which of its pages is on screen while one replaces another.
 
+use slint::Timer;
+
 use crate::Transition;
 
 pub struct Entry<P> {
@@ -8,6 +10,8 @@ pub struct Entry<P> {
     /// 1: unreachable, 2: other failure.
     pub failure: i32,
     pub failure_focus: usize,
+    /// Loads an unreachable page again; each page has its own.
+    pub retry: Timer,
     /// Already on screen once: what it holds does not arrive again.
     visited: bool,
 }
@@ -31,7 +35,7 @@ impl<P> Default for Nav<P> {
 impl<P> Nav<P> {
     pub fn push(&mut self, page: P, kind: Transition) -> u64 {
         self.next += 1;
-        self.stack.push(Entry { id: self.next, page, failure: 0, failure_focus: 0, visited: false });
+        self.stack.push(Entry { id: self.next, page, failure: 0, failure_focus: 0, retry: Timer::default(), visited: false });
         self.kind = kind;
         self.next
     }

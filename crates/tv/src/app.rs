@@ -31,7 +31,7 @@ use crate::pages::{
 use crate::prefs::Prefs;
 use crate::system::System;
 use crate::video::Video;
-use crate::{AppWindow, RemoteKey, StageState, Transition, Ui};
+use crate::{AppWindow, RemoteKey, Screen, StageState, Transition, Ui};
 
 thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
 
@@ -138,8 +138,8 @@ pub fn start(
         greeted: HashSet::new(),
         advancing: false,
         started: Instant::now(),
-        retry: Timer::default(),
         booting: false,
+        sign_in_page: false,
     };
     app.video.set_volume(app.volume.level());
     window.global::<Ui>().set_backdrop_below(app.screen.is_some());
@@ -219,15 +219,16 @@ pub struct App {
     /// The next step of the first start is being looked for.
     advancing: bool,
     started: Instant,
-    retry: Timer,
     /// The first real page is ready: the boot logo is on its way out.
     booting: bool,
+    /// As last looked, when a page could not be reached.
+    sign_in_page: bool,
 }
 
 /// Keys closer than this come from a held arrow.
 const HELD: Duration = Duration::from_millis(100);
 /// Between two tries of a page whose server cannot be reached.
-const RETRY: Duration = Duration::from_secs(2);
+pub const RETRY: Duration = Duration::from_secs(2);
 /// How long the boot logo waits for the network before the failure shows.
 const NETWORK_WAIT: Duration = Duration::from_secs(20);
 
@@ -293,6 +294,10 @@ impl App {
             self.cx.id = entry.id;
             self.cx.top = entry.id;
             entry.page.returned(changed, &mut self.cx);
+        }
+        // The network may have been changed meanwhile.
+        if let Some(id) = self.nav.top().filter(|e| e.failure == 1).map(|e| e.id) {
+            self.diagnose(id);
         }
     }
 
@@ -447,17 +452,30 @@ impl App {
     }
 
     /// An unreachable page loads again by itself once it is the one on screen.
-    pub fn retry_later(&mut self, id: u64) {
-        self.retry.start(TimerMode::SingleShot, RETRY, move || {
+    pub fn retry_later(&mut self, id: u64, delay: Duration) {
+        let Some(entry) = self.nav.get_mut(id) else { return };
+        entry.retry.start(TimerMode::SingleShot, delay, move || {
             with(|a| {
-                if a.nav.get_mut(id).is_none() {
-                    return;
-                }
                 if a.playing.is_some() || a.nav.top().is_none_or(|e| e.id != id) {
-                    return a.retry_later(id);
+                    return a.retry_later(id, delay);
                 }
                 a.cx.images.retry_failed();
                 a.load();
+            });
+        });
+    }
+
+    /// Says so when the server is out of reach because the network wants a sign-in.
+    pub fn diagnose(&mut self, id: u64) {
+        let sys = self.cx.sys.clone();
+        std::thread::spawn(move || {
+            let page = sys.sign_in_page();
+            let _ = slint::invoke_from_event_loop(move || {
+                with(|a| {
+                    if a.nav.top().is_some_and(|e| e.id == id) {
+                        a.sign_in_page = page;
+                    }
+                });
             });
         });
     }
@@ -490,6 +508,10 @@ impl App {
                         // Above the accounts, so that Back leads to them.
                         if !self.cx.client.accounts().is_empty() {
                             self.go_sign_in();
+                        } else if self.nav.root().is_some_and(|e| e.page.screen() == Screen::Code) {
+                            // That one asked the old server.
+                            self.reset(Box::new(CodePage::default()));
+                            continue;
                         }
                         self.open(Box::new(CodePage::default()), Transition::Forward);
                     }
@@ -653,7 +675,6 @@ impl App {
             Key::Right => entry.failure_focus = (entry.failure_focus + 1).min(2),
             Key::Back => self.back(),
             Key::Ok if entry.failure_focus == 0 => self.try_again(),
-            Key::Ok if entry.failure_focus == 1 && signed_in => self.section(Section::Settings),
             Key::Ok if entry.failure_focus == 1 => self.open(Box::new(NetworkStep::new(false)), Transition::Forward),
             Key::Ok => self.change_server(),
             _ => {}
@@ -721,6 +742,7 @@ impl App {
         entry.page.render(window, &mut self.cx);
         ui.set_screen(entry.page.screen());
         ui.set_failure(entry.failure);
+        ui.set_sign_in_page(entry.failure == 1 && self.sign_in_page);
         ui.set_failure_focus(entry.failure_focus as i32);
         let ready = entry.failure != 0 || entry.page.ready();
         self.show_bar(&ui);
