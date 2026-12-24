@@ -102,7 +102,7 @@ fn machine(client: &Arc<Client>, request: Request) -> (Machine, Receiver<Update>
 }
 
 fn opened(updates: &Receiver<Update>) -> Box<Opened> {
-    match std::iter::from_fn(|| updates.try_recv().ok()).find(|u| !matches!(u, Update::Reopening)) {
+    match std::iter::from_fn(|| updates.try_recv().ok()).find(|u| !matches!(u, Update::Reopening | Update::Reconnecting)) {
         Some(Update::Open(opened)) => opened,
         _ => panic!("no load"),
     }
@@ -293,7 +293,7 @@ fn a_subtitle_the_player_cannot_get_is_burned_in() {
     assert!(matches!(&second.subtitle, Some(SubtitleSource::Url(u)) if u.ends_with(sidecar)));
     // In direct play the same bitmap is mpv's to draw.
     m.handle(Command::Subtitle(Some(0)), Instant::now());
-    let next = std::iter::from_fn(|| updates.try_recv().ok()).find(|u| !matches!(u, Update::Reopening));
+    let next = std::iter::from_fn(|| updates.try_recv().ok()).find(|u| !matches!(u, Update::Reopening | Update::Reconnecting));
     assert!(matches!(next, Some(Update::Subtitle(Some(SubtitleSource::Embedded(3)), Some(0)))));
     cleanup(&client);
 }
@@ -446,7 +446,7 @@ fn detached() -> (Playback, Receiver<Command>, Sender<Update>) {
     let worker = std::thread::spawn(|| {});
     let info = Info::default();
     let playback =
-        Playback { commands, updates, worker, info, subtitle: None, ready: false, paused: None, number: 0, stale: false, sent: None };
+        Playback { commands, updates, worker, info, subtitle: None, ready: false, paused: None, number: 0, stale: false, sent: None, seek_to: None };
     (playback, inbox, out)
 }
 
@@ -549,4 +549,70 @@ fn a_playback_never_goes_on_as_another_account() {
     m.release();
     assert_eq!(server.log.lock().unwrap().len(), before);
     cleanup(&client);
+}
+
+#[test]
+fn an_outage_is_waited_out_and_the_position_kept() {
+    let (server, client) = server("outage");
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    let mut t = Instant::now();
+    report(&mut m, 300.0, false, t);
+    *server.refuse.lock().unwrap() = Some((502, "{}"));
+    player_failed(&mut m, t);
+    for _ in 0..30 {
+        t = m.deadline().expect("gave up");
+        m.tick(t);
+    }
+    assert!(!m.done);
+    *server.refuse.lock().unwrap() = None;
+    m.tick(t + Duration::from_secs(10));
+    let load = opened(&updates).load;
+    assert_eq!((load.start, load.paused), (300.0, true), "paused after a long one");
+    assert_eq!((m.down, m.waits), (None, 0));
+
+    // Longer than that, it gives up; leaving still keeps the position.
+    *server.refuse.lock().unwrap() = Some((502, "{}"));
+    player_failed(&mut m, t);
+    m.tick(t + OUTAGE);
+    assert_eq!(failure(&updates), PlaybackError::Server(502));
+    let beats = server.beats();
+    m.finish();
+    assert_eq!(server.beats(), beats + 1);
+    assert_eq!((server.beat()["positionSeconds"].clone(), server.beat()["sessionId"].clone()), (json!(300.0), Value::Null));
+    cleanup(&client);
+}
+
+#[test]
+fn an_end_far_from_the_server_duration_is_a_broken_stream() {
+    let (mut playback, inbox, out) = detached();
+    let mut player = FakePlayer::default();
+    let info = Info { duration: 600.0, ..Default::default() };
+    let load = Load { url: String::new(), start: 100.0, paused: false, audio_language: None };
+    out.send(Update::Open(Box::new(Opened { number: 1, info, load, subtitle: None }))).unwrap();
+    playback.sync(&mut player);
+    player.position.duration = 0.0;
+    playback.sync(&mut player);
+    player.events.push_back(PlayerEvent::Ended);
+    assert!(playback.sync(&mut player).is_empty());
+    assert!(inbox.try_iter().any(|c| matches!(c, Command::PlayerFailed { .. })));
+}
+
+#[test]
+fn a_seek_made_while_the_session_reopens_is_kept() {
+    let (mut playback, _inbox, out) = detached();
+    let mut player = FakePlayer::default();
+    let open = |number| {
+        let load = Load { url: String::new(), start: 100.0, paused: false, audio_language: None };
+        out.send(Update::Open(Box::new(Opened { number, info: Info::default(), load, subtitle: None }))).unwrap();
+    };
+    open(1);
+    playback.sync(&mut player);
+    out.send(Update::Reopening).unwrap();
+    playback.sync(&mut player);
+    playback.seeked(200.0);
+    open(2);
+    playback.sync(&mut player);
+    playback.sync(&mut player);
+    assert_eq!(player.position.seconds, 200.0);
 }

@@ -84,7 +84,8 @@ impl Session {
         let picture = video.has_picture();
         let data = window.global::<PlayerData>();
         let trouble = self.trouble.as_ref();
-        data.set_loading(trouble.is_none() && (self.reopening || video.waiting()));
+        data.set_loading(trouble.is_none() && (self.reopening || self.reconnecting || video.waiting()));
+        data.set_reconnecting(trouble.is_none() && self.reconnecting);
         data.set_trouble(match trouble {
             None => 0,
             Some(Trouble::Superseded) => 8,

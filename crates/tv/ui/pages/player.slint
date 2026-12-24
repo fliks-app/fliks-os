@@ -17,6 +17,7 @@ export global PlayerData {
     in property <bool> stats;
     in property <[StatLine]> stat-lines;
     in property <bool> loading;
+    in property <bool> reconnecting;
     in property <bool> shown;
     in property <string> title;
     // -1: not an episode
@@ -382,6 +383,13 @@ export component PlayerPage inherits Rectangle {
         }
     }
     if PlayerData.loading: Spinner { }
+    if PlayerData.reconnecting: Label {
+        x: Theme.page-margin;
+        y: root.height / 2 + 60px;
+        width: root.width - 2 * Theme.page-margin;
+        horizontal-alignment: center;
+        text: @tr("Reconnecting");
+    }
     Fading {
         up: PlayerData.trouble != 0;
         rise: 0px;
