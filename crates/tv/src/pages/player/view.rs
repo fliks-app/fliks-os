@@ -7,10 +7,11 @@ use fliks_core::tracks::{Subtitle, language};
 use slint::{ComponentHandle, ModelRc};
 
 use super::controls::Menu;
-use super::{More, SPEEDS, STATS, Session, Trouble, stats};
+use super::{More, SPEEDS, STATS, Session, Trouble, size_row, stats};
 use crate::draw::{clock, scroll, sync};
+use crate::pages::settings::SIZES;
 use crate::video::Video;
-use crate::{AppWindow, PlayerChoice, PlayerData};
+use crate::{AppWindow, PlayerChoice, PlayerData, Title};
 
 const MENU_ROWS: usize = 9;
 
@@ -60,7 +61,8 @@ impl Session {
                     ..PlayerChoice::default()
                 });
                 let delay = PlayerChoice { kind: 7, label: format!("{:+} ms", self.sound_delay).into(), ..PlayerChoice::default() };
-                tracks.chain([delay]).collect()
+                let night = PlayerChoice { kind: 9, flags: i32::from(self.night), ..PlayerChoice::default() };
+                tracks.chain([delay, night]).collect()
             }
             Menu::Subtitles => {
                 let off = PlayerChoice { off: true, current: info.subtitle_index.is_none(), ..PlayerChoice::default() };
@@ -72,7 +74,12 @@ impl Session {
                     ..PlayerChoice::default()
                 });
                 let delay = self.delay_row().map(|_| PlayerChoice { kind: 1, channels: self.delay, ..PlayerChoice::default() });
-                std::iter::once(off).chain(subs).chain(delay).collect()
+                let size = size_row(info).map(|_| PlayerChoice {
+                    kind: 8,
+                    value: SIZES.get(self.size).copied().unwrap_or(Title::Medium),
+                    ..PlayerChoice::default()
+                });
+                std::iter::once(off).chain(subs).chain(delay).chain(size).collect()
             }
             Menu::Quality => {
                 let automatic = PlayerChoice { automatic: true, current: self.quality.is_none(), ..PlayerChoice::default() };
