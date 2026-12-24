@@ -5,7 +5,7 @@ use std::time::Duration;
 use fliks_core::api::{Client, Error, MUSIC, Result, VIDEOS, encode};
 use fliks_core::focus::{Focus, Key};
 use fliks_core::models::{Collection, Entry, Filmography, Genre, Kind, Library, List, Listed, Media, Page as Paged};
-use fliks_core::music::queue::Queue;
+use fliks_core::music::queue::{Queue, random};
 use fliks_core::music::{self, Artist, Playlist, Track, by};
 use slint::{ComponentHandle, Model, Timer, TimerMode, VecModel};
 
@@ -167,6 +167,10 @@ pub struct GridPage {
     unwatched: bool,
     sort: Title,
     zone: Zone,
+    /// The place in the list of the last title "Surprise me" opened.
+    surprised: Option<usize>,
+    /// The press whose title is still wanted: any other button takes it back.
+    surprising: Option<u64>,
     /// The list of the views, or that of "Sort and filter", is open.
     picking: bool,
     picks: Cursor<Pick>,
@@ -220,6 +224,8 @@ impl GridPage {
             unwatched: false,
             sort: view.sorts().first().copied().unwrap_or(Title::None),
             zone: Zone::Items,
+            surprised: None,
+            surprising: None,
             picking: false,
             picks: Cursor::default(),
             offset: 0.0,
@@ -369,15 +375,58 @@ impl GridPage {
     /// What is above the items, from left to right.
     fn controls(&self) -> Vec<Zone> {
         let view = self.coming.unwrap_or(self.view);
-        let all = [(Zone::View, self.views.len() > 1), (Zone::Shuffle, view.music()), (Zone::Filter, !view.sorts().is_empty())];
+        let surprise = view.video() && self.coming.is_none() && self.total > 1;
+        let all = [(Zone::View, self.views.len() > 1), (Zone::Shuffle, view.music() || surprise), (Zone::Filter, !view.sorts().is_empty())];
         all.into_iter().filter(|(_, there)| *there).map(|(zone, _)| zone).collect()
     }
 
     fn zone(&self) -> Zone {
         match self.zone {
             Zone::Items if self.items.is_empty() => self.controls().first().copied().unwrap_or(Zone::Items),
+            // The list can shrink to one title while the button has focus.
+            Zone::Shuffle if !self.controls().contains(&Zone::Shuffle) => self.controls().first().copied().unwrap_or(Zone::Items),
             zone => zone,
         }
+    }
+
+    /// Opens one title of the list as filtered, asked for alone.
+    fn surprise(&mut self, cx: &mut Cx) {
+        let number = cx.sought.begin(cx.id);
+        self.surprising = Some(number);
+        self.ask_surprise(another(self.total, self.surprised, random), number, true, cx);
+    }
+
+    fn ask_surprise(&mut self, at: usize, number: u64, again: bool, cx: &mut Cx) {
+        self.surprised = Some(at);
+        let path = self.path(at + 1, 1);
+        cx.spawn(
+            move |c| c.get::<Paged<Media>>(&path),
+            move |page: &mut Self, cx, found| {
+                let wanted = page.wants(number, cx);
+                // The count was that of the filter before: once more, within the new one.
+                if let Ok(found) = &found
+                    && wanted
+                    && again
+                    && let Some(total) = past_the_end(found)
+                {
+                    return page.ask_surprise(random(total), number, false, cx);
+                }
+                if !cx.sought.end(number) || !wanted {
+                    return;
+                }
+                match found {
+                    Ok(found) => cx.cmds.extend(found.data.into_iter().find(|m| m.kind.supported()).map(|m| Cmd::Open(title(m)))),
+                    Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
+                    Err(_) => cx.cmds.push(Cmd::ActionFailed),
+                }
+            },
+        );
+    }
+
+    /// Whether the answer to that press may still open a page.
+    fn wants(&self, number: u64, cx: &Cx) -> bool {
+        // The open bar takes the buttons: the page does not hear them.
+        cx.id == cx.top && !cx.bar_open && self.surprising == Some(number)
     }
 
     /// The old items leave, then those of `view` come.
@@ -412,7 +461,7 @@ impl GridPage {
                 let songs =
                     |items: &[Item]| items.iter().filter_map(|i| if let Item::Song(t) = i { t.song() } else { None }).collect::<Vec<_>>();
                 let before = songs(&self.items[..self.at()]).len();
-                return cx.cmds.push(Cmd::Listen(Queue::new(songs(&self.items), before)));
+                return cx.cmds.push(Cmd::Song(Queue::new(songs(&self.items), before)));
             }
             _ => return,
         };
@@ -477,6 +526,7 @@ impl GridPage {
         let controls = self.controls();
         let at = controls.iter().position(|&c| c == zone).unwrap_or(0);
         match key {
+            Key::Ok if zone == Zone::Shuffle && self.view.video() => self.surprise(cx),
             Key::Ok if zone == Zone::Shuffle => {
                 let library = self.library;
                 cx.listen::<Self>(true, move |c| music::any(c, library));
@@ -595,6 +645,14 @@ impl GridPage {
         sync(&self.covers, covers);
         data.set_cells(self.cells.clone().into());
         data.set_covers(self.covers.clone().into());
+    }
+}
+
+/// A place under `total`, two or more, that is not `last`; `random(n)` is below `n`.
+fn another(total: usize, last: Option<usize>, random: impl Fn(usize) -> usize) -> usize {
+    match last.filter(|&last| last < total) {
+        Some(last) => (last + 1 + random(total - 1)) % total,
+        None => random(total),
     }
 }
 
@@ -743,12 +801,14 @@ impl Page for GridPage {
     }
 
     fn returned(&mut self, changed: bool, cx: &mut Cx) {
+        self.surprising = None;
         if changed {
             self.refresh(cx);
         }
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
+        self.surprising = None;
         if self.zone() != Zone::Items {
             return self.control_key(key, self.zone(), cx);
         }
@@ -810,6 +870,7 @@ impl Page for GridPage {
         data.set_can_shuffle(controls.contains(&Zone::Shuffle));
         data.set_can_sort(controls.contains(&Zone::Filter));
         data.set_view_focused(on(Zone::View));
+        data.set_surprise(!self.coming.unwrap_or(self.view).music());
         data.set_shuffling(cx.sought.by(cx.id));
         data.set_shuffle_focused(on(Zone::Shuffle));
         data.set_filter_focused(on(Zone::Filter));
@@ -817,6 +878,11 @@ impl Page for GridPage {
         data.set_picking(self.picking && zone == Zone::Filter);
         self.draw_choices(&data, zone);
     }
+}
+
+/// The total to pick in again, when the place asked is past it.
+fn past_the_end(found: &Paged<Media>) -> Option<usize> {
+    (found.data.is_empty() && found.total > 0).then_some(found.total)
 }
 
 #[cfg(test)]
@@ -903,6 +969,75 @@ mod tests {
         let mut page = GridPage::set(Set::Person(1), "Someone".into());
         page.add(titles([]));
         assert!(page.zone() == Zone::Items && page.section().is_none());
+    }
+
+    #[test]
+    fn a_film_list_of_two_or_more_has_the_random_button_and_music_keeps_its_own() {
+        let mut page = page();
+        assert!(!page.controls().contains(&Zone::Shuffle), "not known yet");
+        page.add(films(&[1]));
+        assert!(!page.controls().contains(&Zone::Shuffle), "one title");
+        page.pages = 0;
+        page.add(films(&[1, 2]));
+        for (view, there) in [(View::Titles, true), (View::Movies, true), (View::Shows, true), (View::Albums, true)] {
+            page.view = view;
+            assert_eq!(page.controls().contains(&Zone::Shuffle), there);
+        }
+        for view in [View::Collections, View::Favourites, View::History, View::Lists] {
+            page.view = view;
+            assert!(!page.controls().contains(&Zone::Shuffle));
+        }
+        (page.view, page.total, page.zone) = (View::Titles, 1, Zone::Shuffle);
+        assert!(page.zone() != Zone::Shuffle, "the focus leaves a button that left");
+    }
+
+    #[test]
+    fn a_random_title_is_asked_alone_among_the_filtered_ones() {
+        let mut page = page();
+        (page.unwatched, page.genre) = (true, Some("Drama".into()));
+        let path = page.path(7, 1);
+        for part in ["libraryId=1&limit=1&page=7&", "&genre=Drama", "&excludeWatched=true"] {
+            assert!(path.contains(part), "{path}");
+        }
+    }
+
+    #[test]
+    fn the_same_title_never_comes_twice_in_a_row() {
+        for total in 2..6 {
+            for last in 0..total {
+                let places: Vec<usize> = (0..total - 1).map(|r| another(total, Some(last), |_| r)).collect();
+                assert!(places.iter().all(|&p| p < total && p != last), "{places:?}");
+                assert_eq!(places.iter().collect::<HashSet<_>>().len(), total - 1, "every other one can come");
+            }
+        }
+        assert_eq!(another(3, None, |n| n - 1), 2);
+    }
+
+    #[test]
+    fn a_late_random_title_opens_only_on_the_page_that_asked_and_untouched() {
+        let (mut page, mut cx) = (page(), Cx::test());
+        page.add(films(&[1, 2]));
+        page.surprising = Some(3);
+        assert!(page.wants(3, &cx));
+        assert!(!page.wants(2, &cx), "an older press");
+        cx.bar_open = true;
+        assert!(!page.wants(3, &cx), "the bar is open");
+        (cx.bar_open, cx.top) = (false, cx.id + 1);
+        assert!(!page.wants(3, &cx), "another page is on top");
+        cx.top = cx.id;
+        page.key(Key::Right, &mut cx);
+        assert!(!page.wants(3, &cx), "a button was pressed");
+        page.surprising = Some(3);
+        page.returned(false, &mut cx);
+        assert!(!page.wants(3, &cx), "the viewer went and came back");
+    }
+
+    #[test]
+    fn a_place_past_the_new_end_is_asked_again() {
+        let answer = |data: Vec<Media>, total| Paged { data, total };
+        assert_eq!(past_the_end(&answer(Vec::new(), 3)), Some(3));
+        assert_eq!(past_the_end(&answer(Vec::new(), 0)), None);
+        assert_eq!(past_the_end(&answer(vec![Media::default()], 3)), None);
     }
 
     #[test]

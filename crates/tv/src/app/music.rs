@@ -53,10 +53,22 @@ fn button(key: Key, typing: bool, paused: bool, page_plays: bool) -> Option<Do> 
     }
 }
 
+/// Whether a press on a song is on the one there, `now` as (song, paused): `Some(paused)` if so.
+fn already(queue: &Queue, song: bool, now: Option<(i64, bool)>) -> Option<bool> {
+    now.filter(|&(item, _)| song && item == queue.song().item).map(|(_, paused)| paused)
+}
+
 impl App {
-    /// Plays the queue and shows it.
-    pub fn listen(&mut self, queue: Option<Queue>) {
+    /// Plays the queue and shows it; `song` for a press on a song.
+    pub fn listen(&mut self, queue: Option<Queue>, song: bool) {
         self.cx.sought.forget();
+        let now = self.cx.music.as_ref().map(|p| (p.music.song().item, p.music.position().paused));
+        if let Some(paused) = queue.as_ref().and_then(|q| already(q, song, now)) {
+            if paused {
+                self.act(Do::Toggle);
+            }
+            return self.show_playing();
+        }
         let Some(mut queue) = queue else { return self.show_toast(2) };
         // The choice to repeat stays.
         if let Some(playing) = &self.cx.music {
@@ -220,6 +232,18 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fliks_core::music::queue::Song;
+
+    #[test]
+    fn a_press_on_the_song_that_plays_only_shows_it() {
+        let songs = [7, 8].map(|item| Song { item, ..Song::default() });
+        let queue = |at| Queue::new(songs.to_vec(), at).unwrap();
+        assert_eq!(already(&queue(0), true, Some((7, false))), Some(false), "playing: left alone");
+        assert_eq!(already(&queue(0), true, Some((7, true))), Some(true), "paused: goes on");
+        assert_eq!(already(&queue(1), true, Some((7, false))), None, "another song");
+        assert_eq!(already(&queue(0), false, Some((7, false))), None, "Play on its album starts it");
+        assert_eq!(already(&queue(0), true, None), None);
+    }
 
     #[test]
     fn play_pauses_the_music_before_it_serves_the_page() {
