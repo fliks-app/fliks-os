@@ -48,7 +48,7 @@ echo "ctrl-alt-del -> $(readlink /etc/systemd/system/ctrl-alt-del.target)"
 echo "started for nothing: $(systemctl list-units --no-legend --plain "systemd-report*" "systemd-pstore*" "systemd-network-generator*" "systemd-journald-audit*" | awk "{print \$1}" | tr "\n" " ")"
 systemctl show -p Restart -p RestartUSec -p StartLimitIntervalUSec bluetooth
 ffmpeg -hide_banner -protocols 2>&1 | tr "\n" " "; echo
-grep -E "Seccomp:|NoNewPrivs" /proc/"$(systemctl show -P MainPID fliks-app)"/status
+grep -E " /proc/sys | /sys/fs/cgroup " /proc/"$(systemctl show -P MainPID fliks-app)"/mounts | cut -d" " -f2,4 | cut -d, -f1
 echo "=== frozen app"
 pid=$(systemctl show -P MainPID fliks-app)
 kill -STOP "$pid"; sleep 80
