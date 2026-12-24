@@ -149,7 +149,14 @@ impl Video {
 
     /// Where the sound goes and how: a film goes on while it moves.
     pub fn set_sound(&self, mix: &Mix) {
-        for (name, value) in [("audio-device", mix.device.as_str()), ("audio-channels", mix.channels), ("audio-spdif", &mix.spdif)] {
+        let delay = format!("{:.3}", mix.delay);
+        for (name, value) in [
+            ("audio-device", mix.device.as_str()),
+            ("audio-channels", mix.channels),
+            ("audio-spdif", &mix.spdif),
+            ("audio-delay", &delay),
+            ("af", &mix.filters),
+        ] {
             self.mpv.command(&["set", name, value]);
         }
     }

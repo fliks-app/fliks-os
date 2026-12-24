@@ -60,17 +60,45 @@ pub struct Choice {
     pub volumes: BTreeMap<String, u8>,
     pub channels: Channels,
     pub passthrough: bool,
+    /// Milliseconds the sound is held back, by output; negative brings it forward.
+    pub delays: BTreeMap<String, i32>,
+    /// Loud sounds are lowered.
+    pub night: bool,
+    pub voices: bool,
+    /// The same loudness from one title to the next.
+    pub level: bool,
 }
 
 /// What mpv is told.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub struct Mix {
     pub device: String,
     pub channels: &'static str,
     pub spdif: String,
+    /// Seconds, mpv's `audio-delay`.
+    pub delay: f64,
+    /// mpv's `af`.
+    pub filters: String,
 }
 
-/// The outputs there are, and the one in use.
+const DELAY_STEP: i32 = 25;
+const DELAY_MOST: i32 = 1000;
+
+/// FFmpeg's filters for the comfort choices, in the order the sound goes through them.
+// ponytail: fixed settings, to tune by ear; `loudnorm` would even better but costs far more.
+fn filters(choice: &Choice) -> String {
+    let chain: Vec<&str> = [
+        choice.level.then_some("dynaudnorm=f=250:g=15"),
+        // Lowered first, so that the raised voices do not clip.
+        choice.voices.then_some("volume=-3dB,equalizer=f=2500:t=o:w=1.6:g=5"),
+        choice.night.then_some("acompressor=threshold=-24dB:ratio=4:attack=15:release=300:makeup=4dB"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if chain.is_empty() { String::new() } else { format!("lavfi=[{}]", chain.join(",")) }
+}
+
 /// What a new list of outputs did.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Update {
@@ -80,6 +108,7 @@ pub enum Update {
     HeadsetLost,
 }
 
+/// The outputs there are, and the one in use.
 #[derive(Default)]
 pub struct Sound {
     outputs: Vec<Output>,
@@ -145,6 +174,21 @@ impl Sound {
         self.current().is_some_and(|o| !o.formats.is_empty() && !o.passthrough_device.is_empty())
     }
 
+    /// The delay of the output in use, in milliseconds.
+    pub fn delay(&self, choice: &Choice) -> i32 {
+        choice.delays.get(&self.current).copied().unwrap_or(0)
+    }
+
+    /// Moves it by `steps` of 25 ms.
+    pub fn shift_delay(&self, steps: i32, choice: &mut Choice) {
+        let delay = (self.delay(choice) + steps * DELAY_STEP).clamp(-DELAY_MOST, DELAY_MOST);
+        if delay == 0 {
+            choice.delays.remove(&self.current);
+        } else {
+            choice.delays.insert(self.current.clone(), delay);
+        }
+    }
+
     pub fn mix(&self, choice: &Choice) -> Option<Mix> {
         let output = self.current()?;
         let spdif = if choice.passthrough && self.passes_through() { output.formats.join(",") } else { String::new() };
@@ -154,7 +198,10 @@ impl Sound {
             _ => "stereo",
         };
         let device = if spdif.is_empty() { &output.device } else { &output.passthrough_device };
-        Some(Mix { device: device.clone(), channels, spdif })
+        // A compressed stream goes through as it is.
+        let filters = if spdif.is_empty() { filters(choice) } else { String::new() };
+        let delay = f64::from(self.delay(choice)) / 1000.0;
+        Some(Mix { device: device.clone(), channels, spdif, delay, filters })
     }
 }
 
@@ -359,6 +406,25 @@ mod tests {
         assert_eq!(mix(&tv, Channels::Stereo, false).1, "stereo");
         assert_eq!(mix(&headset("x", "x".into()), Channels::Surround, true).1, "stereo");
         assert_eq!(mix(&Output { channels: 2, ..tv.clone() }, Channels::Surround, false).1, "stereo");
+    }
+
+    #[test]
+    fn comfort_follows_the_output_and_leaves_a_compressed_stream_alone() {
+        let tv = Output { formats: vec!["ac3"], passthrough_device: "bits".into(), ..out("tv", Kind::Tv) };
+        let mut choice = Choice { night: true, level: true, ..Choice::default() };
+        let mut sound = Sound::default();
+        sound.update(vec![tv, out("a", Kind::Headset)], &choice);
+        sound.shift_delay(-4, &mut choice);
+        let mix = sound.mix(&choice).unwrap();
+        assert!((mix.delay + 0.1).abs() < 1e-9);
+        assert!(mix.filters.starts_with("lavfi=[dynaudnorm") && mix.filters.contains(",acompressor"));
+        sound.pick("tv", &mut choice);
+        assert_eq!(sound.delay(&choice), 0);
+        choice.passthrough = true;
+        assert_eq!(sound.mix(&choice).unwrap().filters, "");
+        sound.pick("a", &mut choice);
+        sound.shift_delay(4, &mut choice);
+        assert!(choice.delays.is_empty());
     }
 
     #[test]
