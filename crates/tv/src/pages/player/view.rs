@@ -60,7 +60,8 @@ impl Session {
                     current: info.subtitle_index == Some(i),
                     ..PlayerChoice::default()
                 });
-                std::iter::once(off).chain(subs).collect()
+                let delay = self.delay_row().map(|_| PlayerChoice { delay: true, channels: self.delay, ..PlayerChoice::default() });
+                std::iter::once(off).chain(subs).chain(delay).collect()
             }
             Menu::Quality => {
                 let automatic = PlayerChoice { automatic: true, current: self.quality.is_none(), ..PlayerChoice::default() };

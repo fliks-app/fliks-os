@@ -1,11 +1,11 @@
 import { Theme } from "../theme.slint";
 import { Motion, StageState } from "../motion.slint";
-import { Icon, Label, Heading } from "../components/basics.slint";
+import { Icon, Label, Heading, Languages } from "../components/basics.slint";
 import { Button, ButtonRow } from "../components/button.slint";
 import { RowView, RowKind } from "../components/sheet.slint";
 import { Spinner } from "../components/spinner.slint";
 
-export struct PlayerChoice { language: string, channels: int, flags: int, title: string, label: string, current: bool, off: bool, automatic: bool, eco: bool }
+export struct PlayerChoice { language: string, channels: int, flags: int, title: string, label: string, current: bool, off: bool, automatic: bool, eco: bool, delay: bool }
 
 // `text` shows its value alone; stream, video and audio are headings; the codecs and below say why it is converted.
 export enum Stat { text, stream, video, audio, direct, remux, transcode, received, buffer, rate, hardware, software, dropped,
@@ -64,20 +64,7 @@ global Format {
         return (s >= 3600 ? floor(s / 3600) + ":" + Format.two(mod(floor(s / 60), 60)) : mod(floor(s / 60), 60))
             + ":" + Format.two(mod(s, 60));
     }
-    public pure function language(code: string) -> string {
-        return code == "" ? @tr("Unknown language")
-            : code == "fr" ? @tr("French") : code == "en" ? @tr("English") : code == "de" ? @tr("German")
-            : code == "es" ? @tr("Spanish") : code == "it" ? @tr("Italian") : code == "pt" ? @tr("Portuguese")
-            : code == "nl" ? @tr("Dutch") : code == "ja" ? @tr("Japanese") : code == "ko" ? @tr("Korean")
-            : code == "zh" ? @tr("Chinese") : code == "ru" ? @tr("Russian") : code == "ar" ? @tr("Arabic")
-            : code == "pl" ? @tr("Polish") : code == "sv" ? @tr("Swedish") : code == "da" ? @tr("Danish")
-            : code == "no" ? @tr("Norwegian") : code == "nb" ? @tr("Norwegian") : code == "fi" ? @tr("Finnish")
-            : code == "tr" ? @tr("Turkish") : code == "cs" ? @tr("Czech") : code == "hu" ? @tr("Hungarian")
-            : code == "el" ? @tr("Greek") : code == "ro" ? @tr("Romanian") : code == "uk" ? @tr("Ukrainian")
-            : code == "he" ? @tr("Hebrew") : code == "hi" ? @tr("Hindi") : code == "th" ? @tr("Thai")
-            : code == "vi" ? @tr("Vietnamese") : code == "id" ? @tr("Indonesian")
-            : code.to-uppercase();
-    }
+    public pure function language(code: string) -> string { return code == "" ? @tr("Unknown language") : Languages.name(code); }
     public pure function channels(n: int) -> string {
         return n == 0 ? "" : n == 1 ? " mono" : n == 2 ? " stereo" : n == 6 ? " 5.1" : n == 8 ? " 7.1" : " " + n;
     }
@@ -85,8 +72,12 @@ global Format {
         return (mod(f, 2) == 1 ? " · " + @tr("Forced") : "") + (mod(floor(f / 2), 2) == 1 ? " · " + @tr("SDH") : "")
             + (f >= 4 ? " · " + @tr("Automatic") : "");
     }
+    // Tenths of a second.
+    public pure function seconds(t: int) -> string {
+        return (t < 0 ? "−" : t > 0 ? "+" : "") + @tr("{}.{}", floor(abs(t) / 10), mod(abs(t), 10)) + " s";
+    }
     public pure function choice(c: PlayerChoice) -> string {
-        return c.off ? @tr("Off") : c.automatic ? @tr("Automatic") : c.label != "" ? c.label + (c.eco ? " · " + @tr("Low bandwidth") : "")
+        return c.delay ? @tr("Delay") : c.off ? @tr("Off") : c.automatic ? @tr("Automatic") : c.label != "" ? c.label + (c.eco ? " · " + @tr("Low bandwidth") : "")
             : Format.language(c.language) + Format.channels(c.channels) + Format.flags(c.flags);
     }
 }
@@ -275,6 +266,8 @@ component Choices inherits Rectangle {
                     check: row.current,
                     focused: PlayerData.menu-row == i,
                     text: Format.choice(row) + (row.title != "" && row.label == "" && !row.off ? " · " + row.title : ""),
+                    stepper: row.delay,
+                    value-text: row.delay ? Format.seconds(row.channels) : "",
                 };
             }
         }

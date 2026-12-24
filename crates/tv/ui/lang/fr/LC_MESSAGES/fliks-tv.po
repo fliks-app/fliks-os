@@ -752,6 +752,129 @@ msgstr "De"
 
 # playback
 
+msgid "Delay"
+msgstr "Décalage"
+
+msgid "Audio track"
+msgstr "Piste audio"
+
+msgid "Preferred language"
+msgstr "Langue préférée"
+
+msgid "For hard of hearing"
+msgstr "Pour sourds et malentendants"
+
+msgid "Size"
+msgstr "Taille"
+
+msgid "Color"
+msgstr "Couleur"
+
+msgid "Background"
+msgstr "Fond"
+
+msgid "Height"
+msgstr "Hauteur"
+
+msgid "File's default"
+msgstr "Celle du fichier"
+
+msgid "Original version"
+msgstr "Version originale"
+
+msgid "Preferred"
+msgstr "Préférée"
+
+msgid "First"
+msgstr "La première"
+
+msgid "Never"
+msgstr "Jamais"
+
+msgid "Forced only"
+msgstr "Forcés seulement"
+
+msgid "When needed"
+msgstr "Si nécessaire"
+
+msgid "Always"
+msgstr "Toujours"
+
+msgid "Avoid"
+msgstr "Éviter"
+
+msgid "Either"
+msgstr "Peu importe"
+
+msgid "Prefer"
+msgstr "Préférer"
+
+msgid "Very small"
+msgstr "Très petite"
+
+msgid "Small"
+msgstr "Petite"
+
+msgid "Medium"
+msgstr "Moyenne"
+
+msgid "Large"
+msgstr "Grande"
+
+msgid "Very large"
+msgstr "Très grande"
+
+msgid "White"
+msgstr "Blanc"
+
+msgid "Yellow"
+msgstr "Jaune"
+
+msgid "Green"
+msgstr "Vert"
+
+msgid "Cyan"
+msgstr "Cyan"
+
+msgid "None"
+msgstr "Aucun"
+
+msgid "Translucent"
+msgstr "Translucide"
+
+msgid "Black"
+msgstr "Noir"
+
+msgid "Any"
+msgstr "Indifférente"
+
+msgid "Catalan"
+msgstr "Catalan"
+
+msgid "Basque"
+msgstr "Basque"
+
+msgid "Galician"
+msgstr "Galicien"
+
+msgid "Bulgarian"
+msgstr "Bulgare"
+
+msgid "Croatian"
+msgstr "Croate"
+
+msgid "Serbian"
+msgstr "Serbe"
+
+msgid "Slovenian"
+msgstr "Slovène"
+
+msgid "Slovak"
+msgstr "Slovaque"
+
+msgid "Malay"
+msgstr "Malais"
+
 # power
 
 # system

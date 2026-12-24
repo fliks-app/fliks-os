@@ -1,12 +1,12 @@
 // The content of a settings pane or list page: rows and buttons at the places Rust gives them.
 import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
-import { Icon, Label } from "basics.slint";
+import { Icon, Label, Languages } from "basics.slint";
 import { Button } from "button.slint";
 
 export enum RowKind { card, item, header }
 export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, language, name, address, gateway, dns, mode, version, screen, speaker }
-export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output }
+export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output, audio-track, subtitles }
 export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
     reachable, unreachable, auto, fixed,
@@ -20,6 +20,10 @@ export enum Title {
     // sound
     tv-screen, speakers, sound-auto, stereo, surround, passthrough,
     // playback
+    audio-mode, audio-language, subtitle-mode, subtitle-language, hearing, sub-size, sub-color, sub-background, sub-height,
+    language-code, any-language, audio-default, audio-original, audio-preferred, audio-first,
+    never, forced-only, when-needed, always, avoid, either, prefer,
+    very-small, small, medium, large, very-large, white, yellow, green, cyan, no-background, translucent, black,
     // power
     // system
 }
@@ -70,6 +74,39 @@ export global TitleText {
             : title == Title.surround ? "5.1"
             : title == Title.passthrough ? @tr("Dolby and DTS to the amplifier")
             // playback
+            : title == Title.audio-mode ? @tr("Audio track")
+            : title == Title.audio-language || title == Title.subtitle-language ? @tr("Preferred language")
+            : title == Title.subtitle-mode ? @tr("Show")
+            : title == Title.hearing ? @tr("For hard of hearing")
+            : title == Title.sub-size ? @tr("Size")
+            : title == Title.sub-color ? @tr("Color")
+            : title == Title.sub-background ? @tr("Background")
+            : title == Title.sub-height ? @tr("Height")
+            : title == Title.language-code ? Languages.name(text)
+            : title == Title.any-language ? @tr("Any")
+            : title == Title.audio-default ? @tr("File's default")
+            : title == Title.audio-original ? @tr("Original version")
+            : title == Title.audio-preferred ? @tr("Preferred")
+            : title == Title.audio-first ? @tr("First")
+            : title == Title.never ? @tr("Never")
+            : title == Title.forced-only ? @tr("Forced only")
+            : title == Title.when-needed ? @tr("When needed")
+            : title == Title.always ? @tr("Always")
+            : title == Title.avoid ? @tr("Avoid")
+            : title == Title.either ? @tr("Either")
+            : title == Title.prefer ? @tr("Prefer")
+            : title == Title.very-small ? @tr("Very small")
+            : title == Title.small ? @tr("Small")
+            : title == Title.medium ? @tr("Medium")
+            : title == Title.large ? @tr("Large")
+            : title == Title.very-large ? @tr("Very large")
+            : title == Title.white ? @tr("White")
+            : title == Title.yellow ? @tr("Yellow")
+            : title == Title.green ? @tr("Green")
+            : title == Title.cyan ? @tr("Cyan")
+            : title == Title.no-background ? @tr("None")
+            : title == Title.translucent ? @tr("Translucent")
+            : title == Title.black ? @tr("Black")
             // power
             // system
             : text;
@@ -117,6 +154,8 @@ export component RowView inherits Rectangle {
             : data.head == Head.genre ? @tr("Genre")
             : data.head == Head.sort ? @tr("Sort by")
             : data.head == Head.output ? @tr("Output")
+            : data.head == Head.audio-track ? @tr("Audio")
+            : data.head == Head.subtitles ? @tr("Subtitles")
             : "";
     }
     if data.kind != RowKind.header: Rectangle {
