@@ -16,6 +16,8 @@ enum Answer {
     /// Announces the whole body, sends the first bytes and drops the line: once.
     Cut(Vec<u8>, usize),
     Redirect(String),
+    /// A 503 with this `Retry-After`.
+    Busy(u64),
 }
 
 #[derive(Default)]
@@ -52,6 +54,9 @@ fn serve() -> (String, Arc<Mutex<Site>>) {
                 None => (head("404 Not Found", 0), vec![]),
                 Some(Answer::Redirect(to)) => {
                     (format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"), vec![])
+                }
+                Some(Answer::Busy(wait)) => {
+                    (head("503 Service Unavailable", 0).replace("\r\n\r\n", &format!("\r\nRetry-After: {wait}\r\n\r\n")), vec![])
                 }
                 Some(Answer::Cut(body, sent)) => {
                     site.routes.insert(path, Answer::Body(body.clone()));
@@ -366,9 +371,11 @@ fn never_keeps_a_wrong_bundle() {
         assert_eq!(b.status(), format!("state=error\nversion=1.1.0\nreason={reason}\n"), "{name}");
         assert_eq!(b.file("bundle.tar"), None);
         if name != "truncated" {
-            assert_eq!(b.file("bundle.part"), None, "{name}");
+            assert_eq!((b.file("bundle.part"), b.file("manifest").is_some()), (None, true), "{name}");
             b.later(60);
             assert_eq!(b.asked("/bundle"), 1, "{name}: fetched again at once");
+            b.later(8 * 3600);
+            assert_eq!(b.asked("/bundle"), 2, "{name}: not tried at the next check");
         } else {
             // What grew is resumed at once, what did not waits an hour.
             b.later(60);
@@ -449,6 +456,43 @@ fn signed_in(b: &mut Bench) -> (String, Arc<Mutex<Site>>) {
     (server, site)
 }
 
+/// Publishes on the server's relay; the manifest's address is on the closed side too.
+fn relay(b: &Bench, server: &Mutex<Site>) -> Vec<u8> {
+    let (manifest, ..) = b.release(&GOOD);
+    let text = String::from_utf8(manifest).unwrap().replace(&b.base, "http://127.0.0.1:1");
+    let build = b.dir.join("build");
+    fs::write(build.join("manifest"), &text).unwrap();
+    sh(
+        &build,
+        "openssl dgst -sha256 -sign ../main.key -out manifest.sig manifest; tar -cf bundle.tar manifest manifest.sig boot.vfat.gz root.squashfs",
+    );
+    let file = |n: &str| fs::read(build.join(n)).unwrap();
+    let mut site = server.lock().unwrap();
+    for (name, body) in
+        [("manifest", text.into_bytes()), ("manifest.sig", file("manifest.sig")), ("bundle?version=1.1.0", file("bundle.tar"))]
+    {
+        site.routes.insert(format!("/api/box/update/pi4/stable/{name}"), Answer::Body(body));
+    }
+    file("bundle.tar")
+}
+
+#[test]
+fn waits_without_an_error_while_the_server_prepares() {
+    let mut b = Bench::new("preparing");
+    let (_, server) = signed_in(&mut b);
+    let bundle = relay(&b, &server);
+    let path = "/api/box/update/pi4/stable/bundle?version=1.1.0";
+    let asked = || server.lock().unwrap().seen.iter().filter(|s| s.0 == path).count();
+    server.lock().unwrap().routes.insert(path.into(), Answer::Busy(7200));
+    b.step();
+    assert_eq!(b.status(), "state=checking\nversion=1.1.0\n");
+    b.later(15 * 60 - 1);
+    assert_eq!(asked(), 1);
+    server.lock().unwrap().routes.insert(path.into(), Answer::Body(bundle));
+    b.later(1);
+    assert_eq!((asked(), b.status()), (2, "state=ready\nversion=1.1.0\n".into()));
+}
+
 #[test]
 fn falls_back_to_the_server_without_internet() {
     let mut b = Bench::new("server");
@@ -456,24 +500,7 @@ fn falls_back_to_the_server_without_internet() {
     // The server has no such route yet: no source.
     b.step();
     assert_eq!(b.status(), "state=error\nreason=no_source\n");
-    let (manifest, ..) = b.release(&GOOD);
-    // The manifest's address is on the closed side too.
-    let manifest = {
-        let text = String::from_utf8(manifest).unwrap().replace(&b.base, "http://127.0.0.1:1");
-        let build = b.dir.join("build");
-        fs::write(build.join("manifest"), &text).unwrap();
-        sh(
-            &build,
-            "openssl dgst -sha256 -sign ../main.key -out manifest.sig manifest; tar -cf bundle.tar manifest manifest.sig boot.vfat.gz root.squashfs",
-        );
-        text.into_bytes()
-    };
-    let file = |n: &str| fs::read(b.dir.join("build").join(n)).unwrap();
-    let mut site = server.lock().unwrap();
-    for (name, body) in [("manifest", manifest), ("manifest.sig", file("manifest.sig")), ("bundle", file("bundle.tar"))] {
-        site.routes.insert(format!("/api/box/update/pi4/stable/{name}"), Answer::Body(body));
-    }
-    drop(site);
+    relay(&b, &server);
     assert!(probe(&b.cfg));
     b.flag("check");
     b.later(60);
