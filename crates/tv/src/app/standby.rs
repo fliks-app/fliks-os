@@ -151,6 +151,11 @@ fn warns(left: Option<Duration>) -> bool {
     left.is_some_and(|left| left <= WARN)
 }
 
+/// An asleep box sends no order: the TV may show something else by now.
+fn turns_tv_off(was_asleep: bool, wake_tv: bool) -> bool {
+    wake_tv && !was_asleep
+}
+
 /// What a button does to a timer that warns: nothing, or calls it off and says if that is all it does.
 fn calls_off(warned: bool, key: Option<Key>) -> Option<bool> {
     warned.then_some(!matches!(key, Some(Key::Power | Key::VolumeUp | Key::VolumeDown | Key::Mute)))
@@ -287,8 +292,9 @@ impl App {
 
     /// Someone asked for it: a TV that shows the box goes off with it.
     pub(crate) fn sleep_by_choice(&mut self) {
+        let was_asleep = self.standby.asleep;
         self.sleep();
-        if self.standby.asleep && self.cx.prefs.settings.power.wake_tv {
+        if turns_tv_off(was_asleep, self.cx.prefs.settings.power.wake_tv) {
             self.standby.cec.off();
         }
     }
@@ -522,6 +528,12 @@ mod tests {
         assert_eq!(kept_after_leaving(minutes), minutes);
         assert_eq!(kept_after_leaving(Some(Sleep::End)), None);
         assert_eq!(kept_after_leaving(None), None);
+    }
+
+    #[test]
+    fn a_box_already_asleep_leaves_the_tv_alone() {
+        assert!(turns_tv_off(false, true));
+        assert!(!turns_tv_off(true, true) && !turns_tv_off(false, false));
     }
 
     #[test]

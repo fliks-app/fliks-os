@@ -293,6 +293,9 @@ impl Session {
         data.set_menu(self.controls.menu.map_or(0, |(m, _)| m as i32 + 1));
         if let Some((menu, row)) = self.controls.menu {
             let mut rows = self.choices();
+            // A phone's pick may have shortened the list under the focus.
+            let row = row.min(rows.len().saturating_sub(1));
+            self.controls.menu = Some((menu, row));
             let kept = rows.split_off(rows.len() - settings(&rows));
             let visible = visible(menu, kept.len());
             // The focus on a setting leaves the tracks on their last ones.
