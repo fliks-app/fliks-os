@@ -110,14 +110,25 @@ impl Card {
         })
     }
 
-    fn connected(&self) -> Option<connector::Info> {
-        let resources = self.resource_handles().ok()?;
-        resources
-            .connectors()
-            .iter()
-            .filter_map(|&c| self.get_connector(c, true).ok())
-            .find(|c| c.state() == connector::State::Connected && !c.modes().is_empty())
+    /// Every connector, as it is now.
+    fn connectors(&self) -> Vec<connector::Info> {
+        let Ok(resources) = self.resource_handles() else { return Vec::new() };
+        resources.connectors().iter().filter_map(|&c| self.get_connector(c, true).ok()).collect()
     }
+}
+
+fn plugged_in(connector: &connector::Info) -> bool {
+    connector.state() == connector::State::Connected && !connector.modes().is_empty()
+}
+
+/// Which of the connectors to drive: the one in use while it has a screen, else another that does.
+fn pick<T>(connectors: &[T], in_use: impl Fn(&T) -> bool, plugged: impl Fn(&T) -> bool) -> Option<&T> {
+    connectors
+        .iter()
+        .find(|c| in_use(c) && plugged(c))
+        .or_else(|| connectors.iter().find(|c| plugged(c)))
+        .or_else(|| connectors.iter().find(|c| in_use(c)))
+        .or_else(|| connectors.first())
 }
 
 #[derive(Clone, Copy)]
@@ -125,6 +136,17 @@ struct Mode {
     width: u32,
     height: u32,
     refresh: f64,
+}
+
+impl Mode {
+    /// What the UI is laid out for while no screen ever said its own.
+    const NONE: Mode = Mode { width: 1920, height: 1080, refresh: 60.0 };
+
+    fn of(raw: &drm::control::Mode) -> Self {
+        let ((width, height), (_, _, htotal), (_, _, vtotal)) = (raw.size(), raw.hsync(), raw.vsync());
+        let refresh = f64::from(raw.clock()) * 1000.0 / (f64::from(htotal) * f64::from(vtotal));
+        Self { width: width.into(), height: height.into(), refresh }
+    }
 }
 
 /// The size the UI is drawn at: 1920x1080, longer on one side to take the shape of the screen.
@@ -174,50 +196,30 @@ struct Plane {
     properties: Properties,
 }
 
-pub struct Output {
-    pub card: Card,
-    pub connector: connector::Handle,
-    pub crtc: crtc::Handle,
+/// The connector in use and what drives it. Without a screen it stays on the last one.
+struct Link {
+    connector: connector::Handle,
+    crtc: crtc::Handle,
     connector_properties: Properties,
     crtc_properties: Properties,
     /// From the lowest to the highest: the two of the backdrop, then the UI's.
     overlays: [Plane; 3],
     /// The bottom plane, which mpv puts the video on.
     primary: plane::Handle,
-    /// The number of the HDMI port in use, from 1.
-    pub hdmi: Option<u32>,
     /// Every plane our CRTC can use, to switch off what the console left.
     planes: Vec<Plane>,
-    raw_mode: drm::control::Mode,
+    /// The number of the HDMI port in use, from 1.
+    hdmi: Option<u32>,
+    /// What is left to try; empty while nothing is plugged in.
+    modes: Vec<drm::control::Mode>,
+    /// `None` while nothing is plugged in.
+    raw_mode: Option<drm::control::Mode>,
     mode: Mode,
-    mode_blob: u64,
-    modeset: bool,
-    pub ui_size: (u32, u32),
-    surface: Option<gbm::Surface<()>>,
-    framebuffers: HashMap<u32, framebuffer::Handle>,
-    shown: Option<gbm::BufferObject<()>>,
-    flipping: Option<gbm::BufferObject<()>>,
-    pub gbm: gbm::Device<std::os::fd::OwnedFd>,
 }
 
-impl Output {
-    pub fn open(path: Option<&Path>) -> Result<Self> {
-        let candidates: Vec<PathBuf> = match path {
-            Some(path) => vec![path.into()],
-            None => (0..8).map(|n| PathBuf::from(format!("/dev/dri/card{n}"))).filter(|p| p.exists()).collect(),
-        };
-        let (card, connector) = candidates
-            .iter()
-            .find_map(|path| {
-                let card = Card(OpenOptions::new().read(true).write(true).open(path).ok()?);
-                let connector = card.connected()?;
-                Some((card, connector))
-            })
-            .ok_or_else(|| error(format!("no connected display on {candidates:?} (is the user in the video group?)")))?;
-        card.acquire_master_lock().context("cannot take the display, another program holds it")?;
-        card.set_client_capability(drm::ClientCapability::UniversalPlanes, true).context("universal planes")?;
-        card.set_client_capability(drm::ClientCapability::Atomic, true).context("atomic modesetting")?;
-
+impl Link {
+    /// `last` is the mode to keep the UI laid out for while nothing is plugged in.
+    fn new(card: &Card, connector: &connector::Info, refused: &[drm::control::Mode], last: Mode) -> Result<Self> {
         let resources = card.resource_handles().context("DRM resources")?;
         let encoders: Vec<_> = connector.encoders().iter().filter_map(|&e| card.get_encoder(e).ok()).collect();
         // Keep the CRTC the console uses, else the first one the encoder accepts.
@@ -226,7 +228,7 @@ impl Output {
             .and_then(|e| card.get_encoder(e).ok())
             .and_then(|e| e.crtc())
             .or_else(|| encoders.iter().find_map(|e| resources.filter_crtcs(e.possible_crtcs()).first().copied()))
-            .ok_or_else(|| error("no CRTC for the connected display"))?;
+            .ok_or_else(|| error("no CRTC for the connector"))?;
 
         let mut planes = Vec::new();
         let mut overlays = Vec::new();
@@ -252,39 +254,97 @@ impl Output {
             }
             planes.push(Plane { handle, properties });
         }
-        let overlays = overlays.try_into().map_err(|_| error("not three overlay planes with ARGB8888 and a settable zpos"))?;
 
-        let raw_modes = connector.modes();
-        let preferred = raw_modes.iter().find(|m| m.mode_type().contains(drm::control::ModeTypeFlags::PREFERRED));
-        let raw_mode = *preferred.or_else(|| raw_modes.first()).ok_or_else(|| error("the display offers no mode"))?;
-        let ((width, height), (_, _, htotal), (_, _, vtotal)) = (raw_mode.size(), raw_mode.hsync(), raw_mode.vsync());
-        let refresh = f64::from(raw_mode.clock()) * 1000.0 / (f64::from(htotal) * f64::from(vtotal));
-        let mode = Mode { width: width.into(), height: height.into(), refresh };
-        let ui_size = ui_size(&mode);
-        let primary = primary.ok_or_else(|| error("no primary plane"))?;
-        let hdmi = (connector.interface() == connector::Interface::HDMIA).then(|| connector.interface_id());
-
-        let gbm = gbm::Device::new(card.as_fd().try_clone_to_owned().context("duplicating the DRM fd")?).context("GBM device")?;
-        let surface = gbm
-            .create_surface(
-                ui_size.0,
-                ui_size.1,
-                gbm::Format::Argb8888,
-                gbm::BufferObjectFlags::SCANOUT | gbm::BufferObjectFlags::RENDERING,
-            )
-            .context("GBM surface")?;
+        let modes = if plugged_in(connector) { left(connector.modes(), refused) } else { Vec::new() };
+        let raw_mode = best(&modes);
         Ok(Self {
-            connector_properties: card.properties(connector.handle())?,
-            crtc_properties: card.properties(crtc)?,
             connector: connector.handle(),
             crtc,
-            card,
-            overlays,
+            connector_properties: card.properties(connector.handle())?,
+            crtc_properties: card.properties(crtc)?,
+            overlays: overlays.try_into().map_err(|_| error("not three overlay planes with ARGB8888 and a settable zpos"))?,
+            primary: primary.ok_or_else(|| error("no primary plane"))?,
             planes,
+            hdmi: (connector.interface() == connector::Interface::HDMIA).then(|| connector.interface_id()),
+            modes,
             raw_mode,
-            mode,
-            primary,
-            hdmi,
+            mode: raw_mode.as_ref().map_or(last, Mode::of),
+        })
+    }
+}
+
+/// What the video is laid out for: the CRTC and the size of its picture.
+pub type Geometry = (u32, u32, u32);
+
+pub struct Output {
+    pub card: Card,
+    link: Link,
+    /// The modes the display would not set on this screen.
+    refused: Vec<drm::control::Mode>,
+    mode_blob: u64,
+    modeset: bool,
+    pub ui_size: (u32, u32),
+    surface: Option<gbm::Surface<()>>,
+    framebuffers: HashMap<u32, framebuffer::Handle>,
+    shown: Option<gbm::BufferObject<()>>,
+    flipping: Option<gbm::BufferObject<()>>,
+    pub gbm: gbm::Device<std::os::fd::OwnedFd>,
+}
+
+fn preferred(mode: &drm::control::Mode) -> bool {
+    mode.mode_type().contains(drm::control::ModeTypeFlags::PREFERRED)
+}
+
+/// What is still worth trying; everything again rather than nothing.
+fn left<T: Copy + PartialEq>(offered: &[T], refused: &[T]) -> Vec<T> {
+    let left: Vec<T> = offered.iter().copied().filter(|m| !refused.contains(m)).collect();
+    if left.is_empty() { offered.to_vec() } else { left }
+}
+
+/// The preferred mode, else the first: the kernel lists the largest first.
+fn best(modes: &[drm::control::Mode]) -> Option<drm::control::Mode> {
+    modes.iter().find(|m| preferred(m)).or_else(|| modes.first()).copied()
+}
+
+fn surface(gbm: &gbm::Device<std::os::fd::OwnedFd>, (width, height): (u32, u32)) -> Result<gbm::Surface<()>> {
+    gbm.create_surface(width, height, gbm::Format::Argb8888, gbm::BufferObjectFlags::SCANOUT | gbm::BufferObjectFlags::RENDERING)
+        .context("GBM surface")
+}
+
+impl Output {
+    /// Takes the card even with no screen plugged in.
+    pub fn open(path: Option<&Path>) -> Result<Self> {
+        let candidates: Vec<PathBuf> = match path {
+            Some(path) => vec![path.into()],
+            None => (0..8).map(|n| PathBuf::from(format!("/dev/dri/card{n}"))).filter(|p| p.exists()).collect(),
+        };
+        let cards: Vec<(Card, Vec<connector::Info>)> = candidates
+            .iter()
+            .filter_map(|path| {
+                let card = Card(OpenOptions::new().read(true).write(true).open(path).ok()?);
+                let connectors = card.connectors();
+                (!connectors.is_empty()).then_some((card, connectors))
+            })
+            .collect();
+        let at = cards.iter().position(|(_, connectors)| connectors.iter().any(plugged_in)).unwrap_or(0);
+        let (card, connectors) = cards
+            .into_iter()
+            .nth(at)
+            .ok_or_else(|| error(format!("no display card among {candidates:?} (is the user in the video group?)")))?;
+        card.acquire_master_lock().context("cannot take the display, another program holds it")?;
+        card.set_client_capability(drm::ClientCapability::UniversalPlanes, true).context("universal planes")?;
+        card.set_client_capability(drm::ClientCapability::Atomic, true).context("atomic modesetting")?;
+
+        let connector = pick(&connectors, |_| false, plugged_in).ok_or_else(|| error("no connector"))?;
+        let link = Link::new(&card, connector, &[], Mode::NONE)?;
+        let ui_size = ui_size(&link.mode);
+
+        let gbm = gbm::Device::new(card.as_fd().try_clone_to_owned().context("duplicating the DRM fd")?).context("GBM device")?;
+        let surface = surface(&gbm, ui_size)?;
+        Ok(Self {
+            card,
+            link,
+            refused: Vec::new(),
             mode_blob: 0,
             modeset: true,
             ui_size,
@@ -294,6 +354,105 @@ impl Output {
             flipping: None,
             gbm,
         })
+    }
+
+    pub fn plugged(&self) -> bool {
+        self.link.raw_mode.is_some()
+    }
+
+    pub fn crtc(&self) -> u32 {
+        self.link.crtc.into()
+    }
+
+    pub fn connector(&self) -> u32 {
+        self.link.connector.into()
+    }
+
+    pub fn hdmi(&self) -> Option<u32> {
+        self.link.hdmi
+    }
+
+    /// The CRTC and picture size the next commit leaves on screen.
+    pub fn geometry(&self) -> Geometry {
+        (self.crtc(), self.link.mode.width, self.link.mode.height)
+    }
+
+    /// The same, as the display is right now.
+    pub fn current_geometry(&self) -> Geometry {
+        let mode = self.card.get_crtc(self.link.crtc).ok().and_then(|c| c.mode());
+        let (width, height) = mode.map_or((0, 0), |m| m.size());
+        (self.crtc(), width.into(), height.into())
+    }
+
+    /// Looks at the connectors again after a hotplug; true when what drives the display changed.
+    pub fn probe(&mut self) -> Result<bool> {
+        let connectors = self.card.connectors();
+        let in_use = self.link.connector;
+        let Some(connector) = pick(&connectors, |c| c.handle() == in_use, plugged_in) else { return Ok(false) };
+        // Another screen, or none: it has refused nothing yet.
+        if connector.handle() != in_use || !plugged_in(connector) {
+            self.refused.clear();
+        }
+        let link = Link::new(&self.card, connector, &self.refused, self.link.mode)?;
+        let same = link.connector == self.link.connector && link.raw_mode == self.link.raw_mode;
+        if same || (!self.plugged() && link.raw_mode.is_none()) {
+            return Ok(false);
+        }
+        if self.plugged() && (link.raw_mode.is_none() || link.crtc != self.link.crtc) {
+            self.blank();
+        }
+        self.link = link;
+        self.modeset = true;
+        Ok(true)
+    }
+
+    /// False for a screen that has not said what it takes: the kernel then only offers small modes.
+    pub fn described(&self) -> bool {
+        !self.plugged() || self.link.modes.iter().any(preferred)
+    }
+
+    /// The next commit sets the mode.
+    pub fn setting_mode(&self) -> bool {
+        self.modeset && self.plugged()
+    }
+
+    /// Gives up a mode the display refused to set; false when there is no other.
+    pub fn refuse(&mut self) -> bool {
+        if !self.setting_mode() || self.link.modes.len() < 2 {
+            return false;
+        }
+        self.refused.extend(self.link.raw_mode);
+        self.link.modes = left(&self.link.modes, &self.refused);
+        self.link.raw_mode = best(&self.link.modes);
+        self.link.mode = self.link.raw_mode.as_ref().map_or(self.link.mode, Mode::of);
+        true
+    }
+
+    /// Sets the mode again with the next commit, after [`Output::blank`].
+    pub fn wake(&mut self) {
+        self.modeset = true;
+    }
+
+    /// The size the UI should now be drawn at, when a new screen has another shape.
+    pub fn new_ui_size(&self) -> Option<(u32, u32)> {
+        Some(ui_size(&self.link.mode)).filter(|&size| size != self.ui_size)
+    }
+
+    /// Replaces the UI's buffers; the EGL surface over the old ones must be gone.
+    pub fn resize(&mut self, size: (u32, u32)) -> Result<()> {
+        self.drop_buffers();
+        self.surface = Some(surface(&self.gbm, size)?);
+        self.ui_size = size;
+        Ok(())
+    }
+
+    fn drop_buffers(&mut self) {
+        self.flipping = None;
+        self.shown = None;
+        self.surface = None;
+        for (_, framebuffer) in self.framebuffers.drain() {
+            let _ = self.card.destroy_framebuffer(framebuffer);
+        }
     }
 
     pub fn fd(&self) -> RawFd {
@@ -310,7 +469,7 @@ impl Output {
         let buffer = unsafe { self.surface().lock_front_buffer() }.context("locking the front buffer")?;
         let framebuffer = self.framebuffer(&buffer)?;
         self.fill(&request, 2, framebuffer, self.ui_size, 0.0)?;
-        if video_off && let Some(video) = self.planes.iter().find(|p| p.handle == self.primary) {
+        if video_off && let Some(video) = self.link.planes.iter().find(|p| p.handle == self.link.primary) {
             request.set(video.handle, &video.properties, "FB_ID", 0)?;
             request.set(video.handle, &video.properties, "CRTC_ID", 0)?;
         }
@@ -319,21 +478,21 @@ impl Output {
 
     /// Puts a framebuffer on one of our planes, over the whole screen; `zoom` cuts its edges off.
     fn fill(&self, request: &Request, overlay: usize, framebuffer: framebuffer::Handle, size: (u32, u32), zoom: f64) -> Result<()> {
-        let plane = &self.overlays[overlay];
+        let plane = &self.link.overlays[overlay];
         // Source sizes are in 16.16 fixed point.
         let part = |side: u32| (f64::from(side) / (1.0 + zoom) * 65536.0) as u64;
         let edge = |side: u32| ((u64::from(side) << 16) - part(side)) / 2;
         for (name, value) in [
             ("FB_ID", u32::from(framebuffer).into()),
-            ("CRTC_ID", u32::from(self.crtc).into()),
+            ("CRTC_ID", self.crtc().into()),
             ("SRC_X", edge(size.0)),
             ("SRC_Y", edge(size.1)),
             ("SRC_W", part(size.0)),
             ("SRC_H", part(size.1)),
             ("CRTC_X", 0),
             ("CRTC_Y", 0),
-            ("CRTC_W", self.mode.width.into()),
-            ("CRTC_H", self.mode.height.into()),
+            ("CRTC_W", self.link.mode.width.into()),
+            ("CRTC_H", self.link.mode.height.into()),
             // The primary is at 0.
             ("zpos", overlay as u64 + 1),
         ] {
@@ -365,7 +524,7 @@ impl Output {
 
     /// Puts a picture on the backdrop's plane `overlay`, 0 or 1, or empties it.
     pub fn place(&self, request: &Request, overlay: usize, picture: Option<&Picture>, alpha: f64, zoom: f64) -> Result<()> {
-        let plane = &self.overlays[overlay];
+        let plane = &self.link.overlays[overlay];
         let Some(picture) = picture else {
             request.set(plane.handle, &plane.properties, "FB_ID", 0)?;
             return request.set(plane.handle, &plane.properties, "CRTC_ID", 0);
@@ -375,31 +534,33 @@ impl Output {
     }
 
     /// Asks the display to show a frame at the next vertical blank.
-    pub fn commit(&mut self, frame: Frame) -> Result<()> {
+    /// True when the commit set the mode, which it waited for.
+    pub fn commit(&mut self, frame: Frame) -> Result<bool> {
         let mut flags = PAGE_FLIP_EVENT | NONBLOCK;
         if self.modeset {
             flags = PAGE_FLIP_EVENT | ALLOW_MODESET;
             self.add_modeset(&frame.request)?;
         }
-        let mode = self.mode;
+        let mode = self.link.mode;
         frame.request.commit(self.fd(), flags).context(&format!("atomic commit at {}x{}@{:.2}", mode.width, mode.height, mode.refresh))?;
-        self.modeset = false;
         self.flipping = Some(frame.buffer);
-        Ok(())
+        Ok(std::mem::take(&mut self.modeset))
     }
 
     fn add_modeset(&mut self, request: &Request) -> Result<()> {
-        let blob = self.card.create_property_blob(&self.raw_mode).context("mode blob")?;
+        let raw_mode = self.link.raw_mode.ok_or_else(|| error("no screen to set a mode on"))?;
+        let blob = self.card.create_property_blob(&raw_mode).context("mode blob")?;
         if self.mode_blob != 0 {
             let _ = self.card.destroy_property_blob(self.mode_blob);
         }
         self.mode_blob = blob.into();
-        request.set(self.connector, &self.connector_properties, "CRTC_ID", u32::from(self.crtc).into())?;
-        request.set(self.crtc, &self.crtc_properties, "MODE_ID", self.mode_blob)?;
-        request.set(self.crtc, &self.crtc_properties, "ACTIVE", 1)?;
-        for plane in &self.planes {
-            let ours = self.card.get_plane(plane.handle).context("DRM plane")?.crtc() == Some(self.crtc);
-            if ours && self.overlays.iter().all(|o| o.handle != plane.handle) {
+        let link = &self.link;
+        request.set(link.connector, &link.connector_properties, "CRTC_ID", self.crtc().into())?;
+        request.set(link.crtc, &link.crtc_properties, "MODE_ID", self.mode_blob)?;
+        request.set(link.crtc, &link.crtc_properties, "ACTIVE", 1)?;
+        for plane in &link.planes {
+            let ours = self.card.get_plane(plane.handle).context("DRM plane")?.crtc() == Some(link.crtc);
+            if ours && link.overlays.iter().all(|o| o.handle != plane.handle) {
                 request.set(plane.handle, &plane.properties, "FB_ID", 0)?;
                 request.set(plane.handle, &plane.properties, "CRTC_ID", 0)?;
             }
@@ -426,21 +587,59 @@ impl Output {
     pub fn flipped(&mut self) -> Result<bool> {
         let flipped = self.card.receive_events().context("DRM events")?.any(|e| matches!(e, Event::PageFlip(_)));
         if flipped {
-            self.shown = self.flipping.take();
+            self.landed();
         }
         Ok(flipped)
+    }
+
+    /// The frame on its way is taken as shown.
+    pub fn landed(&mut self) {
+        if let Some(buffer) = self.flipping.take() {
+            self.shown = Some(buffer);
+        }
+    }
+
+    /// Takes back the modes given up on, a film's load being a usual cause; true when there were some.
+    pub fn forgive(&mut self) -> bool {
+        !std::mem::take(&mut self.refused).is_empty()
+    }
+
+    /// False once replacing the UI's buffers failed: nothing can be drawn any more.
+    pub fn has_surface(&self) -> bool {
+        self.surface.is_some()
+    }
+
+    fn planes_off(&self, request: &Request) -> Result<()> {
+        for plane in &self.link.planes {
+            if self.card.get_plane(plane.handle).context("DRM plane")?.crtc() == Some(self.link.crtc) {
+                request.set(plane.handle, &plane.properties, "FB_ID", 0)?;
+                request.set(plane.handle, &plane.properties, "CRTC_ID", 0)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn disable(&mut self) {
         let off = || -> Result<()> {
             let request = Request::new()?;
-            for plane in &self.planes {
-                if self.card.get_plane(plane.handle).context("DRM plane")?.crtc() == Some(self.crtc) {
-                    request.set(plane.handle, &plane.properties, "FB_ID", 0)?;
-                    request.set(plane.handle, &plane.properties, "CRTC_ID", 0)?;
-                }
-            }
+            self.planes_off(&request)?;
             request.commit(self.fd(), 0).context("switching the planes off")
+        };
+        if let Err(e) = off() {
+            eprintln!("screen: {e}");
+        }
+    }
+
+    /// Switches the whole pipe off.
+    pub fn blank(&self) {
+        let off = || -> Result<()> {
+            let request = Request::new()?;
+            let link = &self.link;
+            self.planes_off(&request)?;
+            request.set(link.connector, &link.connector_properties, "CRTC_ID", 0)?;
+            request.set(link.crtc, &link.crtc_properties, "MODE_ID", 0)?;
+            request.set(link.crtc, &link.crtc_properties, "ACTIVE", 0)?;
+            request.commit(self.fd(), ALLOW_MODESET).context("switching the display off")
         };
         if let Err(e) = off() {
             eprintln!("screen: {e}");
@@ -450,18 +649,30 @@ impl Output {
 
 impl Drop for Output {
     fn drop(&mut self) {
-        self.flipping = None;
-        self.shown = None;
-        self.surface = None;
-        for &framebuffer in self.framebuffers.values() {
-            let _ = self.card.destroy_framebuffer(framebuffer);
-        }
+        self.drop_buffers();
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Mode, ui_size};
+    use super::{Mode, left, pick, ui_size};
+
+    #[test]
+    fn a_refused_mode_stays_out() {
+        assert_eq!(left(&["a", "b", "c"], &["a", "b"]), ["c"]);
+        assert_eq!(left(&["a"], &["a"]), ["a"]);
+    }
+
+    #[test]
+    fn the_screen_in_use_is_kept_until_it_goes() {
+        // (port, in use, plugged)
+        let port = |ports: &[(u8, bool, bool)]| pick(ports, |p| p.1, |p| p.2).map(|p| p.0);
+        assert_eq!(port(&[(1, false, true), (2, true, true)]), Some(2));
+        assert_eq!(port(&[(1, false, true), (2, true, false)]), Some(1));
+        assert_eq!(port(&[(1, false, false), (2, true, false)]), Some(2));
+        assert_eq!(port(&[(1, false, false), (2, false, false)]), Some(1));
+        assert_eq!(port(&[]), None);
+    }
 
     #[test]
     fn the_ui_takes_the_shape_of_the_screen() {
