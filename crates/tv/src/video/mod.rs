@@ -4,7 +4,7 @@ mod underlay;
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use fliks_core::playback::{Load, Player, PlayerEvent, Position, SubtitleSource};
 use fliks_screen::Screen;
@@ -197,7 +197,7 @@ impl Video {
 
     /// Start and end of the frames drawn since the last call, for the dev script; the first call starts the record.
     #[cfg(feature = "dev")]
-    pub fn frames(&self) -> Vec<(Instant, Instant)> {
+    pub fn frames(&self) -> Vec<(std::time::Instant, std::time::Instant)> {
         self.surface.frames.replace(Some(Vec::new())).unwrap_or_default()
     }
 

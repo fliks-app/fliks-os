@@ -93,6 +93,7 @@ impl Fake {
         true
     }
 
+    #[cfg(feature = "dev")]
     fn press(&self, code: u16, repeats: usize) {
         let world = self.lock();
         let Some((tx, maps)) = &world.input else { return };
