@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-use crate::fetch::{Config, Now, probe, step};
+use crate::fetch::{Config, Kind, Now, SERVER_MODEL, probe, step};
 
 #[derive(Clone)]
 enum Answer {
@@ -94,11 +94,12 @@ struct Release {
     model: &'static str,
     variant: &'static str,
     version: &'static str,
+    kind: &'static str,
     extra: &'static str,
     size: Option<u64>,
 }
 
-const GOOD: Release = Release { key: "main", model: "pi4", variant: "release", version: "1.1.0", extra: "", size: None };
+const GOOD: Release = Release { key: "main", model: "pi4", variant: "release", version: "1.1.0", kind: "os", extra: "", size: None };
 
 impl Bench {
     fn new(name: &str) -> Self {
@@ -121,8 +122,11 @@ impl Bench {
         fs::write(dir.join("app/idle"), "").unwrap();
         let (base, site) = serve();
         let cfg = Config {
+            kind: Kind::System,
             etc: dir.join("etc"),
             data: dir.join("data"),
+            update: dir.join("data/update"),
+            server: dir.join("server"),
             result: dir.join("state"),
             run: dir.join("run"),
             app_run: dir.join("app"),
@@ -141,11 +145,11 @@ impl Bench {
             sh(
                 &build,
                 &format!(
-                    "printf 'format=1\\nkind=os\\nvariant={}\\nmodel={}\\nversion={}\\n{}url={}/bundle\\nsize={size}\\n' > manifest
+                    "printf 'format=1\\nkind={}\\nvariant={}\\nmodel={}\\nversion={}\\n{}url={}/bundle\\nsize={size}\\n' > manifest
                  sha256sum boot.vfat.gz root.squashfs >> manifest
                  openssl dgst -sha256 -sign ../{}.key -out manifest.sig manifest
                  tar -cf bundle.tar manifest manifest.sig boot.vfat.gz root.squashfs",
-                    r.variant, r.model, r.version, r.extra, self.base, r.key
+                    r.kind, r.variant, r.model, r.version, r.extra, self.base, r.key
                 ),
             );
             fs::metadata(build.join("bundle.tar")).unwrap().len()
@@ -164,8 +168,10 @@ impl Bench {
 
     fn publish(&self, r: &Release) -> Vec<u8> {
         let (manifest, sig, bundle) = self.release(r);
-        self.route("/v1/pi4/stable/manifest", Answer::Body(manifest));
-        self.route("/v1/pi4/stable/manifest.sig", Answer::Body(sig));
+        // Where this box looks, whatever the release says it is for.
+        let model = if self.cfg.kind == Kind::Server { SERVER_MODEL } else { "pi4" };
+        self.route(&format!("/v1/{model}/stable/manifest"), Answer::Body(manifest));
+        self.route(&format!("/v1/{model}/stable/manifest.sig"), Answer::Body(sig));
         self.route("/bundle", Answer::Body(bundle.clone()));
         bundle
     }
@@ -184,11 +190,12 @@ impl Bench {
     }
 
     fn flag(&self, name: &str) {
-        fs::write(self.cfg.data.join("update").join(name), "").unwrap();
+        fs::create_dir_all(&self.cfg.update).unwrap();
+        fs::write(self.cfg.update.join(name), "").unwrap();
     }
 
     fn file(&self, name: &str) -> Option<Vec<u8>> {
-        fs::read(self.cfg.data.join("update").join(name)).ok()
+        fs::read(self.cfg.update.join(name)).ok()
     }
 
     fn asked(&self, path: &str) -> usize {
@@ -538,4 +545,90 @@ fn waits_for_an_old_server_but_not_for_one_that_is_off() {
     b.flag("check");
     b.later(60);
     assert_eq!(b.status(), "state=ready\nversion=1.1.0\n");
+}
+
+const SERVER: Release = Release { kind: "server", model: SERVER_MODEL, version: "7.1.0", ..GOOD };
+
+/// A box that was never asked to host.
+fn server_bench(name: &str) -> Bench {
+    let mut b = Bench::new(name);
+    b.cfg.kind = Kind::Server;
+    b.cfg.update = b.dir.join("data/server");
+    b
+}
+
+fn hosts(b: &Bench, version: &str) {
+    fs::create_dir_all(&b.cfg.server).unwrap();
+    std::os::unix::fs::symlink(format!("images/{version}.squashfs"), b.cfg.server.join("current.squashfs")).unwrap();
+    fs::write(b.cfg.server.join("on"), "").unwrap();
+}
+
+#[test]
+fn a_server_is_brought_only_where_it_is_wanted() {
+    let mut b = server_bench("server-first");
+    let bundle = b.publish(&SERVER);
+    b.step();
+    assert!(b.site.lock().unwrap().seen.is_empty());
+    b.flag("now");
+    b.step();
+    assert_eq!(b.file("bundle.tar"), Some(bundle));
+}
+
+#[test]
+fn a_server_turned_off_stays_as_it_is() {
+    let mut b = server_bench("server-resting");
+    hosts(&b, "7.0.0");
+    fs::remove_file(b.cfg.server.join("on")).unwrap();
+    b.publish(&SERVER);
+    b.flag("now");
+    b.step();
+    assert_eq!((b.site.lock().unwrap().seen.len(), b.file("now"), b.file("bundle.tar")), (0, None, None));
+}
+
+#[test]
+fn a_server_follows_its_own_version() {
+    for (name, version, status) in [("server-old", "7.0.0", "state=ready\nversion=7.1.0\n"), ("server-same", "7.1.0", "state=idle\n")] {
+        let mut b = server_bench(name);
+        hosts(&b, version);
+        b.publish(&SERVER);
+        b.step();
+        assert_eq!(b.status(), status, "{name}");
+    }
+}
+
+#[test]
+fn a_server_waits_for_the_system_it_needs() {
+    for (name, extra, status) in [
+        ("server-min-os", "min_os=1.0.1\\n", "state=idle\nversion=7.1.0\nreason=system_old\n"),
+        ("server-os-ok", "min_os=1.0.0\\n", "state=ready\nversion=7.1.0\n"),
+    ] {
+        let mut b = server_bench(name);
+        hosts(&b, "7.0.0");
+        b.publish(&Release { extra, ..SERVER });
+        b.step();
+        assert_eq!(b.status(), status, "{name}");
+    }
+}
+
+#[test]
+fn a_system_and_a_server_are_never_mixed_up() {
+    let mut b = server_bench("server-kind");
+    hosts(&b, "7.0.0");
+    b.publish(&Release { kind: "os", ..SERVER });
+    b.step();
+    assert_eq!(b.status(), "state=error\nreason=refused\n");
+    let mut b = Bench::new("os-kind");
+    b.publish(&Release { kind: "server", ..GOOD });
+    b.step();
+    assert_eq!(b.status(), "state=error\nreason=refused\n");
+}
+
+#[test]
+fn turned_off_in_the_settings_holds_the_server_too() {
+    let mut b = server_bench("server-off");
+    hosts(&b, "7.0.0");
+    b.publish(&SERVER);
+    fs::write(b.cfg.data.join("update/off"), "").unwrap();
+    b.step();
+    assert_eq!((b.status(), b.asked("/bundle")), ("state=idle\nversion=7.1.0\n".into(), 0));
 }

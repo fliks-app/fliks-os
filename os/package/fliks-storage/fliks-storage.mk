@@ -18,7 +18,7 @@ define FLIKS_STORAGE_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0644 $(@D)/udev.rules $(TARGET_DIR)/usr/lib/udev/rules.d/70-fliks-storage.rules
 endef
 define FLIKS_STORAGE_INSTALL_INIT_SYSTEMD
-	for u in fliks-storage.service fliks-storage.path media.mount fliks-db.service fliks-server.service run-hosting.mount hosting.slice; do \
+	for u in fliks-storage.service fliks-storage.path media.mount fliks-db.service fliks-server.service run-hosting.mount hosting.slice fliks-server-update.path fliks-server-update.service; do \
 		$(INSTALL) -D -m 0644 $(@D)/$$u $(TARGET_DIR)/usr/lib/systemd/system/$$u || exit 1; \
 	done
 endef

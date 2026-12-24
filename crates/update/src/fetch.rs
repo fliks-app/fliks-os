@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 use fliks_core::api::{Client, Error};
 use ureq::tls::TlsConfig;
 
+/// As `fliks-update` names it.
+pub const SERVER_MODEL: &str = if cfg!(target_arch = "aarch64") { "server-arm64" } else { "server-x86_64" };
 const EVERY: u64 = 6 * 3600;
 const JITTER: u64 = 3600;
 const IDLE: u64 = 2 * 3600;
@@ -27,10 +29,23 @@ const LONGEST_WAIT: u64 = 15 * 60;
 /// After a download that got nowhere.
 const HOLD: u64 = 3600;
 
+/// What is brought.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind {
+    System,
+    /// The box's own server: only on a box that has one, or was asked for one.
+    Server,
+}
+
 pub struct Config {
+    pub kind: Kind,
     pub etc: PathBuf,
-    /// The app's folder: session, flags, and the bundle.
+    /// The app's folder: the session, and `update` with the choices of the settings (`channel`, `off`).
     pub data: PathBuf,
+    /// Where the app asks and the bundle comes: `check`, `now`, `retry`.
+    pub update: PathBuf,
+    /// The folder of the box's own server.
+    pub server: PathBuf,
     /// What `fliks-update` says of the last version it tried.
     pub result: PathBuf,
     pub run: PathBuf,
@@ -45,8 +60,11 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            kind: Kind::System,
             etc: "/etc".into(),
             data: "/data/fliks".into(),
+            update: "/data/fliks/update".into(),
+            server: "/data/server".into(),
             result: "/data/update/state".into(),
             run: "/run/fliks-fetch".into(),
             app_run: "/run/fliks".into(),
@@ -54,6 +72,34 @@ impl Default for Config {
             installing: "/run/fliks-update.installing".into(),
             url: "https://os.fliks.media".into(),
         }
+    }
+}
+
+impl Config {
+    pub fn server() -> Self {
+        Self {
+            kind: Kind::Server,
+            update: "/data/fliks/server".into(),
+            result: "/data/server/update/state".into(),
+            run: "/run/fliks-fetch/server".into(),
+            installing: "/run/fliks-server.installing".into(),
+            ..Self::default()
+        }
+    }
+
+    /// On this box now; nothing before the first server.
+    fn version(&self) -> Option<(u32, u32, u32)> {
+        match self.kind {
+            Kind::System => self.system(),
+            Kind::Server => match fs::read_link(self.server.join("current.squashfs")) {
+                Ok(file) => number(file.file_stem()?.to_str()?),
+                Err(_) => Some((0, 0, 0)),
+            },
+        }
+    }
+
+    fn system(&self) -> Option<(u32, u32, u32)> {
+        values(&read(self.etc.join("fliks/release"))).get("VERSION").and_then(|v| number(v))
     }
 }
 
@@ -83,6 +129,7 @@ fn number(v: &str) -> Option<(u32, u32, u32)> {
 struct Manifest {
     version: String,
     min_server: Option<String>,
+    min_os: Option<String>,
     url: String,
     size: u64,
     /// Name and sha256 of each member of the bundle.
@@ -103,7 +150,10 @@ struct Device<'a> {
 
 impl<'a> Device<'a> {
     fn open(cfg: &'a Config) -> Self {
-        let model = values(&read(cfg.etc.join("fliks-device"))).get("model").unwrap_or(&"").to_string();
+        let model = match cfg.kind {
+            Kind::System => values(&read(cfg.etc.join("fliks-device"))).get("model").unwrap_or(&"").to_string(),
+            Kind::Server => SERVER_MODEL.into(),
+        };
         let channel = if read(cfg.data.join("update/channel")).trim() == "beta" { "beta" } else { "stable" };
         let session = cfg.data.join("config/fliks-tv/session.json");
         // `open` creates a missing session: not ours to do.
@@ -175,7 +225,12 @@ impl<'a> Device<'a> {
         let v = values(text);
         let release = read(self.cfg.etc.join("fliks/release"));
         let variant = values(&release).get("VARIANT").copied();
-        let wanted = [("format", Some("1")), ("kind", Some("os")), ("model", Some(&*self.model)), ("variant", variant)];
+        let wanted = [
+            ("format", Some("1")),
+            ("kind", Some(if self.cfg.kind == Kind::Server { "server" } else { "os" })),
+            ("model", Some(&*self.model)),
+            ("variant", variant),
+        ];
         if wanted.iter().any(|(key, value)| v.get(key).copied() != *value) {
             return None;
         }
@@ -192,7 +247,8 @@ impl<'a> Device<'a> {
         number(&version)?;
         let size = v.get("size")?.parse().ok()?;
         let min_server = v.get("min_server").map(|s| s.to_string());
-        (!sums.is_empty()).then(|| Manifest { version, min_server, url, size, sums, text: manifest.to_vec() })
+        let min_os = v.get("min_os").map(|s| s.to_string());
+        (!sums.is_empty()).then(|| Manifest { version, min_server, min_os, url, size, sums, text: manifest.to_vec() })
     }
 
     /// Internet first, then the server. A source whose manifest does not verify does not count.
@@ -210,8 +266,7 @@ impl<'a> Device<'a> {
 
     /// Why this version is not for the box now.
     fn unwanted(&self, m: &Manifest, app_failed: bool) -> Option<Reason> {
-        let release = read(self.cfg.etc.join("fliks/release"));
-        let running = values(&release).get("VERSION").and_then(|v| number(v));
+        let running = self.cfg.version();
         if running.is_none_or(|running| number(&m.version).is_none_or(|v| v <= running)) {
             return Some("current");
         }
@@ -219,11 +274,14 @@ impl<'a> Device<'a> {
         let result = values(&result);
         if result.get("version") == Some(&&*m.version) {
             let tries: u32 = result.get("tries").and_then(|t| t.parse().ok()).unwrap_or(0);
-            let forgiven = read(self.cfg.data.join("update/forgiven"));
+            let forgiven = read(self.cfg.update.join("forgiven"));
             let forgiven = forgiven.split_once(' ').filter(|f| f.0 == m.version).and_then(|f| f.1.trim().parse().ok());
             if tries >= TRIES + forgiven.unwrap_or(0) {
                 return Some("failed");
             }
+        }
+        if m.min_os.as_deref().is_some_and(|min| number(min).is_none_or(|min| self.cfg.system().is_none_or(|os| os < min))) {
+            return Some("system_old");
         }
         // A box whose app gave up takes the fix first.
         let min = m.min_server.as_deref().and_then(number).filter(|_| !app_failed)?;
@@ -236,6 +294,24 @@ impl<'a> Device<'a> {
             Err(_) => Some("server_away"),
         }
     }
+}
+
+/// What the box's own server says, `watched`, `health` or `liveness`. It may have been broken into: ten seconds, a few bytes.
+pub fn ask(server: &Path, what: &str) -> bool {
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).max_redirects(0).build().into();
+    if what != "watched" {
+        return agent.get(format!("http://127.0.0.1:4848/api/system/{what}")).call().is_ok_and(|res| res.status() == 200);
+    }
+    let token = fliks_files::read_inside(&server.join("app"), "conf/.engine-token", 256).unwrap_or_default();
+    let token = token.trim();
+    if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
+        return false;
+    }
+    let Ok(res) = agent.get("http://127.0.0.1:4850/v1/sessions").header("Authorization", format!("Bearer {token}")).call() else {
+        return false;
+    };
+    let mut sessions = String::new();
+    res.into_body().into_reader().take(8).read_to_string(&mut sessions).is_ok() && sessions.trim() != "[]"
 }
 
 /// Is there a source to update from? The updater asks before and after an update.
@@ -299,15 +375,23 @@ fn take(path: &Path) -> bool {
 
 /// One pass: check when due, download while idle, hand over after two idle hours.
 pub fn step(cfg: &Config, now: &Now) -> io::Result<()> {
-    let update = cfg.data.join("update");
-    if cfg.damaged.exists() {
+    let update = &cfg.update;
+    // The first one is asked for by the app, and stays on offer until it is here.
+    let wanted = || ["check", "now", "retry", "manifest"].iter().any(|file| update.join(file).exists());
+    let off = cfg.kind == Kind::Server && !cfg.server.join("on").exists();
+    // Turned off, a new one could not be tried, nor the old one brought back.
+    let resting = off && cfg.server.join("current.squashfs").symlink_metadata().is_ok();
+    if off && !resting && !wanted() {
+        return Ok(());
+    }
+    if resting || cfg.damaged.exists() {
         // Still taken: `fliks-fetch.path` restarts the service for as long as one is there.
         for flag in ["check", "now", "retry"] {
             take(&update.join(flag));
         }
         return Ok(());
     }
-    fs::create_dir_all(&update)?;
+    fs::create_dir_all(update)?;
     fs::create_dir_all(&cfg.run)?;
     let mut mem = Memory::load(cfg);
     let check = take(&update.join("check"));
@@ -345,7 +429,7 @@ pub fn step(cfg: &Config, now: &Now) -> io::Result<()> {
 }
 
 fn advance(cfg: &Config, now: &Now, mem: &mut Memory, asked: bool) -> io::Result<()> {
-    let update = cfg.data.join("update");
+    let update = &cfg.update;
     let (offer, offer_sig, part) = (update.join("manifest"), update.join("manifest.sig"), update.join("bundle.part"));
     let b = Device::open(cfg);
     let forget = || {
@@ -401,7 +485,7 @@ fn advance(cfg: &Config, now: &Now, mem: &mut Memory, asked: bool) -> io::Result
     };
 
     // Nobody can press "Update now" on a box whose app gave up.
-    let automatic = !update.join("off").exists() || now.app_failed;
+    let automatic = !cfg.data.join("update/off").exists() || now.app_failed;
     let idle = idle_file(cfg).is_some() || now.app_failed;
     let have = fs::metadata(&part).map(|f| f.len()).ok();
     if !mem.verified || have != Some(m.size) {

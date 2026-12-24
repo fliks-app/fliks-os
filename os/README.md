@@ -149,10 +149,30 @@ is in the image, and nothing runs while `/data/server/on` is absent.
 
 What the file and the box agree on: those two commands, the folders above, the pid in
 `data/postmaster.pid` and the password in `.db-password` of the database's folder, given to the
-server as the credential `db-password`. The rest is the file's own business.
+server as the credential `db-password`; for updates, the engine's sessions on `127.0.0.1:4850` with the
+token of `conf/.engine-token`, and the saves in `data/backups/pre-migration`. The rest is the file's own business.
 
 Neither sees the box's files, its bus or the app's folder. Port 4848 is the only one open to the
 home. They are killed before the app when memory runs out, and start again by themselves.
+
+It has its own updates, signed with the same keys: `make-update.sh` on a folder with `server.squashfs`,
+`fliks-device` (`model=server-arm64`) and `release` gives a bundle with `kind=server`, and `min_os`
+(`FLIKS_MIN_OS`) names the oldest system it runs on. `fliks-fetch server` brings it like a system, from
+`v1/server-arm64/<channel>/`, once there is a server or when the app asks for the first one.
+
+- `/data/fliks/server/`: `check`, `now`, `retry` as in `/data/fliks/update/`, and `bundle.tar` last.
+  The channel and `off` are those of the system.
+- `/run/fliks-fetch/server/status` and `/data/server/update/state` say how it goes, like the system's;
+  `reason=system_old` waits for a system update.
+- `/run/fliks-server.installing` exists while one is put in place.
+
+Nothing is installed over a server that is turned off: it could not be tried. It waits until nobody watches,
+on the TV or elsewhere, a day at most if only the server says so, stops the old server, and keeps the new one when
+`/api/system/health` answers: up to an hour, since it saves its database before it changes it. A server that
+stays silent for three minutes is replaced by the old one, which finds that save in `/data/restore.dump`,
+kept as `restore.failed.dump` if it cannot be put back.
+
+The `Server` workflow makes one from a Fliks release: `server-vX.Y.Z`, on `beta`. `Stable` moves it on.
 
 ## Updates
 
@@ -211,7 +231,9 @@ Both take a board, `pi4` by default.
 - `os/tests/qemu.sh`: after a release build. `pi4` runs its user space with a generic kernel. `pi3`
   boots its own kernel on QEMU's `raspi3b`, and does not finish yet: it stops in the update check.
 - `FLIKS_SERVER_FILE=server.squashfs os/tests/qemu.sh pi4 hosting`: the box's own server, a real one: first
-  start, open ports, what it can read, killed, off and on. A quarter of an hour.
+  start, open ports, what it can read, killed, off and on, updated, and back from a version that changed its
+  database before it failed. Half an hour. Needs squashfs-tools.
+- `os/tests/server-update.sh`: the same installer with a scripted server.
 - `os/tests/qemu.sh pi4 storage`: disks unplugged while they are read, wrong password, a NAS that goes silent.
 - `os/tests/hybrid.sh`: growing `/data` keeps a Pi 3 image's MBR entry (after a release build).
 - `os/tests/media/make-clips.sh`: short clips in many formats (ffmpeg), in `~/.cache/fliks-os/media/bench`.

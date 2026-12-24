@@ -73,14 +73,16 @@ if [ "$suite" = hosting ]; then
 	# A port of its own and a stick, so that what the server shows and reads can be looked at.
 	log=$q/boot-hosting.log name=fliks-os-qemu-hosting
 	file=$(realpath "${FLIKS_SERVER_FILE:?the server file, a squashfs}")
+	"$os/tests/hosting-updates.sh" "$file" "$q/updates.img"
 	truncate -s 64M "$q/stick.img"
 	docker run --rm --user "$(id -u):$(id -g)" -v "$q:/q" fliks-os-qemu:trixie sh -c '/sbin/mkfs.vfat -F 32 -n STICK /q/stick.img >/dev/null'
 	set -- "$@" -drive if=none,file=/server.squashfs,format=raw,id=d2,readonly=on -device virtio-blk-device,drive=d2 \
+		-drive if=none,file=/q/updates.img,format=raw,id=d3,readonly=on -device virtio-blk-device,drive=d3 \
 		-device qemu-xhci -drive if=none,id=u0,file=/q/stick.img,format=raw -device usb-storage,drive=u0 \
 		-netdev user,id=n0 -device virtio-net-pci,netdev=n0,romfile=
 elif [ "$board" != pi3 ]; then
 	set -- "$@" -nic none
 fi
 docker run --rm --name "$name" --user "$(id -u):$(id -g)" -v "$q:/q" ${file:+-v "$file:/server.squashfs:ro"} fliks-os-qemu:trixie \
-	timeout 1500 qemu-system-aarch64 "$@" -nographic -no-reboot -append "$cmd" | tee "$log"
+	timeout 3000 qemu-system-aarch64 "$@" -nographic -no-reboot -append "$cmd" | tee "$log"
 grep -q "=== end: 0 failures" "$log"

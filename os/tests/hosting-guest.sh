@@ -24,8 +24,8 @@ case $(call SetServer b true) in *"server"*) echo "ok   not without its file" ;;
 
 echo "=== the first start"
 mkdir -m 755 /data/server /data/server/images
-for d in /dev/vd?; do [ "$(head -c4 "$d")" = hsqs ] && dd if="$d" of=/data/server/images/a.squashfs bs=1M 2>/dev/null; done
-ln -s images/a.squashfs /data/server/current.squashfs
+for d in /dev/vd?; do [ "$(head -c4 "$d")" = hsqs ] && dd if="$d" of=/data/server/images/1.0.0.squashfs bs=1M 2>/dev/null; done
+ln -s images/1.0.0.squashfs /data/server/current.squashfs
 start=$(up)
 want "turned on" "" "$(call SetServer b true)"
 ready 900 || { fail "the server does not answer"; logs 40; }
@@ -55,6 +55,20 @@ want "the database sees no film" "" "$(ls "/proc/$d/root/media")"
 want "folders" "drwx------ drwx------" "$(ls -ld /data/server/db /data/server/app | cut -c1-10 | tr '\n' ' ' | sed 's/ $//')"
 want "the app's user reads nothing" "" "$(su -s /bin/sh fliks -c 'cat /data/server/db/.db-password /data/server/app/conf/.jwt-secret' 2>/dev/null)"
 want "no password in the journal" 0 "$(journalctl -b --no-pager | grep -c -F "$(cat /data/server/db/.db-password)")"
+
+echo "=== a server that was broken into"
+shown() { call Server | grep -o '"code" s "[^"]*"' | cut -d'"' -f4; }
+code=$(cat /data/server/app/conf/.setup-code)
+want "its code is shown" "$code" "$(shown)"
+echo 999999 > /data/secret
+as() { su -s /bin/sh fliks-server -c "cd /data/server/app/conf && $1"; }
+as 'mv .setup-code kept && ln -s /data/secret .setup-code'; want "not through a link" "" "$(shown)"
+as 'rm .setup-code && mkfifo .setup-code'; want "nor a pipe" "" "$(shown)"
+as 'rm .setup-code && ln -s /dev/zero .setup-code'; want "nor a device" "" "$(shown)"
+as 'rm .setup-code && mv kept .setup-code'; want "its code again" "$code" "$(shown)"
+/usr/libexec/fliks-fetch ask health && ! /usr/libexec/fliks-fetch ask watched && echo "ok   it answers the updater" || fail "it does not answer the updater"
+awk '/^Seccomp:/ { print $2 }' "/proc/$d/status" | grep -qx 2 || fail "the database can make links"
+rm /data/secret
 
 echo "=== the disks, seen by the real server"
 json='--header=Content-Type:application/json'
@@ -91,9 +105,35 @@ for u in fliks-server fliks-db run-hosting.mount; do want "$u" inactive "$(syste
 want "no process left" "" "$(ps -o user,comm | grep -E '^(fliks-db|fliks-server|97[01]) ')"
 case $(tail -3 /data/server/db/log/*.log) in *"shut down"*) echo "ok   the database was closed properly" ;; *) fail "the database was cut"; tail -5 /data/server/db/log/*.log ;; esac
 systemctl start fliks-server; want "stays off at the next start of the box" inactive "$(systemctl is-active fliks-server fliks-db | sort -u)"
+mkdir -p /data/fliks/server; touch /data/fliks/server/now
+until_ok 60 '[ ! -e /data/fliks/server/now ]' && want "no update while off" "" "$(ls /data/fliks/server)" || fail "the request stays"
 start=$(up); want "turned on again" "" "$(call SetServer b true)"
 ready 300 && echo "later start: $(($(up) - start)) s" || { fail "not back"; logs 30; }
 case $(wget -q -O - $json --post-data '{"username":"admin","password":"for-this-test-1"}' $server/auth/login) in *oken*) echo "ok   the library is still there" ;; *) fail "the account is gone" ;; esac
+
+echo "=== updates"
+account() { wget -q -O - $json --post-data '{"username":"admin","password":"for-this-test-1"}' $server/auth/login; }
+at() { basename "$(readlink /data/server/current.squashfs)" .squashfs; }
+state() { tr '\n' ' ' < /data/server/update/state; }
+for d in /dev/vd?; do [ "$(head -c10 "$d" | tr -d '\000')" = update.pub ] && updates=$d; done
+mkdir -p /run/keys /data/fliks/server; cp -a /etc/fliks/. /run/keys/; tar -xOf "$updates" update.pub > /run/keys/update.pub
+mount --bind /run/keys /etc/fliks
+give() { tar -xOf "$updates" "$1" > /data/fliks/server/part; mv /data/fliks/server/part /data/fliks/server/bundle.tar; }
+# Nobody watches: the engine must say so, through the token.
+start=$(up); give good.tar
+until_ok 900 '[ "$(at)" = 1.1.0 ] && grep -q result=ok /data/server/update/state' || { journalctl -b --no-pager -o cat -u fliks-server-update | tail -20; logs 20; }
+want "a newer one" "result=ok version=1.1.0 tries=0 " "$(state)"
+echo "update: $(($(up) - start)) s"
+case $(account) in *oken*) echo "ok   the account is still there" ;; *) fail "the account is gone" ;; esac
+# It changes the database, then does not start.
+start=$(up); give broken.tar
+until_ok 1200 'grep -q result=returned /data/server/update/state' || { journalctl -b --no-pager -o cat -u fliks-server-update | tail -20; logs 20; }
+want "a broken one" "1.1.0 result=returned version=1.2.0 tries=1 " "$(at) $(state)"
+ready 600 || { fail "the old one does not start"; logs 40; }
+echo "return: $(($(up) - start)) s"
+case $(account) in *oken*) echo "ok   the account is back" ;; *) fail "the database was not put back"; logs 30 ;; esac
+want "nothing left behind" "1.0.0.squashfs 1.1.0.squashfs " "$(ls /data/server/images | tr '\n' ' ')"
+want "put back at the first try or the second" "" "$(cd /data/server/app && ls -d restore*.dump 2>/dev/null)"
 
 echo "=== units"
 want "failed units" "" "$(systemctl list-units --failed --plain --no-legend | awk '{print $1}' | grep -E 'hosting|fliks-(db|server|storage)')"

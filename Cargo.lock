@@ -1121,8 +1121,16 @@ name = "fliks-fetch"
 version = "0.1.0"
 dependencies = [
  "fliks-core",
+ "fliks-files",
  "rustix 1.1.7",
  "ureq",
+]
+
+[[package]]
+name = "fliks-files"
+version = "0.1.0"
+dependencies = [
+ "rustix 1.1.7",
 ]
 
 [[package]]

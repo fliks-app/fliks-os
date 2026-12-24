@@ -1,5 +1,6 @@
 #!/bin/sh
-# A/B updates: fliks-update install BUNDLE | confirm | check-trial
+# A/B updates of the system: fliks-update install BUNDLE | confirm | check-trial
+# The box's own server: fliks-update server [BUNDLE]; without one, a trial that a power cut stopped goes on.
 set -eu
 etc=${FLIKS_ETC:-/etc}
 parts=${FLIKS_PARTS:-/dev/disk/by-partlabel}
@@ -11,6 +12,9 @@ idle=${FLIKS_RUN:-/run}/fliks/idle
 # There while an update is being installed: the app and the fetcher read it.
 installing=${FLIKS_RUN:-/run}/fliks-update.installing
 reboot=${FLIKS_REBOOT:-systemctl reboot}
+home=${FLIKS_SERVER:-/data/server}
+# Asks the box's own server: `watched`, `health` or `liveness`. Never read here what it writes, it may be broken into.
+ask=${FLIKS_ASK:-/usr/libexec/fliks-fetch ask}
 
 die() { echo "fliks-update: $*" >&2; exit 1; }
 # The value of KEY in a key=value file.
@@ -57,6 +61,19 @@ wait_working() {
 	done
 }
 
+# Never cut what plays, on the TV or elsewhere. A server that always says so is not believed for more than a day.
+wait_quiet() {
+	told=0
+	while :; do
+		if [ -e "$idle" ] || [ "$(app_pid)" = 0 ]; then
+			[ $told -lt "${FLIKS_DAY:-4320}" ] && $ask watched || return 0
+			told=$((told + 1))
+		fi
+		sleep 10
+	done
+}
+
+newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; }
 signed() {
 	for key in "$etc/fliks/update.pub" "$etc/fliks/update-spare.pub"; do
 		[ -f "$key" ] && openssl dgst -sha256 -verify "$key" -signature "$tmp/manifest.sig" "$tmp/manifest" >/dev/null 2>&1 &&
@@ -76,7 +93,7 @@ room() {
 # The app writes the bundle: links are never created, or they could be swapped after the checks.
 extract() { for member; do tar -xOf "$bundle" "$member" > "$tmp/$member" || return 1; done; }
 
-install_bundle() {
+take() {
 	# Out of the watched folder first: a cut or a hang must not start it again at every boot.
 	mkdir -p "$work"
 	bundle=$work/bundle.tar
@@ -84,11 +101,9 @@ install_bundle() {
 	trap 'rm -f "$bundle"' EXIT
 	[ ! -e "$damaged" ] || die "the data partition is damaged"
 	[ -f "$etc/fliks/update.pub" ] || [ -f "$etc/fliks/update-spare.pub" ] || die "no update key in this image"
-	"$boot" on-trial && die "the running system is not confirmed yet"
-	current=$("$boot" booted)
-	[ "$current" = "$("$boot" default)" ] || die "not running the default system"
-	if [ "$current" = a ]; then slot=b letter=B; else slot=a letter=A; fi
-
+}
+# Who made it, and for what: accept KIND MODEL WORD. Sets $tmp, $m and $version.
+accept() {
 	rm -rf "$work"/tmp.*
 	tmp=$(mktemp -d "$work/tmp.XXXXXX")
 	trap 'rm -rf "$tmp" "$bundle"' EXIT
@@ -98,22 +113,33 @@ install_bundle() {
 
 	m=$tmp/manifest
 	[ "$(val "$m" format)" = 1 ] || die "unknown bundle format"
-	[ "$(val "$m" kind)" = os ] || die "not a system update"
-	[ "$(val "$m" model)" = "$(val "$etc/fliks-device" model)" ] || die "made for model '$(val "$m" model)'"
+	[ "$(val "$m" kind)" = "$1" ] || die "not a $3 update"
+	[ "$(val "$m" model)" = "$2" ] || die "made for model '$(val "$m" model)'"
 	variant=$(val "$etc/fliks/release" VARIANT)
 	[ "$(val "$m" variant)" = "$variant" ] || die "not a $variant bundle"
 	version=$(val "$m" version)
 	echo "$version" | grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' || die "bad version '$version'"
-	[ "$version" != "$running" ] && [ "$(printf '%s\n%s\n' "$running" "$version" | sort -V | tail -n 1)" = "$version" ] ||
-		die "version $version is not newer than $running"
-
-	# From here the version is genuine: the try counts now, so a cut or a hang counts too.
+}
+# From here the version is genuine: the try counts now, so a cut or a hang counts too.
+count_try() {
 	tries=0
 	[ "$(val "$work/state" version)" != "$version" ] || tries=$(val "$work/state" tries)
 	tries=$((${tries:-0} + 1))
 	state result=failed "version=$version" "tries=$tries"
 	: > "$installing"
 	trap 'rm -rf "$tmp" "$bundle" "$installing"' EXIT
+}
+
+install_bundle() {
+	take "$1"
+	"$boot" on-trial && die "the running system is not confirmed yet"
+	current=$("$boot" booted)
+	[ "$current" = "$("$boot" default)" ] || die "not running the default system"
+	if [ "$current" = a ]; then slot=b letter=B; else slot=a letter=A; fi
+
+	accept os "$(val "$etc/fliks-device" model)" system
+	newer "$version" "$running" || die "version $version is not newer than $running"
+	count_try
 
 	# One boot image for both slots is accepted too: boxes in homes must know it beforehand.
 	bootfile=boot-$slot.vfat.gz
@@ -138,8 +164,8 @@ install_bundle() {
 	done
 	sync
 
-	# Never cut what plays. Until then the state says failed, so a power cut here stays safe.
-	while [ ! -e "$idle" ] && [ "$(app_pid)" != 0 ]; do sleep 10; done
+	# Until then the state says failed, so a power cut here stays safe.
+	wait_quiet
 
 	net=0 source=0
 	! network || net=1
@@ -150,7 +176,116 @@ install_bundle() {
 	"$boot" try-once "$slot"
 }
 
+# --- The box's own server: one file of $home/images, named by the link `current.squashfs`.
+
+current_server() { basename "$(readlink "$home/current.squashfs" 2>/dev/null)" .squashfs; }
+point_to() { ln -sfn "images/$1.squashfs" "$home/current.new" && mv -f "$home/current.new" "$home/current.squashfs" && sync; }
+# What the server saves before it changes its database, the oldest first.
+dumps() { (cd "$home/app/data/backups/pre-migration" 2>/dev/null && ls -tr -- *.dump 2>/dev/null) || true; }
+# The first one of the trial is the database as the old server left it; the server deletes some, this link stays.
+hold_dump() {
+	[ ! -e "$work/before.dump" ] || return 0
+	saved=$(dumps | while read -r d; do grep -qxF "before $d" "$work/trial" || echo "$d"; done | head -n 1)
+	[ -z "$saved" ] || ln "$home/app/data/backups/pre-migration/$saved" "$work/before.dump"
+}
+
+install_server() {
+	take "$1"
+	accept server "server-$(uname -m | sed s/aarch64/arm64/)" server
+	current=$(current_server)
+	[ -z "$current" ] || newer "$version" "$current" || die "version $version is not newer than $current"
+	# Turned off, a new one could not be tried, nor the old one brought back.
+	[ -z "$current" ] || [ -e "$home/on" ] || die "the server is off"
+	min_os=$(val "$m" min_os)
+	[ -z "$min_os" ] || ! newer "$min_os" "$running" || die "needs the system $min_os"
+	count_try
+
+	file=$home/images/$version.squashfs
+	mkdir -p "$home/images"
+	trap 'rm -rf "$tmp" "$bundle" "$installing" "$file.new"' EXIT
+	tar -xOf "$bundle" server.squashfs > "$file.new" || die "truncated bundle, or no room for it"
+	sum=$(sed -n 's/^\([0-9a-f]\{64\}\)  server.squashfs$/\1/p' "$m")
+	[ -n "$sum" ] && [ "$(sha256sum < "$file.new" | cut -d' ' -f1)" = "$sum" ] || die "corrupted or truncated bundle"
+	sync
+	mv -f "$file.new" "$file"
+	rm -f "$bundle"
+
+	# The first one: nothing to go back to.
+	if [ -z "$current" ]; then
+		point_to "$version"
+		keep_server
+		return
+	fi
+	wait_quiet
+	rm -f "$work/before.dump"
+	# Read again after a power cut, until the new one has answered or the old one is back.
+	{ printf 'version=%s\nold=%s\ntries=%s\n' "$version" "$current" "$tries"; dumps | sed 's/^/before /'; } > "$work/trial.new"
+	mv "$work/trial.new" "$work/trial"
+	systemctl stop run-hosting.mount
+	point_to "$version"
+	systemctl start --no-block fliks-server.service
+	try_server
+}
+
+keep_server() {
+	state result=ok "version=$version" tries=0
+	for f in "$home"/images/*; do
+		case ${f##*/} in "$version.squashfs" | "${old:-none}.squashfs") ;; *) rm -f "$f" ;; esac
+	done
+	echo "fliks-update: server $version"
+}
+
+# An hour at most: it saves its database first, then changes it, on a slow card.
+server_works() {
+	silent=0 looks=0
+	while [ $looks -lt 720 ]; do
+		sleep 5
+		# Turned off meanwhile: the trial waits for it.
+		[ -e "$home/on" ] || continue
+		looks=$((looks + 1))
+		hold_dump
+		! $ask health || return 0
+		# It answers this one during that work. Three minutes of silence in all: it does not start.
+		case $(systemctl is-active fliks-server) in
+		# Its turn comes after the database's.
+		inactive | deactivating) ;;
+		*) $ask liveness || silent=$((silent + 1)) ;;
+		esac
+		[ $silent -lt 36 ] || return 1
+	done
+	return 1
+}
+
+try_server() {
+	version=$(val "$work/trial" version) old=$(val "$work/trial" old) tries=$(val "$work/trial" tries)
+	if [ "$(current_server)" != "$version" ]; then
+		# Cut before it was put in place.
+		rm -f "$work/trial"
+		return
+	fi
+	: > "$installing"
+	trap 'rm -rf "${tmp:-}" "$installing"' EXIT
+	if server_works; then
+		keep_server
+		rm -f "$work/trial" "$work/before.dump"
+		return
+	fi
+	systemctl stop run-hosting.mount
+	hold_dump
+	# The folder is the server's, stopped by now: no link it left there is followed.
+	[ ! -e "$work/before.dump" ] || { rm -f "$home/app/restore.dump" && mv -fT "$work/before.dump" "$home/app/restore.dump"; } ||
+		echo "fliks-update: database not put back" >&2
+	point_to "$old"
+	state result=returned "version=$version" "tries=$tries"
+	rm -f "$work/trial" "$home/images/$version.squashfs"
+	systemctl start --no-block fliks-server.service
+	die "server $version does not work, back to $old"
+}
+
 case ${1:-} in
+server)
+	work=$home/update installing=${FLIKS_RUN:-/run}/fliks-server.installing
+	if [ -n "${2:-}" ]; then install_server "$2"; elif [ -e "$work/trial" ]; then try_server; fi ;;
 install) install_bundle "${2:?bundle}" ;;
 confirm)
 	if "$boot" on-trial; then
@@ -165,5 +300,5 @@ confirm)
 	fi ;;
 check-trial)
 	if "$boot" on-trial; then $reboot; else settle; fi ;;
-*) die "usage: fliks-update install BUNDLE | confirm | check-trial" ;;
+*) die "usage: fliks-update install BUNDLE | confirm | check-trial | server [BUNDLE]" ;;
 esac

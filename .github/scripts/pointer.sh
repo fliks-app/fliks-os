@@ -1,11 +1,13 @@
 #!/bin/sh
 # Points a channel of os.fliks.media at a published release: pointer.sh beta|stable vX.Y.Z
+# server-vX.Y.Z is the box's own server, with its channels beside those of the system.
 # The site is the gh-pages branch; only the manifest and its signature move.
 set -eu
-channel=$1 tag=$2 model=pi4
+channel=$1 tag=$2 model=pi4 version=${2#v}
+case $tag in server-v*) model=server-arm64 version=${tag#server-v} ;; esac
 die() { echo "pointer: $*" >&2; exit 1; }
 case $channel in beta | stable) ;; *) die "channel: beta or stable" ;; esac
-echo "$tag" | grep -qxE 'v[0-9]+\.[0-9]+\.[0-9]+' || die "not a release tag: '$tag'"
+echo "$tag" | grep -qxE '(server-)?v[0-9]+\.[0-9]+\.[0-9]+' || die "not a release tag: '$tag'"
 keys=${FLIKS_KEYS:-os/keys}
 remote=${PAGES_REMOTE:-https://github.com/$GITHUB_REPOSITORY}
 t=$(mktemp -d)
@@ -15,7 +17,8 @@ trap 'rm -rf "$t"' EXIT
 gh release download "$tag" -D "$t" -p "$model.manifest" -p "$model.manifest.sig"
 signed() { openssl dgst -sha256 -verify "$keys/$1" -signature "$t/$model.manifest.sig" "$t/$model.manifest" >/dev/null 2>&1; }
 signed update.pub || signed update-spare.pub || die "bad signature on $tag"
-grep -qx "version=${tag#v}" "$t/$model.manifest" || die "the manifest of $tag names another version"
+grep -qx "version=$version" "$t/$model.manifest" || die "the manifest of $tag names another version"
+grep -qx "model=$model" "$t/$model.manifest" || die "the manifest of $tag is for something else"
 
 [ -n "${PAGES_REMOTE:-}" ] || gh auth setup-git
 if git ls-remote --exit-code "$remote" refs/heads/gh-pages >/dev/null 2>&1; then

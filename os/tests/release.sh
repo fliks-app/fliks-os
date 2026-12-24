@@ -48,7 +48,7 @@ found=$(find "$root/etc/systemd" "$root/usr/lib/systemd" -path '*.wants/*' \( -n
 # What a release starts by itself: a new unit is added here on purpose.
 known='NetworkManager.service bluealsa.service bluetooth.service clonesetup.target dbus.service dbus.socket
 dev-hugepages.mount dev-mqueue.mount fliks-app.service fliks-confirm.path fliks-data.service fliks-erase.path
-fliks-fetch.path fliks-fetch.timer fliks-reset.service fliks-server.service fliks-splash.service fliks-storage.path fliks-trial.timer fliks-update.path
+fliks-fetch.path fliks-fetch.timer fliks-reset.service fliks-server-update.path fliks-server.service fliks-splash.service fliks-storage.path fliks-trial.timer fliks-update.path
 getty.target kmod-static-nodes.service media.mount polkit.service remote-fs.target sys-fs-fuse-connections.mount
 sys-kernel-config.mount sys-kernel-debug.mount sys-kernel-tracing.mount systemd-ask-password-console.path
 systemd-ask-password-wall.path systemd-ask-password.socket systemd-creds.socket

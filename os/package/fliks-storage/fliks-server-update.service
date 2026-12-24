@@ -1,0 +1,8 @@
+[Unit]
+Description=Install the box's own server
+After=fliks-data.service fliks-server.service
+Requires=fliks-data.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'b=/data/fliks/server/bundle.tar; [ -e $b ] && exec fliks-update server $b; exec fliks-update server'
