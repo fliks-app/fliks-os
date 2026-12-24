@@ -15,4 +15,9 @@ esac
 mk BR2_DEFCONFIG="$out/defconfig.in" defconfig >/dev/null
 # Local packages are only copied once: redo ours, their sources change.
 rm -rf "$out"/build/fliks-app-* "$out"/build/fliks-fetch-* "$out"/build/fliks-splash-*
-if [ $# -gt 0 ]; then mk "$@"; else mk; echo "image: $out/images/sdcard.img"; fi
+case ${1:-} in
+# In the container: show-info names files under /repo and /buildroot.
+sbom) mk -s --no-print-directory show-info | /buildroot/utils/generate-cyclonedx ;;
+'') mk; echo "image: $out/images/sdcard.img" ;;
+*) mk "$@" ;;
+esac
