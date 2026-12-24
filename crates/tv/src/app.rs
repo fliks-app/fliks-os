@@ -490,6 +490,8 @@ impl App {
     /// Drops the pictures the player covers.
     pub fn release_pictures(&mut self) {
         self.cx.images.clear();
+        // The film needs the graphics memory: no texture is kept for later.
+        i_slint_renderer_femtovg::set_spare_textures(0);
         self.backdrop = Backdrop::default();
         self.visit.set_vec(Vec::new());
         let Some(window) = self.cx.window.upgrade() else { return };
@@ -504,6 +506,7 @@ impl App {
     pub fn restore(&mut self) {
         let Some(window) = self.cx.window.upgrade() else { return };
         window.global::<StageState>().set_fresh(false);
+        i_slint_renderer_femtovg::set_spare_textures(self.cx.sys.abilities().spare_texture_bytes);
         self.visit.set_vec(vec![self.nav.top().map_or(0, |e| e.id as i32)]);
     }
 

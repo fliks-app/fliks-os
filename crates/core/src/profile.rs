@@ -11,6 +11,8 @@ pub struct DeviceCaps {
     pub h264_4k: bool,
     /// Its decoder takes HEVC.
     pub hevc: bool,
+    /// Bits per second the network carries; 0 is no limit.
+    pub max_bitrate: u64,
 }
 
 /// The decoders are mpv's, so every one of these can at least be mixed down to PCM.
@@ -43,7 +45,7 @@ pub fn device_profile(caps: &DeviceCaps) -> Value {
             "audioCodecs": SOUND,
         }],
         "codecConditions": conditions,
-        "maxStreamingBitrate": 0,
+        "maxStreamingBitrate": caps.max_bitrate,
         // mpv mixes down to whatever the output takes, so the server never has to.
         "maxAudioChannels": 8,
         "supportsHdr": caps.hdr10,
@@ -68,7 +70,7 @@ mod tests {
     use super::*;
 
     fn caps(hdr10: bool) -> DeviceCaps {
-        DeviceCaps { name: "Box".into(), hdr10, h264_4k: false, hevc: true }
+        DeviceCaps { name: "Box".into(), hdr10, h264_4k: false, hevc: true, max_bitrate: 0 }
     }
 
     #[test]
