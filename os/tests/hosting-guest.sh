@@ -8,6 +8,7 @@ call() { busctl --timeout=90 call media.fliks.Storage /media/fliks/Storage media
 up() { cut -d. -f1 /proc/uptime; }
 pid() { systemctl show -P MainPID "$1"; }
 server=http://127.0.0.1:4848/api
+as() { su -s /bin/sh "$1" -c "$2" 2>&1; }
 ready() { until_ok "$1" "wget -q -O /dev/null $server/auth/setup"; }
 logs() { journalctl -b --no-pager -o cat -u fliks-db -u fliks-server -u run-hosting.mount | tail -"$1" | cut -c1-220; tail -5 /data/server/db/log/* 2>/dev/null; }
 # The stand-in for the app, which needs a GPU.
@@ -100,6 +101,11 @@ echo "limit $((max / 1048576)) MB of $((total / 1048576)), used $(($(cat /sys/fs
 want "no soft limit" max "$(cat /sys/fs/cgroup/hosting.slice/memory.high)"
 want "the server reads its limit" "$max" "$(cat "/proc/$s/root/sys/fs/cgroup/hosting.slice/memory.max")"
 want "falls before the app" "500 300" "$(cat "/proc/$s/oom_score_adj") $(cat "/proc/$d/oom_score_adj")"
+# Whatever the server writes, the app can still download an update.
+as fliks-server "fallocate -l $((($(df -kP /data | awk 'END { print $4 }') - 1024) * 1024)) /data/server/app/fill"
+case $(as fliks-server "head -c 8388608 /dev/zero > /data/server/app/more") in *"No space"*) echo "ok   the card is full for the server" ;; *) fail "the server can write on" ;; esac
+want "room for an update" "" "$(as fliks 'fallocate -l 838860800 /data/fliks/fill')"
+rm -f /data/server/app/fill /data/server/app/more /data/fliks/fill
 
 echo "=== killed"
 kill -9 "$s"; start=$(up); sleep 3; ready 120 && [ "$(pid fliks-server)" != "$s" ] && echo "ok   the server is back after $(($(up) - start)) s" || { fail "server killed"; logs 30; }
@@ -154,10 +160,17 @@ ends 900 '[ "$(at)" = 1.1.0 ] && grep -q result=ok /data/server/update/state'
 want "a newer one" "result=ok version=1.1.0 tries=0 " "$(state)"
 echo "update: $(($(up) - start)) s"
 case $(account) in *oken*) echo "ok   the account is still there" ;; *) fail "the account is gone" ;; esac
-# It changes the database, then does not start.
+# It changes the database, then does not start; at the return the database is late.
+mkdir -p /run/systemd/system/fliks-db.service.d
+printf '[Unit]\nConditionPathExists=!/run/late\n' > /run/systemd/system/fliks-db.service.d/late.conf
+systemctl daemon-reload
 start=$(up); give broken.tar
+until_ok 600 '[ -e /data/server/update/before.dump ]' || fail "no database kept"
+touch /run/late
 ends 1200 'grep -q result=returned /data/server/update/state'
 want "a broken one" "1.1.0 result=returned version=1.2.0 tries=1 " "$(at) $(state)"
+sleep 40; want "kept while the database is not there" /data/server/app/restore.dump "$(ls -d /data/server/app/restore*.dump)"
+rm /run/late; systemctl start fliks-db
 ready 600 || { fail "the old one does not start"; logs 40; }
 echo "return: $(($(up) - start)) s"
 case $(account) in *oken*) echo "ok   the account is back" ;; *) fail "the database was not put back"; logs 30 ;; esac
@@ -239,6 +252,8 @@ until_ok 300 '[ -e /data/server/update/trial ] && [ "$(at)" = 1.2.0 ]' || fail "
 want "off during a trial" "" "$(call SetServer b false)"
 until_ok 60 '[ "$(systemctl is-active run-hosting.mount)" = inactive ]' || fail "still on"
 want "the trial waits" activating "$(systemctl is-active fliks-server-update)"
+# What a broken server could leave: a folder only its owner can empty, and more levels than files can be open.
+want "traps" "" "$(as fliks-server 'cd /data/server/app && mkdir sticky chain && touch sticky/file && chmod 1700 sticky && i=0 && while [ $i -lt 1500 ]; do mkdir n && mv chain n/d && mv n chain && i=$((i + 1)); done')"
 want "deleted" "" "$(call DeleteServer)"
 want "nothing left" "" "$(ls -d /data/server* /data/fliks/server 2>/dev/null)"
 for u in fliks-server fliks-db run-hosting.mount; do want "$u" inactive "$(systemctl is-active $u)"; done
