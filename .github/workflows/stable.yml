@@ -1,4 +1,5 @@
-# Moves the stable channel to a release, after its week on beta. Also the way back from a bad one.
+# Moves the stable channel to a release, after its week on beta.
+# Boxes refuse an older version: moving it back only stops a bad one spreading.
 name: Stable
 
 on:
