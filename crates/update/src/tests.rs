@@ -133,6 +133,7 @@ impl Bench {
             damaged: dir.join("fliks-data.state"),
             installing: dir.join("fliks-update.installing"),
             url: base.clone(),
+            own: "http://127.0.0.1:4848".into(),
         };
         Self { dir, cfg, base, site, uptime: 600, app_failed: false }
     }
@@ -537,6 +538,16 @@ fn an_old_answer_from_the_internet_does_not_hide_a_newer_release() {
     b.publish(&Release { version: "1.0.0", ..GOOD });
     b.step();
     assert_eq!(b.status(), "state=ready\nversion=1.1.0\n");
+}
+
+#[test]
+fn the_box_own_server_is_no_source_of_the_system() {
+    let mut b = Bench::new("own");
+    let (own, server) = signed_in(&mut b);
+    relay(&b, &server);
+    assert!(probe(&b.cfg));
+    b.cfg.own = own;
+    assert!(!probe(&b.cfg));
 }
 
 #[test]

@@ -17,7 +17,12 @@ head -c 900000 /dev/urandom > "$t/images/rootfs.squashfs"
 # The box around the updater: app, network, update source and time, all scripted.
 cat > "$t/bin/systemctl" <<EOF2
 #!/bin/sh
-[ "\$1" = show ] && cat "$t/pid" || echo "systemctl \$*" >> "$t/calls"
+case "\$*" in
+*ExecMainStatus*) cat "$t/status" 2>/dev/null || echo 0 ;;
+"-q is-active run-hosting.mount") [ -e "$t/mounted" ] ;;
+show*) cat "$t/pid" ;;
+*) echo "systemctl \$*" >> "$t/calls" ;;
+esac
 EOF2
 printf '#!/bin/sh\ncat "%s/route" 2>/dev/null\nexit 0\n' "$t" > "$t/bin/ip"
 # Each sleep is a minute; after the fifth the trial timer is over.
@@ -28,7 +33,6 @@ echo x >> "$t/minutes"
 [ "\$(wc -l < "$t/minutes")" -lt 5 ] || kill \$PPID
 EOF2
 printf '#!/bin/sh\n[ -f "%s/source" ]\n' "$t" > "$t/probe"
-# The box's own server: ready while the file is there.
 printf '#!/bin/sh\n[ "$1" = ready ] && [ -f "%s/ready" ]\n' "$t" > "$t/ask"
 chmod +x "$t/bin/"* "$t/probe" "$t/ask"
 
@@ -48,7 +52,7 @@ reset() { # a box freshly written with 1.0.0, running slot A
 	  printf '[all]\ntryboot_a_b=1\nboot_partition=2\n[tryboot]\nboot_partition=3\n'
 	  head -c 4096 /dev/zero; } > "$t/parts/select"
 	dt partition 2; dt tryboot 0; dt boot-mode 1
-	rm -rf "$t/work" "$t/then" "$t/minutes" "$t/source" "$t/ready" "$t/server" "$t/fliks-data.state" "$t/fliks-update.installing"
+	rm -rf "$t/work" "$t/then" "$t/minutes" "$t/source" "$t/ready" "$t/mounted" "$t/status" "$t/server" "$t/fliks-data.state" "$t/fliks-update.installing"
 	echo 100 > "$t/pid"; echo default > "$t/route"
 	mkdir -p "$t/fliks"; : > "$t/fliks/idle"
 	image 1.0.0; keys
@@ -145,6 +149,13 @@ out=$(install) || true
 ok "waits for the end, then restarts" 'echo "$out" | grep -q REBOOT && [ "$(wc -l < "$t/minutes")" = 2 ]'
 ok "while waiting: a power cut counts a failed try" '[ "$(tr "\n" " " < "$t/during")" = "result=failed version=1.1.0 tries=1 " ]'
 ok "while waiting: said to be installing" '[ -e "$t/marker" ]'
+trying() { mkdir -p "$t/server/update"; : > "$t/server/update/trial"; }
+reset; bundle 1.1.0 main; trying; : > "$t/server/on"
+echo "[ \$(wc -l < \"$t/minutes\") != 3 ] || rm -f \"$t/server/update/trial\"" > "$t/then"
+out=$(install) || true
+ok "own server on trial: the restart waits for it" 'echo "$out" | grep -q REBOOT && [ "$(wc -l < "$t/minutes")" = 3 ]'
+reset; bundle 1.1.0 main; trying
+ok "own server turned off: its trial is not waited for" 'install | grep -q REBOOT && [ ! -e "$t/minutes" ]'
 reset; bundle 1.1.0 main; rm "$t/fliks/idle"; echo 0 > "$t/pid"
 ok "a stopped app is not waited for" 'install | grep -q REBOOT'
 reset; echo junk > "$t/b.tar"; install >/dev/null 2>&1 || true
@@ -187,13 +198,18 @@ ok "network back late: confirmed" '[ "$(default)" = 3 ]'
 reset; rm "$t/route"; trial; up confirm >/dev/null
 ok "no network before the update: not asked after" '[ "$(default)" = 3 ]'
 
-hosting() { mkdir -p "$t/server"; : > "$t/server/on"; : > "$t/ready"; }
-reset; hosting; trial; rm "$t/ready"
-ok "own server answered before, not after: not confirmed" 'not_confirmed'
-reset; hosting; trial; up confirm >/dev/null
-ok "own server answers again: confirmed" '[ "$(default)" = 3 ]'
-reset; hosting; trial; rm "$t/ready" "$t/server/on"; up confirm >/dev/null
+# The server itself is never asked: slow or crashing, it keeps the system. Only the system's part counts.
+hosting() { mkdir -p "$t/server"; : > "$t/server/on"; : > "$t/mounted"; : > "$t/ready"; }
+reset; hosting; trial; rm "$t/ready"; echo 1 > "$t/status"; up confirm >/dev/null || true
+ok "own server slow or crashing: the system is kept" '[ "$(default)" = 3 ]'
+reset; hosting; trial; rm "$t/mounted"
+ok "the system no longer mounts the server's files: not confirmed" 'not_confirmed'
+reset; hosting; trial; echo 226 > "$t/status"
+ok "the system no longer starts the server: not confirmed" 'not_confirmed'
+reset; hosting; trial; rm "$t/mounted" "$t/server/on"; up confirm >/dev/null
 ok "own server turned off on trial: not asked after" '[ "$(default)" = 3 ]'
+reset; hosting; echo 226 > "$t/status"; trial; up confirm >/dev/null
+ok "a server that did not start before: not asked after" '[ "$(default)" = 3 ]'
 
 reset; trial; rm "$t/fliks/idle"
 ok "app never says it is idle: not confirmed" 'not_confirmed'
@@ -322,6 +338,7 @@ printf '#!/bin/sh\necho "mke2fs $*" >> "%s/calls"\n' "$t" > "$t/databin/mke2fs"
 printf '#!/bin/sh\nexit 0\n' > "$t/databin/install"; chmod +x "$t/databin/mke2fs" "$t/databin/install"
 touch "$t/broken"; data && code=0 || code=$?
 ok "on trial and /data does not mount: goes back, no question" 'went_back'
+ok "on trial: the card is not repaired by force" '! called "e2fsck -y"'
 rm "$t/broken"; printf '#!/bin/sh\nexit 1\n' > "$t/databin/install"; data && code=0 || code=$?
 ok "on trial and /data setup fails: goes back, no question" 'went_back'
 echo state=damaged > "$t/fliks-data.state"; data erase && code=0 || code=$?

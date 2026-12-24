@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 use fliks_core::api::{Client, Error};
 use ureq::tls::TlsConfig;
 
+/// The box's own server, as the app signs in to it.
+const OWN: &str = "http://127.0.0.1:4848";
 /// As `fliks-update` names it.
 pub const SERVER_MODEL: &str = if cfg!(target_arch = "aarch64") { "server-arm64" } else { "server-x86_64" };
 const EVERY: u64 = 6 * 3600;
@@ -55,6 +57,8 @@ pub struct Config {
     /// There while `fliks-update` installs.
     pub installing: PathBuf,
     pub url: String,
+    /// Where a session with the box's own server points.
+    pub own: String,
 }
 
 impl Default for Config {
@@ -71,6 +75,7 @@ impl Default for Config {
             damaged: "/run/fliks-data.state".into(),
             installing: "/run/fliks-update.installing".into(),
             url: "https://os.fliks.media".into(),
+            own: OWN.into(),
         }
     }
 }
@@ -304,7 +309,7 @@ pub fn ask(server: &Path, what: &str) -> bool {
     // The first one reads the database and asks for no account.
     let path = if what == "ready" { "auth/setup" } else { "system/liveness" };
     if what != "watched" {
-        return agent.get(format!("http://127.0.0.1:4848/api/{path}")).call().is_ok_and(|res| res.status() == 200);
+        return agent.get(format!("{OWN}/api/{path}")).call().is_ok_and(|res| res.status() == 200);
     }
     let token = fliks_files::read_inside(&server.join("app"), "conf/.engine-token", 256).unwrap_or_default();
     let token = token.trim();
@@ -319,9 +324,11 @@ pub fn ask(server: &Path, what: &str) -> bool {
 }
 
 /// Is there a source to update from? The updater asks before and after an update.
+/// The box's own server is none: its failure must not send a system back.
 pub fn probe(cfg: &Config) -> bool {
     let b = Device::open(cfg);
-    b.published(false).is_some() || b.published(true).is_some()
+    let own = b.server.as_ref().and_then(Client::server).is_some_and(|server| server == cfg.own);
+    b.published(false).is_some() || !own && b.published(true).is_some()
 }
 
 /// What survives between two steps, until the box restarts.

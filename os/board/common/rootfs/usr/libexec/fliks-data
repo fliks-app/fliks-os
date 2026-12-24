@@ -42,7 +42,7 @@ if dev=$("$fpart" data); then
 	state=damaged
 	rc=0
 	e2fsck -p "$dev" || rc=$?
-	[ "$rc" -lt 4 ] || e2fsck -y "$dev" || true
+	[ "$rc" -lt 4 ] || { leave_trial; e2fsck -y "$dev" || true; }
 	if mount -t ext4 -o noatime,nosuid,nodev,errors=remount-ro "$dev" /data; then
 		resize2fs "$dev" || true
 		! setup || exit 0

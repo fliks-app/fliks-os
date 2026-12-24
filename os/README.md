@@ -216,15 +216,18 @@ lines are ignored.
 The box checks signature, format, kind, model, variant, version (`x.y.z`, newer), checksums and
 sizes, writes the other slot and reboots it once (`tryboot`). It becomes the default when the app
 has been up for a minute and, if they worked before the update, the network, the update source
-(`/usr/libexec/fliks-probe`) and the box's own server work again. Otherwise, after a crash, a hang or
-5 minutes, the previous system comes back.
+(`/usr/libexec/fliks-probe`) work again, and the box's own server's files are still mounted and it is
+still started. Otherwise, after a crash, a hang or 5 minutes, the previous system comes back. Whether
+that server then answers is its own affair: it never sends a system back, and neither is it asked as
+the update source.
 
 A board's boot chain is one script, `/usr/libexec/fliks-boot`: `booted`, `default`, `on-trial`,
 `set-default`, `try-once`. `on-trial` exits 2 when it cannot tell: the trial is then not confirmed.
 
 A release goes to the `beta` channel, and the `Stable` workflow moves `stable` to it. A box never
 installs an older version: a bad release is fixed by a newer one. The box asks the internet and its
-server, and takes the newest signed release of the two.
+server, and takes the newest signed release of the two. So moving a channel back is not seen at once:
+the box's server keeps its answer for six hours, and a beta newer than stable wins over it.
 
 Two choices leave a risk:
 
@@ -237,7 +240,8 @@ Two choices leave a risk:
 ## Changing a key
 
 A box accepts what the keys of its own image accept, so a new key reaches the boxes before it signs.
-`pointer.sh` refuses to move a channel to a release the one now on it would not accept.
+`pointer.sh` refuses to move a channel to a release the one now on it would not accept. If that one is
+gone for good, `FLIKS_REMOVED=vX.Y.Z` names it and the channel moves anyway.
 
 - Planned: release A keeps `update.pub` and puts the new key in `update-spare.pub`, signed as usual.
   Once `stable` has been on A for a few months, release B moves the new key to `update.pub`, adds a

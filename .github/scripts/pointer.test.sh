@@ -78,4 +78,13 @@ ships=$t/later release v1.7.0 other
 point beta v1.7.0 >/dev/null
 ok "the release already there is not judged by its own keys" 'point beta v1.7.0 | grep -q already'
 
+tree=
+release v1.8.0 update
+rm -r "$t/releases/v1.7.0/keys"
+ok "a removed current release is named" 'point beta v1.8.0 | grep -q "cannot read the keys of v1.7.0" && [ "$(at beta)" = 1.7.0 ]'
+FLIKS_REMOVED=v1.6.0 point beta v1.8.0 >/dev/null || true
+ok "another release named: still refused" '[ "$(at beta)" = 1.7.0 ]'
+FLIKS_REMOVED=v1.7.0 point beta v1.8.0 >/dev/null || true
+ok "named as removed: the channel moves on" '[ "$(at beta)" = 1.8.0 ]'
+
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

@@ -30,12 +30,13 @@ fi
 site=$t/site
 # A box checks with the keys of its own image: those of the system the channel gives now must accept this.
 now=$(sed -n 's/^version=//p' "$site/v1/pi4/$channel/manifest" 2>/dev/null) || now=
-if [ -n "$now" ] && [ "$tag" != "v$now" ]; then
+if [ -n "$now" ] && [ "$tag" != "v$now" ] && [ "${FLIKS_REMOVED:-}" != "v$now" ]; then
 	keys=$t/live
 	mkdir "$keys"
 	for key in update.pub update-spare.pub; do
-		gh api "repos/{owner}/{repo}/contents/os/keys/$key?ref=v$now" -H 'Accept: application/vnd.github.raw' >"$keys/$key" || true
+		gh api "repos/{owner}/{repo}/contents/os/keys/$key?ref=v$now" -H 'Accept: application/vnd.github.raw' >"$keys/$key" || rm "$keys/$key"
 	done
+	[ -n "$(ls "$keys")" ] || die "cannot read the keys of v$now. Only if that release is gone for good: FLIKS_REMOVED=v$now"
 	signed update.pub || signed update-spare.pub || die "boxes on v$now would refuse $tag: see the key rotation in os/README.md"
 fi
 mkdir -p "$site/v1/$model/$channel"

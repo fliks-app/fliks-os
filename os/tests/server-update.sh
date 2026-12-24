@@ -88,7 +88,6 @@ make 7.1.0 main ok; forge 's/^kind=server/kind=os/'; refused "a system" "not a s
 made_for=server-riscv; make 7.1.0 main ok; made_for=''; refused "another processor" "made for model"
 make 7.0.0 main ok; refused "same version" "not newer"
 make 7.1.0 main ok 1.0.1; refused "system too old" "needs the system 1.0.1"
-make 7.1.0 main ok; touch "$t/box/trial-system"; refused "system on trial" "not confirmed"; rm "$t/box/trial-system"
 make 7.1.0 main ok; forge 's/^\([0-9a-f]\)[0-9a-f]\(.*server.squashfs\)$/\1x\2/'; refused "no sum" "corrupted"
 make 7.1.0 main ok; truncate -s 100000 "$t/b.tar"; refused "truncated" "truncated"
 make 7.1.0 main ok; mv "$t/images/server.squashfs" "$t/aside"; ln -s "$t/aside" "$t/x/link"
@@ -110,6 +109,15 @@ ok "a long migration is waited for" '[ "$(at)" = 7.1.0 ] && [ "$(wc -l < "$t/box
 reset; mv "$t/box/server" "$t/box/gone"; make 7.1.0 main ok; give >/dev/null
 ok "first install: in place, not started" '[ "$(at)" = 7.1.0 ] && [ ! -s "$t/box/calls" ]'
 reset; rm "$t/box/server/on"; make 7.1.0 main ok; refused "turned off: stays as it is" "the server is off"
+
+echo "--- the system is on trial"
+waited() { echo "[ \$(wc -l < \"$t/box/looks\") != $1 ] || { [ \"\$(basename \"\$(readlink \"$t/box/server/current.squashfs\")\")\" != $2.squashfs ] || : > \"$t/box/waited\"; rm -f \"$t/box/trial-system\"; }" > "$t/box/then"; }
+reset; make 7.1.0 main ok; touch "$t/box/trial-system"; waited 40 7.0.0; give >/dev/null || true
+ok "a new one waits for the system to be confirmed, then installs" '[ -e "$t/box/waited" ] && [ "$(at)" = 7.1.0 ]'
+reset; echo "dead 7.1.0" > "$t/box/server/images/7.1.0.squashfs"; ln -sfn images/7.1.0.squashfs "$t/box/server/current.squashfs"
+mkdir -p "$t/box/server/update"; printf 'version=7.1.0\nold=7.0.0\ntries=1\n' > "$t/box/server/update/trial"
+touch "$t/box/trial-system"; waited 40 7.1.0; up server >/dev/null || true
+ok "a trial taken up again is not judged by a system on trial" '[ -e "$t/box/waited" ] && [ "$(at)" = 7.0.0 ]'
 
 echo "--- someone is watching"
 reset; make 7.1.0 main ok; touch "$t/box/watched"
