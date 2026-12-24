@@ -25,6 +25,6 @@ fw=12eeaa12865869b07db760f4bbb7507ec6f1976c
 sed -i "s|^RPI_FIRMWARE_VERSION = .*|RPI_FIRMWARE_VERSION = $fw|" package/rpi-firmware/rpi-firmware.mk
 echo "sha256  4de4f38b8b383efb4d739bb40f92b7c89698cd8a737957001d6d0c261c3b6d2a  rpi-firmware-$fw.tar.gz" >> package/rpi-firmware/rpi-firmware.hash
 
-# The versions behind the pinned commits, for the CVE check; the kernel's is pi4_defconfig's commit.
+# The versions behind the pinned commits, for the CVE check; the kernel's is rpi.fragment's commit.
 sed -i 's|^FFMPEG_CPE_ID_VENDOR = .*|&\nFFMPEG_CPE_ID_VERSION = 7.1.6|' package/ffmpeg/ffmpeg.mk
 sed -i 's|^LINUX_CPE_ID_PREFIX = .*|&\nLINUX_CPE_ID_VERSION = 6.18.70|' linux/linux.mk
