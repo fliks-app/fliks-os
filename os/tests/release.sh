@@ -30,6 +30,9 @@ for u in timer path; do
 	[ -n "$found" ] || fail "fliks-fetch.$u is not enabled"
 done
 
+owner=$(awk -F: '$1 == "fliks" { print $3 ":" $4 }' "$root/etc/passwd")
+[ "$owner" = 103:111 ] || fail "the app's user is $owner, /data/fliks belongs to 103:111"
+
 open=$(awk -F: '$2 !~ /^[*!]/ { print $1 }' "$root/etc/shadow" | tr '\n' ' ')
 [ -z "$open" ] || fail "accounts with a password or none: $open"
 for u in getty@ serial-getty@ autovt@; do
