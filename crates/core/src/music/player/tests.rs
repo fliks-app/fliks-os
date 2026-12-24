@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::api::tests::{cleanup, client, serve};
+use crate::api::tests::{change_account, cleanup, client, serve};
 use crate::playback::{Load, PlayerEvent, SubtitleSource};
 
 #[derive(Default)]
@@ -209,6 +209,22 @@ fn the_other_apps_hear_of_the_volume_and_of_a_next_track() {
         assert!(Instant::now() < limit);
     }
     stage.done();
+}
+
+#[test]
+fn the_music_never_goes_on_as_another_account() {
+    let mut s = Stage::new("turn", 0);
+    s.deck.seek(105.0);
+    s.until(|s| s.deck.chained.is_some());
+    let before = s.server.all().len();
+    change_account(&s.client);
+    s.deck.end();
+    s.music.tick(&mut s.deck);
+    assert!(s.music.next(&mut s.deck), "a track not opened yet");
+    let Stage { server, client, music, .. } = s;
+    music.shutdown();
+    assert_eq!(server.all().len(), before);
+    cleanup(&client);
 }
 
 #[test]

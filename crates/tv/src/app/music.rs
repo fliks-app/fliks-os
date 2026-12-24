@@ -109,7 +109,7 @@ impl App {
         match news {
             None | Some(News::Song) => {}
             Some(News::Superseded) => self.end_music(),
-            Some(News::Failed(PlaybackError::SignedOut)) => self.go_sign_in(),
+            Some(News::Failed(PlaybackError::SignedOut)) => self.expired(),
             Some(News::Failed(e)) => {
                 eprintln!("music: {e:?}");
                 self.show_toast(2);

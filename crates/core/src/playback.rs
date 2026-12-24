@@ -240,6 +240,8 @@ pub struct Track {
 pub struct Request {
     pub media_id: i64,
     pub track: Option<Track>,
+    /// The account it plays for, by its number; `None` for the one in use.
+    pub turn: Option<u64>,
     pub episode_id: Option<i64>,
     /// `None` resumes where the server says, `Some(0.0)` starts over.
     pub start_at: Option<f64>,
@@ -685,7 +687,7 @@ impl Machine {
     fn new(client: Arc<Client>, caps: DeviceCaps, request: Request, out: Sender<Update>) -> Self {
         let position = Position { paused: request.paused, ..Position::default() };
         Self {
-            turn: client.turn(),
+            turn: request.turn.unwrap_or_else(|| client.turn()),
             client,
             caps,
             request,

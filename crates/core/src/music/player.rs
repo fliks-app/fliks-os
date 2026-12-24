@@ -24,6 +24,8 @@ pub enum News {
 
 pub struct Music {
     client: Arc<Client>,
+    /// The account that started it: no track is opened as another one.
+    turn: u64,
     caps: DeviceCaps,
     queue: Queue,
     /// `None` once the music has ended or failed: playing starts the track again.
@@ -41,7 +43,9 @@ pub struct Music {
 impl Music {
     pub fn start(client: Arc<Client>, caps: DeviceCaps, queue: Queue, status: Status) -> Self {
         let position = Position::default();
-        let mut music = Self { client, caps, queue, current: None, next: None, refused: false, position, status, leaving: Vec::new() };
+        let turn = client.turn();
+        let mut music =
+            Self { client, turn, caps, queue, current: None, next: None, refused: false, position, status, leaving: Vec::new() };
         music.open(None);
         music
     }
@@ -75,7 +79,8 @@ impl Music {
     fn session(&self, at: usize, before: Option<Playback>) -> Playback {
         let song = self.queue.songs().nth(at).unwrap_or(self.queue.song());
         let track = Some(Track { item_id: song.item, level: song.level() });
-        let request = Request { media_id: song.album, track, start_at: Some(0.0), status: self.status.clone(), ..Request::default() };
+        let turn = Some(self.turn);
+        let request = Request { media_id: song.album, track, turn, start_at: Some(0.0), status: self.status.clone(), ..Request::default() };
         let (client, caps) = (self.client.clone(), self.caps.clone());
         match before {
             Some(old) => Playback::after(old, client, caps, request),
