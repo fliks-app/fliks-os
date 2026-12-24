@@ -6,7 +6,7 @@ use std::ffi::{CStr, c_void};
 use gbm::AsRaw;
 use khronos_egl as egl;
 
-use crate::drm::Output;
+use crate::drm::{Output, Transfer};
 use crate::{Context, Result, error};
 
 type Instance = egl::DynamicInstance<egl::EGL1_4>;
@@ -17,9 +17,10 @@ pub struct Egl {
     context: egl::Context,
     config: egl::Config,
     surface: Cell<egl::Surface>,
-    /// How bright the UI's white is sent, under 1 while the display is in HDR.
-    white: Cell<f32>,
-    dimmer: Cell<u32>,
+    /// The HDR signal the UI is drawn into, none for SDR.
+    signal: Cell<Option<Transfer>>,
+    /// The program and texture of [`Egl::convert`], 0 until first used.
+    converter: Cell<(u32, u32)>,
 }
 
 impl Egl {
@@ -46,7 +47,8 @@ impl Egl {
         let context_of = |version| api.create_context(display, config, None, &[egl::CONTEXT_CLIENT_VERSION, version, egl::NONE]);
         let context = context_of(3).or_else(|_| context_of(2)).context("OpenGL ES context")?;
         let surface = window_surface(&api, display, config, output)?;
-        let this = Self { api, display, context, config, surface: Cell::new(surface), white: Cell::new(1.0), dimmer: Cell::new(0) };
+        let this =
+            Self { api, display, context, config, surface: Cell::new(surface), signal: Cell::new(None), converter: Cell::new((0, 0)) };
         this.ready()?;
         Ok(this)
     }
@@ -71,13 +73,13 @@ impl Egl {
         self.api.make_current(self.display, surface, surface, Some(self.context)).context("EGL make current")
     }
 
-    pub fn set_white(&self, white: f32) {
-        self.white.set(white);
+    pub fn set_signal(&self, signal: Option<Transfer>) {
+        self.signal.set(signal);
     }
 
     pub fn swap(&self) -> Result<()> {
-        if self.white.get() < 1.0 {
-            self.dim()?;
+        if let Some(transfer) = self.signal.get() {
+            self.convert(transfer)?;
         }
         self.api.swap_buffers(self.display, self.surface.get()).context("EGL swap")
     }
@@ -97,8 +99,8 @@ impl Egl {
         Ok(())
     }
 
-    /// Multiplies the colours of the back buffer, not its coverage: SDR white in an HDR signal would dazzle.
-    fn dim(&self) -> Result<()> {
+    /// Rewrites the back buffer's sRGB colours as BT.2020 in the film's signal, coverage kept.
+    fn convert(&self, transfer: Transfer) -> Result<()> {
         macro_rules! gl {
             ($name:literal, fn($($arg:ty),*) $(-> $out:ty)?) => {{
                 let function = self.proc_address($name);
@@ -109,31 +111,41 @@ impl Egl {
                 unsafe { std::mem::transmute::<*const c_void, extern "system" fn($($arg),*) $(-> $out)?>(function) }
             }};
         }
-        const BLEND: u32 = 0x0BE2;
         const FLOAT: u32 = 0x1406;
         const TRIANGLES: u32 = 0x0004;
         const ARRAY_BUFFER: u32 = 0x8892;
-        let program = match self.dimmer.get() {
-            0 => {
-                let program = gl!(c"glCreateProgram", fn() -> u32)();
-                let shaders: [(u32, &CStr); 2] = [
-                    (0x8B31, c"attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }"),
-                    (0x8B30, c"precision mediump float; uniform float k; void main() { gl_FragColor = vec4(k, k, k, 1.0); }"),
-                ];
-                for (kind, source) in shaders {
-                    let shader = gl!(c"glCreateShader", fn(u32) -> u32)(kind);
-                    let set = gl!(c"glShaderSource", fn(u32, i32, *const *const std::ffi::c_char, *const i32));
-                    set(shader, 1, &source.as_ptr(), std::ptr::null());
-                    gl!(c"glCompileShader", fn(u32))(shader);
-                    gl!(c"glAttachShader", fn(u32, u32))(program, shader);
-                }
-                gl!(c"glBindAttribLocation", fn(u32, u32, *const std::ffi::c_char))(program, 0, c"p".as_ptr());
-                gl!(c"glLinkProgram", fn(u32))(program);
-                self.dimmer.set(program);
-                program
+        const TEXTURE_2D: u32 = 0x0DE1;
+        const RGBA: u32 = 0x1908;
+        let size = |of| self.api.query_surface(self.display, self.surface.get(), of).context("EGL surface size");
+        let (width, height) = (size(egl::WIDTH)?, size(egl::HEIGHT)?);
+        let (mut program, mut texture) = self.converter.get();
+        if program == 0 {
+            program = gl!(c"glCreateProgram", fn() -> u32)();
+            for (kind, source) in [(0x8B31, VERTEX), (0x8B30, FRAGMENT)] {
+                let shader = gl!(c"glCreateShader", fn(u32) -> u32)(kind);
+                let set = gl!(c"glShaderSource", fn(u32, i32, *const *const std::ffi::c_char, *const i32));
+                set(shader, 1, &source.as_ptr(), std::ptr::null());
+                gl!(c"glCompileShader", fn(u32))(shader);
+                gl!(c"glAttachShader", fn(u32, u32))(program, shader);
             }
-            program => program,
-        };
+            gl!(c"glBindAttribLocation", fn(u32, u32, *const std::ffi::c_char))(program, 0, c"p".as_ptr());
+            gl!(c"glLinkProgram", fn(u32))(program);
+            let mut linked = 0;
+            gl!(c"glGetProgramiv", fn(u32, u32, *mut i32))(program, 0x8B82, &mut linked);
+            if linked == 0 {
+                return Err(error("the HDR conversion shader does not link"));
+            }
+            gl!(c"glGenTextures", fn(i32, *mut u32))(1, &mut texture);
+            self.converter.set((program, texture));
+        }
+        gl!(c"glActiveTexture", fn(u32))(0x84C0);
+        gl!(c"glBindTexture", fn(u32, u32))(TEXTURE_2D, texture);
+        // Nearest and clamped: the only way ES 2 reads a texture of any size.
+        for (name, value) in [(0x2801, 0x2600), (0x2800, 0x2600), (0x2802, 0x812F), (0x2803, 0x812F)] {
+            gl!(c"glTexParameteri", fn(u32, u32, i32))(TEXTURE_2D, name, value);
+        }
+        gl!(c"glCopyTexImage2D", fn(u32, i32, u32, i32, i32, i32, i32, i32))(TEXTURE_2D, 0, RGBA, 0, 0, width, height, 0);
+        gl!(c"glViewport", fn(i32, i32, i32, i32))(0, 0, width, height);
         // Both renderers set their own state again at each frame.
         let bind_array = self.proc_address(c"glBindVertexArray");
         if !bind_array.is_null() {
@@ -142,16 +154,13 @@ impl Egl {
         }
         gl!(c"glBindBuffer", fn(u32, u32))(ARRAY_BUFFER, 0);
         gl!(c"glUseProgram", fn(u32))(program);
-        let at = gl!(c"glGetUniformLocation", fn(u32, *const std::ffi::c_char) -> i32)(program, c"k".as_ptr());
-        gl!(c"glUniform1f", fn(i32, f32))(at, self.white.get());
-        // Culling, the scissor and the stencil would cut the triangle.
-        for test in [0x0B44, 0x0C11, 0x0B90, 0x0B71] {
+        let at = gl!(c"glGetUniformLocation", fn(u32, *const std::ffi::c_char) -> i32)(program, c"hlg".as_ptr());
+        gl!(c"glUniform1i", fn(i32, i32))(at, i32::from(transfer == Transfer::Hlg));
+        // Culling, the scissor and the stencil would cut the triangle; blending would mix it in.
+        for test in [0x0B44, 0x0C11, 0x0B90, 0x0B71, 0x0BE2] {
             gl!(c"glDisable", fn(u32))(test);
         }
         gl!(c"glColorMask", fn(u8, u8, u8, u8))(1, 1, 1, 1);
-        gl!(c"glEnable", fn(u32))(BLEND);
-        // Colour times ours, alpha kept.
-        gl!(c"glBlendFuncSeparate", fn(u32, u32, u32, u32))(0, 0x0300, 0, 1);
         // One triangle that covers the whole buffer.
         static CORNERS: [f32; 6] = [-1.0, -1.0, 3.0, -1.0, -1.0, 3.0];
         let pointer = gl!(c"glVertexAttribPointer", fn(u32, i32, u32, u8, i32, *const f32));
@@ -167,6 +176,30 @@ impl Egl {
         self.api.get_proc_address(name).map_or(std::ptr::null(), |f| f as *const c_void)
     }
 }
+
+const VERTEX: &CStr = c"attribute vec2 p; varying vec2 at; void main() { at = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }";
+
+// BT.2408: SDR white at 203 nits, PQ (of 10000 nits) or HLG (inverse OOTF of a 1000 nit screen).
+const FRAGMENT: &CStr = c"
+precision highp float;
+uniform sampler2D ui;
+uniform bool hlg;
+varying vec2 at;
+const mat3 TO_2020 = mat3(0.627404, 0.069097, 0.016391, 0.329283, 0.919540, 0.088013, 0.043313, 0.011362, 0.895595);
+void main() {
+    vec4 c = texture2D(ui, at);
+    if (c.a == 0.0) discard;
+    vec3 light = TO_2020 * pow(min(c.rgb / c.a, 1.0), vec3(2.2)) * 0.203;
+    vec3 v;
+    if (hlg) {
+        vec3 e = light * pow(max(dot(light, vec3(0.2627, 0.678, 0.0593)), 1e-6), -1.0 / 6.0);
+        v = mix(sqrt(3.0 * e), 0.17883277 * log(max(12.0 * e - 0.28466892, 1e-6)) + 0.55991073, step(1.0 / 12.0, e));
+    } else {
+        vec3 p = pow(light * 0.1, vec3(0.1593017578125));
+        v = pow((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p), vec3(78.84375));
+    }
+    gl_FragColor = vec4(v * c.a, c.a);
+}";
 
 fn window_surface(api: &Instance, display: egl::Display, config: egl::Config, output: &Output) -> Result<egl::Surface> {
     // SAFETY: the GBM surface outlives the EGL surface.

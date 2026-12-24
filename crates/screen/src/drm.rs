@@ -614,12 +614,12 @@ impl Output {
     }
 
     /// The signal the display is set to.
-    fn signal(&self) -> Option<Transfer> {
+    pub(crate) fn signal(&self) -> Option<Transfer> {
         carried(self.signal, self.wanted, self.link.tv, self.link.hdr)
     }
 
-    /// How bright SDR white is sent: under 1 in an HDR signal, where it would dazzle.
-    pub fn white(&self) -> f64 {
+    /// The backdrop's brightness: under 1 in an HDR signal, where SDR white would dazzle.
+    fn white(&self) -> f64 {
         match self.signal() {
             Some(Transfer::Pq) => 0.58,
             Some(Transfer::Hlg) => 0.75,
