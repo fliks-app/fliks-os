@@ -15,12 +15,20 @@ export enum Title {
     none, server, account, network, device-name, language, version, wired, wifi, address, gateway, dns, mode,
     addressing, choose-language, add-device, rename, network-name, password-of, forget,
     every-genre, by-added, by-title, by-year,
+    // One block per settings section: add under its own comment.
+    // picture
+    // sound
+    // playback
+    // power
+    // system
 }
 
 export struct Row {
     kind: RowKind, x: length, y: length, w: length,
     icon: RowIcon, title: Title, text: string, head: Head, sub: Sub, detail: string,
     lock: bool, chevron: bool, check: bool, battery: int, focused: bool, shown: bool,
+    // On the right: the current value of a choice or stepper row (`value-text` wins), or a switch.
+    value: Title, value-text: string, switch: bool, on: bool, stepper: bool,
 }
 
 export enum Btn { none, connect, forget, rename, cancel, other-network, advanced, add-device, sign-out, learn, done, search-again, continue, apply, reset-buttons }
@@ -52,6 +60,11 @@ export global TitleText {
             : title == Title.by-year ? @tr("Year")
             : title == Title.password-of ? @tr("Password for “{}”", text)
             : title == Title.forget ? @tr("Forget “{}”?", text)
+            // picture
+            // sound
+            // playback
+            // power
+            // system
             : text;
     }
 }
@@ -167,6 +180,38 @@ export component RowView inherits Rectangle {
                 size: 32px;
                 colorize: root.mu;
                 source: @image-url("../icons/lock.svg");
+            }
+            if data.stepper: Icon {
+                y: (parent.height - self.height) / 2;
+                size: 34px;
+                colorize: root.mu;
+                source: @image-url("../icons/chevron-left.svg");
+            }
+            if data.value != Title.none || data.value-text != "": Label {
+                color: root.mu;
+                text: TitleText.of(data.value, data.value-text);
+            }
+            if data.stepper: Icon {
+                y: (parent.height - self.height) / 2;
+                size: 34px;
+                colorize: root.mu;
+                source: @image-url("../icons/chevron-right.svg");
+            }
+            if data.switch: Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 72px;
+                height: 40px;
+                border-radius: 20px;
+                background: data.on ? Theme.ok : Theme.track;
+                Rectangle {
+                    x: data.on ? parent.width - self.width - 4px : 4px;
+                    y: 4px;
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 16px;
+                    background: Theme.tx;
+                    animate x { duration: Motion.quick; easing: Motion.enter; }
+                }
             }
             if data.chevron: Icon {
                 y: (parent.height - self.height) / 2;

@@ -7,8 +7,10 @@ import { Spinner } from "../components/spinner.slint";
 import { Remote, RemoteKey, KeyName } from "../components/remote.slint";
 
 export global SettingsData {
-    // 0 network, 1 Bluetooth, 2 server and account, 3 general
+    // 0 network, 1 Bluetooth, 2 picture, 3 sound, 4 playback, 5 power, 6 server, 7 system
     in property <int> section;
+    // The ones listed, in order.
+    in property <[int]> sections;
     // Whether focus is in the right pane.
     in property <bool> inside;
     in property <[Row]> rows;
@@ -21,33 +23,43 @@ export global SettingsData {
 
 export component SettingsPage inherits Rectangle {
     Heading { x: Theme.page-margin; y: Theme.page-top; height: 64px; font-size: Theme.display; text: @tr("Settings"); }
-    for item[i] in [
-        { icon: @image-url("../icons/network.svg"), name: @tr("Network") },
-        { icon: @image-url("../icons/bluetooth.svg"), name: @tr("Bluetooth devices") },
-        { icon: @image-url("../icons/server.svg"), name: @tr("Server and account") },
-        { icon: @image-url("../icons/settings.svg"), name: @tr("General") },
-    ]: Rectangle {
+    for id[i] in SettingsData.sections: Rectangle {
+        property <string> name: id == 0 ? @tr("Network")
+            : id == 1 ? @tr("Bluetooth devices")
+            : id == 2 ? @tr("Picture")
+            : id == 3 ? @tr("Sound")
+            : id == 4 ? @tr("Playback")
+            : id == 5 ? @tr("Power")
+            : id == 6 ? @tr("Server and account")
+            : @tr("System");
         x: 68px;
         y: Theme.page-top + 98px + i * 90px;
         width: 480px;
         height: 80px;
         border-radius: Theme.radius-key;
-        background: SettingsData.section != i ? transparent : SettingsData.inside ? Theme.s2 : Theme.tx;
+        background: SettingsData.section != id ? transparent : SettingsData.inside ? Theme.s2 : Theme.tx;
         animate background { duration: Motion.quick; easing: Motion.enter; }
         Icon {
             x: 28px;
             y: 23px;
             size: 34px;
-            source: item.icon;
-            colorize: SettingsData.section != i ? Theme.mu : SettingsData.inside ? Theme.tx : Theme.bg;
+            source: id == 0 ? @image-url("../icons/network.svg")
+                : id == 1 ? @image-url("../icons/bluetooth.svg")
+                : id == 2 ? @image-url("../icons/monitor.svg")
+                : id == 3 ? @image-url("../icons/volume-2.svg")
+                : id == 4 ? @image-url("../icons/play.svg")
+                : id == 5 ? @image-url("../icons/power.svg")
+                : id == 6 ? @image-url("../icons/server.svg")
+                : @image-url("../icons/settings.svg");
+            colorize: SettingsData.section != id ? Theme.mu : SettingsData.inside ? Theme.tx : Theme.bg;
         }
         Label {
             x: 84px;
             height: parent.height;
-            text: item.name;
+            text: name;
             font-size: Theme.lead;
             font-weight: 600;
-            color: SettingsData.section != i ? Theme.mu : SettingsData.inside ? Theme.tx : Theme.bg;
+            color: SettingsData.section != id ? Theme.mu : SettingsData.inside ? Theme.tx : Theme.bg;
         }
     }
     Sheet {

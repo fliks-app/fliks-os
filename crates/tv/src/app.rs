@@ -417,6 +417,13 @@ impl App {
                             entry.page.entered(text, &mut self.cx);
                         }
                     }
+                    Cmd::Chosen(index) => {
+                        self.back();
+                        if let Some(entry) = self.nav.top_mut() {
+                            self.cx.id = entry.id;
+                            entry.page.chosen(index, &mut self.cx);
+                        }
+                    }
                     Cmd::AskSignOut => self.confirm = Some(false),
                 }
             }
