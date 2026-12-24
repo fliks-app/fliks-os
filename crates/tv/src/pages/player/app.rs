@@ -25,8 +25,6 @@ const TICK: Duration = Duration::from_millis(250);
 const QUIET: Duration = Duration::from_secs(1);
 /// The backdrop has faded into the picture by then.
 const RELEASE: Duration = Duration::from_millis(500);
-/// `Motion.slow`: the page is at rest by then.
-const CLOSED: Duration = Duration::from_millis(400);
 
 /// Releases a session off the UI thread, then says so.
 fn release(end: impl FnOnce() + Send + 'static, then: impl FnOnce(&mut App) + Send + 'static) -> JoinHandle<()> {
@@ -182,7 +180,7 @@ impl App {
 
     /// Not before the movement is over: the page would change under it.
     fn return_once_closed(&mut self, closed: Instant) {
-        match CLOSED.checked_sub(closed.elapsed()) {
+        match fliks_screen::MOVE.checked_sub(closed.elapsed()) {
             Some(left) => Timer::single_shot(left, || app::with(App::returned_from_player)),
             None => self.returned_from_player(),
         }
@@ -207,7 +205,7 @@ impl App {
     /// Another episode, or the same again after a failure: the old session goes first.
     fn replace(&mut self, target: Target, asked: Option<Asked>, mut load: Load) {
         let Some(old) = self.playing.as_mut() else { return };
-        self.video.stop();
+        self.video.halt();
         let again = old.target == target;
         let resume = (again && old.position.seconds >= 1.0).then_some(old.position.seconds);
         let given = load.at.is_some();

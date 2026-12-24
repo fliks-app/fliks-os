@@ -126,8 +126,6 @@ const SHOWN: [&str; 8] = [
 ];
 /// Longer than any fade of the UI.
 const FADE: Duration = Duration::from_millis(600);
-/// `Motion.slow`.
-const CLOSING: Duration = Duration::from_millis(400);
 /// What a TV stays black for after its rate changed: the film waits for it.
 const RESYNC: Duration = Duration::from_secs(2);
 
@@ -273,24 +271,30 @@ impl Video {
 
     /// Leaves a film for good: the screen's rate goes back at once, and nothing waits for mpv.
     pub fn close(&mut self) {
-        // A window draws the film itself: paused under the page as it arrives. The box holds it on its plane.
-        let drawn = self.screen.is_none() && self.surface.active.get();
-        if drawn {
-            self.pause(true);
+        self.release();
+        if self.screen.is_some() || !self.surface.active.get() {
+            return self.halt();
         }
+        // A window draws the film itself: it stays, paused, under the page as it arrives.
+        self.pause(true);
         self.forget();
+        let (mpv, surface) = (self.mpv.clone(), self.surface.clone());
+        self.late.start(TimerMode::SingleShot, fliks_screen::MOVE, move || {
+            surface.active.set(false);
+            mpv.command(&["stop"]);
+        });
+    }
+
+    /// Stops the file and keeps the screen's rate: another one follows, or the player stays.
+    pub fn halt(&mut self) {
+        self.forget();
+        self.surface.active.set(false);
+        self.mpv.command(&["stop"]);
+    }
+
+    fn release(&self) {
         if let Some(screen) = &self.screen {
             screen.film(None);
-        }
-        if drawn {
-            let (mpv, surface) = (self.mpv.clone(), self.surface.clone());
-            self.late.start(TimerMode::SingleShot, CLOSING, move || {
-                surface.active.set(false);
-                mpv.command(&["stop"]);
-            });
-        } else {
-            self.surface.active.set(false);
-            self.mpv.command(&["stop"]);
         }
     }
 
@@ -653,9 +657,8 @@ impl Player for Video {
     }
 
     fn stop(&mut self) {
-        self.forget();
-        self.surface.active.set(false);
-        self.mpv.command(&["stop"]);
+        self.halt();
+        self.release();
     }
 
     fn set_audio(&mut self, index: usize) {

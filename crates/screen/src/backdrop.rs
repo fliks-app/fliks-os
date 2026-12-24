@@ -10,8 +10,8 @@ use crate::drm::{Output, Picture, Request};
 
 pub type Pixels = SharedPixelBuffer<Rgba8Pixel>;
 
-/// How long a fade or a zoom takes.
-const MOVE: Duration = Duration::from_millis(400);
+/// How long a fade or a zoom takes: Slint's `Motion.slow`, and the way out of a film.
+pub const MOVE: Duration = Duration::from_millis(400);
 const ZOOM: f64 = 0.12;
 /// How much closer a picture is when it starts to arrive.
 const ARRIVAL: f64 = 0.05;
@@ -30,6 +30,11 @@ fn enter(x: f64) -> f64 {
         if curve(0.2, 0.2, t) < x { low = t } else { high = t }
     }
     curve(0.7, 1.0, low)
+}
+
+/// How much of the picture is in front. A held film is covered to the end, even by then another's turn.
+fn front(covered: bool, held: bool) -> f64 {
+    if covered && !held { 0.0 } else { 1.0 }
 }
 
 /// What the app asks for; the event loop follows.
@@ -102,7 +107,7 @@ impl Backdrop {
     }
 
     /// Adds the picture to the next frame's request; true while it moves.
-    pub fn frame(&mut self, output: &Output, request: &Request, wanted: &Wanted) -> Result<bool> {
+    pub fn frame(&mut self, output: &Output, request: &Request, wanted: &Wanted, held: bool) -> Result<bool> {
         self.retired.retain_mut(|(picture, frames)| {
             *frames -= 1;
             if *frames == 0 {
@@ -112,8 +117,7 @@ impl Backdrop {
         });
         let now = Instant::now();
         let calm = wanted.calm.get();
-        let shown = if wanted.covered.get() { 0.0 } else { 1.0 };
-        self.shown.go(shown, now);
+        self.shown.go(front(wanted.covered.get(), held), now);
         self.zoom.go(if wanted.zoomed.get() && !calm { ZOOM } else { 0.0 }, now);
         let gone = self.shown.at(now) == 0.0;
         if let Some((picture, _)) = self.upper.take_if(|(_, fade)| gone || !fade.moving(now)) {
@@ -148,6 +152,12 @@ impl Backdrop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_next_film_waits_for_the_held_one_to_be_covered() {
+        assert_eq!((front(false, false), front(false, true)), (1.0, 1.0));
+        assert_eq!((front(true, false), front(true, true)), (0.0, 1.0));
+    }
 
     #[test]
     fn a_tween_turns_back_from_where_it_is() {

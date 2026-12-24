@@ -56,11 +56,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let screen = boxed
         .then(|| {
             let able = system::Abilities::of_box();
-            fliks_screen::Screen::open(fliks_screen::Options {
-                ui_lines: Some(able.ui_lines),
-                cut_on_close: !able.hold_picture,
-                ..Default::default()
-            })
+            fliks_screen::Screen::open(fliks_screen::Options { ui_lines: Some(able.ui_lines), ..Default::default() })
         })
         .transpose()?;
     let client = Arc::new(Client::open(config_dir().join("session.json"))?);

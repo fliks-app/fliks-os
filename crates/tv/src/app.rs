@@ -205,6 +205,10 @@ pub fn start(
         });
     }
     window.global::<Ui>().set_backdrop_below(app.cx.screen.is_some());
+    // A film always has a backdrop to leave behind it.
+    if let Some(screen) = &app.cx.screen {
+        screen.set_backdrop(crate::images::plain());
+    }
     app.behind(None);
     window.global::<Ui>().set_visit(app.visit.clone().into());
     app.start_clock();
@@ -641,7 +645,7 @@ impl App {
         });
     }
 
-    /// Drops what the player covers. A board with the memory keeps the page, to be there as the film leaves.
+    /// Makes room under a film. Only a board short of memory drops the page.
     pub fn release_pictures(&mut self) {
         // The film needs the graphics memory: no texture is kept for later.
         i_slint_renderer_femtovg::set_spare_textures(0);

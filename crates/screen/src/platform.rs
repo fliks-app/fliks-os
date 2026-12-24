@@ -137,7 +137,6 @@ struct Loop {
     overlaid: bool,
     /// Since when the ended film's picture is held, and the frames sent meanwhile.
     held: Option<(Instant, u32)>,
-    cut_on_close: bool,
     proxy: Proxy,
     flip_pending: bool,
     flip_due: Instant,
@@ -300,21 +299,23 @@ impl Loop {
         let filming = surface.as_ref().is_some_and(|s| s.active.get());
         // The load that was too much may have been the film's.
         if std::mem::replace(&mut self.filming, filming) && !filming {
-            // The one branch between the two ways a film leaves.
-            if self.overlaid && self.cut_on_close {
-                self.backdrop.cover_now();
-            } else if self.overlaid {
+            if self.overlaid {
                 self.hold(Some((Instant::now(), 0)));
+            } else {
+                // Nothing to hold for a film the GPU drew: fading in from nothing would be a black step.
+                self.backdrop.cover_now();
             }
             (self.bare, self.suspect) = (false, false);
             if self.output.forgive() {
-                self.probe_at = Some(self.shared.asked.get().look_at(Instant::now()));
+                self.probe_at = Some(Instant::now());
             }
         }
         self.place_backdrop(&request)?;
         if let Some((since, frames)) = self.held.filter(|_| self.bare || self.backdrop.covers()) {
             eprintln!("screen: film covered after {} ms, {frames} frames held", since.elapsed().as_millis());
             self.hold(None);
+            // The next film may already be waiting for the backdrop to leave.
+            self.shared.dirty.set(true);
         }
         self.shared.egl.set_signal(self.output.signal().map(|s| s.transfer));
         // mpv adds its video plane to this request while the frame is drawn.
@@ -364,7 +365,7 @@ impl Loop {
             self.output.place(request, 0, None, 0.0, 0.0)?;
             self.output.place(request, 1, None, 0.0, 0.0)?;
         } else {
-            self.moving = self.backdrop.frame(&self.output, request, &self.shared.backdrop)?;
+            self.moving = self.backdrop.frame(&self.output, request, &self.shared.backdrop, self.held.is_some())?;
         }
         let visible = !self.bare && self.backdrop.visible();
         Ok(self.shared.backdrop_visible.replace(visible) != visible)
@@ -585,7 +586,7 @@ impl Platform for Single {
     }
 }
 
-pub fn install(shared: Rc<Shared>, output: drm::Output, signals: OwnedFd, hotplug: OwnedFd, cut_on_close: bool) -> Result<()> {
+pub fn install(shared: Rc<Shared>, output: drm::Output, signals: OwnedFd, hotplug: OwnedFd) -> Result<()> {
     // SAFETY: plain syscall, the fd is checked then owned.
     let wake = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
     if wake < 0 {
@@ -619,7 +620,6 @@ pub fn install(shared: Rc<Shared>, output: drm::Output, signals: OwnedFd, hotplu
         moving: false,
         overlaid: false,
         held: None,
-        cut_on_close,
         proxy: proxy.clone(),
         flip_pending: false,
         flip_due: Instant::now(),
