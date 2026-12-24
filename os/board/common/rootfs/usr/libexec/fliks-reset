@@ -25,7 +25,13 @@ empty "$data/fliks" reset
 
 # The app says so at its next start. The request never stays: it would erase again, unasked.
 [ -z "$failed" ] || : >"$data/fliks/reset-failed"
-# The card forgets the freed blocks too, if it can.
-fstrim "$data" 2>/dev/null || true
+# The card forgets the freed blocks too, if it can. ext4 frees them only once its journal is written.
+sync
+# A slow or stuck trim must not hold the start, and the image has no `timeout`.
+fstrim "$data" 2>/dev/null &
+trim=$!
+i=0
+while kill -0 "$trim" 2>/dev/null && [ $((i += 1)) -le 60 ]; do sleep 1; done
+kill "$trim" 2>/dev/null || true
 # Last: a power cut before this starts over.
 rm -f "$data/fliks/reset"

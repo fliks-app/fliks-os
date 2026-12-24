@@ -12,8 +12,10 @@ touch "$t/lost+found/#12" "$t/boot.log" "$t/boot.1.log"
 # The image's BusyBox has no `find -delete`.
 mkdir "$t/bin"
 printf '#!/bin/sh\nfor a in "$@"; do [ "$a" != -delete ] || exit 1; done\nexec %s "$@"\n' "$(command -v find)" > "$t/bin/find"
-printf '#!/bin/sh\necho "$@" >>"%s/trimmed"\n' "$t" > "$t/bin/fstrim"
-chmod +x "$t/bin/find" "$t/bin/fstrim"
+# The trim counts only after a sync of the erasing, and with the request still there.
+printf '#!/bin/sh\n[ -e "%s/nm/connections/home" ] || : >"%s/synced"\n' "$t" "$t" > "$t/bin/sync"
+printf '#!/bin/sh\n[ -e "%s/synced" ] && [ -e "%s/fliks/reset" ] && echo "$@" >>"%s/trimmed"\n' "$t" "$t" "$t" > "$t/bin/fstrim"
+chmod +x "$t/bin/find" "$t/bin/sync" "$t/bin/fstrim"
 reset() { PATH=$t/bin:$PATH FLIKS_DATA=$t sh "$here/../board/common/rootfs/usr/libexec/fliks-reset"; }
 reset
 [ -e "$t/nm/connections/home" ] || { echo "FAIL: erased without being asked"; exit 1; }
@@ -24,6 +26,16 @@ reset
 [ ! -e "$t/fliks/reset-failed" ] || { echo "FAIL: said it failed"; exit 1; }
 [ ! -e "$t/boot.log" ] && [ ! -e "$t/boot.1.log" ] || { echo "FAIL: logs left"; exit 1; }
 [ "$(cat "$t/trimmed")" = "$t" ] || { echo "FAIL: freed blocks not given back to the card"; exit 1; }
+
+# A stuck trim is given up (a second is shortened here) and the reset ends.
+printf '#!/bin/sh\nexec /bin/sleep 30\n' > "$t/bin/fstrim"
+printf '#!/bin/sh\nexec /bin/sleep 0.01\n' > "$t/bin/sleep"
+chmod +x "$t/bin/sleep"
+touch "$t/fliks/reset"
+started=$(date +%s)
+reset
+[ $(($(date +%s) - started)) -lt 20 ] && [ ! -e "$t/fliks/reset" ] || { echo "FAIL: a stuck trim holds the start"; exit 1; }
+rm "$t/bin/sleep" "$t/bin/fstrim"
 
 # A power cut in the middle: the request is still there, and the next start finishes.
 mkdir -p "$t/nm/connections"; touch "$t/fliks/reset" "$t/nm/connections/home" "$t/bluetooth/key"
