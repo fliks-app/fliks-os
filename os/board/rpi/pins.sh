@@ -16,7 +16,7 @@ sed -i \
 define FFMPEG_APPLY_RPI_PATCHES\
 	$(APPLY_PATCHES) $(@D) $(@D)/debian/patches\
 endef' \
-	-e 's|^FFMPEG_PRE_PATCH_HOOKS += .*|FFMPEG_POST_PATCH_HOOKS += FFMPEG_APPLY_RPI_PATCHES\
+	-e 's|^FFMPEG_PRE_PATCH_HOOKS += .*|FFMPEG_PRE_PATCH_HOOKS += FFMPEG_APPLY_RPI_PATCHES\
 FFMPEG_DEPENDENCIES += udev|' \
 	package/ffmpeg/ffmpeg.mk
 

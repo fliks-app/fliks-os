@@ -330,7 +330,7 @@ impl Session {
         if self.habits.skip_intro && reached.is_some() && cx.skip && !self.skipped_intro && !self.controls.skip_dismissed() {
             self.skipped_intro = true;
             if let Some(intro) = markers.intro {
-                self.seek(video, intro.end_seconds);
+                self.seek_exact(video, intro.end_seconds);
             }
         }
         let outro = markers.outro;
@@ -340,7 +340,7 @@ impl Session {
         {
             self.skipped_credits = true;
             if cx.duration - outro.end_seconds > SCENE {
-                self.seek(video, outro.end_seconds);
+                self.seek_exact(video, outro.end_seconds);
             } else if let Some(next) = self.next().filter(|_| self.chains()) {
                 return Some(self.chain(next));
             }
@@ -365,6 +365,15 @@ impl Session {
 
     fn seek(&mut self, video: &mut Video, to: f64) {
         video.seek(to);
+        self.sought(to);
+    }
+
+    fn seek_exact(&mut self, video: &mut Video, to: f64) {
+        video.seek_exact(to);
+        self.sought(to);
+    }
+
+    fn sought(&mut self, to: f64) {
         if let Some(playback) = self.playback.as_mut() {
             playback.seeked(to);
         }
@@ -411,7 +420,7 @@ impl Session {
             Action::Seek(to) => self.seek(video, to),
             Action::SkipIntro => {
                 if let Some(intro) = self.playback.as_ref()?.info().markers.intro {
-                    self.seek(video, intro.end_seconds);
+                    self.seek_exact(video, intro.end_seconds);
                 }
             }
             Action::Stats => {
@@ -447,7 +456,7 @@ impl Session {
             }
             Action::Choose(Menu::Chapters, row) => {
                 let at = self.playback.as_ref()?.info().chapters.get(row)?.start_seconds;
-                self.seek(video, at);
+                self.seek_exact(video, at);
             }
             Action::Choose(Menu::Versions, row) => {
                 let info = self.playback.as_ref()?.info();

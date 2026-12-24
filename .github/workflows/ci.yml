@@ -122,6 +122,12 @@ jobs:
       - run: os/tests/update.sh
       - run: os/tests/reset.sh
       - run: os/tests/release-test.sh
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/fliks-os/buildroot/dl/ffmpeg
+          key: ffmpeg-${{ hashFiles('os/board/rpi/pins.sh') }}
+      - run: os/tests/ffmpeg-patches.sh
+      - run: os/tests/ffmpeg-skip.sh
       - run: .github/scripts/pointer.test.sh
       - run: .github/scripts/cve-report.test.sh
 
