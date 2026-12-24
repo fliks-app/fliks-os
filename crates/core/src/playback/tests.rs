@@ -509,7 +509,7 @@ fn what_another_app_asks_for_is_opened_and_reported() {
     assert_eq!((first.info.audio_index, first.info.subtitle_index), (Some(1), Some(1)));
 
     let t = Instant::now();
-    let answer = |id: &str, refused| Some(remote::Answer { id: id.into(), refused });
+    let answer = |id: &str, refused| Some(remote::Answer { id: remote::Asked { id: id.into(), turn: 0 }, refused });
     m.handle(Command::Status(Status { volume: 40, muted: false, answer: answer("c1", None) }), t);
     m.tick(t);
     assert_eq!(server.beats(), 0, "the player is not ready");

@@ -7,7 +7,7 @@ use fliks_core::focus::Key;
 use fliks_core::models::Media;
 use fliks_core::playback::Player;
 use fliks_core::profile::DeviceCaps;
-use fliks_core::remote::Load;
+use fliks_core::remote::{Asked, Load};
 use slint::{ComponentHandle, TimerMode};
 
 use super::preview::Sheet;
@@ -34,7 +34,7 @@ impl App {
     }
 
     /// `asked` is the command of another app, which may come over a playback.
-    pub fn launch(&mut self, target: Target, asked: Option<String>, load: Load) {
+    pub fn launch(&mut self, target: Target, asked: Option<Asked>, load: Load) {
         self.cx.sought.forget();
         if self.playing.is_some() {
             return self.replace(target, asked, load);
@@ -42,7 +42,8 @@ impl App {
         self.adopt_choices();
         self.players += 1;
         let id = self.players;
-        let session = Session::new(id, target);
+        let mut session = Session::new(id, target);
+        session.asked = asked;
         session.timer.start(TimerMode::Repeated, TICK, || app::with(App::player_tick));
         self.playing = Some(session);
         self.describe(id, target.media);
@@ -50,7 +51,7 @@ impl App {
         let start = move |a: &mut App| {
             let status = a.status();
             if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
-                p.start(a.cx.client.clone(), caps, &a.memory, status, asked, load);
+                p.start(a.cx.client.clone(), caps, &a.memory, status, load);
             }
         };
         // A film ends the music for good, like in every Fliks app.
@@ -89,15 +90,30 @@ impl App {
     }
 
     pub fn close_player(&mut self) {
-        let Some(mut session) = self.playing.take() else { return };
+        self.close_player_then(|_| {});
+    }
+
+    /// `then` runs once the server has released the session, at once without one.
+    pub fn close_player_then(&mut self, then: impl FnOnce(&mut App) + Send + 'static) {
+        let Some(mut session) = self.playing.take() else { return then(self) };
+        self.cx.sought.give_up(session.asked.take());
         self.video.stop();
         self.changed = true;
         if session.released {
             self.restore();
         }
         match session.take() {
-            Some(playback) => self.closing.push(release(|| playback.shutdown(), App::returned_from_player)),
-            None => self.returned_from_player(),
+            Some(playback) => self.closing.push(release(
+                || playback.shutdown(),
+                |a| {
+                    a.returned_from_player();
+                    then(a);
+                },
+            )),
+            None => {
+                self.returned_from_player();
+                then(self);
+            }
         }
     }
 
@@ -119,7 +135,7 @@ impl App {
     }
 
     /// Another episode, or the same again after a failure: the old session goes first.
-    fn replace(&mut self, target: Target, asked: Option<String>, mut load: Load) {
+    fn replace(&mut self, target: Target, asked: Option<Asked>, mut load: Load) {
         let Some(old) = self.playing.as_mut() else { return };
         self.video.stop();
         let again = old.target == target;
@@ -128,7 +144,9 @@ impl App {
         self.players += 1;
         let id = self.players;
         let playback = old.take();
+        self.cx.sought.give_up(old.asked.take());
         let mut session = Session::new(id, target);
+        session.asked = asked;
         session.released = old.released;
         let known = old.target.media == target.media;
         session.title = old.title.take().filter(|_| known);
@@ -142,7 +160,7 @@ impl App {
         let start = move |a: &mut App| {
             let status = a.status();
             if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
-                p.start(a.cx.client.clone(), caps, &a.memory, status, asked, load);
+                p.start(a.cx.client.clone(), caps, &a.memory, status, load);
             }
         };
         match playback {

@@ -22,6 +22,13 @@ pub enum News {
     Superseded,
 }
 
+/// Where a queue starts in its track.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Start {
+    pub at: f64,
+    pub paused: bool,
+}
+
 pub struct Music {
     client: Arc<Client>,
     /// The account that started it: no track is opened as another one.
@@ -41,22 +48,21 @@ pub struct Music {
 }
 
 impl Music {
-    pub fn start(client: Arc<Client>, caps: DeviceCaps, queue: Queue, status: Status) -> Self {
+    pub fn start(client: Arc<Client>, caps: DeviceCaps, queue: Queue, start: Start, status: Status) -> Self {
         let position = Position::default();
         let turn = client.turn();
         let mut music =
             Self { client, turn, caps, queue, current: None, next: None, refused: false, position, status, leaving: Vec::new() };
-        music.open(None);
+        music.open(None, start);
         music
     }
 
-    /// Plays something else; the choice to repeat stays.
-    pub fn replace(&mut self, player: &mut dyn Player, queue: Queue) {
+    pub fn replace(&mut self, player: &mut dyn Player, queue: Queue, start: Start, status: Status) {
         self.unchain(player);
         player.stop();
-        self.queue = Queue { repeat: self.queue.repeat, ..queue };
+        (self.queue, self.status) = (queue, status);
         let old = self.current.take();
-        self.open(old);
+        self.open(old, start);
     }
 
     pub fn queue(&self) -> &Queue {
@@ -76,11 +82,12 @@ impl Music {
         self.current.as_ref().is_some_and(|p| !p.ready())
     }
 
-    fn session(&self, at: usize, before: Option<Playback>) -> Playback {
+    fn session(&self, at: usize, before: Option<Playback>, start: Start) -> Playback {
         let song = self.queue.songs().nth(at).unwrap_or(self.queue.song());
         let track = Some(Track { item_id: song.item, level: song.level() });
         let turn = Some(self.turn);
-        let request = Request { media_id: song.album, track, turn, start_at: Some(0.0), status: self.status.clone(), ..Request::default() };
+        let (start_at, paused, status) = (Some(start.at), start.paused, self.status.clone());
+        let request = Request { media_id: song.album, track, turn, start_at, paused, status, ..Request::default() };
         let (client, caps) = (self.client.clone(), self.caps.clone());
         match before {
             Some(old) => Playback::after(old, client, caps, request),
@@ -88,16 +95,16 @@ impl Music {
         }
     }
 
-    fn open(&mut self, before: Option<Playback>) {
-        let playback = self.session(self.queue.at(), before);
+    fn open(&mut self, before: Option<Playback>, start: Start) {
+        let playback = self.session(self.queue.at(), before, start);
         playback.tell_queue(self.queue.told());
         self.current = Some(playback);
-        self.rewind(false);
+        self.stand(start);
     }
 
-    fn rewind(&mut self, paused: bool) {
+    fn stand(&mut self, Start { at, paused }: Start) {
         self.refused = false;
-        self.position = Position { seconds: 0.0, duration: self.song().seconds, paused };
+        self.position = Position { seconds: at, duration: self.song().seconds, paused };
     }
 
     fn part(&mut self, playback: Playback) {
@@ -150,7 +157,7 @@ impl Music {
     fn look_ahead(&mut self, player: &mut dyn Player) {
         let Position { seconds, duration, .. } = self.position;
         if self.next.is_none() && !self.refused && duration > 0.0 && duration - seconds <= AHEAD {
-            self.next = self.queue.follows().map(|at| (at, self.session(at, None)));
+            self.next = self.queue.follows().map(|at| (at, self.session(at, None, Start::default())));
         }
         // An account at its limit of streams cannot open two: the gap is then heard.
         if let Some((_, next)) = self.next.as_mut()
@@ -170,9 +177,9 @@ impl Music {
                 next.tell_queue(self.queue.told());
                 next.follow(old);
                 self.current = Some(next);
-                self.rewind(false);
+                self.stand(Start::default());
             }
-            (_, old) => self.open(old),
+            (_, old) => self.open(old, Start::default()),
         }
     }
 
@@ -183,7 +190,7 @@ impl Music {
         if let Some(old) = self.current.take() {
             self.part(old);
         }
-        self.rewind(true);
+        self.stand(Start { at: 0.0, paused: true });
     }
 
     pub fn go(&mut self, player: &mut dyn Player, to: usize) {
@@ -191,7 +198,7 @@ impl Music {
         player.stop();
         self.queue.go(to);
         let old = self.current.take();
-        self.open(old);
+        self.open(old, Start::default());
     }
 
     /// False when there is none.
@@ -215,7 +222,7 @@ impl Music {
     pub fn set_paused(&mut self, player: &mut dyn Player, paused: bool) {
         let Some(playback) = self.current.as_mut() else {
             if !paused {
-                self.open(None);
+                self.open(None, Start::default());
             }
             return;
         };

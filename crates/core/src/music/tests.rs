@@ -1,4 +1,6 @@
 use super::*;
+use crate::api::tests::{change_account, cleanup, client, serve};
+use queue::Repeat;
 
 #[test]
 fn an_album_gives_its_songs_and_skips_what_has_no_file() {
@@ -54,4 +56,36 @@ fn a_playlist_shows_its_own_cover_or_those_of_four_albums() {
     assert_eq!(list(Some("/own"), 4).as_deref(), Some("/own"));
     assert_eq!(list(None, 4).as_deref(), Some("/0\n/1\n/2\n/3"));
     assert_eq!((list(None, 2).as_deref(), list(None, 0)), (Some("/0"), None));
+}
+
+#[test]
+fn another_app_starts_its_queue_where_it_stands_or_at_the_next_song_there() {
+    let base = serve(|target, _, _| {
+        let track = |id: i64, file: bool| serde_json::json!({"itemId": id, "title": "One", "hasFile": file, "mediaId": 7});
+        let body = match target {
+            "GET /api/media/7" => {
+                serde_json::json!({"id": 7, "title": "Album A", "album": {"tracks": [track(1, false), track(2, true), track(3, true)]}})
+            }
+            t if t.starts_with("GET /api/tracks?ids=") => serde_json::json!([track(3, true), track(1, false), track(2, true)]),
+            _ => return (404, "{}".into()),
+        };
+        (200, body.to_string())
+    });
+    let c = client("asked", &base, Some(("a", "r")));
+    let ask = |items: &[i64], index| {
+        let listen = Listen { album: 7, items: items.to_vec(), index, shuffled: true, repeat: Repeat::All, at: 61.5, paused: false };
+        asked(&c, c.turn(), &listen).unwrap().map(|(q, at)| {
+            assert_eq!((q.shuffled(), q.repeat), (true, Repeat::All));
+            (q.songs().map(|s| s.item).collect::<Vec<_>>(), q.at(), at)
+        })
+    };
+    assert_eq!(ask(&[3, 2, 3], 2), Some((vec![3, 2, 3], 2, 61.5)), "a song can be there twice");
+    assert_eq!(ask(&[3, 1, 2], 1), Some((vec![3, 2], 1, 0.0)), "the song has no file");
+    assert_eq!(ask(&[3, 2, 9], 2), None, "nothing after it");
+    assert_eq!(ask(&[], 0), Some((vec![2, 3], 0, 0.0)), "the whole album");
+    assert!(asked(&c, c.turn(), &Listen { album: 8, ..Listen::default() }).is_err());
+    let turn = c.turn();
+    change_account(&c);
+    assert!(asked(&c, turn, &Listen { album: 7, ..Listen::default() }).is_err(), "never as another account");
+    cleanup(&c);
 }

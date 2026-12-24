@@ -37,6 +37,7 @@ use fliks_core::focus::Key;
 use fliks_core::keyboard::{Event, Keyboard};
 use fliks_core::models::{Kind, Library, Media};
 use fliks_core::music::queue::{Queue, Song};
+use fliks_core::remote::Asked;
 use fliks_system::input;
 use fliks_system::remotes::{DeviceId, UserMaps};
 use slint::{ComponentHandle, Timer, TimerMode, Weak};
@@ -111,6 +112,9 @@ pub enum Cmd {
 pub struct Sought {
     number: u64,
     page: Option<u64>,
+    /// The command of another app that asked for it.
+    command: Option<Asked>,
+    void: Vec<Asked>,
 }
 
 impl Sought {
@@ -120,15 +124,42 @@ impl Sought {
         self.number
     }
 
+    pub fn begin_for(&mut self, command: Asked) -> u64 {
+        self.forget();
+        self.command = Some(command);
+        self.number
+    }
+
     pub fn forget(&mut self) {
         self.number += 1;
         self.page = None;
+        let command = self.command.take();
+        self.give_up(command);
+    }
+
+    /// Nothing will come of this command.
+    pub fn give_up(&mut self, command: Option<Asked>) {
+        self.void.extend(command);
+    }
+
+    /// The commands given up since the last call.
+    pub fn void(&mut self) -> Vec<Asked> {
+        std::mem::take(&mut self.void)
+    }
+
+    pub fn any(&self) -> bool {
+        self.page.is_some() || self.command.is_some()
+    }
+
+    pub fn awaits(&self, number: u64) -> bool {
+        self.number == number
     }
 
     /// False when the answer comes too late.
     pub fn end(&mut self, number: u64) -> bool {
-        let awaited = self.number == number;
+        let awaited = self.awaits(number);
         if awaited {
+            self.command = None;
             self.forget();
         }
         awaited
@@ -431,5 +462,19 @@ mod tests {
         let late = sought.begin(4);
         sought.forget();
         assert!(!sought.end(late) && !sought.by(4));
+    }
+
+    #[test]
+    fn a_command_given_up_is_told_once_and_a_served_one_never() {
+        let asked = |id: &str| Asked { id: id.into(), turn: 0 };
+        let mut sought = Sought::default();
+        let first = sought.begin_for(asked("c1"));
+        let second = sought.begin_for(asked("c2"));
+        assert!(!sought.awaits(first) && sought.any());
+        assert_eq!((sought.void(), sought.void()), (vec![asked("c1")], vec![]));
+        assert!(sought.end(second) && !sought.any() && sought.void().is_empty());
+        sought.begin_for(asked("c3"));
+        sought.begin(4);
+        assert_eq!(sought.void(), [asked("c3")], "a page asked for something else");
     }
 }

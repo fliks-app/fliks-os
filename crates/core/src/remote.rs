@@ -6,6 +6,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::api::{Client, Error, encode};
+use crate::music::queue::Repeat;
 
 const POLL: Duration = Duration::from_secs(2);
 const ACTIONS: [&str; 13] =
@@ -14,6 +15,7 @@ const ACTIONS: [&str; 13] =
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Load(Load),
+    Listen(Listen),
     /// Show the page of a title.
     Browse {
         media: i64,
@@ -49,10 +51,29 @@ pub struct Load {
     pub subtitle: Option<Option<String>>,
 }
 
+/// Music to play: the queue of the sender, in its order. Without `items`, the whole album.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Listen {
+    pub album: i64,
+    pub items: Vec<i64>,
+    pub index: usize,
+    pub shuffled: bool,
+    pub repeat: Repeat,
+    pub at: f64,
+    pub paused: bool,
+}
+
+/// A command of another app, and the account it came to, which alone may answer it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asked {
+    pub id: String,
+    pub turn: u64,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Command {
-        id: String,
+        id: Asked,
         action: Action,
     },
     /// Another device took this playback session over.
@@ -62,7 +83,7 @@ pub enum Event {
 /// What became of a command, for the app that sent it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Answer {
-    pub id: String,
+    pub id: Asked,
     pub refused: Option<&'static str>,
 }
 
@@ -74,11 +95,30 @@ fn subtitle(v: &Value) -> Option<String> {
     v["subtitleId"].as_str().map(Into::into)
 }
 
+/// `None` for what cannot be read.
+fn music(v: &Value) -> Option<Listen> {
+    let queue = v["queue"]["itemIds"].as_array().filter(|ids| !ids.is_empty());
+    let items = match queue {
+        Some(ids) => ids.iter().map(Value::as_i64).collect::<Option<_>>()?,
+        None => v["itemId"].as_i64().into_iter().collect::<Vec<_>>(),
+    };
+    Some(Listen {
+        album: v["mediaId"].as_i64()?,
+        index: queue.and(v["queue"]["index"].as_u64()).unwrap_or(0) as usize,
+        items,
+        shuffled: v["shuffle"] == true,
+        repeat: v["repeat"].as_str().map(Repeat::named).unwrap_or_default(),
+        at: v["positionSeconds"].as_f64().unwrap_or(0.0),
+        paused: v["paused"] == true,
+    })
+}
+
 /// The action of a command, or why it is refused.
 fn action(v: &Value) -> Result<Action, &'static str> {
     const BAD: &str = "bad_args";
     let video = |field: &str| matches!(v[field].as_str(), None | Some("movie" | "series"));
     Ok(match v["action"].as_str().unwrap_or_default() {
+        "load" if v["kind"] == "album" => Action::Listen(music(v).ok_or(BAD)?),
         "load" if !video("kind") => return Err("unsupported_load"),
         "load" => Action::Load(Load {
             media: v["mediaId"].as_i64().ok_or(BAD)?,
@@ -109,12 +149,13 @@ fn action(v: &Value) -> Result<Action, &'static str> {
 /// Answers a command no heartbeat can answer: nothing plays.
 pub fn acknowledge(client: &Client, answer: &Answer) {
     let Some(target) = client.target() else { return };
-    let mut body = json!({"targetId": target, "cmdId": answer.id});
+    let mut body = json!({"targetId": target, "cmdId": answer.id.id});
     if let Some(reason) = answer.refused {
         body["refused"] = reason.into();
     }
-    if let Err(e) = client.call("POST", "/api/remote/ack", &body) {
-        eprintln!("remote command not answered: {e:?}");
+    match client.exchange(answer.id.turn, "POST", "/api/remote/ack", Some(&body)) {
+        Ok((200..300, _)) => {}
+        failed => eprintln!("remote command not answered: {:?}", failed.map(|(status, _)| status)),
     }
 }
 
@@ -135,8 +176,9 @@ fn turn(client: &Client, name: &RwLock<String>, registered: &mut String, each: &
         *registered = name;
     }
     let Some(target) = client.target() else { return };
-    match client.get::<Vec<Value>>(&format!("/api/remote/commands?targetId={}", encode(&target))) {
-        Ok(events) => events.iter().for_each(|event| read(client, event, each)),
+    let account = client.turn();
+    match client.get_as::<Vec<Value>>(account, &format!("/api/remote/commands?targetId={}", encode(&target))) {
+        Ok(events) => events.iter().for_each(|event| read(client, account, event, each)),
         // The server restarted, or the account changed.
         Err(Error::Status(404)) => client.set_target(None),
         Err(_) => {}
@@ -151,13 +193,14 @@ fn register(client: &Client, name: &str) -> crate::api::Result<()> {
 }
 
 // The server drops late commands when it hands them out: a box without a clock battery cannot judge.
-fn read(client: &Client, event: &Value, each: &impl Fn(Event)) {
+fn read(client: &Client, turn: u64, event: &Value, each: &impl Fn(Event)) {
     let text = |field: &str| event[field].as_str().unwrap_or_default().to_string();
+    let id = || Asked { id: text("cmdId"), turn };
     match event["type"].as_str() {
         Some("session.superseded") => each(Event::Superseded(text("sessionId"))),
         Some("remote.command") => match action(event) {
-            Ok(action) => each(Event::Command { id: text("cmdId"), action }),
-            Err(reason) => acknowledge(client, &Answer { id: text("cmdId"), refused: Some(reason) }),
+            Ok(action) => each(Event::Command { id: id(), action }),
+            Err(reason) => acknowledge(client, &Answer { id: id(), refused: Some(reason) }),
         },
         _ => {}
     }
@@ -168,7 +211,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
-    use crate::api::tests::{cleanup, client, serve};
+    use crate::api::tests::{change_account, cleanup, client, serve};
 
     #[test]
     fn commands_are_read_and_the_impossible_ones_refused() {
@@ -178,12 +221,30 @@ mod tests {
         let wanted = Load { media: 5, episode: Some(2), file: Some(9), at: Some(60.0), paused: true, audio: Some(1), subtitle: Some(None) };
         assert_eq!(read(load), Ok(Action::Load(wanted)));
         assert_eq!(read(json!({"action": "load", "mediaId": 5})), Ok(Action::Load(Load { media: 5, ..Load::default() })));
-        assert_eq!(read(json!({"action": "load", "mediaId": 5, "kind": "album"})), Err("unsupported_load"));
+        assert_eq!(read(json!({"action": "load", "mediaId": 5, "kind": "book"})), Err("unsupported_load"));
         assert_eq!(read(json!({"action": "load"})), Err("bad_args"));
         assert_eq!(read(json!({"action": "seek"})), Err("bad_args"));
         assert_eq!(read(json!({"action": "quality", "qualityId": "auto"})), Ok(Action::Quality(None)));
         assert_eq!(read(json!({"action": "subtitle", "subtitleId": "ext-4"})), Ok(Action::Subtitle(Some("ext-4".into()))));
         assert_eq!(read(json!({"action": "shuffle"})), Err("unsupported_action"));
+    }
+
+    #[test]
+    fn music_comes_as_a_queue_a_track_or_an_album() {
+        let read = |more: Value| {
+            let mut load = json!({"action": "load", "kind": "album"});
+            load.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            action(&load)
+        };
+        let queue = json!({"mediaId": 7, "itemId": 2, "queue": {"itemIds": [3, 2, 3], "index": 1}, "shuffle": true, "repeat": "all",
+            "positionSeconds": 61.5, "paused": true});
+        let wanted = Listen { album: 7, items: vec![3, 2, 3], index: 1, shuffled: true, repeat: Repeat::All, at: 61.5, paused: true };
+        assert_eq!(read(queue), Ok(Action::Listen(wanted)));
+        let track = Listen { album: 7, items: vec![2], ..Listen::default() };
+        assert_eq!(read(json!({"mediaId": 7, "itemId": 2, "queue": {"itemIds": [], "index": 4}})), Ok(Action::Listen(track)));
+        assert_eq!(read(json!({"mediaId": 7})), Ok(Action::Listen(Listen { album: 7, ..Listen::default() })));
+        assert_eq!(read(json!({"mediaId": 7, "queue": {"itemIds": ["x"], "index": 0}})), Err("bad_args"));
+        assert_eq!(read(json!({"itemId": 2})), Err("bad_args"));
     }
 
     #[test]
@@ -213,7 +274,7 @@ mod tests {
         let events = Mutex::new(Vec::new());
         let each = |e| events.lock().unwrap().push(e);
         turn(&c, &name, &mut registered, &each);
-        let pause = Event::Command { id: "c1".into(), action: Action::Pause };
+        let pause = Event::Command { id: Asked { id: "c1".into(), turn: c.turn() }, action: Action::Pause };
         assert_eq!(*events.lock().unwrap(), [pause, Event::Superseded("s1".into())]);
         assert_eq!(count(r#""cmdId":"c2","refused":"unsupported_action""#), 1);
 
@@ -227,6 +288,25 @@ mod tests {
         assert_eq!(c.target(), None);
         turn(&c, &name, &mut registered, &each);
         assert_eq!((count("/register"), c.target().as_deref()), (3, Some("box#native")));
+        cleanup(&c);
+    }
+    #[test]
+    fn a_command_is_answered_as_the_account_it_came_to_or_not_at_all() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let seen = log.clone();
+        let base = serve(move |target, auth, body| {
+            seen.lock().unwrap().push(format!("{target} {auth} {body}"));
+            (204, String::new())
+        });
+        let c = client("answer", &base, Some(("a", "r")));
+        c.set_target(Some("box#native".into()));
+        let answer = Answer { id: Asked { id: "c1".into(), turn: c.turn() }, refused: Some("cancelled") };
+        acknowledge(&c, &answer);
+        change_account(&c);
+        acknowledge(&c, &answer);
+        let log = log.lock().unwrap();
+        assert_eq!(log.len(), 1, "{log:?}");
+        assert!(log[0].starts_with("POST /api/remote/ack Bearer a ") && log[0].contains(r#""refused":"cancelled""#));
         cleanup(&c);
     }
 }

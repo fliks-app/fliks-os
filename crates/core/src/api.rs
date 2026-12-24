@@ -389,7 +389,12 @@ impl Client {
     // ---- requests ----
 
     pub fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
-        read(&mut self.authed(self.turn(), "GET", path, None)?)
+        self.get_as(self.turn(), path)
+    }
+
+    /// Fails once `turn` is over.
+    pub(crate) fn get_as<T: DeserializeOwned>(&self, turn: u64, path: &str) -> Result<T> {
+        read(&mut self.authed(turn, "GET", path, None)?)
     }
 
     /// `get` as an app that only knows these `kinds`: the server's limits and counts are then about them alone.
@@ -431,7 +436,7 @@ impl Client {
     }
 
     /// Names the account in use, for what must not go on as another one.
-    pub(crate) fn turn(&self) -> u64 {
+    pub fn turn(&self) -> u64 {
         lock(&self.session).turn
     }
 
