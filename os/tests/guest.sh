@@ -58,5 +58,6 @@ mount --bind /bin/false /usr/bin/fliks-tv
 systemctl restart fliks-app; sleep 25
 echo "fliks-app $(systemctl is-failed fliks-app), restarts $(systemctl show -P NRestarts fliks-app), fallback $(systemctl show -P ExecMainStartTimestampMonotonic fliks-failed)"
 journalctl -b --no-pager -u fliks-failed | tail -5
+echo "retry $(systemctl is-active fliks-retry.timer)"
 echo "=== journal"; journalctl --disk-usage; journalctl -b -p err --no-pager | tail -30
 echo "=== end"

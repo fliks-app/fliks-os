@@ -95,8 +95,8 @@ written counts as damaged; `state=replace` means formatting failed too.
 - Logo of the loading page, in 1920x1080 coordinates: `x 860, y 430, width 200, height 219`,
   on `#14191f`.
 - It must send `WATCHDOG=1` to `$NOTIFY_SOCKET` from its event loop at least every minute, else
-  it is restarted. Five crashes or hangs in 15 minutes: it stays stopped and the screen says to
-  unplug the box.
+  it is restarted. Five crashes or hangs in 15 minutes: the screen says to leave the box plugged
+  in, and the app is started again after 10 minutes.
 
 ## Updates
 
