@@ -18,7 +18,7 @@ use crate::images::{Fit, Spec};
 use crate::{AppWindow, EpisodeRow, Screen, SeasonRow, SeriesData};
 
 const SLOTS: usize = 8;
-const SEASONS: usize = 7;
+const SEASONS: usize = 6;
 const EPISODES: usize = 4;
 
 pub struct SeriesPage {

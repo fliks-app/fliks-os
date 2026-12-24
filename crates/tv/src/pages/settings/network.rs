@@ -55,7 +55,7 @@ impl Pane for Network {
     }
 
     fn draw(&mut self, sheet: &mut Sheet, focused: bool, _cx: &mut Cx) -> Note {
-        let note = self.links.draw(sheet, true, focused, 4);
+        let note = self.links.draw(sheet, true, focused, 3);
         self.links.buttons(sheet, &BUTTONS, focused);
         note
     }

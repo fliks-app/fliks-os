@@ -166,16 +166,16 @@ export component SeriesPage inherits Rectangle {
         index: 3;
         Rectangle {
             x: 70px;
-            y: root.below + 186px - SeriesData.season-first * 80px;
+            y: root.below + 186px - SeriesData.season-first * 96px;
             width: 0;
             height: 0;
             animate y { duration: Motion.base; easing: Motion.enter; }
             for season in SeriesData.seasons: RowView {
                 x: 0;
-                y: season.index * 80px;
+                y: season.index * 96px;
                 width: 420px;
-                height: 72px;
-                opacity: season.index < SeriesData.season-first || season.index >= SeriesData.season-first + 7 ? 0 : 1;
+                height: 88px;
+                opacity: season.index < SeriesData.season-first || season.index >= SeriesData.season-first + 6 ? 0 : 1;
                 visible: self.opacity > 0;
                 selected: season.selected;
                 idle: transparent;
@@ -190,10 +190,10 @@ export component SeriesPage inherits Rectangle {
             }
             if SeriesData.all-shown: RowView {
                 x: 0;
-                y: SeriesData.seasons.length * 80px;
+                y: SeriesData.seasons.length * 96px;
                 width: 420px;
-                height: 72px;
-                opacity: SeriesData.seasons.length < SeriesData.season-first || SeriesData.seasons.length >= SeriesData.season-first + 7 ? 0 : 1;
+                height: 88px;
+                opacity: SeriesData.seasons.length < SeriesData.season-first || SeriesData.seasons.length >= SeriesData.season-first + 6 ? 0 : 1;
                 visible: self.opacity > 0;
                 idle: transparent;
                 data: {
