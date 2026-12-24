@@ -283,7 +283,7 @@ impl Loop {
         if std::mem::replace(&mut self.filming, filming) && !filming {
             (self.bare, self.suspect) = (false, false);
             if self.output.forgive() {
-                self.probe_at = Some(Instant::now());
+                self.probe_at = Some(self.shared.asked.get().look_at(Instant::now()));
             }
         }
         if self.bare {

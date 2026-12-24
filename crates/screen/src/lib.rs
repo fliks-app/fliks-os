@@ -72,6 +72,11 @@ impl Asked {
         true
     }
 
+    /// When to look at the modes again once a film is gone: not before its rate is let go.
+    fn look_at(&self, now: Instant) -> Instant {
+        self.restore.unwrap_or(now)
+    }
+
     fn deadline(&self) -> Option<Instant> {
         [self.trial.map(|t| t.1), self.restore].into_iter().flatten().min()
     }
@@ -412,6 +417,7 @@ mod tests {
         (asked.wanted.chosen, asked.trial, asked.restore) = (choice, Some((None, later)), Some(later));
         asked.wanted.film = Some(24.0);
         assert!(!asked.tick(now));
+        assert!(asked.look_at(now) == later, "no return to the film's rate on the way");
         assert!(asked.tick(later));
         assert!(asked.wanted.chosen.is_none() && asked.wanted.film.is_none() && asked.deadline().is_none());
         // A refused mode ends the trial the same way, and only a trial.
