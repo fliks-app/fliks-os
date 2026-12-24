@@ -47,8 +47,14 @@ fn common(code: u16) -> Option<Key> {
         172 | 102 | 618 => Key::Home,
         // Menu, Compose, context menu
         139 | 127 | 438 => Key::Menu,
-        // Play/pause, Space, Play, Play CD, Pause CD
-        164 | 57 | 207 | 200 | 201 => Key::PlayPause,
+        // Play/pause, Space
+        164 | 57 => Key::PlayPause,
+        // Play, Play CD
+        207 | 200 => Key::Play,
+        // Pause, Pause CD
+        119 | 201 => Key::Pause,
+        // Stop, Stop CD
+        128 | 166 => Key::Stop,
         // Rewind, previous
         168 | 165 => Key::Rewind,
         // Fast forward, next
@@ -56,6 +62,8 @@ fn common(code: u16) -> Option<Key> {
         115 => Key::VolumeUp,
         114 => Key::VolumeDown,
         113 => Key::Mute,
+        // Power, the second power key, sleep
+        116 | 356 | 142 => Key::Power,
         _ => return None,
     })
 }
@@ -77,6 +85,10 @@ enum KeyName {
     VolumeUp,
     VolumeDown,
     Mute,
+    Power,
+    Play,
+    Pause,
+    Stop,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +123,13 @@ mod tests {
         let buttons = [103, 108, 105, 106, 96, 158, 172, 139, 164, 403, 402, 115, 114, 113];
         let keys = [Up, Down, Left, Right, Ok, Back, Home, Menu, PlayPause, Rewind, Forward, VolumeUp, VolumeDown, Mute];
         assert_eq!(buttons.map(|code| UserMaps::default().key(FIRE_TV, code)), keys.map(Some));
+    }
+
+    #[test]
+    fn a_tv_remote_tells_play_from_pause_and_stops() {
+        let cec = DeviceId { vendor: 0, product: 0 };
+        let codes = [200, 201, 164, 166];
+        assert_eq!(codes.map(|c| UserMaps::default().key(cec, c)), [Key::Play, Key::Pause, Key::PlayPause, Key::Stop].map(Some));
     }
 
     #[test]

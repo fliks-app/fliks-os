@@ -74,7 +74,7 @@ impl Countdown {
         matches!(self.0, Upcoming::Cancelled)
     }
 
-    fn cancel(&mut self) {
+    pub(super) fn cancel(&mut self) {
         self.0 = Upcoming::Cancelled;
     }
 

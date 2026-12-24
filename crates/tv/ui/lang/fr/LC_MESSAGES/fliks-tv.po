@@ -451,8 +451,8 @@ msgstr "Image"
 msgid "Playback"
 msgstr "Lecture"
 
-msgid "Power"
-msgstr "Alimentation"
+msgid "Sleep and TV"
+msgstr "Veille et TV"
 
 msgid "System"
 msgstr "Système"
@@ -998,5 +998,26 @@ msgid "Malay"
 msgstr "Malais"
 
 # power
+
+msgid "Screen saver"
+msgstr "Écran de veille"
+
+msgid "Turn off after"
+msgstr "Arrêt automatique"
+
+msgid "Pause when the TV turns off"
+msgstr "Pause si la TV s’éteint"
+
+msgid "Turn the TV on with the box"
+msgstr "Allumer la TV avec la box"
+
+msgid "Volume buttons control the TV"
+msgstr "Le volume agit sur la TV"
+
+msgid "Sleep now"
+msgstr "Mettre en veille"
+
+msgid "Restart"
+msgstr "Redémarrer"
 
 # system

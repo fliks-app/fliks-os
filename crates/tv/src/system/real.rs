@@ -6,8 +6,10 @@ use fliks_core::api::Client;
 use fliks_setup::{Config, Fault, Setup, Status};
 use fliks_system::audio;
 use fliks_system::bluetooth::{self as bt, Bluetooth, Step};
+use fliks_system::cec;
 use fliks_system::input;
 use fliks_system::network::{self as net, Address, Link, Nearby, Network, Security};
+use fliks_system::power;
 use fliks_system::remotes::UserMaps;
 
 use super::{Abilities, System};
@@ -124,6 +126,19 @@ impl System for Real {
     fn phone_setup(&self, client: Arc<Client>) -> Result<(Setup, Receiver<Status>), Fault> {
         self.bt().and_then(|b| b.set_powered(true, &[])).map_err(|_| Fault::Unavailable)?;
         Setup::start(Config::system(client)?)
+    }
+
+    fn cec(&self) -> Arc<dyn cec::Adapter> {
+        Arc::new(cec::Device::default())
+    }
+
+    fn powered_on(&self) -> bool {
+        let run = std::env::var_os("RUNTIME_DIRECTORY").map_or_else(|| "/run/fliks".into(), std::path::PathBuf::from);
+        power::powered_on(&run, std::path::Path::new("/data/update/state"))
+    }
+
+    fn restart(&self) -> bool {
+        power::restart().inspect_err(|e| eprintln!("restart refused: {}", fliks_system::bus::error_name(e))).is_ok()
     }
 
     fn inputs(&self) -> Vec<input::Device> {

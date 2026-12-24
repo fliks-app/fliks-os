@@ -10,17 +10,22 @@ use fliks_system::audio;
 use fliks_system::remotes::UserMaps;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Settings {
     /// `fr` or `en`; the system's when never chosen.
     pub language: Option<String>,
     pub name: Option<String>,
-    #[serde(default)]
     pub sound: audio::Choice,
     /// What the web client keeps in the browser; the server stores none of it.
     #[serde(default)]
     pub playback: Playback,
+    pub power: crate::app::standby::Power,
+    /// What a newer version wrote, kept for when it comes back.
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, Value>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -117,8 +122,39 @@ impl Prefs {
     }
 }
 
+/// An entry this version cannot read is left out on its own, and the file kept aside.
 fn load<T: DeserializeOwned + Default>(file: &std::path::Path) -> T {
-    fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    let Ok(bytes) = fs::read(file) else { return T::default() };
+    if let Ok(value) = serde_json::from_slice(&bytes) {
+        return value;
+    }
+    let _ = fs::copy(file, file.with_extension("bad"));
+    let fits = |v: &Value| serde_json::from_value::<T>(v.clone()).is_ok();
+    serde_json::from_slice(&bytes)
+        .ok()
+        .and_then(|v: Value| salvage(&v, &fits))
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default()
+}
+
+/// The largest part of `from` that `fits`, adding its entries one at a time.
+fn salvage(from: &Value, fits: &dyn Fn(&Value) -> bool) -> Option<Value> {
+    if fits(from) {
+        return Some(from.clone());
+    }
+    let mut kept = serde_json::Map::new();
+    for (key, value) in from.as_object()? {
+        let with = |part: &Value| {
+            let mut all = kept.clone();
+            all.insert(key.clone(), part.clone());
+            Value::Object(all)
+        };
+        if let Some(part) = salvage(value, &|part| fits(&with(part))) {
+            kept.insert(key.clone(), part);
+        }
+    }
+    let kept = Value::Object(kept);
+    fits(&kept).then_some(kept)
 }
 
 /// Written aside then renamed, so a power cut leaves the old file or the new one.
@@ -144,5 +180,19 @@ mod tests {
         assert!(props.contains(&("sub-font-size", "34".into())));
         assert!(!props.iter().any(|p| p.0 == "sub-scale" || p.0 == "sub-pos"));
         assert!(props.contains(&("sub-border-style", "background-box".into())));
+    }
+
+    #[test]
+    fn a_file_of_another_version_loses_only_what_this_one_cannot_read() {
+        let file = std::env::temp_dir().join(format!("fliks-prefs-{}.json", std::process::id()));
+        fs::write(&file, r#"{"language":"fr","name":"Salon"}"#).unwrap();
+        let old: Settings = load(&file);
+        assert_eq!((old.language.as_deref(), old.name.as_deref(), old.power.saver), (Some("fr"), Some("Salon"), 5));
+        fs::write(&file, r#"{"language":"fr","name":7,"sound":{"channels":"Atmos","passthrough":true},"new":1}"#).unwrap();
+        let newer: Settings = load(&file);
+        assert_eq!((newer.language.as_deref(), newer.name.as_deref(), newer.sound.passthrough), (Some("fr"), None, true));
+        assert_eq!(newer.other.get("new"), Some(&Value::from(1)), "kept when saved again");
+        assert!(file.with_extension("bad").exists());
+        let _ = (fs::remove_file(file.with_extension("bad")), fs::remove_file(file));
     }
 }

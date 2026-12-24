@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use fliks_core::focus::Key;
-use slint::{ComponentHandle, Model, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, Timer, TimerMode, VecModel};
 
 use super::{Cmd, Cx, Page, Section};
 use crate::draw::sync;
@@ -79,7 +79,7 @@ impl Default for SettingsPage {
                 Box::new(picture::Picture),
                 Box::new(sound::Sound::default()),
                 Box::new(playback::Playback::default()),
-                Box::new(power::Power),
+                Box::new(power::Power::default()),
                 Box::new(server::Server::default()),
                 Box::new(system::System::default()),
             ],
@@ -173,11 +173,10 @@ impl Page for SettingsPage {
         let waiting = pane.waiting();
         let data = window.global::<SettingsData>();
         sync(&self.sections, (0..self.panes.len()).filter(|&i| self.panes[i].shown()).map(|i| i as i32).collect());
-        if data.get_sections().row_count() == 0 {
-            data.set_sections(self.sections.clone().into());
-        }
+        data.set_sections(self.sections.clone().into());
         data.set_section(self.section as i32);
         data.set_inside(self.inside);
+        data.set_focused(cx.focused);
         sync(&self.rows, sheet.rows);
         sync(&self.buttons, sheet.buttons);
         data.set_rows(self.rows.clone().into());
