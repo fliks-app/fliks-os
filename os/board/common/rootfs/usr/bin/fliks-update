@@ -8,6 +8,8 @@ boot=${FLIKS_BOOT:-/usr/libexec/fliks-boot}
 probe=${FLIKS_PROBE:-/usr/libexec/fliks-probe}
 damaged=${FLIKS_RUN:-/run}/fliks-data.state
 idle=${FLIKS_RUN:-/run}/fliks/idle
+# There while an update is being installed: the app and the fetcher read it.
+installing=${FLIKS_RUN:-/run}/fliks-update.installing
 reboot=${FLIKS_REBOOT:-systemctl reboot}
 
 die() { echo "fliks-update: $*" >&2; exit 1; }
@@ -110,6 +112,8 @@ install_bundle() {
 	[ "$(val "$work/state" version)" != "$version" ] || tries=$(val "$work/state" tries)
 	tries=$((${tries:-0} + 1))
 	state result=failed "version=$version" "tries=$tries"
+	: > "$installing"
+	trap 'rm -rf "$tmp" "$bundle" "$installing"' EXIT
 
 	# One boot image for both slots is accepted too: boxes in homes must know it beforehand.
 	bootfile=boot-$slot.vfat.gz
@@ -133,6 +137,9 @@ install_bundle() {
 		[ "$(head -c "$(wc -c < "$image")" "$part" | sha256sum)" = "$(sha256sum < "$image")" ] || die "bad write on ${pair#*:}"
 	done
 	sync
+
+	# Never cut what plays. Until then the state says failed, so a power cut here stays safe.
+	while [ ! -e "$idle" ] && [ "$(app_pid)" != 0 ]; do sleep 10; done
 
 	net=0 source=0
 	! network || net=1

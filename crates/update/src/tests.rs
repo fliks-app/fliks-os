@@ -127,6 +127,7 @@ impl Bench {
             run: dir.join("run"),
             app_run: dir.join("app"),
             damaged: dir.join("fliks-data.state"),
+            installing: dir.join("fliks-update.installing"),
             url: base.clone(),
         };
         Self { dir, cfg, base, site, uptime: 600, app_failed: false }
@@ -245,6 +246,15 @@ fn a_key_press_restarts_the_two_hours_and_playing_holds_the_download() {
     b.flag("now");
     b.later(60);
     assert!(b.file("bundle.tar").is_some());
+}
+
+#[test]
+fn nothing_moves_while_an_update_is_installed() {
+    let mut b = Bench::new("installing");
+    b.publish(&GOOD);
+    fs::write(&b.cfg.installing, "").unwrap();
+    b.step();
+    assert_eq!((b.asked("/v1/pi4/stable/manifest"), b.file("bundle.part")), (0, None));
 }
 
 #[test]
