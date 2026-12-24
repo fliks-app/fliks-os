@@ -53,7 +53,6 @@ impl App {
             Action::Browse { media, series } => {
                 if self.playing.is_none() && self.confirm.is_none() && self.signed_in() {
                     let kind = if series { Kind::Series } else { Kind::Movie };
-                    self.bar = None;
                     self.nav.unwind();
                     self.open(title(Media { id: media, kind, ..Media::default() }), Transition::Forward);
                 }

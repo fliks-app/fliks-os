@@ -104,7 +104,6 @@ impl App {
     pub fn show_playing(&mut self) {
         let Some(song) = self.cx.song().filter(|_| !self.on_playing()) else { return };
         let page = Box::new(PlayingPage::new(song.cover.clone()));
-        self.bar = None;
         self.open(page, Transition::Fade);
     }
 

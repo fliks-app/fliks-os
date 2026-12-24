@@ -447,7 +447,7 @@ impl App {
     }
 
     fn open(&mut self, page: Box<dyn Page>, kind: Transition) {
-        self.nav.push(page, kind);
+        push_over(&mut self.nav, &mut self.bar, page, kind);
         self.load();
     }
 
@@ -1180,6 +1180,12 @@ fn unless_closing<W: Send + 'static>(closing: &mut Vec<JoinHandle<()>>, work: W,
     None
 }
 
+/// The new page has the keys: a bar left open would take them.
+fn push_over<P>(nav: &mut Nav<P>, bar: &mut Option<Section>, page: P, kind: Transition) {
+    *bar = None;
+    nav.push(page, kind);
+}
+
 /// The key to act on; `paused` is the player's state, `None` without one.
 fn transport(key: Key, paused: Option<bool>) -> Option<Key> {
     match key {
@@ -1235,6 +1241,13 @@ mod tests {
         assert_eq!(film.name(), "Sintel");
         let account = fliks_core::api::Account { server: "s".into(), user: None, current: false };
         assert_eq!(Question { account: Some(account), ..Question::new(Ask::SignOut) }.name(), "");
+    }
+
+    #[test]
+    fn a_page_opened_takes_the_keys_from_the_bar() {
+        let (mut nav, mut bar) = (Nav::default(), Some(Section::Home));
+        push_over(&mut nav, &mut bar, (), Transition::Forward);
+        assert!(bar.is_none() && nav.top().is_some());
     }
 
     #[test]
