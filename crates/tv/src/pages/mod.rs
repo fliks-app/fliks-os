@@ -549,8 +549,7 @@ impl App {
                     Error::Status(429) => app::RETRY * 30,
                     _ => app::RETRY * 5,
                 };
-                let delay = slowed(delay, entry.tries);
-                entry.tries += 1;
+                let delay = next_try(delay, &mut entry.tries, shown);
                 // The network comes a few seconds after the app: the boot logo waits for it.
                 if shown {
                     let page = matches!(e, Error::SignInPage);
@@ -563,6 +562,13 @@ impl App {
             }
         }
     }
+}
+
+/// A silence the boot logo waits through does not slow the next tries.
+fn next_try(base: Duration, tries: &mut u32, shown: bool) -> Duration {
+    let delay = slowed(base, *tries);
+    *tries += u32::from(shown);
+    delay
 }
 
 /// Twice as long after each silence, up to a minute or the wait already asked for.
@@ -586,6 +592,9 @@ mod tests {
         assert_eq!(slowed(short, 3), short * 8);
         assert_eq!(slowed(short, 40), Duration::from_secs(60));
         assert_eq!(slowed(long, 3), long);
+        let mut tries = 0;
+        assert_eq!([next_try(short, &mut tries, false), next_try(short, &mut tries, false)], [short; 2], "under the logo");
+        assert_eq!([next_try(short, &mut tries, true), next_try(short, &mut tries, true)], [short, short * 2]);
     }
 
     #[test]

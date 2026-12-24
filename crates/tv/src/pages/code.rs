@@ -6,6 +6,7 @@ use fliks_core::focus::Key;
 use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
 
 use super::{Cmd, Cx, Page};
+use crate::app;
 use crate::draw::sync;
 use crate::{AppWindow, CodeData, Screen};
 
@@ -83,7 +84,15 @@ impl Page for CodePage {
         self.ask(cx);
         let sys = cx.sys.clone();
         cx.run(move || sys.phone_offered(), |page: &mut Self, _, offered| page.phone = offered);
-        cx.after(&self.poll, TimerMode::Repeated, Duration::from_secs(2), Self::tick);
+        let id = cx.id;
+        // Nobody reads a code in the dark: nothing is asked in standby.
+        self.poll.start(TimerMode::Repeated, Duration::from_secs(2), move || {
+            app::with(|a| {
+                if !a.asleep() {
+                    a.on_page(id, Self::tick);
+                }
+            });
+        });
     }
 
     fn returned(&mut self, _changed: bool, cx: &mut Cx) {

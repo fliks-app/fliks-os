@@ -115,6 +115,11 @@ fn running(film: bool, music: bool) -> (bool, bool) {
     (film || music, film)
 }
 
+/// A TV may say nothing when it comes back, and the first setup may have no remote to wake the box.
+fn setting_up(server: bool, top: Option<Screen>) -> bool {
+    !server || matches!(top, Some(Screen::Welcome | Screen::Phone))
+}
+
 /// A film left paused is covered too.
 fn saver_due(minutes: u32, film: bool, idle: Duration) -> bool {
     minutes > 0 && !film && idle >= Duration::from_secs(u64::from(minutes) * 60)
@@ -230,6 +235,10 @@ impl App {
         self.music_tick();
     }
 
+    pub(crate) fn asleep(&self) -> bool {
+        self.standby.asleep
+    }
+
     /// Counts as use of the box.
     pub(super) fn used(&mut self) {
         self.standby.busy = Instant::now();
@@ -257,13 +266,7 @@ impl App {
         (self.standby.asleep, self.standby.refused) = (false, false);
         self.standby.cec.set_asleep(false);
         self.switch_output(true);
-        // A silent server is asked again at once, not after its long delay.
-        if let Some(id) = self.nav.top_mut().filter(|e| e.failure != 0).map(|e| {
-            e.tries = 0;
-            e.id
-        }) {
-            self.retry_later(id, super::RETRY);
-        }
+        self.ask_again(super::RETRY);
     }
 
     /// Takes the buttons that only wake the box.
@@ -297,7 +300,10 @@ impl App {
             Event::Standby => {
                 if self.cx.prefs.settings.power.pause_with_tv {
                     self.pause_tv_music();
-                    self.screen_off();
+                    let top = self.nav.top_mut().map(|e| e.page.screen());
+                    if !setting_up(self.cx.client.server().is_some(), top) {
+                        self.screen_off();
+                    }
                 }
                 // Even after "Sleep now": the TV coming back then wakes the box.
                 self.standby.by_tv = self.standby.asleep;
@@ -378,6 +384,13 @@ mod tests {
         assert!(saver_due(5, false, minutes(5)));
         assert!(!saver_due(5, true, minutes(60)), "never over a film that plays");
         assert!(!saver_due(0, false, minutes(60)));
+    }
+
+    #[test]
+    fn a_tv_going_off_leaves_the_setup_lit() {
+        assert!(setting_up(false, Some(Screen::Home)), "no server yet");
+        assert!(setting_up(true, Some(Screen::Welcome)) && setting_up(true, Some(Screen::Phone)));
+        assert!(!setting_up(true, Some(Screen::Home)) && !setting_up(true, Some(Screen::Who)));
     }
 
     #[test]

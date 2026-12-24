@@ -657,14 +657,25 @@ impl App {
         self.booting || self.started.elapsed() >= NETWORK_WAIT
     }
 
+    /// Something says the server may be back: the page on screen forgets its long delay.
+    pub(super) fn ask_again(&mut self, delay: Duration) {
+        let top = self.nav.top_mut().filter(|e| matches!(e.failure, 1 | 3)).map(|e| {
+            e.tries = 0;
+            e.id
+        });
+        if let Some(id) = top {
+            self.retry_later(id, delay);
+        }
+    }
+
     /// An unreachable page loads again by itself once it is the one on screen.
     pub fn retry_later(&mut self, id: u64, delay: Duration) {
         let Some(entry) = self.nav.get_mut(id) else { return };
         entry.retry.start(TimerMode::SingleShot, delay, move || {
             with(|a| {
-                // Nothing is asked in standby.
-                if a.standby.asleep || a.playing.is_some() || a.nav.top().is_none_or(|e| e.id != id) {
-                    return a.retry_later(id, delay);
+                // Nothing is asked in standby, but the boot goes on: it is what keeps an update.
+                if a.standby.asleep && a.booting || a.playing.is_some() || a.nav.top().is_none_or(|e| e.id != id) {
+                    return a.retry_later(id, delay.max(RETRY));
                 }
                 a.cx.images.retry_failed();
                 a.load();
