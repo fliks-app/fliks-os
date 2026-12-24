@@ -1,0 +1,56 @@
+# The throwaway Fliks of the media bench: `bench-server.sh up` writes the rest (passwords, libraries).
+name: fliks-bench
+
+x-db: &db
+  DB_HOST: postgres
+  DB_PORT: 5432
+  DB_NAME: fliks
+  DB_USERNAME: fliks_app
+  DB_PASSWORD: ${DB_PASSWORD:?}
+
+services:
+  postgres:
+    image: postgres:18.3
+    environment:
+      POSTGRES_USER: fliks
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:?}
+      POSTGRES_DB: fliks
+    volumes:
+      - pgdata:/var/lib/postgresql/18/docker
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U fliks']
+      interval: 2s
+      retries: 60
+
+  db-role:
+    image: ${FLIKS_IMAGE:?}
+    restart: 'no'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ['fliks-server', 'db-role']
+    environment:
+      <<: *db
+      DB_ADMIN_USERNAME: fliks
+      DB_ADMIN_PASSWORD: ${DB_ADMIN_PASSWORD:?}
+
+  fliks:
+    image: ${FLIKS_IMAGE:?}
+    depends_on:
+      db-role:
+        condition: service_completed_successfully
+    ports:
+      - '${BENCH_PORT:?}:4848'
+    environment:
+      <<: *db
+      PORT: 4848
+    volumes:
+      - conf:/app/conf
+      - data:/app/data
+      - transcode:/app/transcode
+
+volumes:
+  pgdata:
+  conf:
+  data:
+  transcode:
