@@ -202,7 +202,12 @@ pub fn start(
         });
     });
     if app.cx.client.signed_in() {
-        app.go_home();
+        // Only here: coming back from standby stays where it was.
+        if asks_who(app.cx.client.accounts().len()) {
+            app.reset(Box::new(WhoPage::new(true)));
+        } else {
+            app.go_home();
+        }
     } else if app.cx.client.server().is_some() {
         app.go_sign_in();
     } else {
@@ -223,6 +228,11 @@ pub fn start(
     app.update();
     APP.set(Some(app));
     Ok(())
+}
+
+/// Whether a start asks who is watching: a box with one account opens home.
+fn asks_who(accounts: usize) -> bool {
+    accounts > 1
 }
 
 /// What the dialog asks.
@@ -1062,6 +1072,11 @@ fn repeats(key: Key, keyboard: Option<&Keyboard>, playing: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_two_accounts_or_more_are_asked_who_watches() {
+        assert!(!asks_who(0) && !asks_who(1) && asks_who(2));
+    }
 
     #[test]
     fn play_never_pauses() {
