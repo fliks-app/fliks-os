@@ -751,8 +751,8 @@ impl App {
 
     fn show_toast(&mut self, toast: i32) {
         self.toast = (toast, true);
-        // A failure takes longer to read than "Remote connected".
-        let shown = Duration::from_millis(if toast == 2 { 6000 } else { 2500 });
+        // All but "Remote connected" ask the viewer to do something, which takes longer to read.
+        let shown = Duration::from_millis(if toast == 1 { 2500 } else { 6000 });
         self.toast_timer.start(TimerMode::SingleShot, shown, || with(|a| a.toast.1 = false));
     }
 

@@ -103,3 +103,9 @@ export component CastButton inherits Button {
     icon: @image-url("../icons/user.svg");
     hint: @tr("Cast and crew");
 }
+
+export component UnresumeButton inherits Button {
+    has-icon: true;
+    icon: @image-url("../icons/x.svg");
+    hint: @tr("Remove from Continue watching");
+}
