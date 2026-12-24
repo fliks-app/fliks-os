@@ -1,11 +1,13 @@
 //! The box's network, Bluetooth and buttons: the real ones on a device, a fake anywhere else.
 
+mod abilities;
 mod fake;
 mod real;
 
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, RwLock};
 
+pub use abilities::Abilities;
 use fliks_core::api::Client;
 use fliks_setup::{Fault, Setup, Status};
 use fliks_system::audio;
@@ -35,8 +37,8 @@ pub trait System: Send + Sync {
 
     /// What this device is called before anyone names it.
     fn product(&self) -> &str;
-    /// Whether H.264 above 1080p plays here.
-    fn h264_4k(&self) -> bool;
+    /// What plays and what fits here.
+    fn abilities(&self) -> Abilities;
 
     /// Where the sound can go. `hdmi` is the port the screen is on, from 1.
     fn outputs(&self, hdmi: Option<u32>) -> Vec<audio::Output>;

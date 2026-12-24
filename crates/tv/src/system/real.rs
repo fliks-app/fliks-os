@@ -10,7 +10,7 @@ use fliks_system::input;
 use fliks_system::network::{self as net, Address, Link, Nearby, Network, Security};
 use fliks_system::remotes::UserMaps;
 
-use super::System;
+use super::{Abilities, System};
 
 pub struct Real {
     product: String,
@@ -41,9 +41,8 @@ impl System for Real {
         &self.product
     }
 
-    // ponytail: the Pi 4's limit for every device, by model once there is a second one.
-    fn h264_4k(&self) -> bool {
-        false
+    fn abilities(&self) -> Abilities {
+        Abilities::of_box()
     }
 
     fn outputs(&self, hdmi: Option<u32>) -> Vec<audio::Output> {
