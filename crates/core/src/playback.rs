@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -23,6 +23,9 @@ const BACKOFF: Duration = Duration::from_secs(2);
 const OUTAGE: Duration = Duration::from_secs(600);
 /// After a longer one the film comes back paused: nobody may be watching any more.
 const AWAY: Duration = Duration::from_secs(60);
+/// How often, and how many times, a last position the server missed is sent again.
+const LATE: Duration = if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(30) };
+const LATE_TRIES: u32 = 120;
 /// Without the player's own duration, an end this far before the server's is a broken stream.
 const CUT_SHORT: f64 = 30.0;
 /// Seconds played past a load's start that earn fresh recovery attempts.
@@ -305,6 +308,7 @@ enum Command {
     Subtitle(Option<usize>),
     Quality(Option<String>),
     Status(Status),
+    Rate(f64),
     TakenOver(String),
 }
 
@@ -498,6 +502,11 @@ impl Playback {
     }
 
     /// Told to the server at once.
+    /// The playback speed, for the apps that follow this device.
+    pub fn set_rate(&self, rate: f64) {
+        self.send(Command::Rate(rate));
+    }
+
     pub fn report(&self, status: Status) {
         self.send(Command::Status(status));
     }
@@ -643,6 +652,7 @@ struct Machine {
     /// Something the apps that drive this device wait for.
     due: bool,
     attempts: u32,
+    rate: f64,
     loaded_at: f64,
     retry_at: Option<Instant>,
     /// Since when the server has been out of reach, and how long the next wait is.
@@ -672,6 +682,7 @@ impl Machine {
             attempts: 0,
             down: None,
             waits: 0,
+            rate: 1.0,
             loaded_at: 0.0,
             retry_at: None,
             done: false,
@@ -705,9 +716,14 @@ impl Machine {
         let info = &mut self.info;
         info.file_id = file.id;
         let others = title.files.0.iter().filter(|f| f.episode_id == self.request.episode_id);
-        info.versions = others
-            .map(|f| Version { file_id: f.id, label: f.quality.clone().filter(|q| !q.is_empty()).unwrap_or_else(|| format!("#{}", f.id)) })
-            .collect();
+        info.versions.clear();
+        for f in others {
+            let name = f.quality.clone().filter(|q| !q.is_empty()).unwrap_or_else(|| format!("#{}", f.id));
+            // Two files of one quality still need telling apart.
+            let same = info.versions.iter().filter(|v| v.label == name || v.label.starts_with(&format!("{name} ("))).count();
+            let label = if same == 0 { name } else { format!("{name} ({})", same + 1) };
+            info.versions.push(Version { file_id: f.id, label });
+        }
         info.audio = streams.audio.clone();
         info.audio_index =
             tracks::pick_audio(&info.audio, &prefs.audio, title.original_language.as_deref(), self.request.saved_audio.as_deref());
@@ -866,6 +882,10 @@ impl Machine {
                 self.info.audio_index = Some(index);
                 self.due = true;
             }
+            Command::Rate(rate) => {
+                self.due |= rate != self.rate;
+                self.rate = rate;
+            }
             Command::Status(status) => {
                 self.request.status = status;
                 self.due = true;
@@ -945,12 +965,12 @@ impl Machine {
         self.update(Update::Superseded);
     }
 
-    fn send_beat(&self, sid: Option<&str>) -> Result<Value, PlaybackError> {
+    fn beat_body(&self, sid: Option<&str>) -> Value {
         let Status { volume, muted, answer } = &self.request.status;
         let rung = |q: &Quality| json!({"id": q.id, "label": q.label, "lowBandwidth": q.low_bandwidth == Some(true)});
         let automatic = json!({"id": "auto", "label": "Auto"});
         let qualities: Vec<Value> = std::iter::once(automatic).chain(self.info.qualities.iter().map(rung)).collect();
-        let body = json!({
+        json!({
             "positionSeconds": self.position.seconds,
             "durationSeconds": self.position.duration,
             "mediaFileId": self.file_id,
@@ -962,14 +982,21 @@ impl Machine {
             "subtitleId": self.subtitle().map(Subtitle::key),
             "qualities": qualities,
             "hasNext": self.info.next.is_some(),
+            "playbackRate": self.rate,
             "supportsVolume": true,
             "volume": f64::from(*volume) / 100.0,
             "muted": muted,
             "lastCmdId": answer.as_ref().map(|a| &a.id),
             "lastCmdRefused": answer.as_ref().and_then(|a| a.refused),
-        });
-        let path = format!("/api/playback/media/{}/state", self.request.media_id);
-        let (status, bytes) = self.client.exchange("PUT", &path, Some(&body))?;
+        })
+    }
+
+    fn state_path(&self) -> String {
+        format!("/api/playback/media/{}/state", self.request.media_id)
+    }
+
+    fn send_beat(&self, sid: Option<&str>) -> Result<Value, PlaybackError> {
+        let (status, bytes) = self.client.exchange("PUT", &self.state_path(), Some(&self.beat_body(sid)))?;
         if status >= 300 {
             return Err(refusal(status, &bytes));
         }
@@ -1042,12 +1069,34 @@ impl Machine {
         self.update(Update::Failed(e));
     }
 
+    /// Sends the missed position once the server is back. `playedAt` lets it drop it for a newer one.
+    fn send_late(&self) {
+        let mut body = self.beat_body(None);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        body["playedAt"] = json!(now.as_millis() as u64);
+        let (client, path, account) = (self.client.clone(), self.state_path(), self.client.account());
+        std::thread::spawn(move || {
+            for _ in 0..LATE_TRIES {
+                std::thread::sleep(LATE);
+                // Never under another account.
+                if client.account() != account {
+                    return;
+                }
+                if client.exchange("PUT", &path, Some(&body)).is_ok_and(|(status, _)| !(502..=504).contains(&status)) {
+                    return;
+                }
+            }
+        });
+    }
+
     /// The last position, then the release.
     fn finish(&mut self) {
         // Also after a failed stretch, without a session.
         if self.beaten.is_some() {
             self.position.paused = true;
-            let _ = self.send_beat(self.sid.as_deref());
+            if self.send_beat(self.sid.as_deref()).is_err_and(|e| e.outage()) {
+                self.send_late();
+            }
             self.beaten = None;
         }
         self.release();

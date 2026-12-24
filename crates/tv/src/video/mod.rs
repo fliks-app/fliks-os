@@ -2,7 +2,7 @@
 
 mod underlay;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -49,6 +49,9 @@ pub struct Video {
     watching: Cell<bool>,
     /// Percent of the picture under plain subtitles.
     margin: Cell<u32>,
+    /// The formats sent undecoded, and whether the speed stops that for now.
+    spdif: RefCell<String>,
+    resampled: Cell<bool>,
     /// mpv's playlist entry of the last `load`; events of any other are dropped.
     entry: i64,
     current: bool,
@@ -114,7 +117,21 @@ impl Video {
             None => underlay::attach(window, mpv.clone())?,
         };
         let (hide, watching, margin) = (Timer::default(), Cell::new(false), Cell::new(0));
-        Ok(Self { mpv, surface, screen, hide, watching, margin, entry: -1, current: false, ready: false, last: Position::default() })
+        let (spdif, resampled) = (RefCell::default(), Cell::new(false));
+        Ok(Self {
+            mpv,
+            surface,
+            screen,
+            hide,
+            watching,
+            margin,
+            spdif,
+            resampled,
+            entry: -1,
+            current: false,
+            ready: false,
+            last: Position::default(),
+        })
     }
 
     pub fn set_volume(&self, level: Level) {
@@ -125,15 +142,13 @@ impl Video {
     /// Where the sound goes and how: a film goes on while it moves.
     pub fn set_sound(&self, mix: &Mix) {
         let delay = format!("{:.3}", mix.delay);
-        for (name, value) in [
-            ("audio-device", mix.device.as_str()),
-            ("audio-channels", mix.channels),
-            ("audio-spdif", &mix.spdif),
-            ("audio-delay", &delay),
-            ("af", &mix.filters),
-        ] {
+        for (name, value) in
+            [("audio-device", mix.device.as_str()), ("audio-channels", mix.channels), ("audio-delay", &delay), ("af", &mix.filters)]
+        {
             self.mpv.command(&["set", name, value]);
         }
+        self.spdif.replace(mix.spdif.clone());
+        self.passthrough();
     }
 
     pub fn set_subtitle_style(&self, style: &SubtitleStyle) {
@@ -148,6 +163,14 @@ impl Video {
 
     pub fn set_speed(&self, speed: f64) {
         self.mpv.command(&["set", "speed", &speed.to_string()]);
+        self.resampled.set(speed != 1.0);
+        self.passthrough();
+    }
+
+    /// Sound sent as it is to the amplifier cannot change speed, so it is decoded here meanwhile.
+    fn passthrough(&self) {
+        let spdif = self.spdif.borrow();
+        self.mpv.command(&["set", "audio-spdif", if self.resampled.get() { "" } else { &spdif }]);
     }
 
     /// Crops the picture to fill the screen instead of leaving black bars.

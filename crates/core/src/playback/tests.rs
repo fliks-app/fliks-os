@@ -21,6 +21,8 @@ struct Server {
     transcode: AtomicBool,
     refuse: Mutex<Option<(u16, &'static str)>>,
     signed_out: AtomicBool,
+    /// The state route answers as a server that is away.
+    away: AtomicBool,
 }
 
 impl Server {
@@ -54,6 +56,7 @@ fn server(name: &str) -> (Arc<Server>, Arc<Client>) {
             "/api/media/5" => (200, MEDIA.into()),
             "/api/media/5/subtitles" => (200, SUBS.into()),
             "/api/auth/stream-token" => (201, r#"{"streamToken":"st","expiresAt":1}"#.into()),
+            "/api/playback/media/5/state" if state.away.load(Ordering::SeqCst) => (502, "{}".into()),
             "/api/playback/media/5/state" => {
                 let lost = state.lost.swap(false, Ordering::SeqCst);
                 let superseded = state.superseded.load(Ordering::SeqCst);
@@ -596,5 +599,24 @@ fn it_hands_over_the_chapters_and_the_versions() {
         [(0.0, Some("One".into())), (70.0, None)]
     );
     assert_eq!(info.versions, [Version { file_id: 9, label: "#9".into() }]);
+    cleanup(&client);
+}
+
+#[test]
+fn a_position_the_server_missed_is_sent_once_it_is_back() {
+    let (server, client) = server("late");
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    report(&mut m, 200.0, false, Instant::now());
+    server.away.store(true, Ordering::SeqCst);
+    m.finish();
+    let missed = server.beats();
+    server.away.store(false, Ordering::SeqCst);
+    let limit = Instant::now() + Duration::from_secs(10);
+    while server.beats() == missed || server.beat()["playedAt"].is_null() {
+        assert!(Instant::now() < limit, "never sent");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(server.beat()["positionSeconds"], 200.0);
     cleanup(&client);
 }
