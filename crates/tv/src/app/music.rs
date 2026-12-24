@@ -74,10 +74,9 @@ impl App {
         if let Some(playing) = &self.cx.music {
             queue.repeat = playing.music.queue().repeat;
         }
-        self.close_player();
         // Whatever is asked to play meanwhile wins.
         let asked = self.cx.sought.mark();
-        self.after_closing(move |a| {
+        self.close_player_then(move |a| {
             if a.cx.sought.awaits(asked) {
                 a.start_music(queue, Start::default(), None);
             }

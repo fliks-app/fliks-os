@@ -143,9 +143,9 @@ impl App {
         self.close_player_then(|_| {});
     }
 
-    /// `then` runs once the server has released the session, at once without one.
+    /// `then` runs once the server has released this session and those closed before it.
     pub fn close_player_then(&mut self, then: impl FnOnce(&mut App) + Send + 'static) {
-        let Some(mut session) = self.playing.take() else { return then(self) };
+        let Some(mut session) = self.playing.take() else { return self.after_closing(then) };
         self.write_choices(Duration::ZERO);
         self.cx.sought.give_up(session.asked.take());
         self.video.close();
@@ -171,7 +171,7 @@ impl App {
             }
             None => {
                 self.return_once_closed(closed);
-                then(self);
+                self.after_closing(then);
             }
         }
     }
