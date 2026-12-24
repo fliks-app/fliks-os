@@ -6,9 +6,11 @@ echo "=== failed units"; systemctl list-units --failed --no-pager --plain
 echo "=== failed logs"; for u in $(systemctl list-units --failed --plain --no-legend | awk "{print \$1}"); do journalctl -b --no-pager -o cat -u $u | tail -8; done
 echo "=== ordering cycles"; journalctl -b --no-pager | grep -i 'ordering cycle' || echo none
 echo "=== app"; systemctl is-active fliks-app; ps -o user,group,args | grep -E "[s]leep|[f]liks"; cat /etc/fliks-device; grep -E 'Groups|CapEff' /proc/"$(systemctl show -P MainPID fliks-app)"/status
-echo "=== services"; for u in NetworkManager bluetooth bluealsa dbus polkit systemd-timesyncd fliks-data fliks-confirm fliks-update.path fliks-trial.timer; do echo "$u $(systemctl is-active $u)"; done
+echo "=== services"; for u in NetworkManager bluetooth bluealsa dbus polkit systemd-timesyncd fliks-data fliks-confirm fliks-update.path fliks-erase.path fliks-trial.timer; do echo "$u $(systemctl is-active $u)"; done
 echo "=== mounts"; grep -E ' (/|/data|/var|/var/lib/bluetooth|/var/lib/NetworkManager|/etc/NetworkManager/system-connections|/var/lib/systemd/timesync) ' /proc/mounts
 echo "=== size"; df -h /data; grep -c . /proc/partitions
+echo "=== partitions (MB)"; for p in /dev/disk/by-partlabel/*; do n=$(basename "$(readlink -f "$p")"); echo "${p##*/} $(($(cat "/sys/class/block/$n/size") / 2048))"; done
+echo "=== data"; cat /run/fliks-data.state 2>/dev/null || echo sound; grep -E ' /data ' /proc/mounts; cat /etc/fliks/release; ls /etc/fliks
 echo "=== root is read-only"; touch /usr/x 2>&1
 echo "=== rights of fliks"
 as() { su -s /bin/sh fliks -c "$1" 2>&1; }
@@ -23,16 +25,18 @@ echo "=== update on the real partitions"
 (
 	t=$(mktemp -d); cd $t || exit; mkdir etc etc/fliks dt work
 	openssl ecparam -name prime256v1 -genkey -noout -out key; openssl ec -in key -pubout -out etc/fliks/update.pub 2>/dev/null
-	cp /etc/fliks-device etc/; echo VERSION=0.1.0 > etc/fliks/release
+	cp /etc/fliks-device etc/; printf 'VERSION=0.1.0\nVARIANT=release\n' > etc/fliks/release
 	for f in boot-a.vfat boot-b.vfat root.squashfs; do head -c 3000000 /dev/urandom > $f; done
-	{ printf 'model=pi4\nversion=0.2.0\n'; sha256sum boot-a.vfat boot-b.vfat root.squashfs; } > manifest
+	gzip boot-a.vfat boot-b.vfat
+	{ printf 'format=1\nkind=os\nvariant=release\nmodel=pi4\nversion=0.2.0\n'; sha256sum boot-a.vfat.gz boot-b.vfat.gz root.squashfs; } > manifest
 	openssl dgst -sha256 -sign key -out manifest.sig manifest
-	tar -cf b.tar manifest manifest.sig boot-a.vfat boot-b.vfat root.squashfs
+	tar -cf b.tar manifest manifest.sig boot-a.vfat.gz boot-b.vfat.gz root.squashfs
 	printf '\000\000\000\002' > dt/partition; printf '\000\000\000\000' > dt/tryboot
 	export FLIKS_ETC=$t/etc FLIKS_DT=$t/dt FLIKS_WORK=$t/work FLIKS_REBOOT="echo REBOOT"
 	fliks-update install $t/b.tar 2>&1
 	printf '\000\000\000\003' > dt/partition; printf '\000\000\000\001' > dt/tryboot
 	fliks-update confirm 2>&1
+	cat work/state
 	head -c 80 /dev/disk/by-partlabel/select >/dev/null; grep -a -A0 -m3 boot_partition /dev/disk/by-partlabel/select
 )
 echo "=== crash loop"

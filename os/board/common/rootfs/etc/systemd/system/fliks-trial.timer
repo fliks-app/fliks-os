@@ -1,8 +1,8 @@
 [Unit]
-Description=Give up on an update that never started the app
+Description=Give up on an update that does not work
 
 [Timer]
-OnBootSec=3min
+OnBootSec=5min
 AccuracySec=1s
 
 [Install]

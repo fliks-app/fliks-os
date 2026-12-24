@@ -1,5 +1,5 @@
 [Unit]
-Description=Keep the update that just started
+Description=Keep the update that just started, once it works
 After=fliks-data.service
 
 [Service]
