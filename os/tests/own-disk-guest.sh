@@ -35,6 +35,7 @@ case $phase in
 	on_card /data
 	twin_again
 	update_check
+	: "${update:?}"
 	slot=$(grep -a -m1 '^boot_partition=' /dev/mmcblk0p1)
 	want "the slot kept, on the card" boot_partition=3 "$slot"
 	want "the system written, on the card" "$(echo "$update" | sed -n 's/^wrote: //p' | head -n 1)" "$(head -c 3000000 /dev/mmcblk0p5 | sha256sum)"
