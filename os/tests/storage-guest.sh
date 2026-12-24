@@ -98,6 +98,15 @@ case $(call Disks) in *"${ext4##*/}"*) fail "ejected, still listed" ;; *) echo "
 call SetWritable sb "${ntfs##*/}" false
 ! touch "$ntfs/y" 2>/dev/null || fail "NTFS is still writable"
 
+echo "=== a USB controller that dies"
+before=$(count)
+# Its registers no longer answer, as after a drop of the voltage.
+controller=$(basename "$(readlink -f /sys/bus/usb/devices/usb1/..)")
+printf '\000\000' | dd of="/sys/bus/pci/devices/$controller/config" bs=1 seek=4 conv=notrunc 2>/dev/null
+until_ok 60 'grep -q result=ok /run/fliks-usb.state' || { fail "not started again"; journalctl -k -b --no-pager -o cat | tail -15; }
+cat /run/fliks-usb.state
+until_ok 40 '[ "$(count)" -ge "$before" ] && [ "$before" != 0 ]' && echo "ok   its $before disks are back" || fail "disks after it: $(ls /media/usb)"
+
 echo "=== network folders"
 until_ok 60 'ip route | grep -q default' || fail "no network"
 add() { call AddShare ssssssb "$@"; }

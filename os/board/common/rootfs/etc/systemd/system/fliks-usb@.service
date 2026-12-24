@@ -1,0 +1,10 @@
+[Unit]
+Description=Start the USB controller %i again
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/fliks-usb %i
+NoNewPrivileges=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+ReadWritePaths=/run
