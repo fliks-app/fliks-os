@@ -39,12 +39,12 @@ use fliks_core::keyboard::{Event, Keyboard};
 use fliks_core::models::{Kind, Library, Media};
 use fliks_core::music::queue::{Queue, Song};
 use fliks_core::remote::Asked;
+use fliks_system::audio;
 use fliks_system::input;
 use fliks_system::remotes::{DeviceId, UserMaps};
 use slint::{ComponentHandle, Timer, TimerMode, Weak};
 
 pub use address::AddressPage;
-#[allow(unused_imports)] // For the settings sections to come.
 pub use choice::{ChoicePage, choice};
 pub use code::CodePage;
 pub use grid::GridPage;
@@ -105,12 +105,13 @@ pub enum Cmd {
     /// What the entry page on top typed, for the page below.
     Entered(String),
     /// What the choice page on top picked, for the page below.
-    #[allow(dead_code)] // Built by `ChoicePage`, unused until a section opens one.
     Chosen(usize),
     /// Asks before an account leaves this device: `None` is the one in use.
     AskSignOut(Option<Account>),
     /// Someone was chosen.
     Watch(Account),
+    /// The output of the sound, or how it is mixed, changed.
+    Sound,
 }
 
 /// The music being looked up; whatever else is asked to play makes its answer late.
@@ -203,6 +204,8 @@ pub struct Cx {
     /// The last button a remote sent, and the remotes that sent one.
     pub last: RemoteKey,
     pub heard: Vec<DeviceId>,
+    /// Where the sound goes, for films, music and the volume alike.
+    pub sound: audio::Sound,
 }
 
 impl Cx {

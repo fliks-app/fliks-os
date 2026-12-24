@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use fliks_system::audio;
 use fliks_system::bluetooth::{self as bt, Device, Kind, Step};
 use fliks_system::input;
 use fliks_system::network::{self as net, Address, Connected, Ethernet, Ip, Link, Nearby, Security, Wifi};
@@ -113,6 +114,22 @@ impl System for Fake {
 
     fn h264_4k(&self) -> bool {
         !self.real_input
+    }
+
+    fn outputs(&self, _hdmi: Option<u32>) -> Vec<audio::Output> {
+        let tv = audio::Output {
+            id: "tv".into(),
+            kind: audio::Kind::Tv,
+            name: String::new(),
+            // A PC's own output: nothing here names a card.
+            device: "auto".into(),
+            passthrough_device: "auto".into(),
+            channels: Some(6),
+            formats: vec!["ac3", "eac3", "dts"],
+        };
+        let headsets = self.lock().devices.iter().filter(|d| d.kind == Kind::Headphones && d.connected).cloned().collect::<Vec<_>>();
+        let headsets = headsets.into_iter().map(|d| audio::Output { device: "auto".into(), ..audio::headset(&d.address, d.name) });
+        std::iter::once(tv).chain(headsets).collect()
     }
 
     fn network(&self) -> Result<net::State, net::Error> {
