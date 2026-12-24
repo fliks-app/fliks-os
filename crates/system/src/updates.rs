@@ -10,6 +10,8 @@ pub struct Updates {
     pub status: PathBuf,
     /// The last version `fliks-update` tried.
     pub result: PathBuf,
+    /// There while `fliks-update` installs.
+    pub installing: PathBuf,
     pub release: PathBuf,
 }
 
@@ -19,6 +21,7 @@ impl Default for Updates {
             flags: "/data/fliks/update".into(),
             status: "/run/fliks-fetch/status".into(),
             result: "/data/update/state".into(),
+            installing: "/run/fliks-update.installing".into(),
             release: "/etc/fliks/release".into(),
         }
     }
@@ -93,7 +96,11 @@ impl Updates {
         let read = |path: &PathBuf| fs::read_to_string(path).unwrap_or_default();
         Update {
             installed: value(&read(&self.release), "VERSION").unwrap_or_default().into(),
-            state: if self.flags.join("bundle.tar").exists() { State::Installing } else { state(&read(&self.status)) },
+            state: if self.flags.join("bundle.tar").exists() || self.installing.exists() {
+                State::Installing
+            } else {
+                state(&read(&self.status))
+            },
             returned: value(&read(&self.result), "result") == Some("returned"),
             automatic: !self.flags.join("off").exists(),
             beta: read(&self.flags.join("channel")).trim() == "beta",
@@ -151,14 +158,21 @@ mod tests {
     #[test]
     fn flags_are_files() {
         let root = std::env::temp_dir().join(format!("fliks-updates-{}", std::process::id()));
-        let updates =
-            Updates { flags: root.join("update"), status: root.join("status"), result: root.join("state"), release: root.join("release") };
+        let updates = Updates {
+            flags: root.join("update"),
+            status: root.join("status"),
+            result: root.join("state"),
+            installing: root.join("installing"),
+            release: root.join("release"),
+        };
         updates.set_automatic(true).unwrap();
         assert!(updates.read().automatic && !updates.read().beta);
         updates.set_automatic(false).unwrap();
         updates.set_beta(true).unwrap();
         let read = updates.read();
         assert!(!read.automatic && read.beta && updates.flags.join("check").exists());
+        fs::write(&updates.installing, "").unwrap();
+        assert_eq!(updates.read().state, State::Installing);
         fs::remove_dir_all(root).unwrap();
     }
 }

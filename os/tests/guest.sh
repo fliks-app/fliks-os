@@ -50,7 +50,7 @@ update=$(
 	export FLIKS_ETC=$t/etc FLIKS_DT=$t/dt FLIKS_WORK=$t/work FLIKS_REBOOT="echo REBOOT"
 	fliks-update install $t/b.tar 2>&1
 	printf '\000\000\000\003' > dt/partition; printf '\000\000\000\001' > dt/tryboot
-	fliks-update confirm 2>&1
+	timeout 300 fliks-update confirm 2>&1
 	cat work/state
 	grep -a -m3 boot_partition /dev/disk/by-partlabel/select
 )

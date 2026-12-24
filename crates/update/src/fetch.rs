@@ -37,6 +37,8 @@ pub struct Config {
     pub app_run: PathBuf,
     /// There while `/data` is damaged: the updater then refuses every bundle.
     pub damaged: PathBuf,
+    /// There while `fliks-update` installs.
+    pub installing: PathBuf,
     pub url: String,
 }
 
@@ -49,6 +51,7 @@ impl Default for Config {
             run: "/run/fliks-fetch".into(),
             app_run: "/run/fliks".into(),
             damaged: "/run/fliks-data.state".into(),
+            installing: "/run/fliks-update.installing".into(),
             url: "https://os.fliks.media".into(),
         }
     }
@@ -332,7 +335,11 @@ pub fn step(cfg: &Config, now: &Now) -> io::Result<()> {
     let result = read(&cfg.result);
     let trial = values(&result).contains_key("version") && !values(&result).contains_key("result");
     // The updater has a bundle, or the running version is not settled.
-    let done = if update.join("bundle.tar").exists() || trial { Ok(()) } else { advance(cfg, now, &mut mem, check || retry || pressed) };
+    let done = if update.join("bundle.tar").exists() || cfg.installing.exists() || trial {
+        Ok(())
+    } else {
+        advance(cfg, now, &mut mem, check || retry || pressed)
+    };
     mem.save(cfg)?;
     done
 }
