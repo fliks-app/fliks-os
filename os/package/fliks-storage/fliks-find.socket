@@ -6,7 +6,8 @@ ListenStream=/run/fliks-find.sock
 SocketUser=fliks
 SocketMode=0600
 Accept=yes
-MaxConnections=2
+# An answer no longer waited for still takes its time.
+MaxConnections=8
 
 [Install]
 WantedBy=sockets.target

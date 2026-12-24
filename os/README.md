@@ -131,7 +131,7 @@ had dropped in the minute before, `count`, and `at`, the uptime.
 
 `fliks-find` (`crates/find`) finds the machines that share folders, by mDNS and WS-Discovery, and lists those folders. One question on
 `/run/fliks-find.sock`, open to `fliks` alone, one answer, then it ends. It reads what any machine sends, so it runs as nobody, with
-nothing but the network. `smb2` is pinned: its source is read again before each new version.
+nothing but the network. A folder is kept by the address of its machine: give a NAS a fixed one in the router. `smb2` is pinned: its source is read again before each new version.
 
 Only root and `fliks` may call `fliks-storage`, on the system bus: `media.fliks.Storage`, object
 `/media/fliks/Storage`.

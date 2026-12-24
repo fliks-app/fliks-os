@@ -15,6 +15,8 @@ use crate::{AppWindow, Note, Row, RowIcon, RowKind, Screen, Sub, Title, notes};
 
 /// Searches without an answer before the page says so: about five seconds.
 const EMPTY_ROUNDS: u32 = 2;
+/// A network that names more is playing tricks.
+const MACHINES: usize = 64;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Item {
@@ -85,6 +87,7 @@ impl SharesPage {
                 None => self.machines.push(machine),
             }
         }
+        self.machines.truncate(MACHINES);
         self.place();
     }
 
@@ -121,6 +124,10 @@ impl SharesPage {
 
     /// Refused: as a guest, the name is missing; else the name or the password is wrong.
     fn denied(&mut self, cx: &mut Cx) {
+        // Nothing to come back to under the typing page but the machines.
+        if self.folders.is_empty() {
+            self.leave();
+        }
         if self.wanted.user.is_empty() {
             self.type_in(Asking::User, "", Note::None, cx);
         } else {
@@ -133,6 +140,8 @@ impl SharesPage {
         self.attempt += 1;
         let (attempt, sys, share) = (self.attempt, cx.sys.clone(), self.wanted.clone());
         if share.path.is_empty() {
+            self.open = self.machines.iter().find(|m| m.address == share.host).cloned();
+            self.place();
             cx.run(
                 move || (sys.folders(&share.host, &share.user, &share.password), sys.shares()),
                 move |page: &mut Self, cx, (folders, shares)| {
@@ -174,9 +183,10 @@ impl SharesPage {
         (self.doing, self.note) = (false, Note::None);
         match result {
             Ok(()) => cx.cmds.push(Cmd::Back),
-            Err(Problem::Denied) => self.denied(cx),
+            // NFS knows addresses, not names: there is nobody else to be.
+            Err(Problem::Denied) if !self.wanted.nfs => self.denied(cx),
             // The machine named this folder itself: what fails is the machine.
-            Err(Problem::Unreachable | Problem::NotFound | Problem::Failed) if self.open.is_some() => {
+            Err(Problem::Denied | Problem::Unreachable | Problem::NotFound | Problem::Failed) if self.open.is_some() => {
                 self.wrong = self.cursor.current().cloned().map(|item| (item, Sub::Unreachable));
             }
             Err(problem) => self.note = notes::storage(problem),
@@ -198,10 +208,7 @@ impl SharesPage {
     fn press(&mut self, item: Item, cx: &mut Cx) {
         match item {
             Item::Machine(address) => {
-                let Some(machine) = self.machines.iter().find(|m| m.address == address).cloned() else { return };
                 self.wanted = NewShare { host: address, ..NewShare::default() };
-                self.open = Some(machine);
-                self.place();
                 self.ask(cx);
             }
             Item::Folder(folder) => {
@@ -296,9 +303,9 @@ impl Page for SharesPage {
             }
             Asking::Path => {
                 self.wanted.path = text;
-                self.ask(cx);
+                self.type_in(Asking::User, "", Note::None, cx);
             }
-            // Still a guest: what was refused is asked again.
+            // As a guest.
             Asking::User if text.is_empty() => self.ask(cx),
             Asking::User => {
                 self.wanted.user = text;
