@@ -127,6 +127,8 @@ pub struct PhonePage {
     ticks: u32,
     /// Opened from another page, which leaving goes back to.
     again: bool,
+    /// The remote page was opened for a keyboard: once, so that Back stays here.
+    handed_over: bool,
 }
 
 impl PhonePage {
@@ -158,6 +160,7 @@ impl PhonePage {
             remote: RemoteSearch::default(),
             ticks: 0,
             again: false,
+            handed_over: false,
         }
     }
 
@@ -243,6 +246,10 @@ impl PhonePage {
             if !matches!(self.view(), PhoneView::Waiting | PhoneView::Stopped) {
                 // The search would get in the phone's way.
                 self.remote.stop();
+            } else if !self.again && !self.handed_over && self.remote.keyboard_near {
+                // Only the remote page takes a new keyboard, and no button leads there yet.
+                self.handed_over = true;
+                return self.leave(cx);
             } else if self.ticks % 4 == 1 {
                 self.remote.poll::<Self>(cx);
             }

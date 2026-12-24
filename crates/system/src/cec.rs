@@ -67,8 +67,7 @@ enum Command {
     Wake,
     /// Says the box is what plays, without turning the TV on; `false` only if the TV showed it last.
     Claim(bool),
-    /// `false` when nobody asked: only a TV that named the box since it took the screen goes off.
-    Off(bool),
+    Off,
     Volume(Key),
 }
 
@@ -83,8 +82,6 @@ struct State {
     active: AtomicBool,
     /// A volume button is on its way: a held one must not queue up.
     volume: AtomicBool,
-    /// The TV or the amplifier has named the box since it took the screen.
-    shown: AtomicBool,
     /// When the box last took the screen, or the TV last showed a sign of life.
     claimed: Mutex<Option<Instant>>,
 }
@@ -109,20 +106,13 @@ impl State {
             Some(true) => {
                 // A slow TV shows the box long after it was asked to.
                 self.claiming();
-                self.shown.store(true, Ordering::SeqCst);
                 self.active.store(true, Ordering::SeqCst);
             }
             Some(false) => return self.active.swap(false, Ordering::SeqCst) && self.settled(),
-            // A TV passes its buttons to who it shows.
-            None if rest.first() == Some(&KEY_PRESSED) && matches!(from, TV | AUDIO) => self.shown.store(true, Ordering::SeqCst),
             None if rest == [REQUEST_ACTIVE_SOURCE] => self.claiming(),
             None => {}
         }
         false
-    }
-
-    fn may_turn_off(&self, asked: bool) -> bool {
-        self.active.load(Ordering::SeqCst) && (asked || self.shown.load(Ordering::SeqCst))
     }
 }
 
@@ -147,12 +137,7 @@ impl Cec {
 
     /// Turns the TV off, only if it shows the box.
     pub fn off(&self) {
-        let _ = self.0.send(Command::Off(true));
-    }
-
-    /// `off` with nobody asking: in doubt the TV is left alone.
-    pub fn off_if_shown(&self) {
-        let _ = self.0.send(Command::Off(false));
+        let _ = self.0.send(Command::Off);
     }
 
     /// Dropped while the previous one is still being sent.
@@ -179,7 +164,6 @@ pub fn start(adapter: Arc<dyn Adapter>) -> (Cec, Receiver<Event>) {
             match command {
                 Command::Claim(anyway) => {
                     shared.claiming();
-                    shared.shown.store(false, Ordering::SeqCst);
                     if anyway {
                         wait(bus.as_ref());
                     }
@@ -188,14 +172,13 @@ pub fn start(adapter: Arc<dyn Adapter>) -> (Cec, Receiver<Event>) {
                         shared.active.store(true, Ordering::SeqCst);
                     }
                 }
-                Command::Off(asked) => {
-                    if shared.may_turn_off(asked) {
+                Command::Off => {
+                    if shared.active.load(Ordering::SeqCst) {
                         off(bus.as_ref());
                     }
                 }
                 Command::Wake => {
                     shared.claiming();
-                    shared.shown.store(false, Ordering::SeqCst);
                     wait(bus.as_ref());
                     wake(bus.as_ref());
                     shared.claiming();
@@ -534,15 +517,9 @@ mod tests {
         assert!(!heard(&elsewhere), "it was elsewhere already");
         state.active.store(true, Ordering::SeqCst);
         assert!(!heard(&[0x4f, 0x82, 0x10, 0x00]), "the box's own message");
-        assert!(state.may_turn_off(true) && !state.may_turn_off(false), "taking the screen is not being shown");
         assert!(heard(&elsewhere));
         assert!(!heard(&[0x0f, 0x86, 0x21, 0x00]), "back");
-        assert!(state.may_turn_off(false));
         assert!(!heard(&elsewhere), "the TV has just shown the box: it is settling");
-        state.shown.store(false, Ordering::SeqCst);
-        state.active.store(true, Ordering::SeqCst);
-        assert!(!heard(&[0x04, 0x44, 0x01]));
-        assert!(state.may_turn_off(false), "its buttons come to the box");
     }
 
     #[test]

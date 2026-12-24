@@ -29,6 +29,8 @@ pub struct RemoteSearch {
     pub unattended: bool,
     /// The page names what it pairs and is about remotes: a new keyboard may be one.
     pub keyboards: bool,
+    /// A keyboard held close asks to be paired: it may be the remote.
+    pub keyboard_near: bool,
     /// Times a remote on the air refused its pairing.
     refused: u32,
     attempt: u32,
@@ -45,10 +47,14 @@ fn pick(devices: &[Device], failures: usize, unattended: bool, keyboards: bool) 
     let known = known(devices);
     let allowed = |d: &Device| !unattended || if known { d.paired && d.seen } else { d.near };
     let new = keyboards && !unattended;
-    let remote = |d: &Device| d.kind == Kind::Remote || d.kind == Kind::Keyboard && (d.paired || new && d.near);
+    let remote = |d: &Device| d.kind == Kind::Remote || d.kind == Kind::Keyboard && d.paired || new && new_keyboard(d);
     let mut remotes: Vec<_> = devices.iter().filter(|d| remote(d) && !d.ready && allowed(d)).collect();
     remotes.sort_by_key(|d| (d.kind != Kind::Remote, d.paired));
     remotes.get(failures.checked_rem(remotes.len())?).map(|&d| d.clone())
+}
+
+fn new_keyboard(d: &Device) -> bool {
+    d.kind == Kind::Keyboard && !d.paired && !d.ready && d.near
 }
 
 /// Whether the box has a remote, also one that says it is a keyboard.
@@ -97,6 +103,7 @@ impl RemoteSearch {
                     Err(e) => return search.note = notes::bluetooth(&e),
                 };
                 search.wanted = wanted;
+                search.keyboard_near = wanted && !search.unattended && state.devices.iter().any(new_keyboard);
                 search.note = if wanted { Note::Searching } else { Note::None };
                 let found = pick(&state.devices, search.failures, search.unattended, search.keyboards);
                 if let Some(remote) = found.filter(|_| wanted) {
@@ -189,6 +196,7 @@ mod tests {
         assert_eq!([0, 1].map(|n| pick(&all, n, false, true).unwrap().address), ["new", "keys"]);
         assert!(pick(&[keyboard(false)], 0, false, true).is_none() && pick(&[keyboard(true)], 0, true, true).is_none());
         assert!(pick(&[keyboard(true)], 0, false, false).is_none(), "not from the phone page");
+        assert!(new_keyboard(&keyboard(true)) && !new_keyboard(&keyboard(false)), "which sends it to the remote page");
         // Once paired it is the box's remote: taken back when heard, and no new one in its place.
         let mine = Device { paired: true, seen: true, ..keyboard(false) };
         assert!(known(std::slice::from_ref(&mine)));

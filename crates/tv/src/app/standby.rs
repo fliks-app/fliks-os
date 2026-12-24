@@ -167,7 +167,8 @@ impl App {
             && sleep_due(self.cx.prefs.settings.power.sleep_idle, plays, quiet(now, self.standby.busy, self.standby.played))
             && !self.stays_up()
         {
-            self.sleep_by_itself();
+            // The TV is told nothing: it may show something else without having said so.
+            self.sleep();
             return true;
         }
         let standby = &mut self.standby;
@@ -252,14 +253,6 @@ impl App {
         self.sleep();
         if self.standby.asleep && self.cx.prefs.settings.power.wake_tv {
             self.standby.cec.off();
-        }
-    }
-
-    /// Nobody asked: the TV is told to go off only if it said it shows the box.
-    fn sleep_by_itself(&mut self) {
-        self.sleep();
-        if self.standby.asleep && self.cx.prefs.settings.power.wake_tv {
-            self.standby.cec.off_if_shown();
         }
     }
 
