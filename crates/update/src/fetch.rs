@@ -20,6 +20,8 @@ const UNPACK: u64 = 150 << 20;
 const SMALL: u64 = 64 << 10;
 /// Also how long a stalled line holds a step: the next one resumes.
 const WHOLE_DOWNLOAD: Duration = Duration::from_secs(15 * 60);
+/// A server that stalls here must not outlast the trial of a new system.
+const MANIFEST_DOWNLOAD: Duration = Duration::from_secs(60);
 /// After a download that got nowhere.
 const HOLD: u64 = 3600;
 
@@ -126,17 +128,17 @@ impl<'a> Device<'a> {
         req.call().ok()
     }
 
-    fn server_get(&self, file: &str, from: u64) -> Option<ureq::http::Response<ureq::Body>> {
-        self.server.as_ref()?.download(&format!("/api/box/update/{}", self.path(file)), from, WHOLE_DOWNLOAD).ok()
+    fn server_get(&self, file: &str, from: u64, whole: Duration) -> Option<ureq::http::Response<ureq::Body>> {
+        self.server.as_ref()?.download(&format!("/api/box/update/{}", self.path(file)), from, whole).ok()
     }
 
     /// The signed manifest of one source: `None` if it does not answer.
     fn published(&self, server: bool) -> Option<(Vec<u8>, Vec<u8>)> {
         let get = |file: &str| {
             let res = if server {
-                self.server_get(file, 0)
+                self.server_get(file, 0, MANIFEST_DOWNLOAD)
             } else {
-                self.internet(&format!("{}/v1/{}", self.cfg.url, self.path(file)), 0, Duration::from_secs(60))
+                self.internet(&format!("{}/v1/{}", self.cfg.url, self.path(file)), 0, MANIFEST_DOWNLOAD)
             }?;
             let mut body = Vec::new();
             (res.status() == 200).then(|| res.into_body().into_reader().take(SMALL).read_to_end(&mut body).ok())??;
@@ -292,10 +294,14 @@ fn take(path: &Path) -> bool {
 
 /// One pass: check when due, download while idle, hand over after two idle hours.
 pub fn step(cfg: &Config, now: &Now) -> io::Result<()> {
+    let update = cfg.data.join("update");
     if cfg.damaged.exists() {
+        // Still taken: `fliks-fetch.path` restarts the service for as long as one is there.
+        for flag in ["check", "now", "retry"] {
+            take(&update.join(flag));
+        }
         return Ok(());
     }
-    let update = cfg.data.join("update");
     fs::create_dir_all(&update)?;
     fs::create_dir_all(&cfg.run)?;
     let mut mem = Memory::load(cfg);
@@ -443,7 +449,7 @@ fn fetch(b: &Device, m: &Manifest, part: &Path, app_failed: bool) -> Result<(), 
         if from == m.size {
             break;
         }
-        let res = if server { b.server_get("bundle", from) } else { b.internet(&m.url, from, WHOLE_DOWNLOAD) };
+        let res = if server { b.server_get("bundle", from, WHOLE_DOWNLOAD) } else { b.internet(&m.url, from, WHOLE_DOWNLOAD) };
         let Some(res) = res else { continue };
         let append = match res.status().as_u16() {
             206 => true,
