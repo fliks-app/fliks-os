@@ -42,6 +42,8 @@ pub struct Settings {
     pub match_rate: Option<bool>,
     /// The TV HDR was tried and kept on.
     pub hdr: Option<u64>,
+    /// Movements off, for those they make sick; a weak board has them off anyway.
+    pub reduce_motion: bool,
     /// What a newer version wrote, kept for when it comes back.
     #[serde(flatten)]
     pub other: serde_json::Map<String, Value>,

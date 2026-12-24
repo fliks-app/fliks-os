@@ -43,6 +43,7 @@ use fliks_core::keyboard::{Event, Keyboard};
 use fliks_core::models::{Kind, Library, Media};
 use fliks_core::music::queue::{Queue, Song};
 use fliks_core::remote::Asked;
+use fliks_screen::mpv::redact;
 use fliks_system::audio;
 use fliks_system::input;
 use fliks_system::remotes::{DeviceId, UserMaps};
@@ -69,7 +70,7 @@ use crate::first_start::Step;
 use crate::images::{Images, Spec};
 use crate::prefs::Prefs;
 use crate::system::System;
-use crate::{AppWindow, RemoteKey, Screen};
+use crate::{AppWindow, Motion, RemoteKey, Screen};
 
 /// Where the top bar leads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -428,6 +429,12 @@ impl Cx {
         self.run(move || work(&client), done);
     }
 
+    pub fn apply_motion(&self) {
+        let calm = self.sys.abilities().calm || self.prefs.settings.reduce_motion;
+        self.window.upgrade().iter().for_each(|w| w.global::<Motion>().set_calm(calm));
+        self.screen.iter().for_each(|s| s.set_calm(calm));
+    }
+
     pub fn save_prefs(&mut self) {
         if let Ok(mut name) = self.name.write() {
             *name = self.prefs.name().into();
@@ -461,7 +468,7 @@ impl Cx {
             Ok(data) => done(page, cx, data),
             Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
             Err(e) => {
-                eprintln!("page part not read: {e:?}");
+                eprintln!("page part not read: {}", redact(&format!("{e:?}")));
                 if e.passes() {
                     cx.cmds.push(Cmd::Partial);
                 }
@@ -567,7 +574,7 @@ impl App {
                     return self.cx.cmds.push(Cmd::SignIn);
                 }
                 if entry.failure == 0 {
-                    eprintln!("page load failed: {e:?}");
+                    eprintln!("page load failed: {}", redact(&format!("{e:?}")));
                 }
                 if !e.passes() {
                     entry.failure = 2;

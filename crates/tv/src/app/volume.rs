@@ -81,6 +81,10 @@ impl App {
     }
 
     pub fn set_level(&mut self, level: Level) {
+        // A bar would move and the sound would not.
+        if self.video.sends_sound_raw() {
+            return self.show_toast(6);
+        }
         (self.volume.level, self.volume.shown, self.volume.full) = (level, true, false);
         self.cx.sound.set_volume(level.value, &mut self.cx.prefs.settings.sound);
         self.video.set_volume(level);

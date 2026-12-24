@@ -47,6 +47,8 @@ pub struct Load {
     pub audio_language: Option<String>,
     /// Music: no picture, and this many decibels added.
     pub music: Option<f64>,
+    /// The file as it is: what it names is not followed.
+    pub direct: bool,
 }
 
 /// No `Debug`: the URL carries a token.
@@ -220,12 +222,19 @@ pub struct Source {
 }
 
 /// Another session holding one of the account's slots: `DELETE /api/stream/sessions/{sid}` frees it.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Busy {
     pub sid: String,
     pub device: String,
     pub title: Option<String>,
+}
+
+/// Its number, device and title stay out of the log.
+impl std::fmt::Debug for Busy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Busy")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -935,14 +944,18 @@ impl Machine {
     }
 
     /// The one asked for by hand, else the default for how the file is delivered.
-    fn choose_subtitle(&mut self, direct: bool) {
+    fn pick(&self, direct: bool) -> Option<usize> {
         let info = &self.info;
         let spoken = info.audio_index.and_then(|i| info.audio.get(i)?.language.as_deref());
         let saved = self.request.saved_subtitle.as_deref();
-        self.info.subtitle_index = match &self.request.subtitle {
+        match &self.request.subtitle {
             Some(asked) => asked.as_ref().and_then(|key| info.subtitles.iter().position(|s| s.key() == *key)),
             None => tracks::pick_subtitle(&info.subtitles, &self.request.prefs, spoken, saved, direct),
-        };
+        }
+    }
+
+    fn choose_subtitle(&mut self, direct: bool) {
+        self.info.subtitle_index = self.pick(direct);
     }
 
     /// Gives up the quality asked for; true when there was one.
@@ -1053,6 +1066,7 @@ impl Machine {
             paused: self.wanted_paused.unwrap_or(self.position.paused),
             audio_language: self.info.audio_index.and_then(|i| tracks::language(self.info.audio[i].language.as_deref())),
             music: self.request.track.map(|t| t.level),
+            direct: self.info.direct_play,
         };
         let subtitle = self.subtitle_source()?;
         eprintln!("player: answer");
@@ -1127,8 +1141,15 @@ impl Machine {
             Command::Seek(to) => self.target = Some(to),
             Command::Pause(paused) => self.wanted_paused = Some(paused),
             Command::Audio(index) => {
+                let old = self.pick(self.info.direct_play);
                 self.info.audio_index = Some(index);
                 self.due = true;
+                // The language habits follow the sound; a subtitle picked by hand stays.
+                let new = self.pick(self.info.direct_play);
+                if new != old && new != self.info.subtitle_index && self.sid.is_some() {
+                    self.info.subtitle_index = new;
+                    self.show_subtitle(now);
+                }
             }
             Command::Rate(rate) => {
                 self.due |= rate != self.rate;
@@ -1152,16 +1173,7 @@ impl Machine {
                 self.info.subtitle_index = index;
                 self.request.subtitle = Some(self.subtitle().map(Subtitle::key));
                 self.due = true;
-                let direct = self.info.direct_play;
-                let burn = self.subtitle().filter(|s| s.needs_burn_in(direct)).map(|s| s.id);
-                if burn != self.burned {
-                    self.reopen(now);
-                } else {
-                    match self.subtitle_source() {
-                        Ok(source) => self.update(Update::Subtitle(source, index)),
-                        Err(e) => self.fail(e),
-                    }
-                }
+                self.show_subtitle(now);
             }
             Command::Caps { caps, position } => {
                 let other = caps.hdr10 != self.caps.hdr10;
@@ -1177,6 +1189,19 @@ impl Machine {
                     self.reopen(now);
                 }
             }
+        }
+    }
+
+    /// Has the player show the chosen subtitle: a burn-in needs a new session.
+    fn show_subtitle(&mut self, now: Instant) {
+        let direct = self.info.direct_play;
+        let burn = self.subtitle().filter(|s| s.needs_burn_in(direct)).map(|s| s.id);
+        if burn != self.burned {
+            return self.reopen(now);
+        }
+        match self.subtitle_source() {
+            Ok(source) => self.update(Update::Subtitle(source, self.info.subtitle_index)),
+            Err(e) => self.fail(e),
         }
     }
 
