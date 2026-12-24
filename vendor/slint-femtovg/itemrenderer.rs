@@ -100,6 +100,8 @@ pub struct GLItemRenderer<'a, R: femtovg::Renderer + TextureImporter> {
     /// track the state manually since femtovg don't have accessor for its state
     state: Vec<State>,
     metrics: RenderingMetrics,
+    /// The item whose layer is being bounded.
+    whole_of: Option<ItemRc>,
 }
 
 fn append_rect_with_radius_to_path(
@@ -840,7 +842,23 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
     }
 
     fn get_current_clip(&self) -> LogicalRect {
-        self.state.last().unwrap().scissor
+        let mut clip = self.state.last().unwrap().scissor;
+        // Slint bounds a kept layer by the clip as it is made, then moves it: content no larger than
+        // the screen is rendered whole. Asked only when a layer is made.
+        if let Some(item) = &self.whole_of {
+            let all = i_slint_core::item_rendering::item_children_bounding_rect(
+                item,
+                &self.window().window_adapter(),
+            );
+            let screen = self.state[0].scissor.size;
+            if all.width() <= screen.width {
+                (clip.origin.x, clip.size.width) = (all.origin.x, all.size.width);
+            }
+            if all.height() <= screen.height {
+                (clip.origin.y, clip.size.height) = (all.origin.y, all.size.height);
+            }
+        }
+        clip
     }
 
     fn save_state(&mut self) {
@@ -1232,6 +1250,8 @@ impl<'a, R: femtovg::Renderer + TextureImporter> LayerRenderer<'a> for GLItemRen
         let size = layer_image.size().unwrap_or_default();
         let previous_render_target = self.current_render_target();
         let physical_origin = bounding_rect.origin.cast() * self.scale_factor;
+        // What is drawn into the layer is clipped as usual.
+        self.whole_of = None;
 
         self.save_state();
         *self.state.last_mut().unwrap() = State {
@@ -1306,6 +1326,7 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
                 current_render_target: render_target,
             }],
             metrics: RenderingMetrics { layers_created: Some(0), ..Default::default() },
+            whole_of: None,
         }
     }
 
@@ -1430,9 +1451,19 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
             })
     }
 
+    /// `render_layer`, with the layer's content reported as seen, see `get_current_clip`.
+    fn whole_layer(
+        &mut self,
+        item_rc: &ItemRc,
+    ) -> Option<(PhysicalPoint, <Self as LayerRenderer<'a>>::Image)> {
+        self.whole_of = Some(item_rc.clone());
+        let layer = i_slint_core::item_rendering::render_layer(self, item_rc);
+        self.whole_of = None;
+        layer
+    }
+
     fn render_and_blend_layer(&mut self, alpha_tint: f32, item_rc: &ItemRc) -> RenderingResult {
-        if let Some((layer_origin, layer_image)) =
-            i_slint_core::item_rendering::render_layer(self, item_rc)
+        if let Some((layer_origin, layer_image)) = self.whole_layer(item_rc)
             && let Some(layer_size) = layer_image.size()
         {
             let mut layer_path = femtovg::Path::new();
