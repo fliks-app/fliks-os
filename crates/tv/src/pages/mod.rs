@@ -110,7 +110,6 @@ pub enum Cmd {
     PhoneApproved(Approval),
     Home,
     ChangeServer,
-    /// Something shown on the root page was changed.
     Play(player::Target),
     /// Starts music and shows it; `None` when there is nothing to play.
     Listen(Option<Queue>),
