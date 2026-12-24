@@ -380,6 +380,13 @@ mod tests {
         session.start(client, caps, Prefs::default(), &kept, &memory, Status::default(), Load::default());
         assert_eq!(session.quality.as_deref(), Some("720p"));
         session.take().unwrap().shutdown();
+        // The one taken from the offer comes before it.
+        session.lowered = Some("480p".into());
+        let client = Arc::new(Client::open(dir.join("session.json")).unwrap());
+        let caps = DeviceCaps { name: "Box".into(), hdr10: false, h264_4k: false, hevc: true, max_bitrate: 0 };
+        session.start(client, caps, Prefs::default(), &kept, &memory, Status::default(), Load::default());
+        assert_eq!(session.quality.as_deref(), Some("480p"));
+        session.take().unwrap().shutdown();
         std::fs::remove_dir_all(dir).unwrap();
     }
 

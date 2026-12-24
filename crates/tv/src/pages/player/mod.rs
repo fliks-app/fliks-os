@@ -163,6 +163,8 @@ pub struct Session {
     offer: Option<Instant>,
     /// It was offered for this title: not again.
     offered: bool,
+    /// The lower quality taken from the offer, for this title only.
+    lowered: Option<String>,
 }
 
 impl Session {
@@ -209,13 +211,16 @@ impl Session {
             stalls: Stalls::default(),
             offer: None,
             offered: false,
+            lowered: None,
         }
     }
 
     /// Takes over what the previous session of the same sitting had.
     pub fn continues(&mut self, old: &Session) {
         (self.speed, self.zoom, self.watching, self.stats) = (old.speed, old.zoom, old.watching, old.stats);
-        self.offered = old.offered && old.target == self.target;
+        if old.target == self.target {
+            (self.offered, self.lowered) = (old.offered, old.lowered.clone());
+        }
     }
     #[allow(clippy::too_many_arguments)]
     pub fn start(
@@ -230,7 +235,7 @@ impl Session {
     ) {
         let Picks { audio, subtitle, .. } = memory.get(&key(&client, self.target.media));
         self.start_at = load.at;
-        self.quality = habits.quality.clone();
+        self.quality = self.lowered.clone().or_else(|| habits.quality.clone());
         let request = Request {
             wake: Some(|| drop(slint::invoke_from_event_loop(|| crate::app::with(crate::app::App::player_tick)))),
             media_id: self.target.media,
@@ -509,6 +514,7 @@ impl Session {
                 self.offer = None;
                 // For this film only: what the list would keep for later ones is dropped.
                 self.choose(Menu::Quality, row?, client, memory, video);
+                self.lowered = self.quality.clone();
             }
             Action::Open(menu) => {
                 let current = self.choices().iter().position(|c| c.current).unwrap_or(0);
@@ -709,7 +715,7 @@ impl Session {
     fn pick_quality(&mut self, row: usize, rungs: &[Quality]) -> Leave {
         let quality = row.checked_sub(1).and_then(|i| rungs.get(i)).map(|q| q.id.clone());
         self.reopening = quality != self.quality;
-        self.quality = quality;
+        (self.quality, self.lowered) = (quality, None);
         if let Some(playback) = &mut self.playback {
             playback.select_quality(self.quality.clone());
         }
@@ -900,13 +906,16 @@ mod tests {
     fn a_title_is_offered_a_lower_quality_once() {
         let target = Target { media: 1, episode: Some(2) };
         let mut old = Session::new(1, target);
-        old.offered = true;
+        (old.offered, old.lowered) = (true, Some("480p".into()));
         let mut again = Session::new(2, target);
         again.continues(&old);
-        assert!(again.offered, "a retry of the same one");
+        assert!(again.offered, "a retry or another version of the same one");
+        assert_eq!(again.lowered.as_deref(), Some("480p"));
         let mut next = Session::new(3, Target { media: 1, episode: Some(3) });
         next.continues(&old);
-        assert!(!next.offered);
+        assert!(!next.offered && next.lowered.is_none());
+        again.pick_quality(0, &[]);
+        assert!(again.lowered.is_none(), "a pick from the list replaces it");
     }
 
     #[test]

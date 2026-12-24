@@ -295,14 +295,20 @@ impl App {
         all
     }
 
-    /// `keep_up` for a button of a device: its repeats and release go with it, and the saver too.
+    /// `keep_up` for a button of a device: true when nothing else has to act on it.
     pub(super) fn called_off(&mut self, device: DeviceId, code: u16, key: Option<Key>) -> bool {
-        let all = self.keep_up(key);
-        if all {
+        // `stirs` would only wake the picture with it.
+        let off = self.standby.warned && self.standby.saver && key == Some(Key::Power);
+        if self.keep_up(key) {
             self.wake();
-            self.standby.waking = Some((device, code));
+        } else if off {
+            self.sleep_by_choice();
+        } else {
+            return false;
         }
-        all
+        // Its repeats and release go with it.
+        self.standby.waking = Some((device, code));
+        true
     }
 
     /// The box's picture, off while it sleeps.
