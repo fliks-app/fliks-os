@@ -402,15 +402,14 @@ impl GridPage {
         cx.spawn(
             move |c| c.get::<Paged<Media>>(&path),
             move |page: &mut Self, cx, found| {
-                let wanted = page.wants(number, cx.id == cx.top);
+                let wanted = page.wants(number, cx);
                 // The count was that of the filter before: once more, within the new one.
                 if let Ok(found) = &found
                     && wanted
                     && again
-                    && found.data.is_empty()
-                    && found.total > 0
+                    && let Some(total) = past_the_end(found)
                 {
-                    return page.ask_surprise(random(found.total), number, false, cx);
+                    return page.ask_surprise(random(total), number, false, cx);
                 }
                 if !cx.sought.end(number) || !wanted {
                     return;
@@ -425,8 +424,9 @@ impl GridPage {
     }
 
     /// Whether the answer to that press may still open a page.
-    fn wants(&self, number: u64, on_top: bool) -> bool {
-        on_top && self.surprising == Some(number)
+    fn wants(&self, number: u64, cx: &Cx) -> bool {
+        // The open bar takes the buttons: the page does not hear them.
+        cx.id == cx.top && !cx.bar_open && self.surprising == Some(number)
     }
 
     /// The old items leave, then those of `view` come.
@@ -880,6 +880,11 @@ impl Page for GridPage {
     }
 }
 
+/// The total to pick in again, when the place asked is past it.
+fn past_the_end(found: &Paged<Media>) -> Option<usize> {
+    (found.data.is_empty() && found.total > 0).then_some(found.total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1010,13 +1015,29 @@ mod tests {
 
     #[test]
     fn a_late_random_title_opens_only_on_the_page_that_asked_and_untouched() {
-        let mut page = page();
+        let (mut page, mut cx) = (page(), Cx::test());
+        page.add(films(&[1, 2]));
         page.surprising = Some(3);
-        assert!(page.wants(3, true));
-        assert!(!page.wants(3, false), "another page is on top");
-        assert!(!page.wants(2, true), "an older press");
-        page.surprising = None;
-        assert!(!page.wants(3, true), "a button was pressed since");
+        assert!(page.wants(3, &cx));
+        assert!(!page.wants(2, &cx), "an older press");
+        cx.bar_open = true;
+        assert!(!page.wants(3, &cx), "the bar is open");
+        (cx.bar_open, cx.top) = (false, cx.id + 1);
+        assert!(!page.wants(3, &cx), "another page is on top");
+        cx.top = cx.id;
+        page.key(Key::Right, &mut cx);
+        assert!(!page.wants(3, &cx), "a button was pressed");
+        page.surprising = Some(3);
+        page.returned(false, &mut cx);
+        assert!(!page.wants(3, &cx), "the viewer went and came back");
+    }
+
+    #[test]
+    fn a_place_past_the_new_end_is_asked_again() {
+        let answer = |data: Vec<Media>, total| Paged { data, total };
+        assert_eq!(past_the_end(&answer(Vec::new(), 3)), Some(3));
+        assert_eq!(past_the_end(&answer(Vec::new(), 0)), None);
+        assert_eq!(past_the_end(&answer(vec![Media::default()], 3)), None);
     }
 
     #[test]

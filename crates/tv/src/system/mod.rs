@@ -8,6 +8,8 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, RwLock};
 
 pub use abilities::Abilities;
+#[cfg(test)]
+pub use fake::Fake;
 use fliks_core::api::Client;
 use fliks_setup::{Fault, Setup, Status};
 use fliks_system::audio;
