@@ -41,10 +41,11 @@ if [ "$board" = pi3 ]; then
 	# One SD slot and no virtio: the script sits in the spare partition, which nothing else reads.
 	spare=$(sfdisk -d "$q/disk.img" | sed -n 's/.*start= *\([0-9]*\),.*name="spare".*/\1/p')
 	dd if="$q/guest.sh" of="$q/disk.img" bs=512 seek="$spare" conv=notrunc 2>/dev/null
-	cp "$images/Image" "$images/bcm2710-rpi-3-b.dtb" "$q/"
+	cp "$images/Image" "$q/Image-pi3"  # not Image: that name is the pi4 test's cached kernel
+	cp "$images/bcm2710-rpi-3-b.dtb" "$q/"
 	# QEMU resets the machine as soon as the watchdog is armed; its PL011 is ttyAMA1 with this DTB.
 	cmd=$(run_cmd ttyAMA1 'tr -d \\000 </dev/disk/by-partlabel/spare >/run/guest.sh; sh /run/guest.sh >/dev/console 2>&1' systemd.watchdog_sec=0)
-	set -- -M raspi3b -kernel /q/Image -dtb /q/bcm2710-rpi-3-b.dtb -drive if=sd,file=/q/disk.img,format=raw
+	set -- -M raspi3b -kernel /q/Image-pi3 -dtb /q/bcm2710-rpi-3-b.dtb -drive if=sd,file=/q/disk.img,format=raw
 else
 	# The guest script is found by its first bytes: virtio disks have no stable order.
 	cmd=$(run_cmd ttyAMA0 'for d in /dev/vd?; do [ "$(head -c6 $d)" = "#guest" ] && tr -d \\000 <$d >/run/guest.sh; done; sh /run/guest.sh >/dev/ttyAMA0 2>&1')

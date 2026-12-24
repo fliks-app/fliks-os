@@ -155,8 +155,8 @@ for `os.fliks.media`. The spare key never goes to GitHub.
 Both take a board, `pi4` by default.
 
 - `os/tests/update.sh`: updater rules, with files standing in for partitions.
-- `os/tests/qemu.sh`: after a release build. `pi3` boots its own kernel on QEMU's `raspi3b`; `pi4`
-  its user space with a generic kernel.
+- `os/tests/qemu.sh`: after a release build. `pi4` runs its user space with a generic kernel. `pi3`
+  boots its own kernel on QEMU's `raspi3b`, and does not finish yet: it stops in the update check.
 - `os/tests/hybrid.sh`: growing `/data` keeps a Pi 3 image's MBR entry (after a release build).
 - `os/tests/media/make-clips.sh`: short clips in many formats (ffmpeg), in `~/.cache/fliks-os/media/bench`.
 - `os/tests/media/bench-server.sh up [name=folder ...]` then `down`: a throwaway Fliks with those clips
