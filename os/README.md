@@ -127,6 +127,11 @@ A board's boot chain is one script, `/usr/libexec/fliks-boot`: `booted`, `defaul
 
 - `os/tests/update.sh`: updater rules, with files standing in for partitions.
 - `os/tests/qemu.sh`: user space in QEMU with a generic kernel (after a release build).
+- `os/tests/media/make-clips.sh`: short clips in many formats (ffmpeg), in `~/.cache/fliks-os/media/bench`.
+- `os/tests/media/bench-server.sh up [name=folder ...]` then `down`: a throwaway Fliks with those clips
+  and other folders, read only. User `bench`, password in `admin-password` beside the clips.
+- `os/tests/media/play-all.sh`: plays each title on the dev box (`scripts/box`, SSH tunnel), with its own
+  sign-in in RAM, and writes `results.tsv`. A title above 70 % of the measured link is marked `network`.
 
 ## To check on the real board
 
