@@ -1,7 +1,7 @@
 import { Theme } from "../theme.slint";
 import { Motion, StageState } from "../motion.slint";
 import { Ui } from "../ui.slint";
-import { Icon, Label } from "basics.slint";
+import { CappedLabel, Icon, Label } from "basics.slint";
 import { MusicSign, NowData } from "music.slint";
 
 // One of several choices, told apart by its strength and size alone.
@@ -45,20 +45,20 @@ export component TabStrip inherits Rectangle {
             init => { self.mark(); }
             changed here => { self.mark(); }
             changed center => { self.mark(); }
-            width: name.width + 52px;
+            // Room on each side for the focus lift (1.18).
+            private property <length> side: max(26px, name.width * 0.09);
+            width: name.width + 2 * self.side;
             Choice {
-                x: 26px;
+                x: cell.side;
                 width: name.width;
                 focused: root.current == i;
                 selected: root.selected == i;
                 passed-over: root.current >= 0;
                 // A name the edge cuts fades out as it goes.
                 seen: clamp(1 - max(-cell.from, cell.from + cell.width - root.width) / cell.width, 0, 1);
-                name := Label {
-                    // Its focus lift (1.18) stays inside the 26px each side.
-                    width: min(self.preferred-width, 288px);
+                name := CappedLabel {
+                    text-max: 600px;
                     height: parent.height;
-                    overflow: elide;
                     font-weight: 700;
                     text: tab != "" ? tab : @tr("Home");
                 }
@@ -99,14 +99,13 @@ export component TopBar inherits Rectangle {
             passed-over: Ui.tool-focus >= 0;
             MusicSign { }
         }
-        Label {
+        CappedLabel {
             x: (parent.width - self.width) / 2;
             y: 72px;
-            width: min(self.preferred-width, 420px);
+            text-max: 420px;
             height: 34px;
             font-size: Theme.caption;
             font-weight: 600;
-            overflow: elide;
             text: NowData.title;
             opacity: NowData.sign-focused && !NowData.popup ? 1 : 0;
             animate opacity { duration: Motion.quick; easing: Motion.enter; }
@@ -130,12 +129,11 @@ export component TopBar inherits Rectangle {
                 passed-over: Ui.tool-focus >= 0 || NowData.sign-focused;
                 Icon { size: 34px; source: tool.icon; colorize: Theme.tx; }
             }
-            Label {
+            CappedLabel {
                 // Centred under its tool, never past the page margin.
                 x: min((parent.width - self.width) / 2, 184px - self.width);
                 y: 72px;
-                width: min(self.preferred-width, 420px);
-                overflow: elide;
+                text-max: 420px;
                 height: 34px;
                 font-size: Theme.caption;
                 font-weight: 600;

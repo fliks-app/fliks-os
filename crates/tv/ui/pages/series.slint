@@ -17,6 +17,8 @@ export global SeriesData {
     // The season on screen, or the whole series, has no episode.
     in property <bool> empty;
     // Where its button is, -1 when there is none.
+    in property <int> like-button: 1;
+    in property <int> restart-button: -1;
     in property <int> cast-button: -1;
     in property <int> unresume-button: -1;
     in property <bool> liked;
@@ -153,8 +155,8 @@ export component SeriesPage inherits Rectangle {
                     : @tr("Play S{} E{}", SeriesData.resume-season, SeriesData.resume-episode);
                 focused: SeriesData.button == 0;
             }
-            LikeButton { liked: SeriesData.liked; focused: SeriesData.button == (SeriesData.playable ? 1 : 0); }
-            if SeriesData.resume-seconds > 0: RestartButton { focused: SeriesData.button == 2; }
+            LikeButton { liked: SeriesData.liked; focused: SeriesData.button == SeriesData.like-button; }
+            if SeriesData.restart-button >= 0: RestartButton { focused: SeriesData.button == SeriesData.restart-button; }
             if SeriesData.unresume-button >= 0: UnresumeButton { hint-inward: true; focused: SeriesData.button == SeriesData.unresume-button; }
             if SeriesData.cast-button >= 0: CastButton { hint-inward: true; focused: SeriesData.button == SeriesData.cast-button; }
         }

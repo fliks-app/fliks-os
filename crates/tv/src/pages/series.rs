@@ -528,6 +528,8 @@ impl Page for SeriesPage {
         data.set_first(self.first as i32);
         data.set_liked(self.liked);
         data.set_playable(self.buttons.at(TitleButton::Play) >= 0);
+        data.set_like_button(self.buttons.at(TitleButton::Like));
+        data.set_restart_button(self.buttons.at(TitleButton::Restart));
         data.set_cast_button(self.buttons.at(TitleButton::Cast));
         data.set_unresume_button(self.buttons.at(TitleButton::Unresume));
         data.set_all_shown(self.markable());

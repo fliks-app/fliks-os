@@ -16,6 +16,13 @@ export component Label inherits Text {
     vertical-alignment: self.wrap != TextWrap.no-wrap && self.preferred-height > self.height ? top : center;
 }
 
+// A label outside a layout that is cut past `text-max`.
+export component CappedLabel inherits Label {
+    in property <length> text-max;
+    width: min(self.preferred-width, self.text-max);
+    overflow: elide;
+}
+
 export component Heading inherits Label {
     font-size: Theme.heading;
     font-weight: 700;
