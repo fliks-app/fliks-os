@@ -99,7 +99,6 @@ fn filters(choice: &Choice) -> String {
     if chain.is_empty() { String::new() } else { format!("lavfi=[{}]", chain.join(",")) }
 }
 
-/// The outputs there are, and the one in use.
 /// What a new list of outputs did.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Update {
@@ -109,6 +108,7 @@ pub enum Update {
     HeadsetLost,
 }
 
+/// The outputs there are, and the one in use.
 #[derive(Default)]
 pub struct Sound {
     outputs: Vec<Output>,
