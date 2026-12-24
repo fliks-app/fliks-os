@@ -2,3 +2,4 @@ target/
 *.png
 !crates/tv/ui/**/*.png
 !os/board/common/logo.png
+__pycache__/
