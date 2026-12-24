@@ -129,6 +129,7 @@ pub struct Quality {
     pub id: String,
     pub label: String,
     pub height: u32,
+    pub total_bitrate_bps: u32,
     pub low_bandwidth: Option<bool>,
 }
 

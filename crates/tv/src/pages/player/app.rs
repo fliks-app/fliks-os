@@ -15,6 +15,7 @@ use super::controls::Watching;
 use super::preview::Sheet;
 use super::view;
 use super::{Leave, Session, Target};
+use crate::app::standby::kept_after_leaving;
 use crate::app::{self, App};
 use crate::prefs;
 use crate::{PlayerData, Screen, StageState, Transition, Ui};
@@ -122,6 +123,7 @@ impl App {
     /// `then` runs once the server has released the session, at once without one.
     pub fn close_player_then(&mut self, then: impl FnOnce(&mut App) + Send + 'static) {
         let Some(mut session) = self.playing.take() else { return then(self) };
+        self.cx.sleep = kept_after_leaving(self.cx.sleep);
         self.write_choices(Duration::ZERO);
         self.cx.sought.give_up(session.asked.take());
         self.video.stop();
@@ -182,6 +184,9 @@ impl App {
         session.asked = asked;
         session.released = old.released;
         let known = old.target.media == target.media;
+        if !known {
+            self.cx.sleep = kept_after_leaving(self.cx.sleep);
+        }
         self.video.set_subtitle_delay(0.0);
         session.title = old.title.take().filter(|_| known);
         session.continues(old);
@@ -239,6 +244,13 @@ impl App {
                 self.cx.save_prefs();
                 self.apply_sound();
             }
+            Some(Leave::Timer(sleep)) => self.cx.sleep = sleep,
+            Some(Leave::SleepNow(over)) => {
+                if over {
+                    self.close_player();
+                }
+                self.sleep_by_choice();
+            }
             Some(Leave::SignIn) => self.expired(),
             None => {}
         }
@@ -250,6 +262,7 @@ impl App {
         session.sound_delay = self.cx.sound.delay(&self.cx.prefs.settings.sound);
         session.size = self.cx.prefs.settings.playback.subtitles.size;
         session.night = self.cx.prefs.settings.sound.night;
+        session.sleep = self.cx.sleep;
         let leave = session.tick(&mut self.video, &mut sheet);
         session.follow_delay(&self.cx.client, &self.memory, &self.video);
         let failed = session.unanswered();
@@ -322,6 +335,8 @@ impl App {
             || data.get_menu() != 0
             || data.get_next_in() >= 0
             || data.get_next_waits() > 0
+            || !data.get_lower().is_empty()
+            || self.warned()
             || data.get_trouble() != 0
             || self.toast.1
             || self.volume.shown;
@@ -364,6 +379,13 @@ mod tests {
         let mut session = Session::new(1, Target { media: 5, episode: None });
         session.start(client, caps, Prefs::default(), &kept, &memory, Status::default(), Load::default());
         assert_eq!(session.quality.as_deref(), Some("720p"));
+        session.take().unwrap().shutdown();
+        // The one taken from the offer comes before it.
+        session.lowered = Some("480p".into());
+        let client = Arc::new(Client::open(dir.join("session.json")).unwrap());
+        let caps = DeviceCaps { name: "Box".into(), hdr10: false, h264_4k: false, hevc: true, max_bitrate: 0 };
+        session.start(client, caps, Prefs::default(), &kept, &memory, Status::default(), Load::default());
+        assert_eq!(session.quality.as_deref(), Some("480p"));
         session.take().unwrap().shutdown();
         std::fs::remove_dir_all(dir).unwrap();
     }
