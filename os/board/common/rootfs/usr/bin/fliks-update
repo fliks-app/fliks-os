@@ -43,6 +43,8 @@ settle() {
 server_runs() { systemctl -q is-active run-hosting.mount && [ "$(systemctl show -P ExecMainStatus fliks-server)" -lt 200 ]; }
 # Unpacked, then on trial: a restart in either loses it.
 server_trying() { [ -e "$home/on" ] && { [ -e "$home/update/trial" ] || [ -e "${FLIKS_RUN:-/run}/fliks-server.installing" ]; }; }
+# A system on trial (0), or that cannot tell (2), may restart at any moment.
+until_confirmed() { until trial=0; "$boot" on-trial || trial=$?; [ $trial = 1 ]; do sleep 10; done; }
 network() { [ -n "$(ip route show default; ip -6 route show default)" ]; }
 app_pid() { systemctl show -P MainPID fliks-app; }
 
@@ -140,8 +142,9 @@ count_try() {
 }
 
 install_bundle() {
+	# The other slot is the way back: the bundle waits in its folder, where nothing starts it again.
+	until_confirmed
 	take "$1"
-	"$boot" on-trial && die "the running system is not confirmed yet"
 
 	accept os "$(val "$etc/fliks-device" model)" system
 	newer "$version" "$running" || die "version $version is not newer than $running"
@@ -305,8 +308,8 @@ try_server() {
 case ${1:-} in
 server)
 	work=$home/update installing=${FLIKS_RUN:-/run}/fliks-server.installing
-	# A system on trial, or that cannot tell (2), may restart at any moment: no server is judged on it.
-	until trial=0; "$boot" on-trial || trial=$?; [ $trial = 1 ]; do sleep 10; done
+	# No server is judged on a system that may restart.
+	until_confirmed
 	if [ -n "${2:-}" ]; then install_server "$2"; elif [ -e "$work/trial" ]; then try_server; fi ;;
 install) install_bundle "${2:?bundle}" ;;
 confirm)

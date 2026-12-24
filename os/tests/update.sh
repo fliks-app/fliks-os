@@ -165,6 +165,14 @@ ok "a stopped app is not waited for" 'install | grep -q REBOOT'
 reset; echo junk > "$t/b.tar"; install >/dev/null 2>&1 || true
 ok "a failed install is no longer installing" '[ ! -e "$t/fliks-update.installing" ]'
 
+echo "--- a start that cannot say whether it is a trial"
+doubt() { reset; dt tryboot 1; mv "$t/parts/select" "$t/select.gone"; bundle 1.1.0 main; }
+doubt; install >/dev/null || true
+ok "cannot tell: the bundle waits, no try counted" '[ -e "$t/drop.tar" ] && [ ! -e "$t/work/state" ] && untouched'
+doubt; echo "[ \$(wc -l < \"$t/minutes\") != 2 ] || mv \"$t/select.gone\" \"$t/parts/select\"" > "$t/then"
+out=$(install) || true
+ok "told at last: installed" 'echo "$out" | grep -q REBOOT'
+
 echo "--- trial, confirmation and return"
 trial() { # install 1.1.0 from A and boot it
 	bundle 1.1.0 main; install >/dev/null
@@ -173,8 +181,9 @@ trial() { # install 1.1.0 from A and boot it
 reset; echo x > "$t/source"; trial
 ok "on trial: what worked before is noted" '[ "$(state)" = "version=1.1.0 tries=1 net=1 source=1 server=0 " ]'
 ok "trial not confirmed in time: goes back" '[ "$(up check-trial)" = REBOOT ]'
-out=$(install) || true
-ok "trial: no install over the fallback" 'echo "$out" | grep -q "not confirmed"'
+bundle 1.2.0 main; out=$(install) || true
+ok "trial: no install over the fallback, the bundle waits" '[ -e "$t/drop.tar" ] && blank bootA && blank rootA && [ "$(state)" = "version=1.1.0 tries=1 net=1 source=1 server=0 " ]'
+rm -f "$t/minutes"
 size=$(stat -c %s "$t/parts/select")
 up confirm >/dev/null
 ok "confirm: B becomes default" '[ "$(default)" = 3 ] && [ "$(stat -c %s "$t/parts/select")" = $size ]'
@@ -351,7 +360,9 @@ dt partition 2; dt tryboot 0; touch "$t/broken"; printf '#!/bin/sh\nexit 0\n' > 
 ok "back on the confirmed system, a damaged card is asked about" 'grep -qx state=damaged "$t/fliks-data.state" && ! called mke2fs'
 rm "$t/fliks-data.state"; dt partition 3; dt tryboot 1; mv "$t/parts/select" "$t/select.gone"; data && code=0 || code=$?
 ok "cannot tell if on trial: the card is not judged" 'went_back'
-mv "$t/select.gone" "$t/parts/select"; dt partition 2; dt tryboot 0; echo state=damaged > "$t/fliks-data.state"
+mv "$t/select.gone" "$t/parts/select"; dt partition 2; dt tryboot 0
+(FLIKS_BOOT="$t/none"; data) || true
+ok "no fliks-boot: no restart, the card is asked about" '! called "systemctl reboot" && grep -qx state=damaged "$t/fliks-data.state"'
 
 rm "$t/fliks-data.state"; touch "$t/unknown"; data
 ok "data cannot be told: left alone, runs from memory" '! grep -qE "^(e2fsck|mke2fs|resize2fs|mount -t ext4)" "$t/calls" && called "mount -t tmpfs" && grep -qx state=replace "$t/fliks-data.state"'
