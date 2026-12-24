@@ -761,8 +761,7 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
         }
 
         if !clip_radius.is_zero() {
-            if let Some((layer_origin, layer_image)) =
-                i_slint_core::item_rendering::render_layer(self, item_rc)
+            if let Some((layer_origin, layer_image)) = self.whole_layer(item_rc)
                 && let Some(layer_image_size) = layer_image.size()
             {
                 let layer_image_width = layer_image_size.width as f32;
@@ -1430,9 +1429,30 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
             })
     }
 
+    /// Slint cuts a kept layer to what the screen shows as it is made, and keeps it while it moves.
+    /// Content no larger than the screen is therefore rendered whole.
+    fn whole_layer(
+        &mut self,
+        item_rc: &ItemRc,
+    ) -> Option<(PhysicalPoint, <Self as LayerRenderer<'a>>::Image)> {
+        let children = i_slint_core::properties::evaluate_no_tracking(|| {
+            i_slint_core::item_rendering::item_children_bounding_rect(
+                item_rc,
+                &self.window().window_adapter(),
+            )
+        });
+        let screen = self.state[0].scissor.size;
+        if children.width() > screen.width || children.height() > screen.height {
+            return i_slint_core::item_rendering::render_layer(self, item_rc);
+        }
+        let seen = std::mem::replace(&mut self.state.last_mut().unwrap().scissor, children);
+        let layer = i_slint_core::item_rendering::render_layer(self, item_rc);
+        self.state.last_mut().unwrap().scissor = seen;
+        layer
+    }
+
     fn render_and_blend_layer(&mut self, alpha_tint: f32, item_rc: &ItemRc) -> RenderingResult {
-        if let Some((layer_origin, layer_image)) =
-            i_slint_core::item_rendering::render_layer(self, item_rc)
+        if let Some((layer_origin, layer_image)) = self.whole_layer(item_rc)
             && let Some(layer_size) = layer_image.size()
         {
             let mut layer_path = femtovg::Path::new();
