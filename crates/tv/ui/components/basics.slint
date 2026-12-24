@@ -53,3 +53,23 @@ export component FocusRing inherits Rectangle {
         border-radius: root.radius + Theme.ring-offset;
     }
 }
+
+// ISO 639-1 codes by name.
+export global Languages {
+    public pure function name(code: string) -> string {
+        return code == "fr" ? @tr("French") : code == "en" ? @tr("English") : code == "de" ? @tr("German")
+            : code == "es" ? @tr("Spanish") : code == "it" ? @tr("Italian") : code == "pt" ? @tr("Portuguese")
+            : code == "nl" ? @tr("Dutch") : code == "ja" ? @tr("Japanese") : code == "ko" ? @tr("Korean")
+            : code == "zh" ? @tr("Chinese") : code == "ru" ? @tr("Russian") : code == "ar" ? @tr("Arabic")
+            : code == "pl" ? @tr("Polish") : code == "sv" ? @tr("Swedish") : code == "da" ? @tr("Danish")
+            : code == "no" ? @tr("Norwegian") : code == "nb" ? @tr("Norwegian") : code == "fi" ? @tr("Finnish")
+            : code == "tr" ? @tr("Turkish") : code == "cs" ? @tr("Czech") : code == "hu" ? @tr("Hungarian")
+            : code == "el" ? @tr("Greek") : code == "ro" ? @tr("Romanian") : code == "uk" ? @tr("Ukrainian")
+            : code == "he" ? @tr("Hebrew") : code == "hi" ? @tr("Hindi") : code == "th" ? @tr("Thai")
+            : code == "vi" ? @tr("Vietnamese") : code == "id" ? @tr("Indonesian")
+            : code == "ca" ? @tr("Catalan") : code == "eu" ? @tr("Basque") : code == "gl" ? @tr("Galician")
+            : code == "bg" ? @tr("Bulgarian") : code == "hr" ? @tr("Croatian") : code == "sr" ? @tr("Serbian")
+            : code == "sl" ? @tr("Slovenian") : code == "sk" ? @tr("Slovak") : code == "ms" ? @tr("Malay")
+            : code.to-uppercase();
+    }
+}

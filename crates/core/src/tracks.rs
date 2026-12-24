@@ -1,6 +1,6 @@
 //! Audio and subtitle choice, the rules of the web and tvOS clients. No I/O.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::models::List;
 
@@ -152,7 +152,8 @@ fn variant(tag: Option<&str>) -> String {
     if rest.is_empty() { String::new() } else { format!("{first}-{}", rest.join("-")) }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum AudioMode {
     /// The file's default track.
     #[default]
@@ -163,7 +164,8 @@ pub enum AudioMode {
     Original,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum SubtitleMode {
     Off,
     OnlyForced,
@@ -172,7 +174,8 @@ pub enum SubtitleMode {
     Always,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum HearingImpaired {
     #[default]
     Avoid,
@@ -181,7 +184,8 @@ pub enum HearingImpaired {
 }
 
 /// The account's choices on this box. The server stores none of them.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Prefs {
     pub audio: AudioMode,
     pub subtitle_mode: SubtitleMode,

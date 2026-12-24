@@ -78,7 +78,7 @@ impl Default for SettingsPage {
                 Box::new(bluetooth::Bluetooth::default()),
                 Box::new(picture::Picture),
                 Box::new(sound::Sound::default()),
-                Box::new(playback::Playback),
+                Box::new(playback::Playback::default()),
                 Box::new(power::Power),
                 Box::new(server::Server::default()),
                 Box::new(system::System::default()),

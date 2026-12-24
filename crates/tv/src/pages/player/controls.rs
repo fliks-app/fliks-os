@@ -36,6 +36,8 @@ pub enum Action {
     Next,
     Open(Menu),
     Choose(Menu, usize),
+    /// Left or Right on a row of a menu: -1 or 1.
+    Adjust(Menu, usize, i32),
     Stats,
     Close,
 }
@@ -135,6 +137,8 @@ impl Controls {
                     self.menu = None;
                     return Some(Action::Choose(menu, row));
                 }
+                Key::Left => return Some(Action::Adjust(menu, row, -1)),
+                Key::Right => return Some(Action::Adjust(menu, row, 1)),
                 _ => {}
             }
             return None;
@@ -283,6 +287,15 @@ mod tests {
         c.tick(ms(start, 124_000), false);
         assert!(!c.shown);
         assert_eq!(c.key(Key::Back, ms(start, 125_000), CX, 0), Some(Action::Close));
+    }
+
+    #[test]
+    fn a_menu_row_is_adjusted_sideways_and_stays_open() {
+        let (mut c, start) = (Controls::default(), Instant::now());
+        c.menu = Some((Menu::Subtitles, 3));
+        assert_eq!(c.key(Key::Left, start, CX, 4), Some(Action::Adjust(Menu::Subtitles, 3, -1)));
+        assert_eq!(c.key(Key::Right, start, CX, 4), Some(Action::Adjust(Menu::Subtitles, 3, 1)));
+        assert!(c.menu.is_some());
     }
 
     #[test]

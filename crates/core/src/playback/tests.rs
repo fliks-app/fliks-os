@@ -335,7 +335,7 @@ impl Player for FakePlayer {
     fn set_audio(&mut self, index: usize) {
         self.calls.push(format!("audio {index}"));
     }
-    fn set_subtitle(&mut self, source: Option<&SubtitleSource>) {
+    fn set_subtitle(&mut self, source: Option<&SubtitleSource>, _plain: bool) {
         self.calls.push(format!("subtitle {}", source.is_some()));
     }
     fn position(&self) -> Position {
