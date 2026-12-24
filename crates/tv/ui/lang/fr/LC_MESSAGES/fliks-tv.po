@@ -1415,5 +1415,5 @@ msgstr "Même désactivés, ils s’affichent après un retour de 30 s au plus"
 msgid "Hide spoilers"
 msgstr "Masquer les spoilers"
 
-msgid "For episodes not watched yet, on all your devices"
-msgstr "Pour les épisodes pas encore vus, sur tous vos appareils"
+msgid "For films and episodes not watched yet, on all your devices"
+msgstr "Pour les films et épisodes pas encore vus, sur tous vos appareils"

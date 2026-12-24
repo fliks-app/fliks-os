@@ -260,6 +260,7 @@ impl Page for SearchPage {
     }
 
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
+        let hides = fliks_core::spoiler::hidden(cx.client.user().as_ref(), false).overview;
         let data = window.global::<SearchData>();
         draw::keyboard(window, &self.chars, &self.keyboard, !self.in_results && cx.focused);
         let size = cx.size();
@@ -284,6 +285,7 @@ impl Page for SearchPage {
             let (shelf, height) = match found {
                 Found::Titles => {
                     let items = self.results.titles.iter().map(|media| Shown { media, resume: None });
+                    self.shelf.hides = hides;
                     self.shelf.draw(images, items, at, focused.then_some(&self.follow), true, size);
                     row.cards = self.shelf.cards.clone().into();
                     row.scroll = self.shelf.scroll;

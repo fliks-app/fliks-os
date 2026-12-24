@@ -222,7 +222,7 @@ export component RowView inherits Rectangle {
         : data.sub == Sub.fixed ? @tr("Fixed address")
         : data.sub == Sub.going-back ? @tr("Going back in {} s", data.text)
         : data.sub == Sub.replay ? @tr("Even when off, shown after going back up to 30 s")
-        : data.sub == Sub.hides-spoilers ? @tr("For episodes not watched yet, on all your devices")
+        : data.sub == Sub.hides-spoilers ? @tr("For films and episodes not watched yet, on all your devices")
         : "";
     private property <string> second: sub-text == "" ? data.detail : data.detail == "" ? sub-text : sub-text + " · " + data.detail;
 

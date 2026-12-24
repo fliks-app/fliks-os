@@ -78,13 +78,15 @@ pub struct Playback {
     /// The row whose choice page is open.
     open: Item,
     offset: f32,
+    /// The spoiler choice sent and not yet answered: the next press sends the other one.
+    asked: Option<bool>,
 }
 
 impl Default for Playback {
     fn default() -> Self {
         let mut cursor = Cursor::default();
         cursor.set(ITEMS.to_vec(), Vec::new());
-        Self { cursor, open: Item::AudioMode, offset: 0.0 }
+        Self { cursor, open: Item::AudioMode, offset: 0.0, asked: None }
     }
 }
 
@@ -107,21 +109,6 @@ fn audio_mode(tracks: &Prefs) -> usize {
         AudioMode::Language(_) => 2,
         AudioMode::First => 3,
     }
-}
-
-fn hide_spoilers(cx: &mut Cx) {
-    let client = cx.client.clone();
-    let Some(user) = client.user() else { return };
-    let (path, body) = (format!("/api/users/{}", user.id), serde_json::json!({"hideSpoilers": !user.hide_spoilers}));
-    let change = move || {
-        client.call("PUT", &path, &body)?;
-        client.identify()
-    };
-    run(cx, change, |_: &mut Playback, cx, done| match done {
-        Ok(_) => {}
-        Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
-        Err(_) => cx.cmds.push(Cmd::ActionFailed),
-    });
 }
 
 fn checked(titles: &[Title], current: usize) -> Vec<Row> {
@@ -215,6 +202,28 @@ fn pick(item: Item, index: usize, tracks: &mut Prefs, style: &mut SubtitleStyle)
     }
 }
 
+impl Playback {
+    fn hide_spoilers(&mut self, cx: &mut Cx) {
+        let client = cx.client.clone();
+        let Some(user) = client.user() else { return };
+        let on = !self.asked.unwrap_or(user.hide_spoilers);
+        self.asked = Some(on);
+        let (path, body) = (format!("/api/users/{}", user.id), serde_json::json!({"hideSpoilers": on}));
+        let change = move || {
+            client.call("PUT", &path, &body)?;
+            client.identify()
+        };
+        run(cx, change, move |pane: &mut Playback, cx, done| {
+            pane.asked.take_if(|asked| *asked == on);
+            match done {
+                Ok(_) => {}
+                Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
+                Err(_) => cx.cmds.push(Cmd::ActionFailed),
+            }
+        });
+    }
+}
+
 impl Pane for Playback {
     fn key(&mut self, key: Key, cx: &mut Cx) -> bool {
         let Some(&item) = self.cursor.current() else { return false };
@@ -236,7 +245,7 @@ impl Pane for Playback {
                 true
             }
             Key::Ok if item == Item::Spoilers => {
-                hide_spoilers(cx);
+                self.hide_spoilers(cx);
                 true
             }
             Key::Ok if item != Item::Height => {
@@ -271,7 +280,7 @@ impl Pane for Playback {
             }
             // The account's own choice, not the box's: it is kept on the server.
             if item == Item::Spoilers {
-                let on = cx.client.user().is_some_and(|u| u.hide_spoilers);
+                let on = self.asked.unwrap_or_else(|| cx.client.user().is_some_and(|u| u.hide_spoilers));
                 rows.push(Row { title: Title::HideSpoilers, sub: Sub::HidesSpoilers, switch: true, on, ..row() });
                 continue;
             }

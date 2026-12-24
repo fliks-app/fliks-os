@@ -71,7 +71,8 @@ pub fn glow(url: &str) -> Spec {
     Spec::new(url, 480, 270, Fit::Glow)
 }
 
-pub fn meta(images: &mut Images, media: &Media) -> Meta {
+/// `hides` when the account masks the synopsis of what was not `seen`: of a film only, a show says nothing of an episode.
+pub fn meta(images: &mut Images, media: &Media, hides: bool, seen: bool) -> Meta {
     let logo = logo(media);
     let image = logo.clone().and_then(|spec| images.get(spec));
     let show_title = logo.as_ref().is_none_or(|spec| images.failed(spec));
@@ -84,8 +85,12 @@ pub fn meta(images: &mut Images, media: &Media) -> Meta {
         year: media.year.unwrap_or(0),
         minutes: media.runtime.unwrap_or(0),
         genres: media.genres.iter().take(2).cloned().collect::<Vec<_>>().join(", ").into(),
-        overview: media.overview.as_deref().unwrap_or_default().into(),
+        overview: synopsis(media, hides, seen).into(),
     }
+}
+
+fn synopsis(media: &Media, hides: bool, seen: bool) -> &str {
+    if hides && media.kind == Kind::Movie && !seen { "" } else { media.overview.as_deref().unwrap_or_default() }
 }
 
 pub fn logo(media: &Media) -> Option<Spec> {
@@ -147,6 +152,15 @@ pub fn keyboard(window: &AppWindow, chars: &std::rc::Rc<VecModel<SharedString>>,
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_the_synopsis_of_a_film_not_seen_is_masked() {
+        let of = |kind| Media { kind, overview: Some("x".into()), ..Media::default() };
+        assert_eq!(synopsis(&of(Kind::Movie), true, false), "");
+        assert_eq!(synopsis(&of(Kind::Movie), true, true), "x");
+        assert_eq!(synopsis(&of(Kind::Movie), false, false), "x");
+        assert_eq!(synopsis(&of(Kind::Series), true, false), "x");
+    }
+
     #[test]
     fn the_clock_follows_the_language() {
         let time = super::time_of_day;

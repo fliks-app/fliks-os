@@ -492,7 +492,7 @@ impl Page for SeriesPage {
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let data = window.global::<SeriesData>();
         let left = !self.on_episodes && cx.focused;
-        data.set_meta(draw::meta(&mut cx.images, &self.media));
+        data.set_meta(draw::meta(&mut cx.images, &self.media, false, false));
         data.set_loaded(self.loaded);
         data.set_empty(self.episode_count() == 0);
         data.set_button(if left && self.left.row() == 0 { self.left.col() as i32 } else { -1 });
