@@ -46,7 +46,7 @@ export component KeyboardLine inherits Rectangle {
     private property <length> key-width: min(56px, room / max(1, count));
     height: 208px;
     Rectangle {
-        private property <[string]> names: KeyboardData.accents ? ["abc", "ABC", "123", "#+=", "éàç"] : ["abc", "ABC", "123", "#+="];
+        private property <[string]> names: KeyboardData.accents ? ["abc", "ABC", "123", "#+=", "éàç", "ÉÀÇ"] : ["abc", "ABC", "123", "#+="];
         x: (parent.width - self.width) / 2;
         y: 0;
         width: self.names.length * 136px + 6px;
@@ -59,7 +59,7 @@ export component KeyboardLine inherits Rectangle {
             width: 130px;
             height: 64px;
             border-radius: self.height / 2;
-            background: KeyboardData.row == 0 && KeyboardData.col == i ? Theme.tx : KeyboardData.layer == i ? Theme.pr : transparent;
+            background: KeyboardData.row == 0 && KeyboardData.col == i ? Theme.tx : KeyboardData.layer != i ? transparent : KeyboardData.accents ? Theme.pr : Theme.s2;
             animate background { duration: Motion.quick; easing: Motion.enter; }
             Label {
                 width: parent.width;
@@ -67,7 +67,7 @@ export component KeyboardLine inherits Rectangle {
                 horizontal-alignment: center;
                 text: name;
                 font-size: Theme.lead;
-                font-weight: KeyboardData.layer == i ? 800 : 600;
+                font-weight: KeyboardData.accents && KeyboardData.layer == i ? 800 : 600;
                 color: KeyboardData.row == 0 && KeyboardData.col == i ? Theme.bg : KeyboardData.layer == i ? Theme.tx : Theme.mu;
             }
         }

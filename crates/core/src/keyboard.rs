@@ -2,12 +2,13 @@
 
 use crate::focus::{Focus, Key, Vertical};
 
-pub const LAYERS: [&str; 5] = [
+pub const LAYERS: [&str; 6] = [
     "abcdefghijklmnopqrstuvwxyz",
     "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
     "1234567890.:-_/@",
     "!\"#$%&'()*+,;<=>?[\\]^`{|}~",
-    "àâäáçéèêëíîïñóôöúùûüÿœæßÀÂÇÉÈÊÎÔ",
+    "àâäáçéèêëíîïñóôöúùûüÿœæß",
+    "ÀÂÄÁÇÉÈÊËÍÎÏÑÓÔÖÚÙÛÜŸŒÆ",
 ];
 
 const MODES: usize = 0;
@@ -61,9 +62,9 @@ impl Keyboard {
         LAYERS[self.layer].chars().count()
     }
 
-    /// The accented layer is for names and passwords: a search finds "é" from "e".
+    /// The accented layers are for names and passwords: a search finds "é" from "e".
     pub fn layers(&self) -> usize {
-        if self.submit { LAYERS.len() } else { LAYERS.len() - 1 }
+        if self.submit { LAYERS.len() } else { 4 }
     }
 
     fn set_layer(&mut self, layer: usize) {
@@ -168,6 +169,7 @@ mod tests {
         assert_eq!(form.text, "é");
         form.press(Key::Rewind);
         assert_eq!(form.text, "", "a whole character is deleted");
+        assert_eq!(LAYERS[5], LAYERS[4].replace('ß', "").to_uppercase(), "every accent has its capital");
         let mut search = Keyboard::new("", 3, false);
         search.press(Key::PlayPause);
         assert_eq!(search.layer(), 0);
