@@ -36,6 +36,11 @@ use self::itemrenderer::CanvasRc;
 mod font_cache;
 mod images;
 mod itemrenderer;
+
+/// Bytes of unused textures each texture cache keeps.
+pub fn set_spare_textures(bytes: usize) {
+    images::SPARE.store(bytes, std::sync::atomic::Ordering::Relaxed);
+}
 #[cfg(feature = "opengl")]
 pub mod opengl;
 #[cfg(feature = "wgpu-30")]

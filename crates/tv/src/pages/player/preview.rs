@@ -1,6 +1,10 @@
-//! Seek pictures: the server's sprite sheet, one tile at a time.
+//! Seek pictures: the server's sprite sheet, kept as small JPEG tiles, the one near the cursor decoded.
+
+use std::cell::RefCell;
+use std::io::Cursor;
 
 use fliks_core::api::Client;
+use image::ImageFormat;
 use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
 
 /// Tiles kept in memory: a long film has thousands, and the steps are at least 10 s.
@@ -19,7 +23,10 @@ struct Meta {
 pub struct Sheet {
     meta: Meta,
     stride: u32,
-    tiles: Vec<SharedPixelBuffer<Rgb8Pixel>>,
+    /// JPEG: raw, the tiles of a film weigh tens of MiB.
+    tiles: Vec<Vec<u8>>,
+    /// The tile last shown, so that standing on it costs no decoding.
+    shown: RefCell<Option<(usize, Image)>>,
 }
 
 impl Sheet {
@@ -38,9 +45,11 @@ impl Sheet {
                 return None;
             }
             let tile = image::imageops::crop_imm(&sheet, x, y, meta.thumb_width, meta.thumb_height).to_image();
-            Some(SharedPixelBuffer::clone_from_slice(tile.as_raw(), meta.thumb_width, meta.thumb_height))
+            let mut jpeg = Cursor::new(Vec::new());
+            tile.write_to(&mut jpeg, ImageFormat::Jpeg).ok()?;
+            Some(jpeg.into_inner())
         });
-        Some(Self { meta, stride, tiles: tiles.collect() })
+        Some(Self { meta, stride, tiles: tiles.collect(), shown: RefCell::default() })
     }
 
     pub fn aspect(&self) -> f32 {
@@ -50,6 +59,12 @@ impl Sheet {
     pub fn at(&self, seconds: f64) -> Option<Image> {
         let i = ((seconds / self.meta.interval) as u32 / self.stride) as usize;
         let i = i.min(self.tiles.len().checked_sub(1)?);
-        Some(Image::from_rgb8(self.tiles[i].clone()))
+        let mut shown = self.shown.borrow_mut();
+        if shown.as_ref().is_none_or(|(at, _)| *at != i) {
+            let tile = image::load_from_memory(&self.tiles[i]).ok()?.into_rgb8();
+            let pixels = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(tile.as_raw(), tile.width(), tile.height());
+            *shown = Some((i, Image::from_rgb8(pixels)));
+        }
+        shown.as_ref().map(|(_, image)| image.clone())
     }
 }

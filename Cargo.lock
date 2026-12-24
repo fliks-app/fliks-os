@@ -1166,6 +1166,7 @@ dependencies = [
  "fliks-screen",
  "fliks-setup",
  "fliks-system",
+ "i-slint-renderer-femtovg",
  "image",
  "libc",
  "serde",

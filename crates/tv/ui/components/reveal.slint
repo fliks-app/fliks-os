@@ -6,9 +6,9 @@ export component Reveal inherits Rectangle {
     // Where it comes from: the left, or under its place.
     in property <length> aside;
     in property <length> rise: aside > 0px ? 0px : Motion.rise;
-    private property <float> p: StageState.fresh ? 0 : 1;
+    private property <float> p: StageState.fresh && !Motion.calm ? 0 : 1;
     animate p {
-        duration: StageState.fresh ? Motion.slow : 0ms;
+        duration: StageState.fresh && !Motion.calm ? Motion.slow : 0ms;
         delay: StageState.fresh ? Motion.stagger * min(root.index, 6) : 0ms;
         easing: Motion.enter;
     }

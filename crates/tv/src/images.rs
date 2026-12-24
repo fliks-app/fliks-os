@@ -2,15 +2,18 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use fliks_core::api::Client;
 use image::imageops::FilterType;
 use image::{DynamicImage, RgbaImage};
-use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
+use slint::{Image, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode};
 
-const BUDGET: usize = 64 * 1024 * 1024;
-const WORKERS: usize = 4;
+use crate::system::Abilities;
+
+/// Between two hand-overs of new pictures: one per frame.
+const FRAME: Duration = Duration::from_millis(16);
 const QUEUE: usize = 96;
 const BG: [u8; 3] = [0x14, 0x19, 0x1f];
 
@@ -91,25 +94,37 @@ impl<K: Eq + Hash + Clone, V: Clone> Cache<K, V> {
 
 type Queue = Arc<(Mutex<VecDeque<Spec>>, Condvar)>;
 
+/// What the workers made, and whether a hand-over to the UI thread is already on its way.
+type Inbox = Arc<Mutex<(Vec<(Spec, Option<Pixels>)>, bool)>>;
+
 pub struct Images {
     cache: Cache<Spec, Image>,
-    pending: HashSet<Spec>,
+    /// Asked for and not there yet, with when a page last wanted it.
+    pending: HashMap<Spec, u64>,
     failed: HashSet<Spec>,
     queue: Queue,
+    inbox: Inbox,
+    budget: usize,
+    upload: usize,
+    clock: u64,
+    next: Timer,
+    deliver: fn(),
 }
 
-/// What a worker hands back to the UI thread.
-pub struct Loaded(Spec, Option<Pixels>);
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 impl Images {
-    pub fn new(client: Arc<Client>, deliver: fn(Loaded)) -> Self {
-        let queue = Queue::default();
-        for _ in 0..WORKERS {
-            let (queue, client) = (queue.clone(), client.clone());
+    /// `deliver` runs on the UI thread and calls `Images::deliver`.
+    pub fn new(client: Arc<Client>, able: &Abilities, deliver: fn()) -> Self {
+        let (queue, inbox) = (Queue::default(), Inbox::default());
+        for _ in 0..able.picture_workers {
+            let (queue, inbox, client) = (queue.clone(), inbox.clone(), client.clone());
             std::thread::spawn(move || {
                 loop {
                     let spec = {
-                        let mut jobs = queue.0.lock().unwrap_or_else(PoisonError::into_inner);
+                        let mut jobs = lock(&queue.0);
                         loop {
                             // Newest first: it is what is on screen now.
                             match jobs.pop_back() {
@@ -119,14 +134,29 @@ impl Images {
                         }
                     };
                     let pixels = load(&client, &spec);
-                    let loaded = Loaded(spec, pixels);
-                    if slint::invoke_from_event_loop(move || deliver(loaded)).is_err() {
+                    let wake = {
+                        let mut inbox = lock(&inbox);
+                        inbox.0.push((spec, pixels));
+                        !std::mem::replace(&mut inbox.1, true)
+                    };
+                    if wake && slint::invoke_from_event_loop(deliver).is_err() {
                         break;
                     }
                 }
             });
         }
-        Self { cache: Cache::new(BUDGET), pending: HashSet::new(), failed: HashSet::new(), queue }
+        Self {
+            cache: Cache::new(able.picture_bytes),
+            pending: HashMap::new(),
+            failed: HashSet::new(),
+            queue,
+            inbox,
+            budget: able.picture_bytes,
+            upload: able.upload_bytes,
+            clock: 0,
+            next: Timer::default(),
+            deliver,
+        }
     }
 
     /// The picture if it is ready; otherwise it is asked for.
@@ -134,16 +164,28 @@ impl Images {
         if let Some(image) = self.cache.get(&spec) {
             return Some(image);
         }
-        if !self.failed.contains(&spec) && self.pending.insert(spec.clone()) {
-            let mut jobs = self.queue.0.lock().unwrap_or_else(PoisonError::into_inner);
-            jobs.push_back(spec);
-            if jobs.len() > QUEUE
-                && let Some(dropped) = jobs.pop_front()
-            {
-                self.pending.remove(&dropped);
-            }
-            self.queue.1.notify_one();
+        if self.failed.contains(&spec) {
+            return None;
         }
+        self.clock += 1;
+        let asked = self.pending.insert(spec.clone(), self.clock).is_some();
+        let mut jobs = lock(&self.queue.0);
+        if asked {
+            // Wanted again: ahead of what was asked for since. Gone from the queue, a worker has it.
+            if let Some(at) = jobs.iter().position(|s| *s == spec)
+                && let Some(job) = jobs.remove(at)
+            {
+                jobs.push_back(job);
+            }
+            return None;
+        }
+        jobs.push_back(spec);
+        if jobs.len() > QUEUE
+            && let Some(dropped) = jobs.pop_front()
+        {
+            self.pending.remove(&dropped);
+        }
+        self.queue.1.notify_one();
         None
     }
 
@@ -158,21 +200,42 @@ impl Images {
 
     /// Lets every picture go, to be asked for again when a page shows it.
     pub fn clear(&mut self) {
-        self.cache = Cache::new(BUDGET);
+        self.cache = Cache::new(self.budget);
     }
 
     pub fn retry_failed(&mut self) {
         self.failed.clear();
     }
 
-    pub fn store(&mut self, Loaded(spec, pixels): Loaded) {
+    /// Takes in what arrived, the last wanted first, up to one frame's uploads; the rest comes next frame.
+    pub fn deliver(&mut self) {
+        let mut arrived = std::mem::take(&mut lock(&self.inbox).0);
+        arrived.sort_by_key(|(spec, _)| self.pending.get(spec).copied().unwrap_or(0));
+        let mut bytes = 0;
+        while bytes < self.upload
+            && let Some((spec, pixels)) = arrived.pop()
+        {
+            bytes += self.store(spec, pixels);
+        }
+        let mut inbox = lock(&self.inbox);
+        inbox.0.extend(arrived);
+        // Awake for one more frame after the last picture, so that a burst is taken in together.
+        inbox.1 = bytes > 0 || !inbox.0.is_empty();
+        if inbox.1 {
+            let deliver = self.deliver;
+            self.next.start(TimerMode::SingleShot, FRAME, move || deliver());
+        }
+    }
+
+    fn store(&mut self, spec: Spec, pixels: Option<Pixels>) -> usize {
         self.pending.remove(&spec);
         let Some(pixels) = pixels else {
             self.failed.insert(spec);
-            return;
+            return 1;
         };
         let bytes = pixels.as_bytes().len();
         self.cache.put(spec, Image::from_rgba8(pixels), bytes);
+        bytes
     }
 }
 

@@ -1,0 +1,114 @@
+//! What this device can do, from its device file and the hardware found. Nothing else decides by model.
+
+use std::fs;
+
+const MIB: usize = 1024 * 1024;
+/// Under this much memory the budgets are small: a 1 GB board against a 2 GB one.
+const LOW_MEMORY_MIB: u64 = 1536;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Abilities {
+    /// HEVC decodes in hardware.
+    pub hevc: bool,
+    /// H.264 above 1080p plays.
+    pub h264_4k: bool,
+    /// No full-screen fade and no scaled picture.
+    pub calm: bool,
+    pub picture_workers: usize,
+    /// Decoded pictures kept by the app.
+    pub picture_bytes: usize,
+    /// Unused textures each of the renderer's two caches keeps.
+    pub spare_texture_bytes: usize,
+    /// New pictures handed to the screen per frame, at least one.
+    pub upload_bytes: usize,
+    /// mpv's stream cache, ahead and behind.
+    pub demuxer: (&'static str, &'static str),
+}
+
+impl Default for Abilities {
+    fn default() -> Self {
+        Self {
+            hevc: true,
+            h264_4k: false,
+            calm: false,
+            picture_workers: 4,
+            picture_bytes: 64 * MIB,
+            spare_texture_bytes: 64 * MIB,
+            upload_bytes: 3 * MIB,
+            demuxer: ("48MiB", "16MiB"),
+        }
+    }
+}
+
+impl Abilities {
+    /// What a box has: `/etc/fliks-device`, its memory and its video decoders.
+    pub fn of_box() -> Self {
+        let file = fs::read_to_string("/etc/fliks-device").unwrap_or_default();
+        Self::from(&file, memory_mib(), has_hevc_decoder()).overridden()
+    }
+
+    /// `FLIKS_TV_DEVICE`, "key=value;...", wins over the file: one board plays another for measures.
+    pub fn overridden(self) -> Self {
+        match std::env::var("FLIKS_TV_DEVICE") {
+            Ok(lines) => self.with(&lines.replace(';', "\n")),
+            Err(_) => self,
+        }
+    }
+
+    fn from(file: &str, memory_mib: u64, hevc: bool) -> Self {
+        let mut all = Self { hevc, ..Self::default() };
+        if memory_mib > 0 && memory_mib < LOW_MEMORY_MIB {
+            all.low_memory();
+        }
+        all.with(file)
+    }
+
+    fn low_memory(&mut self) {
+        self.picture_workers = 2;
+        self.picture_bytes = 32 * MIB;
+        self.spare_texture_bytes = 24 * MIB;
+        self.upload_bytes = MIB;
+        self.demuxer = ("24MiB", "8MiB");
+    }
+
+    fn with(mut self, lines: &str) -> Self {
+        for line in lines.lines().map(str::trim) {
+            match line {
+                "motion=calm" => self.calm = true,
+                "memory=low" => self.low_memory(),
+                "hevc=no" => self.hevc = false,
+                _ => {}
+            }
+        }
+        self
+    }
+}
+
+/// 0 when it cannot be told.
+fn memory_mib() -> u64 {
+    let info = fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let total = info.lines().find_map(|l| l.strip_prefix("MemTotal:"));
+    total.and_then(|v| v.trim().trim_end_matches(" kB").parse::<u64>().ok()).map_or(0, |kib| kib / 1024)
+}
+
+fn has_hevc_decoder() -> bool {
+    let Ok(devices) = fs::read_dir("/sys/class/video4linux") else { return false };
+    devices.flatten().any(|d| fs::read_to_string(d.path().join("name")).is_ok_and(|name| name.contains("hevc")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_2_gb_board_keeps_everything() {
+        assert_eq!(Abilities::from("model=pi4\nname=Box\n", 1845, true), Abilities::default());
+    }
+
+    #[test]
+    fn a_small_board_gets_small_budgets_and_what_its_file_asks() {
+        let small = Abilities::from("model=pi3\nmotion=calm\n", 920, false);
+        assert!(small.calm && !small.hevc);
+        assert_eq!((small.picture_workers, small.picture_bytes), (2, 32 * MIB));
+    }
+}

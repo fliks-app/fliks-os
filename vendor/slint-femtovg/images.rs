@@ -1,6 +1,7 @@
 // Copyright © SixtyFPS GmbH <info@slint.dev>
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -268,20 +269,20 @@ impl TextureCacheKey {
 }
 
 /// How much of the unused textures each of the two caches below keeps, five times a 21:9 screen.
-const SPARE: usize = 64 * 1024 * 1024;
+pub(crate) static SPARE: AtomicUsize = AtomicUsize::new(64 * 1024 * 1024);
 
 /// Drops the unused textures above the limit; the least recently used ones come first.
 fn trim<T, R: femtovg::Renderer + TextureImporter>(
     kept: &mut Vec<T>,
     texture: impl Fn(&T) -> &Rc<Texture<R>>,
 ) {
-    let mut spare = 0;
+    let (mut spare, limit) = (0, SPARE.load(Ordering::Relaxed));
     for at in (0..kept.len()).rev() {
         let texture = texture(&kept[at]);
         if Rc::strong_count(texture) == 1 {
             let size = texture.size().unwrap_or_default();
             spare += size.width as usize * size.height as usize * 4;
-            if spare > SPARE {
+            if spare > limit {
                 kept.remove(at);
             }
         }

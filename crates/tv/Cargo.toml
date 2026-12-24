@@ -19,6 +19,8 @@ fliks-core = { path = "../core" }
 fliks-screen = { path = "../screen" }
 fliks-setup = { path = "../setup" }
 fliks-system = { path = "../system" }
+# Patched in the workspace; only its texture budget is set from here.
+i-slint-renderer-femtovg = { version = "=1.19.1", default-features = false }
 
 [build-dependencies]
 slint-build = "1.19"
