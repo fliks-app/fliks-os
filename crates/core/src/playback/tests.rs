@@ -759,6 +759,23 @@ fn a_server_that_stops_answering_is_told_until_it_answers_again() {
 }
 
 #[test]
+fn a_film_paused_for_days_outlives_the_restarts_of_the_server() {
+    let (server, client) = server("paused-days");
+    let (mut m, updates) = machine(&client, film());
+    opened(&updates);
+    let t = Instant::now();
+    report(&mut m, 125.4, true, t);
+    for night in 1..=ATTEMPTS + 1 {
+        server.lost.store(true, Ordering::SeqCst);
+        m.tick(t + BEAT * 2 * night);
+        opened(&updates);
+        report(&mut m, 125.4, true, t + BEAT * 2 * night);
+    }
+    assert!(!m.done);
+    cleanup(&client);
+}
+
+#[test]
 fn an_outage_is_waited_out_and_the_position_kept() {
     let (server, client) = server("outage");
     let (mut m, updates) = machine(&client, film());
