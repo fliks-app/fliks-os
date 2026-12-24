@@ -12,7 +12,17 @@ active() { for u; do want "$u" active "$(systemctl is-active "$u")"; done; }
 systemctl start --no-block multi-user.target timers.target
 sleep 40
 echo "=== failed units"; systemctl list-units --failed --no-pager --plain
-want "failed units" "" "$(systemctl list-units --failed --plain --no-legend | awk "{print \$1}" | tr "\n" " ")"
+# This machine has no screen and no Wi-Fi: each of the two may fail, for that reason only.
+says() { journalctl -b --no-pager -o cat -u "$1" | grep -qF "$2"; }
+failed=
+for u in $(systemctl list-units --failed --plain --no-legend | awk "{print \$1}"); do
+	case $u in
+	fliks-splash.service) says "$u" "/dev/fb0: No such file or directory" && { echo "SKIPPED: $u, no screen here"; continue; } ;;
+	wpa_supplicant.service) says "$u" "'nl80211' generic netlink not found" && { echo "SKIPPED: $u, no Wi-Fi here"; continue; } ;;
+	esac
+	failed="$failed$u "
+done
+want "failed units" "" "$failed"
 echo "=== failed logs"; for u in $(systemctl list-units --failed --plain --no-legend | awk "{print \$1}"); do journalctl -b --no-pager -o cat -u $u | tail -8; done
 echo "=== ordering cycles"; ! journalctl -b --no-pager | grep -i 'ordering cycle' || fail "ordering cycle"
 echo "=== app"; active fliks-app; ps -o user,group,args | grep -E "[s]leep|[f]liks"; cat /etc/fliks-device; grep -E 'Groups|CapEff' /proc/"$(systemctl show -P MainPID fliks-app)"/status
@@ -46,16 +56,28 @@ update=$(
 	{ printf 'format=1\nkind=os\nvariant=release\nversion=0.2.0\n'; grep '^model=' etc/fliks-device; sha256sum boot-a.vfat.gz boot-b.vfat.gz root.squashfs; } > manifest
 	openssl dgst -sha256 -sign key -out manifest.sig manifest
 	tar -cf b.tar manifest manifest.sig boot-a.vfat.gz boot-b.vfat.gz root.squashfs
-	printf '\000\000\000\002' > dt/partition; printf '\000\000\000\000' > dt/tryboot
+	old() { printf '\000\000\000\002' > dt/partition; printf '\000\000\000\000' > dt/tryboot; }
+	trial() { printf '\000\000\000\003' > dt/partition; printf '\000\000\000\001' > dt/tryboot; }
 	export FLIKS_ETC=$t/etc FLIKS_DT=$t/dt FLIKS_WORK=$t/work FLIKS_REBOOT="echo REBOOT"
-	fliks-update install $t/b.tar 2>&1
-	printf '\000\000\000\003' > dt/partition; printf '\000\000\000\001' > dt/tryboot
-	timeout 300 fliks-update confirm 2>&1
-	cat work/state
-	grep -a -m3 boot_partition /dev/disk/by-partlabel/select
+	cp b.tar again.tar
+	old; fliks-update install $t/b.tar 2>&1
+	# Not confirmed in time: the trial's timer restarts, and the old system says it came back.
+	trial; echo "timed out: $(fliks-update check-trial 2>&1)"
+	old; fliks-update confirm 2>&1
+	echo "gone back: $(tr "\n" " " < work/state)default=$(/usr/libexec/fliks-boot default)"
+	fliks-update install $t/again.tar 2>&1
+	trial
+	# The image has no "timeout": a watcher ends a confirmation that never comes.
+	fliks-update confirm 2>&1 &
+	confirm=$!
+	(sleep 300 && kill $confirm) >/dev/null 2>&1 &
+	wait $confirm
+	kill $! 2>/dev/null
+	echo "kept: $(tr "\n" " " < work/state)default=$(/usr/libexec/fliks-boot default)"
 )
 echo "$update"
-case $update in *result=ok*) ;; *) fail "the update was not kept" ;; esac
+case $update in *"timed out: REBOOT"*"gone back: result=returned version=0.2.0 tries=1 default=a"*) ;; *) fail "a failed update did not go back" ;; esac
+case $update in *"kept: result=ok version=0.1.0 tries=0 default=b"*) ;; *) fail "the update was not kept" ;; esac
 echo "=== hardening"
 want ctrl-alt-del /dev/null "$(readlink /etc/systemd/system/ctrl-alt-del.target)"
 want "started for nothing" "" "$(systemctl list-units --no-legend --plain "systemd-report*" "systemd-pstore*" "systemd-network-generator*" "systemd-journald-audit*" | awk "{print \$1}" | tr "\n" " ")"
@@ -75,10 +97,10 @@ for m in /data /tmp /run; do
 done
 case $(seen /proc) in *hidepid=invisible*) ;; *) fail "the app sees other processes" ;; esac
 echo "=== listening"
-command -v netstat >/dev/null || fail "no netstat"
-netstat -lntup
+sockets=$(netstat -lntu) || fail "netstat failed"
+echo "$sockets"
 # DHCP clients only: the box serves nothing.
-open=$(netstat -lntup | awk '/^(tcp|udp)/ { n = $4; sub(/.*:/, "", n); if (!($1 ~ /^udp/ && (n == 68 || n == 546))) print $1 ":" n }' | tr '\n' ' ')
+open=$(echo "$sockets" | awk '/^(tcp|udp)/ { n = $4; sub(/.*:/, "", n); if (!($1 ~ /^udp/ && (n == 68 || n == 546))) print $1 ":" n }' | tr '\n' ' ')
 want "listening ports" "" "$open"
 echo "=== frozen app"
 pid=$(systemctl show -P MainPID fliks-app)
@@ -88,7 +110,10 @@ echo "pid $pid -> $(systemctl show -P MainPID fliks-app), restarts $(systemctl s
 active fliks-app
 echo "=== crash loop"
 mount --bind /bin/false /usr/bin/fliks-tv
-systemctl restart fliks-app; sleep 25
+systemctl restart fliks-app
+# Each start waits 10 s for the GPU this machine lacks: give five of them time.
+i=0; while [ "$(systemctl is-failed fliks-app)" != failed ] && [ $i -lt 36 ]; do sleep 5; i=$((i + 1)); done
+sleep 10
 echo "restarts $(systemctl show -P NRestarts fliks-app)"
 want "fliks-app in a crash loop" failed "$(systemctl is-failed fliks-app)"
 [ "$(systemctl show -P ExecMainStartTimestampMonotonic fliks-failed)" != 0 ] || fail "fliks-failed did not run"
