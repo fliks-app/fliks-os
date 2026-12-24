@@ -152,6 +152,10 @@ impl System for Real {
         hosting::turn(on).inspect_err(|e| eprintln!("own server not set: {}", fliks_system::bus::error_name(e))).is_ok()
     }
 
+    fn delete_server(&self) -> bool {
+        hosting::delete().inspect_err(|e| eprintln!("own server not deleted: {}", fliks_system::bus::error_name(e))).is_ok()
+    }
+
     fn disks(&self) -> Vec<hosting::Disk> {
         hosting::disks()
     }

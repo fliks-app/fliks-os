@@ -4,6 +4,8 @@ use std::fs::{self, Permissions};
 use std::io;
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use zbus::zvariant::{OwnedObjectPath, SerializeDict, Type};
 
@@ -12,6 +14,14 @@ use crate::{Error, failed};
 const SERVICE: &str = "fliks-server.service";
 /// The files both services run from: stopping it stops them, the server first.
 const FILES: &str = "run-hosting.mount";
+/// The second one starts the first as long as there is something to install or to try.
+const UPDATE: [&str; 2] = ["fliks-server-update.service", "fliks-server-update.path"];
+/// There while an update is put in place or tried.
+const INSTALLING: &str = "/run/fliks-server.installing";
+/// What the app asked of the updater, and what is being downloaded.
+const OFFERS: &str = "/data/fliks/server";
+/// Longer than what the server and its database may take to stop.
+const STOP: Duration = Duration::from_secs(180);
 
 #[derive(SerializeDict, Type)]
 #[zvariant(signature = "dict")]
@@ -31,9 +41,7 @@ fn installed(server: &Path) -> bool {
 
 pub fn state(server: &Path) -> Result<ServerState, Error> {
     let bus = zbus::blocking::Connection::system()?;
-    let unit: OwnedObjectPath = systemd(&bus)?.call("LoadUnit", &SERVICE)?;
-    let unit = zbus::blocking::Proxy::new(&bus, "org.freedesktop.systemd1", unit, "org.freedesktop.systemd1.Unit")?;
-    let running = unit.get_property::<String>("ActiveState")? == "active";
+    let running = unit_state(&bus, SERVICE)? == "active";
     // The server's own file: six digits, or nothing.
     let code = fliks_files::read_inside(&server.join("app"), "conf/.setup-code", 6).unwrap_or_default();
     let code = if code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()) { code } else { String::new() };
@@ -45,7 +53,7 @@ pub fn set(server: &Path, on: bool) -> Result<(), Error> {
     let bus = zbus::blocking::Connection::system()?;
     let flag = server.join("on");
     if !on {
-        fs::remove_file(flag).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(failed)?;
+        fs::remove_file(flag).or_else(absent).map_err(failed)?;
         return systemd(&bus)?.call("StopUnit", &(FILES, "replace")).map(|_: OwnedObjectPath| ()).map_err(Error::from);
     }
     if !installed(server) {
@@ -58,6 +66,64 @@ pub fn set(server: &Path, on: bool) -> Result<(), Error> {
     }
     fs::write(flag, "").map_err(failed)?;
     systemd(&bus)?.call("StartUnit", &(SERVICE, "replace")).map(|_: OwnedObjectPath| ()).map_err(Error::from)
+}
+
+/// With its library and its passwords. The films are not touched.
+pub fn delete(server: &Path) -> Result<(), Error> {
+    let bus = zbus::blocking::Connection::system()?;
+    // An update goes with it, one that waits for a server turned off included.
+    for unit in UPDATE.iter().rev() {
+        stop(&bus, unit)?;
+    }
+    let done = delete_stopped(&bus, server);
+    systemd(&bus)?.call::<_, _, OwnedObjectPath>("StartUnit", &(UPDATE[1], "replace"))?;
+    done
+}
+
+fn delete_stopped(bus: &zbus::blocking::Connection, server: &Path) -> Result<(), Error> {
+    remove(Path::new(OFFERS)).map_err(failed)?;
+    set(server, false)?;
+    stop(bus, FILES)?;
+    // At once for whoever looks: a power cut leaves no half of a server.
+    clear(server).map_err(failed)?;
+    fs::rename(server, deleted(server)).or_else(absent).map_err(failed)?;
+    fs::remove_file(INSTALLING).or_else(absent).map_err(failed)?;
+    clear(server).map_err(failed)
+}
+
+/// Returns once it has stopped.
+fn stop(bus: &zbus::blocking::Connection, unit: &str) -> Result<(), Error> {
+    systemd(bus)?.call::<_, _, OwnedObjectPath>("StopUnit", &(unit, "replace"))?;
+    let since = Instant::now();
+    while !matches!(unit_state(bus, unit)?.as_str(), "inactive" | "failed") {
+        if since.elapsed() > STOP {
+            return Err(Error::Busy("still running".into()));
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+    Ok(())
+}
+
+/// What a deletion cut short left behind.
+pub fn clear(server: &Path) -> io::Result<()> {
+    remove(&deleted(server))
+}
+
+fn deleted(server: &Path) -> std::path::PathBuf {
+    server.with_extension("deleted")
+}
+
+fn remove(folder: &Path) -> io::Result<()> {
+    fs::remove_dir_all(folder).or_else(absent)
+}
+
+fn absent(error: io::Error) -> io::Result<()> {
+    if error.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(error) }
+}
+
+fn unit_state(bus: &zbus::blocking::Connection, unit: &str) -> zbus::Result<String> {
+    let unit: OwnedObjectPath = systemd(bus)?.call("LoadUnit", &unit)?;
+    zbus::blocking::Proxy::new(bus, "org.freedesktop.systemd1", unit, "org.freedesktop.systemd1.Unit")?.get_property("ActiveState")
 }
 
 fn systemd(bus: &zbus::blocking::Connection) -> zbus::Result<zbus::blocking::Proxy<'_>> {

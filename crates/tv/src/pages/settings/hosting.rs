@@ -1,6 +1,5 @@
 //! The box's own server, in the "Server" section: on and off, its web page, the disks it reads.
 
-use fliks_core::focus::Key;
 use fliks_system::hosting::{self, Disk, NewShare, Own, Problem, Share};
 use fliks_system::updates::State;
 
@@ -20,6 +19,7 @@ pub enum Item {
     Disk(String),
     Share(String),
     AddShare,
+    Delete,
 }
 
 /// What the page on top is asking.
@@ -33,6 +33,7 @@ enum Asking {
     Path(NewShare),
     User(NewShare),
     Password(NewShare),
+    Delete,
 }
 
 #[derive(Default)]
@@ -102,6 +103,7 @@ impl Hosting {
         if own.on {
             all.push(Item::Web);
         }
+        all.push(Item::Delete);
         all.extend(self.seen.disks.iter().map(|d| Item::Disk(d.name.clone())));
         all.extend(self.seen.shares.iter().map(|s| Item::Share(s.name.clone())));
         all.push(Item::AddShare);
@@ -142,6 +144,25 @@ impl Hosting {
         );
     }
 
+    fn delete(&mut self, cx: &Cx) {
+        self.doing = true;
+        self.note = Note::PleaseWait;
+        let (sys, client) = (cx.sys.clone(), cx.client.clone());
+        let used = client.server().as_deref() == Some(hosting::URL);
+        run(
+            cx,
+            move || sys.delete_server() && client.leave(hosting::URL).is_ok(),
+            move |pane: &mut Server, cx, done| {
+                pane.hosting.doing = false;
+                pane.hosting.note = if done { Note::None } else { Note::Failed };
+                pane.hosting.refresh(cx);
+                if done && used {
+                    cx.cmds.push(Cmd::ServerDeleted);
+                }
+            },
+        );
+    }
+
     fn type_in(&mut self, asking: Asking, title: Title, cx: &mut Cx) {
         self.asking = asking;
         cx.cmds.push(Cmd::Open(Box::new(EntryPage::new(title, ""))));
@@ -176,6 +197,10 @@ impl Hosting {
                 cx.cmds.push(Cmd::Open(Box::new(ChoicePage::new(Title::NetworkFolder, vec![named(Title::ShareRemove)]))));
             }
             Item::AddShare => self.type_in(Asking::Host, Title::ShareHost, cx),
+            Item::Delete => {
+                self.asking = Asking::Delete;
+                cx.cmds.push(Cmd::AskDeleteServer);
+            }
         }
     }
 
@@ -184,6 +209,7 @@ impl Hosting {
             Asking::Disk(disk) if index == 0 => self.act(cx, Note::Saved, move |sys| sys.set_writable(&disk.name, !disk.writable)),
             Asking::Disk(disk) => self.act(cx, Note::DiskEjected, move |sys| sys.eject(&disk.name)),
             Asking::Share(name) => self.act(cx, Note::None, move |sys| sys.remove_share(&name)),
+            Asking::Delete => self.delete(cx),
             _ => {}
         }
     }
@@ -225,8 +251,8 @@ impl Hosting {
                 let on = own.is_some_and(|o| o.on);
                 let sub = match self.seen.awaits {
                     _ if !on => Sub::None,
-                    Some(_) => Sub::Ready,
                     _ if self.seen.installing => Sub::Updating,
+                    Some(_) => Sub::Ready,
                     None => Sub::Starting,
                 };
                 Row { icon: RowIcon::Server, title: Title::Server, sub, switch: true, on, ..row() }
@@ -252,6 +278,7 @@ impl Hosting {
                 Row { icon: RowIcon::Ethernet, text: share.name.as_str().into(), sub, chevron: true, ..row() }
             }
             Item::AddShare => Row { icon: RowIcon::Ethernet, title: Title::ShareAdd, chevron: true, ..row() },
+            Item::Delete => Row { icon: RowIcon::Server, title: Title::ServerDelete, ..row() },
         }
     }
 }
@@ -271,8 +298,8 @@ mod tests {
         assert_eq!(Hosting::default().items(false, false), []);
         assert_eq!(hosting(false, false, None).items(false, false), [Item::Install]);
         let disk = Item::Disk("Films-1".into());
-        assert_eq!(hosting(true, false, None).items(true, true), [Item::On, disk.clone(), Item::AddShare]);
-        assert_eq!(hosting(true, true, Some(false)).items(true, true), [Item::On, Item::Web, disk, Item::AddShare]);
+        assert_eq!(hosting(true, false, None).items(true, true), [Item::On, Item::Delete, disk.clone(), Item::AddShare]);
+        assert_eq!(hosting(true, true, Some(false)).items(true, true), [Item::On, Item::Web, Item::Delete, disk, Item::AddShare]);
     }
 
     #[test]

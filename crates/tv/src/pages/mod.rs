@@ -148,6 +148,10 @@ pub enum Cmd {
     /// The output of the sound, or how it is mixed, changed.
     Sound,
     AskReset,
+    /// Asks before the box's own server and its library go: the page on top is told with `chosen`.
+    AskDeleteServer,
+    /// The server in use is no more.
+    ServerDeleted,
     Standby,
     AskRestart,
     /// Asks before a title leaves "Continue watching": the page on top is told with `chosen`.

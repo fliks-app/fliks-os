@@ -379,6 +379,16 @@ impl Client {
         saved
     }
 
+    /// That server is no more: its accounts leave this device, and nobody is asked.
+    pub fn leave(&self, server: &str) -> Result<()> {
+        self.update(|s| {
+            s.others.retain(|o| o.server != server);
+            if s.server.as_deref() == Some(server) {
+                (s.server, s.tokens, s.user) = (None, None, None);
+            }
+        })
+    }
+
     /// Ends every session on this device, waiting for the server at most `limit`.
     pub fn sign_out_all(&self, limit: Duration) {
         let mut gone = Vec::new();

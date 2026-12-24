@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::fs::{self, Permissions};
 use std::io;
 use std::os::unix::fs::{PermissionsExt, chown};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -130,12 +130,9 @@ impl Storage {
     fn new() -> io::Result<Self> {
         let groups = fs::read_to_string("/etc/group")?;
         let gid = groups.lines().find_map(|line| line.strip_prefix("fliks-media:")?.split(':').nth(1)).ok_or(io::ErrorKind::NotFound)?;
-        Ok(Self {
-            server: "/data/server".into(),
-            usb: Place::new("/media/usb", gid)?,
-            net: Place::new("/media/net", gid)?,
-            gid: gid.into(),
-        })
+        let server = PathBuf::from("/data/server");
+        server::clear(&server)?;
+        Ok(Self { server, usb: Place::new("/media/usb", gid)?, net: Place::new("/media/net", gid)?, gid: gid.into() })
     }
 
     fn shares(&self) -> PathBuf {
@@ -150,15 +147,15 @@ impl Storage {
     /// Lets go of the disks that left and mounts the ones that came.
     fn scan(&self) {
         let _work = lock(&self.usb.work);
-        let disks = disks::all();
+        let (disks, hosting) = (disks::all(), self.server.is_dir());
         for old in mount::under(&self.usb.folder) {
-            if !disks.iter().any(|disk| disk.dev == old.dev && self.usb.folder.join(&disk.name) == old.target) {
+            if !hosting || !disks.iter().any(|disk| disk.dev == old.dev && self.usb.folder.join(&disk.name) == old.target) {
                 eprintln!("{}: gone", old.target.display());
                 let _ = mount::detach(&old.target, true);
             }
         }
         lock(&self.usb.problems).retain(|name, _| disks.iter().any(|disk| disk.name == *name));
-        if !self.server.is_dir() {
+        if !hosting {
             return;
         }
         for disk in disks.iter().filter(|disk| disk.unreadable().is_none()) {
@@ -298,6 +295,20 @@ impl Storage {
     }
 }
 
+impl Storage {
+    /// Nothing stays mounted for nobody.
+    fn delete_server(&self) -> Result<(), Error> {
+        server::delete(&self.server)?;
+        let _work = lock(&self.net.work);
+        for share in mount::under(&self.net.folder) {
+            let _ = mount::detach(&share.target, true);
+        }
+        lock(&self.net.problems).clear();
+        // Wakes the main loop, which lets go of the disks.
+        fs::write(Path::new(EVENTS).join("server"), "").map_err(failed)
+    }
+}
+
 fn problem(error: &Error) -> &'static str {
     match error {
         Error::Denied(_) => "denied",
@@ -369,6 +380,10 @@ impl Bus {
     async fn set_server(&self, on: bool) -> Result<(), Error> {
         self.work(move |storage| server::set(&storage.server, on)).await
     }
+
+    async fn delete_server(&self) -> Result<(), Error> {
+        self.work(Storage::delete_server).await
+    }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -389,13 +404,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let mut before = storage.disk_states();
-    let mut hosting = false;
     loop {
         storage.scan();
         changed(&bus, &mut before, storage.disk_states());
         let since = Instant::now();
         // The server's folder has no event: looked at now and then until it is there.
-        hosting |= storage.server.is_dir();
+        let hosting = storage.server.is_dir();
         let wait = Timespec { tv_sec: if hosting { 3600 } else { 5 }, tv_nsec: 0 };
         let _ = poll(&mut [PollFd::new(&events, PollFlags::IN)], Some(&wait));
         // The parts of a disk come one by one.

@@ -404,6 +404,12 @@ impl System for Fake {
         true
     }
 
+    fn delete_server(&self) -> bool {
+        self.busy();
+        self.lock().own = Own::default();
+        true
+    }
+
     fn server_updates(&self) -> Updates {
         let at = |name| self.folder.join("server").join(name);
         Updates { flags: at("flags"), status: at("status"), result: at("result"), installing: at("installing"), ..Updates::server() }

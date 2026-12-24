@@ -32,6 +32,11 @@ pub fn turn(on: bool) -> zbus::Result<()> {
     proxy(&Connection::system()?)?.call("SetServer", &on)
 }
 
+/// With its library. Waits until it has stopped.
+pub fn delete() -> zbus::Result<()> {
+    proxy(&Connection::system()?)?.call("DeleteServer", &())
+}
+
 fn proxy(bus: &Connection) -> zbus::Result<Proxy<'_>> {
     Proxy::new(bus, "media.fliks.Storage", "/media/fliks/Storage", "media.fliks.Storage")
 }

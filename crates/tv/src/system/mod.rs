@@ -88,6 +88,10 @@ pub trait System: Send + Sync {
     fn host(&self, _on: bool) -> bool {
         false
     }
+    /// With its library. Waits until it has stopped; false when that failed.
+    fn delete_server(&self) -> bool {
+        false
+    }
     fn server_updates(&self) -> Updates {
         Updates::server()
     }

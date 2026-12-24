@@ -21,7 +21,7 @@ export enum Title {
     all-titles, collections, video-playlists, favourites, history, cast,
     // the box's own server
     place, place-existing, place-here, host-unavailable, host-box-old, host-no-internet, host-not-starting,
-    web-page, disk, disk-writable, disk-eject, network-folder, share-add, share-remove, share-host, share-path, share-user, share-password,
+    web-page, disk, disk-writable, disk-eject, network-folder, share-add, share-remove, share-host, share-path, share-user, share-password, server-delete,
     // One block per settings section: add under its own comment.
     // picture
     resolution, automatic, match-rate, hdr, reduce-motion, keep-picture, manual,
@@ -60,6 +60,7 @@ export struct SheetButton { label: Btn, focused: bool }
 export global TitleText {
     public pure function of(title: Title, text: string) -> string {
         return title == Title.all-titles ? @tr("All titles")
+            : title == Title.server-delete ? @tr("Delete the server and its library")
             : title == Title.collections ? @tr("Collections")
             : title == Title.video-playlists ? @tr("Video playlists")
             : title == Title.favourites ? @tr("Favorites")

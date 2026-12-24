@@ -296,6 +296,7 @@ pub enum Ask {
     Unresume,
     /// The same for a series, which leaves whole.
     UnresumeShow,
+    DeleteServer,
 }
 
 /// What the two backdrop layers hold.
@@ -545,7 +546,7 @@ impl App {
             Ask::Reset | Ask::ResetAgain => return self.factory_reset(),
             Ask::Restart => return self.restart(),
             Ask::Replace => return,
-            Ask::Unresume | Ask::UnresumeShow => return self.chosen(0),
+            Ask::Unresume | Ask::UnresumeShow | Ask::DeleteServer => return self.chosen(0),
             // The box erases and restarts by itself.
             Ask::Erase => self.cx.sys.storage().erase(),
         };
@@ -813,6 +814,12 @@ impl App {
                         self.chosen(index);
                     }
                     Cmd::AskReset => self.confirm = Some(Question::new(Ask::Reset)),
+                    Cmd::AskDeleteServer => self.confirm = Some(Question::new(Ask::DeleteServer)),
+                    Cmd::ServerDeleted if self.cx.client.accounts().is_empty() => {
+                        self.reset(Box::new(Blank));
+                        self.advance(None);
+                    }
+                    Cmd::ServerDeleted => self.go_sign_in(),
                     Cmd::Sound => self.apply_sound(),
                     Cmd::Standby => self.sleep_by_choice(),
                     Cmd::AskRestart => self.confirm = Some(Question::new(Ask::Restart)),

@@ -135,6 +135,22 @@ case $(account) in *oken*) echo "ok   the account is back" ;; *) fail "the datab
 want "nothing left behind" "1.0.0.squashfs 1.1.0.squashfs " "$(ls /data/server/images | tr '\n' ' ')"
 want "put back at the first try or the second" "" "$(cd /data/server/app && ls -d restore*.dump 2>/dev/null)"
 
+echo "=== deleted"
+touch /data/fliks/server/manifest
+# Turned off in the middle of a trial, which then waits for it.
+give broken.tar
+until_ok 300 '[ -e /data/server/update/trial ] && [ "$(at)" = 1.2.0 ]' || fail "no trial"
+want "off during a trial" "" "$(call SetServer b false)"
+until_ok 60 '[ "$(systemctl is-active run-hosting.mount)" = inactive ]' || fail "still on"
+want "the trial waits" activating "$(systemctl is-active fliks-server-update)"
+want "deleted" "" "$(call DeleteServer)"
+want "nothing left" "" "$(ls -d /data/server* /data/fliks/server 2>/dev/null)"
+for u in fliks-server fliks-db run-hosting.mount; do want "$u" inactive "$(systemctl is-active $u)"; done
+want "the next one can come" "active inactive" "$(systemctl is-active fliks-server-update.path fliks-server-update.service | tr '\n' ' ' | sed 's/ $//')"
+[ ! -e /run/fliks-server.installing ] || fail "still updating"
+until_ok 10 '[ -z "$(ls /media/usb)" ]' || fail "a disk is still mounted: $(ls /media/usb)"
+case $(call Server) in *'"installed" b false'*) echo "ok   says so" ;; *) fail "$(call Server)" ;; esac
+
 echo "=== units"
 want "failed units" "" "$(systemctl list-units --failed --plain --no-legend | awk '{print $1}' | grep -E 'hosting|fliks-(db|server|storage)')"
 journalctl -b --no-pager -o cat | grep -iE 'ordering cycle|seccomp|audit.*(ffmpeg|fliks|postgres)' | head -5

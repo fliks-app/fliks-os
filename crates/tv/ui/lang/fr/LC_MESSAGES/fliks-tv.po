@@ -1669,3 +1669,12 @@ msgstr "Disques"
 
 msgid "Network folders"
 msgstr "Dossiers réseau"
+
+msgid "Delete the server and its library"
+msgstr "Supprimer le serveur et sa bibliothèque"
+
+msgid "Delete the server?"
+msgstr "Supprimer le serveur ?"
+
+msgid "Its library goes too. Your films stay"
+msgstr "Sa bibliothèque part aussi. Vos films restent"
