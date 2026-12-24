@@ -1,3 +1,6 @@
+// Some pages have levers only the dev script pulls.
+#![cfg_attr(not(feature = "dev"), allow(dead_code))]
+
 mod app;
 mod cursor;
 mod draw;
@@ -7,6 +10,7 @@ mod nav;
 mod notes;
 mod pages;
 mod prefs;
+#[cfg(feature = "dev")]
 mod script;
 mod sheet;
 mod shelf;
@@ -65,9 +69,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app::with(|_| ());
     });
     app::start(&window, screen, client, sys, prefs)?;
-    if let Ok(script) = std::env::var("FLIKS_TV_SCRIPT") {
-        script::run(&window, &script);
-    }
+    #[cfg(feature = "dev")]
+    script::start(&window);
     window.run()?;
     app::shutdown();
     Ok(())

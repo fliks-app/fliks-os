@@ -1,6 +1,8 @@
-//! Dev only: `FLIKS_TV_SCRIPT` plays keys and saves screenshots.
+//! Feature `dev`: scripts of keys, screenshots and measures, from `FLIKS_TV_SCRIPT` at start
+//! or written later to the pipe `FLIKS_TV_CONTROL`.
 
 use std::collections::VecDeque;
+use std::ffi::CString;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -9,8 +11,34 @@ use slint::{ComponentHandle, Timer, Weak};
 
 use crate::{AppWindow, app};
 
-pub fn run(window: &AppWindow, script: &str) {
-    app::with(|a| drop(a.video.frames()));
+pub fn start(window: &AppWindow) {
+    if let Ok(path) = std::env::var("FLIKS_TV_CONTROL") {
+        listen(window.as_weak(), path);
+    }
+    if let Ok(script) = std::env::var("FLIKS_TV_SCRIPT") {
+        app::with(|a| drop(a.video.frames()));
+        run(window, &script);
+    }
+}
+
+fn listen(window: Weak<AppWindow>, path: String) {
+    let Ok(name) = CString::new(path.as_str()) else { return };
+    let _ = std::fs::remove_file(&path);
+    // SAFETY: a valid C string.
+    if unsafe { libc::mkfifo(name.as_ptr(), 0o600) } != 0 {
+        eprintln!("no control pipe {path}: {}", std::io::Error::last_os_error());
+        return;
+    }
+    std::thread::spawn(move || {
+        // Each read ends when its writer closes.
+        while let Ok(script) = std::fs::read_to_string(&path) {
+            let window = window.clone();
+            let _ = slint::invoke_from_event_loop(move || window.upgrade().iter().for_each(|w| run(w, &script)));
+        }
+    });
+}
+
+fn run(window: &AppWindow, script: &str) {
     let steps = script.split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
     step(window.as_weak(), steps, Duration::from_millis(100), Instant::now(), Vec::new());
 }
@@ -67,6 +95,9 @@ fn step(window: Weak<AppWindow>, mut steps: VecDeque<String>, after: Duration, s
                     at(&costs, 99),
                 );
             }
+            // `mpv` prints the counters, `mpv <command>` runs it.
+            ("mpv", _) if arg.is_empty() => app::with(|a| println!("mpv: {}", a.video.counters())),
+            ("mpv", _) => app::with(|a| a.video.command(&arg.split_whitespace().collect::<Vec<_>>())),
             ("shot", _) => {
                 if let Some(window) = window.upgrade() {
                     let at = started.elapsed().as_millis();
@@ -75,7 +106,11 @@ fn step(window: Weak<AppWindow>, mut steps: VecDeque<String>, after: Duration, s
                         Ok(b) => {
                             let path = arg.to_string();
                             saving.push(std::thread::spawn(move || {
-                                let saved = image::save_buffer(&path, b.as_bytes(), b.width(), b.height(), image::ColorType::Rgba8);
+                                // Renamed once whole, so a reader that waits for the file gets all of it.
+                                let part = format!("{path}.part.png");
+                                let saved = image::save_buffer(&part, b.as_bytes(), b.width(), b.height(), image::ColorType::Rgba8)
+                                    .map_err(|e| e.to_string())
+                                    .and_then(|()| std::fs::rename(&part, &path).map_err(|e| e.to_string()));
                                 println!("shot {path} at {at} ms: {saved:?}");
                             }));
                         }

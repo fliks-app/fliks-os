@@ -1,0 +1,239 @@
+#!/bin/bash
+# The shared dev box: scripts/box <command>, `scripts/box help` lists them.
+# Its SSH destination is $FLIKS_BOX, else the file ~/.config/fliks-os/box, else the alias `fliks-box`.
+set -euo pipefail
+
+repo=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+config=$HOME/.config/fliks-os
+lock=$HOME/.cache/fliks-box.lock
+taken=$HOME/.cache/fliks-box.taken
+owner=${BOX_OWNER:-$repo}
+dir=/run/boxdev
+# Sorts after everyone else's drop-ins, which are never touched.
+dropin=/run/systemd/system/fliks-app.service.d/zzzz-box-tool.conf
+control=/run/fliks/control
+settings=/run/fliks/boxcfg
+tunnel=$HOME/.cache/fliks-box.tunnel
+
+die() { echo "box: $*" >&2; exit 1; }
+
+usage() {
+    cat <<'HELP'
+box run [--release] [--server host:port] [--config dir]
+                        build this tree and run it on the box (--release for measures).
+                        --server: a server this PC reaches, at 127.0.0.1:port on the box.
+                        --config: a test config (holds fliks-tv/); the saved session is not touched.
+box restore             back to the app that was there before
+box log [journalctl options]
+box state               display, temperature, memory, CPU
+box shot [--video] <file.png>   the UI, or the video picture
+box frames <seconds> <capture.png>   UI frame timings and what was on screen
+box drops               mpv counters
+box sh <command>        a command on the box
+box take <why> <minutes>, box release
+HELP
+}
+
+# Commands on the box go one at a time; a caller that already holds the lock keeps it.
+hold() {
+    mkdir -p "${lock%/*}"
+    local fd
+    for fd in /proc/$$/fd/*; do
+        [ "$fd" -ef "$lock" ] && return
+    done
+    exec 9>>"$lock"
+    flock -w 900 9 || die "lock busy for 15 minutes"
+}
+
+free() {
+    local until who why
+    [ -f "$taken" ] || return 0
+    { read -r until; read -r who; read -r why; } <"$taken"
+    [ "$until" -le "$(date +%s)" ] || [ "$who" = "$owner" ] || die "taken by \"$why\" until $(date -d "@$until" +%H:%M)"
+}
+
+ssh_setup() {
+    dest=${FLIKS_BOX:-}
+    [ -n "$dest" ] || dest=$(cat "$config/box" 2>/dev/null || echo fliks-box)
+    opts=(-o BatchMode=yes -o ConnectTimeout=8)
+    [ ! -f "$config/box_known" ] || opts+=(-o "UserKnownHostsFile=$config/box_known")
+}
+
+r() {
+    local dest opts
+    ssh_setup
+    timeout 900 ssh "${opts[@]}" -o ControlPath=none "$dest" "$@"
+}
+
+close_tunnel() {
+    local dest opts
+    ssh_setup
+    [ ! -S "$tunnel" ] || ssh "${opts[@]}" -S "$tunnel" -O exit "$dest" 2>/dev/null || rm -f "$tunnel"
+}
+
+# Stays up after this command, so it must not keep the lock.
+open_tunnel() {
+    local dest opts port=${1##*:}
+    ssh_setup
+    (
+        for fd in /proc/$BASHPID/fd/*; do
+            [ "$fd" -ef "$lock" ] && n=${fd##*/} && exec {n}>&-
+        done
+        exec ssh "${opts[@]}" -f -N -M -S "$tunnel" -o ExitOnForwardFailure=yes -R "$port:$1" "$dest" >/dev/null 2>&1
+    ) || die "no tunnel to $1"
+}
+
+restart='systemctl daemon-reload; systemctl reset-failed fliks-app; rm -f /run/fliks/healthy; systemctl restart fliks-app'
+
+running='readlink /proc/$(systemctl show -P MainPID fliks-app)/exe'
+
+restore() {
+    local before now
+    before=$(r "cat $dir/before 2>/dev/null || true")
+    r "rm -rf $dropin $dir $control $settings; $restart"
+    close_tunnel
+    [ -n "$before" ] || return 0
+    sleep 3
+    now=$(r "$running")
+    [ "$now" = "$before" ] || die "expected $before, the box runs $now"
+    echo "back to $now"
+}
+
+run() {
+    local profile=box flags="-C link-arg=-fuse-ld=lld" heavy server='' test_config='' env=''
+    while [ $# -gt 0 ]; do
+        case $1 in
+        --release) profile=measure flags='' ;;
+        --server) server=${2:?--server host:port}; shift ;;
+        --config) test_config=${2:?--config dir}; shift ;;
+        *) die "run [--release] [--server host:port] [--config dir]" ;;
+        esac
+        shift
+    done
+    [ -z "$test_config" ] || [ -d "$test_config/fliks-tv" ] || die "no fliks-tv folder in $test_config"
+    # A test server never goes with the saved session.
+    [ -z "$server$test_config" ] || env="XDG_CONFIG_HOME=$settings"
+    free
+    heavy=$(command -v fliks-heavy || true)
+    PROFILE=$profile RUSTFLAGS=$flags $heavy "$repo/scripts/build-pi.sh" -p fliks-tv --features dev
+    local bin=${CROSS_CACHE:-$HOME/.cache/fliks-os/cross}/target/aarch64-unknown-linux-gnu/$profile/fliks-tv
+    hold
+    free
+    # What `restore` must bring back: the app running before the first run.
+    r "mkdir -p $dir; now=\$($running); [ \"\$now\" = $dir/fliks-tv ] || [ -e $dir/before ] || echo \"\${now% (deleted)}\" > $dir/before"
+    r "mkdir -p $dir ${dropin%/*} && cat > $dir/next && chmod 755 $dir/next && mv $dir/next $dir/fliks-tv" <"$bin"
+    close_tunnel
+    r "rm -rf $settings"
+    if [ -n "$env" ]; then
+        r "mkdir -p /run/fliks $settings && chown fliks /run/fliks $settings"
+        [ -z "$test_config" ] || tar -C "$test_config" -c fliks-tv | r "tar -C $settings -x && chown -R fliks $settings"
+    fi
+    [ -z "$server" ] || open_tunnel "$server"
+    r "printf '%s\n' '[Service]' ExecStart= ExecStart=$dir/fliks-tv \
+        'Environment=RUST_BACKTRACE=1 FLIKS_TV_CONTROL=$control FLIKS_TV_MPV_SOCKET=/run/fliks/mpv.sock $env' > $dropin"
+    if r "$restart
+        for i in \$(seq 60); do [ -e /run/fliks/healthy ] && break; sleep 0.5; done
+        sleep 1
+        [ -e /run/fliks/healthy ] && [ \"\$(readlink /proc/\$(systemctl show -P MainPID fliks-app)/exe)\" = $dir/fliks-tv ]"; then
+        echo "running ($profile)"
+    else
+        r "journalctl -u fliks-app --since -40s --no-pager -o cat | tail -60" >&2
+        restore
+        die "no first screen; the previous app is back"
+    fi
+}
+
+# Writes a script to the dev app's pipe.
+send() {
+    r "[ -p $control ] || { echo 'no dev app: box run first' >&2; exit 1; }
+       timeout 5 sh -c 'printf %s \"\$0\" > $control' '$1'"
+}
+
+# Sends a script and prints the line it logs, starting with $2.
+ask() {
+    local since
+    since=$(r "date +%s")
+    send "$1"
+    r "for i in \$(seq $3); do
+           journalctl -u fliks-app --since @$since --no-pager -o cat | grep -m1 '^$2' && exit 0
+           sleep 0.5
+       done
+       echo 'no answer' >&2; exit 1"
+}
+
+shot() {
+    local what="shot /run/fliks/shot.png"
+    if [ "${1:-}" = --video ]; then
+        what="mpv screenshot-to-file /run/fliks/shot.png video"
+        shift
+    fi
+    [ $# -eq 1 ] || die "shot [--video] <file.png>"
+    r "rm -f /run/fliks/shot.png"
+    send "$what"
+    r "for i in \$(seq 100); do [ -s /run/fliks/shot.png ] && break; sleep 0.2; done
+       sleep 0.5; cat /run/fliks/shot.png" >"$1" || die "no picture"
+    echo "$1"
+}
+
+state() {
+    r 'cat /sys/kernel/debug/dri/0/state | awk '"'"'
+        /^plane\[/ { p=$0; on=0 }
+        /^\tcrtc=/ && !/null/ { on=1; print p }
+        on && /^\t\tformat=|^\t\tsize=|crtc-pos=|color-encoding|color-range/ { print }
+        /^crtc\[/ { c=$0; on=0 }
+        /active=1/ { print c }
+        /^connector\[/ { print; on=0 }
+        /mode: "[0-9]|colorspace|hdr|HDR|max_bpc|output_bpc|output_format/ { print }'"'"'
+    echo "temperature $(($(cat /sys/class/thermal/thermal_zone0/temp) / 1000)) C"
+    for f in /sys/class/hwmon/*/in0_lcrit_alarm; do [ -e $f ] && echo "under-voltage $(cat $f)"; done
+    grep -E "MemTotal|MemAvailable|CmaFree" /proc/meminfo
+    echo "load $(cut -d" " -f1-3 /proc/loadavg)"
+    pid=$(systemctl show -P MainPID fliks-app)
+    echo "app $(readlink /proc/$pid/exe) $(grep VmRSS /proc/$pid/status)"
+    top -b -n1 | grep -m1 -A6 PID'
+}
+
+# A guard against slips, not against intent: nobody can unplug a hung box.
+on_box() {
+    local restart_ok='' slot_ok=''
+    while :; do
+        case ${1:-} in
+        --allow-restart) restart_ok=1 ;;
+        --allow-slot-write) slot_ok=1 ;;
+        *) break ;;
+        esac
+        shift
+    done
+    [ -n "$restart_ok" ] || ! grep -qE '\b(reboot|poweroff|halt|shutdown|kexec|sysrq(-trigger)?)\b' <<<"$*" ||
+        die "restarts the box: --allow-restart"
+    [ -n "$slot_ok" ] || ! grep -qE '\b(fliks-update|dd|mkfs[.a-z0-9]*|fw_setenv|rpi-eeprom[a-z-]*)\b|mmcblk|/dev/disk|autoboot' <<<"$*" ||
+        die "writes a slot or the card: --allow-slot-write"
+    r "$@"
+}
+
+command=${1:-help}
+[ $# -eq 0 ] || shift
+case $command in
+run) run "$@" ;;
+restore) hold; free; restore ;;
+log) hold; r journalctl -u fliks-app --no-pager -o short-monotonic "${@:--n 100}" ;;
+state) hold; state ;;
+shot) hold; free; shot "$@" ;;
+frames)
+    hold; free
+    [ $# -eq 2 ] && [[ $1 =~ ^[0-9]+$ ]] || die "frames <seconds> <capture.png>"
+    ask "frames start;wait $(($1 * 1000));frames ui" "frames ui" $(($1 * 2 + 20))
+    shot "$2"
+    ;;
+drops) hold; free; ask mpv mpv: 10 ;;
+sh) hold; free; on_box "$@" ;;
+take)
+    [ $# -eq 2 ] && [[ $2 =~ ^[0-9]+$ ]] || die "take <why> <minutes>"
+    hold; free
+    printf '%s\n' $(($(date +%s) + $2 * 60)) "$owner" "$1" >"$taken"
+    echo "yours until $(date -d "+$2 min" +%H:%M)"
+    ;;
+release) hold; free; rm -f "$taken"; echo released ;;
+help | -h | --help) usage ;;
+*) usage >&2; exit 1 ;;
+esac

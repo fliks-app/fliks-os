@@ -101,6 +101,10 @@ impl Video {
         } else {
             options.push(("hwdec", "auto-safe"));
         }
+        #[cfg(feature = "dev")]
+        let socket = std::env::var("FLIKS_TV_MPV_SOCKET").ok();
+        #[cfg(feature = "dev")]
+        options.extend(socket.as_deref().map(|path| ("input-ipc-server", path)));
         let mpv = Rc::new(Mpv::new(&options)?);
         mpv.on_wakeup(notify);
         FOLLOWED.iter().for_each(|name| mpv.observe(PLAYBACK, name));
@@ -170,6 +174,25 @@ impl Video {
             video_rate: self.mpv.number("video-bitrate"),
             audio_rate: self.mpv.number("audio-bitrate"),
         }
+    }
+
+    #[cfg(feature = "dev")]
+    pub fn counters(&self) -> String {
+        const NAMES: [&str; 7] = [
+            "hwdec-current",
+            "frame-drop-count",
+            "decoder-frame-drop-count",
+            "vo-delayed-frame-count",
+            "mistimed-frame-count",
+            "container-fps",
+            "video-params/w",
+        ];
+        NAMES.map(|name| format!("{name}={}", self.mpv.ask(name).unwrap_or_else(|| "-".into()))).join(" ")
+    }
+
+    #[cfg(feature = "dev")]
+    pub fn command(&self, args: &[&str]) {
+        self.mpv.command(args);
     }
 
     /// Start and end of the frames drawn since the last call, for the dev script; the first call starts the record.

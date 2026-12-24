@@ -3,7 +3,7 @@ FROM rust:1.100-trixie
 RUN dpkg --add-architecture arm64 \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
-    gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross pkg-config \
+    gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross lld pkg-config \
     libmpv-dev:arm64 libdrm-dev:arm64 libgbm-dev:arm64 libegl-dev:arm64 libfontconfig-dev:arm64 \
  && rm -rf /var/lib/apt/lists/* \
  && rustup target add aarch64-unknown-linux-gnu

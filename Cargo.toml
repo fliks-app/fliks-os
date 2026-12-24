@@ -12,6 +12,18 @@ publish = false
 lto = "thin"
 strip = true
 
+# `scripts/box run`: a fast rebuild. `measure` is a true release, kept apart from the image's binary.
+[profile.box]
+inherits = "release"
+lto = false
+incremental = true
+codegen-units = 256
+strip = "debuginfo"
+package = { fliks-tv = { opt-level = 1 }, fliks-core = { opt-level = 1 }, fliks-screen = { opt-level = 1 }, fliks-system = { opt-level = 1 }, fliks-setup = { opt-level = 1 } }
+
+[profile.measure]
+inherits = "release"
+
 [profile.dev]
 opt-level = 1
 

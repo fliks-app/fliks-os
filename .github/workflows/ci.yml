@@ -66,8 +66,8 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends libmpv-dev libdrm-dev libgbm-dev libegl-dev libfontconfig-dev
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - run: cargo clippy --workspace --all-targets --features fliks-tv/dev --locked -- -D warnings
+      - run: cargo test --workspace --features fliks-tv/dev --locked
 
   arm64:
     runs-on: ubuntu-24.04
@@ -82,6 +82,7 @@ jobs:
           key: cross-${{ hashFiles('Cargo.lock', 'scripts/pi.Dockerfile') }}
           restore-keys: cross-
       - run: scripts/build-pi.sh
+      - run: scripts/check-release-app.sh "$HOME/.cache/fliks-os/cross/target/aarch64-unknown-linux-gnu/release/fliks-tv"
 
   os:
     runs-on: ubuntu-24.04
@@ -105,6 +106,7 @@ jobs:
       - run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends squashfs-tools mtools dosfstools
+      - run: scripts/tests/box.sh
       - run: os/tests/update.sh
       - run: os/tests/release-test.sh
       - run: .github/scripts/pointer.test.sh
