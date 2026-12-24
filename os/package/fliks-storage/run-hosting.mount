@@ -1,0 +1,14 @@
+[Unit]
+Description=Files of the box's own server
+DefaultDependencies=no
+ConditionPathExists=/data/server/on
+Requires=fliks-data.service
+After=fliks-data.service
+Conflicts=umount.target
+Before=umount.target
+
+[Mount]
+What=/data/server/current.squashfs
+Where=/run/hosting
+Type=squashfs
+Options=loop,ro,nosuid,nodev

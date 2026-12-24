@@ -1,6 +1,7 @@
 #!/bin/sh
-# Boots a release image in QEMU and runs a test in it: qemu.sh [BOARD] [guest|storage]. Needs a finished release build.
+# Boots a release image in QEMU and runs a test in it: qemu.sh [BOARD] [guest|storage|hosting]. Needs a finished release build.
 # storage: tests/storage-guest.sh, with USB disks and a NAS (not on pi3).
+# hosting: tests/hosting-guest.sh, with the server file named by FLIKS_SERVER_FILE (not on pi3).
 # pi3 boots its own kernel on QEMU's raspi3b, the others a generic one. Not a test of the hardware:
 # no firmware, display, Wi-Fi or Bluetooth here.
 set -eu
@@ -67,7 +68,19 @@ if [ "$suite" = storage ]; then
 	grep -q "=== end: 0 failures" "$q/boot-storage.log"
 	exit
 fi
-[ "$board" = pi3 ] || set -- "$@" -nic none
-docker run --rm --name fliks-os-qemu --user "$(id -u):$(id -g)" -v "$q:/q" fliks-os-qemu:trixie \
-	timeout 1500 qemu-system-aarch64 "$@" -nographic -no-reboot -append "$cmd" | tee "$q/boot.log"
-grep -q "=== end: 0 failures" "$q/boot.log"
+log=$q/boot.log name=fliks-os-qemu
+if [ "$suite" = hosting ]; then
+	# A port of its own and a stick, so that what the server shows and reads can be looked at.
+	log=$q/boot-hosting.log name=fliks-os-qemu-hosting
+	file=$(realpath "${FLIKS_SERVER_FILE:?the server file, a squashfs}")
+	truncate -s 64M "$q/stick.img"
+	docker run --rm --user "$(id -u):$(id -g)" -v "$q:/q" fliks-os-qemu:trixie sh -c '/sbin/mkfs.vfat -F 32 -n STICK /q/stick.img >/dev/null'
+	set -- "$@" -drive if=none,file=/server.squashfs,format=raw,id=d2,readonly=on -device virtio-blk-device,drive=d2 \
+		-device qemu-xhci -drive if=none,id=u0,file=/q/stick.img,format=raw -device usb-storage,drive=u0 \
+		-netdev user,id=n0 -device virtio-net-pci,netdev=n0,romfile=
+elif [ "$board" != pi3 ]; then
+	set -- "$@" -nic none
+fi
+docker run --rm --name "$name" --user "$(id -u):$(id -g)" -v "$q:/q" ${file:+-v "$file:/server.squashfs:ro"} fliks-os-qemu:trixie \
+	timeout 1500 qemu-system-aarch64 "$@" -nographic -no-reboot -append "$cmd" | tee "$log"
+grep -q "=== end: 0 failures" "$log"

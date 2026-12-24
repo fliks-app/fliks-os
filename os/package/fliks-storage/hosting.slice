@@ -1,0 +1,7 @@
+[Unit]
+Description=The box's own server: the picture on the TV comes first
+
+[Slice]
+CPUWeight=20
+MemoryHigh=40%
+MemoryMax=50%

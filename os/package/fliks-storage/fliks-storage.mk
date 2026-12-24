@@ -6,6 +6,8 @@ FLIKS_STORAGE_LICENSE = AGPL-3.0-only
 # Fixed numbers: files on /data and on the user's disks keep their owner from one version to the next.
 define FLIKS_STORAGE_USERS
 	- - fliks-media 972 - - - - Reads the disks
+	fliks-db 970 fliks-db 970 * - - - Database of the server
+	fliks-server 971 fliks-server 971 * - - - Server
 endef
 
 ifneq ($(FLIKS_STORAGE_BINARY),)
@@ -16,7 +18,7 @@ define FLIKS_STORAGE_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0644 $(@D)/udev.rules $(TARGET_DIR)/usr/lib/udev/rules.d/70-fliks-storage.rules
 endef
 define FLIKS_STORAGE_INSTALL_INIT_SYSTEMD
-	for u in fliks-storage.service fliks-storage.path media.mount; do \
+	for u in fliks-storage.service fliks-storage.path media.mount fliks-db.service fliks-server.service run-hosting.mount hosting.slice; do \
 		$(INSTALL) -D -m 0644 $(@D)/$$u $(TARGET_DIR)/usr/lib/systemd/system/$$u || exit 1; \
 	done
 endef

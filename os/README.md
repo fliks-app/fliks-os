@@ -127,10 +127,32 @@ Only root and `fliks` may call it, on the system bus: `media.fliks.Storage`, obj
 | `SetWritable(name, bool)` | |
 | `AddShare(name, kind, host, path, user, password, writable)` | `kind` is `smb` or `nfs`; kept only if it works, else `Error.Denied`, `NotFound`, `Unreachable`, `Unsupported` |
 | `RemoveShare(name)` | |
+| `Server()` | `installed`, `on`, `running`; whether it is ready is for `/api/system/health` to say |
+| `SetServer(bool)` | the box's own server, on or off; off keeps its data. `Error.NotFound` without its file |
 
 ```sh
 busctl call media.fliks.Storage /media/fliks/Storage media.fliks.Storage Disks
 ```
+
+## The box's own server
+
+`/data/server/current.squashfs` (a link to a file of `images/`) is a small Linux of its own: server,
+engine, web page, PostgreSQL, ffmpeg. The recipe is `box/` in the `fliks` repository. Nothing of it
+is in the image, and nothing runs while `/data/server/on` is absent.
+
+| Unit | |
+|---|---|
+| `run-hosting.mount` | the file, read-only, on `/run/hosting`; stopping it stops the two others |
+| `fliks-db.service` | runs `/box/db` as `fliks-db`; its `/data` is `/data/server/db` |
+| `fliks-server.service` | runs `/box/server` as `fliks-server`; its `/data` is `/data/server/app`, and it sees `/media` |
+| `hosting.slice` | half of the memory at most, and the processor after the app |
+
+What the file and the box agree on: those two commands, the folders above, the pid in
+`data/postmaster.pid` and the password in `.db-password` of the database's folder, given to the
+server as the credential `db-password`. The rest is the file's own business.
+
+Neither sees the box's files, its bus or the app's folder. Port 4848 is the only one open to the
+home. They are killed before the app when memory runs out, and start again by themselves.
 
 ## Updates
 
@@ -188,6 +210,8 @@ Both take a board, `pi4` by default.
 - `os/tests/update.sh`: updater rules, with files standing in for partitions.
 - `os/tests/qemu.sh`: after a release build. `pi4` runs its user space with a generic kernel. `pi3`
   boots its own kernel on QEMU's `raspi3b`, and does not finish yet: it stops in the update check.
+- `FLIKS_SERVER_FILE=server.squashfs os/tests/qemu.sh pi4 hosting`: the box's own server, a real one: first
+  start, open ports, what it can read, killed, off and on. A quarter of an hour.
 - `os/tests/qemu.sh pi4 storage`: disks unplugged while they are read, wrong password, a NAS that goes silent.
 - `os/tests/hybrid.sh`: growing `/data` keeps a Pi 3 image's MBR entry (after a release build).
 - `os/tests/media/make-clips.sh`: short clips in many formats (ffmpeg), in `~/.cache/fliks-os/media/bench`.

@@ -1,8 +1,9 @@
-//! `fliks-storage`: mounts USB disks and network folders under `/media` for the box's own server.
+//! `fliks-storage`: mounts USB disks and network folders under `/media` for the box's own server, and turns it on and off.
 //! Runs as root and answers the app on the system bus.
 
 mod disks;
 mod mount;
+mod server;
 mod shares;
 
 use std::collections::HashMap;
@@ -354,6 +355,14 @@ impl Bus {
 
     async fn remove_share(&self, name: String) -> Result<(), Error> {
         self.work(move |storage| storage.remove_share(&name)).await
+    }
+
+    async fn server(&self) -> Result<server::ServerState, Error> {
+        self.work(|storage| server::state(&storage.server)).await
+    }
+
+    async fn set_server(&self, on: bool) -> Result<(), Error> {
+        self.work(move |storage| server::set(&storage.server, on)).await
     }
 }
 
