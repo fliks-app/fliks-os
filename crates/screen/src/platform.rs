@@ -366,6 +366,8 @@ impl Loop {
         if self.place_backdrop(&request)? {
             self.redraw();
         }
+        // A hidden backdrop still fades: its steps would leave the request empty.
+        self.output.keep_ui(&request)?;
         self.shared.request.set(request.as_ptr().cast());
         let planned = request.len();
         self.shared.draw_video();
