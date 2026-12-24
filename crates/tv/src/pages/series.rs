@@ -7,6 +7,7 @@ use fliks_core::focus::{Focus, Key, Vertical};
 use fliks_core::models::{Likes, Media, Resume};
 use slint::{ComponentHandle, VecModel};
 
+use super::cast::Cast;
 use super::player::Target;
 use super::{Cmd, Cx, Page, Sought, confirmed};
 use crate::draw::{self, scroll, slots, sync};
@@ -30,6 +31,7 @@ pub struct SeriesPage {
     asked: Option<u64>,
     /// One of the two answers that name the episode did not come.
     failed: bool,
+    cast: Cast,
     season: usize,
     /// Row 0: the two buttons, then one row per season.
     left: Focus,
@@ -70,6 +72,7 @@ impl SeriesPage {
             resume_read: false,
             asked: None,
             failed: false,
+            cast: Cast::default(),
             season: 0,
             left: Focus::new(&[2], Vertical::Remember),
             episodes: Focus::new(&[], Vertical::Align),
@@ -164,6 +167,7 @@ impl SeriesPage {
             move |c| c.get::<HashMap<i64, f32>>(&format!("/api/playback/media/{id}/episode-progress")),
             |page: &mut Self, _, found| page.progress = found,
         );
+        cx.extra(move |c| Cast::read(c, id), |page: &mut Self, _, found| page.cast = found);
         cx.extra(move |c| c.get::<Likes>(&format!("/api/likes/state/{id}")), |page: &mut Self, _, found| page.liked = found.media);
         cx.spawn(
             move |c| c.get::<Option<Resume>>(&format!("/api/playback/media/{id}")),
@@ -363,7 +367,10 @@ impl SeriesPage {
         } else if self.loaded {
             let method = if self.liked { "DELETE" } else { "POST" };
             let body = serde_json::json!({"mediaId": self.media.id});
-            cx.act(method, "/api/likes".into(), body, |page: &mut Self, _| page.liked = !page.liked);
+            cx.act(method, "/api/likes".into(), body, |page: &mut Self, cx| {
+                page.liked = !page.liked;
+                cx.cmds.push(Cmd::Changed);
+            });
         }
     }
 }
@@ -410,6 +417,7 @@ impl Page for SeriesPage {
         let seasons = self.media.seasons.len();
         match key {
             Key::Back => cx.cmds.push(Cmd::Back),
+            Key::Menu => self.cast.open(cx),
             Key::PlayPause => self.play_next(cx),
             _ if self.on_episodes => self.episode_key(key, armed, cx),
             Key::Ok if self.left.row() == 0 => self.button(cx),
@@ -428,6 +436,10 @@ impl Page for SeriesPage {
                 }
             }
         }
+    }
+
+    fn chosen(&mut self, index: usize, cx: &mut Cx) {
+        self.cast.chosen(index, cx);
     }
 
     fn picture(&self, size: (f32, f32)) -> Option<Spec> {

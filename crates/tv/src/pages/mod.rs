@@ -7,6 +7,7 @@ mod address;
 mod addressing;
 mod artist;
 mod bluetooth;
+mod cast;
 mod choice;
 mod code;
 mod disc;
@@ -140,6 +141,8 @@ pub enum Cmd {
     AskReset,
     Standby,
     AskRestart,
+    /// Asks before a title leaves "Continue watching": the page on top is told with `chosen`.
+    AskUnresume,
 }
 
 /// The music being looked up; whatever else is asked to play makes its answer late.
@@ -339,6 +342,11 @@ pub trait Page: Any {
 
     /// The option a `ChoicePage` opened from here picked.
     fn chosen(&mut self, _index: usize, _cx: &mut Cx) {}
+
+    /// The Menu button on a page with the top bar; false leaves it to the bar.
+    fn menu(&mut self, _cx: &mut Cx) -> bool {
+        false
+    }
 
     /// A remote's button, before it navigates; true when the page took it.
     fn input(&mut self, _event: &input::Event, _cx: &mut Cx) -> bool {

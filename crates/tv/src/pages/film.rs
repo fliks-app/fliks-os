@@ -1,10 +1,11 @@
 use std::time::Instant;
 
-use fliks_core::api::{Client, Result};
+use fliks_core::api::Client;
 use fliks_core::focus::{Focus, Key, Vertical};
 use fliks_core::models::{Credit, Likes, List, Media, Resume};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
+use super::cast::Cast;
 use super::player::Target;
 use super::{Cmd, Cx, Page, confirmed, title};
 use crate::draw;
@@ -29,6 +30,7 @@ pub struct FilmPage {
     follow: Follow,
     shelf: Shelf,
     credits: Credits,
+    cast: Cast,
     tags: ModelRc<SharedString>,
     loaded: bool,
 }
@@ -53,6 +55,7 @@ impl FilmPage {
             follow: Follow::default(),
             shelf: Shelf::default(),
             credits: Credits::default(),
+            cast: Cast::default(),
             tags: ModelRc::default(),
             loaded: false,
         }
@@ -93,7 +96,10 @@ impl FilmPage {
                 };
                 let method = if liked { "DELETE" } else { "POST" };
                 let body = serde_json::json!({"mediaId": id});
-                cx.act(method, "/api/likes".into(), body, |page: &mut Self, _| page.liked = page.liked.map(|l| !l));
+                cx.act(method, "/api/likes".into(), body, |page: &mut Self, cx| {
+                    page.liked = page.liked.map(|l| !l);
+                    cx.cmds.push(Cmd::Changed);
+                });
             }
             _ if self.watched.is_none() => {
                 cx.cmds.push(Cmd::ActionFailed);
@@ -146,8 +152,11 @@ impl FilmPage {
             },
         );
         cx.extra(
-            move |c| credits(c, id),
-            |page: &mut Self, _, (cast, directors)| page.credits = Credits { cast: cast.into(), directors: directors.into() },
+            move |c| Cast::read(c, id),
+            |page: &mut Self, _, found| {
+                page.credits = Credits { cast: names(found.cast.iter(), 3).into(), directors: names(found.directors.iter(), 2).into() };
+                page.cast = found;
+            },
         );
     }
 }
@@ -190,6 +199,7 @@ impl Page for FilmPage {
         let armed = self.armed.take();
         match key {
             Key::Back => cx.cmds.push(Cmd::Back),
+            Key::Menu => self.cast.open(cx),
             Key::PlayPause => cx.cmds.push(Cmd::Play(Target { media: self.media.id, episode: None })),
             Key::Ok if self.focus.row() == 1 => {
                 if let Some(media) = self.similar.get(self.focus.col()) {
@@ -203,6 +213,10 @@ impl Page for FilmPage {
                 }
             }
         }
+    }
+
+    fn chosen(&mut self, index: usize, cx: &mut Cx) {
+        self.cast.chosen(index, cx);
     }
 
     fn picture(&self, size: (f32, f32)) -> Option<Spec> {
@@ -230,14 +244,6 @@ impl Page for FilmPage {
         data.set_confirm(self.armed.is_some());
         data.set_resume_seconds(self.resume.as_ref().map_or(0.0, |r| r.position_seconds) as i32);
     }
-}
-
-/// Who plays in it, who directed it.
-fn credits(c: &Client, id: i64) -> Result<(String, String)> {
-    let cast = c.get::<List<Credit>>(&format!("/api/media/{id}/cast"))?.0;
-    let crew = c.get::<List<Credit>>(&format!("/api/media/{id}/crew"))?.0;
-    let directors = crew.iter().filter(|p| p.job.as_deref().is_some_and(|j| j.eq_ignore_ascii_case("director")));
-    Ok((names(cast.iter(), 3), names(directors, 2)))
 }
 
 fn names<'a>(credits: impl Iterator<Item = &'a Credit>, count: usize) -> String {

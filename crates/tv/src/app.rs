@@ -264,6 +264,8 @@ pub enum Ask {
     /// The last reset did not finish.
     ResetAgain,
     Restart,
+    /// A title leaves "Continue watching".
+    Unresume,
 }
 
 /// What the two backdrop layers hold.
@@ -486,6 +488,14 @@ impl App {
         }
     }
 
+    /// Tells the page on top what was picked over it.
+    fn chosen(&mut self, index: usize) {
+        if let Some(entry) = self.nav.top_mut() {
+            self.cx.id = entry.id;
+            entry.page.chosen(index, &mut self.cx);
+        }
+    }
+
     /// The dialog's yes.
     fn answered(&mut self, question: Question) {
         let asked = match question.ask {
@@ -493,6 +503,7 @@ impl App {
             Ask::Reset | Ask::ResetAgain => return self.factory_reset(),
             Ask::Restart => return self.restart(),
             Ask::Replace => return,
+            Ask::Unresume => return self.chosen(0),
             // The box erases and restarts by itself.
             Ask::Erase => self.cx.sys.storage().erase(),
         };
@@ -744,15 +755,13 @@ impl App {
                     Cmd::AskSignOut(account) => self.confirm = Some(Question { ask: Ask::SignOut, account, yes: false }),
                     Cmd::Chosen(index) => {
                         self.back();
-                        if let Some(entry) = self.nav.top_mut() {
-                            self.cx.id = entry.id;
-                            entry.page.chosen(index, &mut self.cx);
-                        }
+                        self.chosen(index);
                     }
                     Cmd::AskReset => self.confirm = Some(Question { ask: Ask::Reset, account: None, yes: false }),
                     Cmd::Sound => self.apply_sound(),
                     Cmd::Standby => self.sleep_by_choice(),
                     Cmd::AskRestart => self.confirm = Some(Question { ask: Ask::Restart, account: None, yes: false }),
+                    Cmd::AskUnresume => self.confirm = Some(Question { ask: Ask::Unresume, account: None, yes: false }),
                 }
             }
         }
@@ -913,7 +922,13 @@ impl App {
             return self.bar_key(at, key);
         }
         if key == Key::Menu && self.nav.top().is_some_and(|e| e.page.section().is_some()) {
-            return self.open_bar();
+            let taken = self.nav.top_mut().filter(|e| e.failure == 0).is_some_and(|e| {
+                self.cx.id = e.id;
+                e.page.menu(&mut self.cx)
+            });
+            return if !taken {
+                self.open_bar()
+            };
         }
         let Some(entry) = self.nav.top_mut() else { return };
         self.cx.id = entry.id;
