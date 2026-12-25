@@ -5,7 +5,7 @@ use fliks_system::updates::State;
 
 use super::run;
 use super::server::Server;
-use crate::pages::{ChoicePage, Cmd, Cx, HostPage, SharesPage};
+use crate::pages::{ChoicePage, Cmd, Cx, HostPage, ProofPage, SharesPage};
 use crate::sheet::row;
 use crate::system::System;
 use crate::{Head, Note, Row, RowIcon, RowKind, Sub, Title, notes};
@@ -29,6 +29,10 @@ enum Asking {
     Disk(Disk),
     Share(String),
     Delete,
+    // These three wait for the password.
+    Off,
+    Write(String),
+    Destroy,
 }
 
 #[derive(Default)]
@@ -159,13 +163,8 @@ impl Hosting {
         let named = |title| Row { title, ..row() };
         match item {
             Item::Install | Item::Web => cx.cmds.push(Cmd::Open(Box::new(HostPage::from_settings()))),
-            Item::On => {
-                let on = !self.seen.own.as_ref().is_some_and(|o| o.on);
-                if let Some(own) = &mut self.seen.own {
-                    own.on = on;
-                }
-                self.act(cx, Note::None, move |sys| if sys.host(on) { Ok(()) } else { Err(Problem::Failed) });
-            }
+            Item::On if self.seen.own.as_ref().is_some_and(|o| o.on) => self.prove(Asking::Off, cx),
+            Item::On => self.host(true, cx),
             Item::Disk(name) => {
                 let Some(disk) = self.seen.disks.iter().find(|d| d.name == *name).cloned() else { return };
                 if !disk.mounted {
@@ -187,12 +186,34 @@ impl Hosting {
         }
     }
 
+    fn host(&mut self, on: bool, cx: &Cx) {
+        if let Some(own) = &mut self.seen.own {
+            own.on = on;
+        }
+        self.act(cx, Note::None, move |sys| if sys.host(on) { Ok(()) } else { Err(Problem::Failed) });
+    }
+
+    fn prove(&mut self, asking: Asking, cx: &mut Cx) {
+        self.asking = asking;
+        cx.cmds.push(Cmd::Open(Box::new(ProofPage::new(Cmd::Proven))));
+    }
+
+    pub fn proven(&mut self, cx: &mut Cx) {
+        match std::mem::take(&mut self.asking) {
+            Asking::Off => self.host(false, cx),
+            Asking::Write(name) => self.act(cx, Note::Saved, move |sys| sys.set_writable(&name, true)),
+            Asking::Destroy => self.delete(cx),
+            _ => {}
+        }
+    }
+
     pub fn chosen(&mut self, index: usize, cx: &mut Cx) {
         match std::mem::take(&mut self.asking) {
-            Asking::Disk(disk) if index == 0 => self.act(cx, Note::Saved, move |sys| sys.set_writable(&disk.name, !disk.writable)),
+            Asking::Disk(disk) if index == 0 && disk.writable => self.act(cx, Note::Saved, move |sys| sys.set_writable(&disk.name, false)),
+            Asking::Disk(disk) if index == 0 => self.prove(Asking::Write(disk.name), cx),
             Asking::Disk(disk) => self.act(cx, Note::DiskEjected, move |sys| sys.eject(&disk.name)),
             Asking::Share(name) => self.act(cx, Note::None, move |sys| sys.remove_share(&name)),
-            Asking::Delete => self.delete(cx),
+            Asking::Delete => self.prove(Asking::Destroy, cx),
             _ => {}
         }
     }

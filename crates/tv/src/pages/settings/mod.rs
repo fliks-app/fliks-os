@@ -49,6 +49,9 @@ pub trait Pane: Any {
 
     /// The option picked on a `ChoicePage` opened from here.
     fn chosen(&mut self, _index: usize, _cx: &mut Cx) {}
+
+    /// What a `ProofPage` opened from here allows.
+    fn proven(&mut self, _cx: &mut Cx) {}
 }
 
 /// `Cx::run` for a section: the answer comes back to the pane that asked.
@@ -166,6 +169,10 @@ impl Page for SettingsPage {
 
     fn chosen(&mut self, index: usize, cx: &mut Cx) {
         self.panes[self.section].chosen(index, cx);
+    }
+
+    fn proven(&mut self, cx: &mut Cx) {
+        self.panes[self.section].proven(cx);
     }
 
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {

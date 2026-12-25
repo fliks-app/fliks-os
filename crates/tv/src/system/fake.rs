@@ -283,6 +283,14 @@ impl System for Fake {
         Ok(())
     }
 
+    fn save_network(&self, ssid: &[u8], password: Option<&str>) -> Result<(), net::Error> {
+        if password.is_some_and(|p| p.len() < 8) {
+            return Err(net::Error::WrongPassword);
+        }
+        self.lock().networks.iter_mut().filter(|n| n.ssid == ssid).for_each(|n| n.known = true);
+        Ok(())
+    }
+
     fn cancel_join(&self) {
         self.cancels.fetch_add(1, Ordering::SeqCst);
     }

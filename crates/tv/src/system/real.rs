@@ -78,6 +78,10 @@ impl System for Real {
         self.net()?.join(ssid, security, password, hidden)
     }
 
+    fn save_network(&self, ssid: &[u8], password: Option<&str>) -> Result<(), net::Error> {
+        self.net()?.add(ssid, password)
+    }
+
     fn cancel_join(&self) {
         if let Ok(network) = self.net() {
             network.cancel();
