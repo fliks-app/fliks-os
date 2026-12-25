@@ -103,6 +103,7 @@ global Format {
             : c.kind == 12 ? TitleText.of(Title.sub-color, "") : c.kind == 13 ? TitleText.of(Title.sub-background, "")
             : c.kind == 14 ? TitleText.of(Title.sub-height, "") : c.kind == 15 ? TitleText.of(Title.voices, "")
             : c.kind == 16 ? TitleText.of(Title.sub-edge, "") : c.kind == 17 ? TitleText.of(Title.sub-top, "")
+            : c.kind == 18 ? TitleText.of(Title.problem, "") : c.kind == 19 ? TitleText.of(c.value, "")
             : c.off ? @tr("Off") : c.automatic ? @tr("Automatic") : c.label != "" ? c.label + (c.eco ? " · " + @tr("Slow connection") : "")
             : Format.language(c.language) + Format.channels(c.channels) + Format.flags(c.flags);
     }
@@ -266,7 +267,7 @@ component Controls inherits Rectangle {
         if PlayerData.has-next: Button {
             has-icon: true;
             icon: @image-url("../icons/fast-forward.svg");
-            hint: @tr("Next episode");
+            hint: PlayerData.next-season < 0 ? @tr("Next film") : @tr("Next episode");
             focused: PlayerData.button == 5;
         }
         Button {
@@ -297,8 +298,9 @@ component ChoiceRow inherits RowView {
         check: choice.current,
         focused: PlayerData.menu-row == root.at,
         text: Format.choice(choice) + (choice.title != "" && choice.label == "" && !choice.off ? " · " + choice.title : ""),
-        stepper: choice.kind == 1 || choice.kind == 7 || choice.kind == 8 || (choice.kind >= 12 && choice.kind <= 14) || choice.kind >= 16,
-        value: choice.value,
+        stepper: choice.kind == 1 || choice.kind == 7 || choice.kind == 8 || (choice.kind >= 12 && choice.kind <= 14) || choice.kind == 16 || choice.kind == 17,
+        // A reason's title is its text.
+        value: choice.kind == 19 ? Title.none : choice.value,
         switch: choice.kind == 9 || choice.kind == 15,
         on: choice.flags == 1,
         value-text: choice.kind == 1 ? Format.seconds(choice.channels) : choice.kind == 7 || choice.kind == 14 || choice.kind == 17 ? choice.label : "",
@@ -330,7 +332,7 @@ component Choices inherits Rectangle {
         height: 48px;
         text: PlayerData.menu-list == 1 ? @tr("Audio") : PlayerData.menu-list == 2 ? @tr("Subtitles") : PlayerData.menu-list == 3 ? @tr("Quality")
             : PlayerData.menu-list == 4 ? @tr("More") : PlayerData.menu-list == 5 ? @tr("Speed") : PlayerData.menu-list == 6 ? @tr("Chapters")
-            : @tr("Version");
+            : PlayerData.menu-list == 8 ? TitleText.of(Title.problem, "") : @tr("Version");
     }
     Rectangle {
         x: 20px;
@@ -496,7 +498,10 @@ export component PlayerPage inherits Rectangle {
         }
     }
     card := Fading {
-        property <string> episode: @tr("S{} E{}", PlayerData.next-season, PlayerData.next-episode) + (PlayerData.next-title == "" ? "" : " · " + PlayerData.next-title);
+        // A film of a playlist has no season.
+        private property <bool> film: PlayerData.next-season < 0;
+        property <string> episode: self.film ? PlayerData.next-title
+            : @tr("S{} E{}", PlayerData.next-season, PlayerData.next-episode) + (PlayerData.next-title == "" ? "" : " · " + PlayerData.next-title);
         x: root.width - Theme.page-margin - self.width;
         y: PlayerData.shown ? 560px : 780px;
         width: 640px;
@@ -510,7 +515,9 @@ export component PlayerPage inherits Rectangle {
                 x: 32px;
                 y: 24px;
                 height: 44px;
-                text: PlayerData.next-waits == 2 ? @tr("Are you still watching?") : PlayerData.next-waits == 1 ? @tr("Next episode")
+                text: PlayerData.next-waits == 2 ? @tr("Are you still watching?")
+                    : PlayerData.next-waits == 1 ? (card.film ? @tr("Next film") : @tr("Next episode"))
+                    : card.film ? @tr("Next film in {} s", max(0, PlayerData.next-in))
                     : @tr("Next episode in {} s", max(0, PlayerData.next-in));
             }
             Label {

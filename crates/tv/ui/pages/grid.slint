@@ -141,7 +141,7 @@ export component GridPage inherits Rectangle {
                             height: card.focused ? 60px : 34px;
                             vertical-alignment: top;
                             wrap: card.focused ? word-wrap : no-wrap;
-                            text: card.title;
+                            text: card.episode > 0 ? @tr("S{} E{}", card.season, card.episode) + " · " + card.title : card.title;
                             font-size: Theme.caption;
                             color: card.focused ? Theme.tx : Theme.mu;
                             overflow: elide;

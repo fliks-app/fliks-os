@@ -9,6 +9,7 @@ use fliks_core::music::queue::{Queue, random};
 use fliks_core::music::{self, Artist, Playlist, Track, by};
 use slint::{ComponentHandle, Model, Timer, TimerMode, VecModel};
 
+use super::player::{self, Queued, Target};
 use super::{Cmd, Cx, MARGIN, Page, Section, artist::ArtistPage, disc::DiscPage, title};
 use crate::covers::{Thing, cover};
 use crate::cursor::Cursor;
@@ -34,7 +35,8 @@ const HISTORY: usize = 100;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Set {
     Collection(i64),
-    Playlist(i64),
+    /// And whether it plays on by itself.
+    Playlist(i64, bool),
     Person(i64),
 }
 
@@ -53,6 +55,8 @@ enum Item {
     Playlist(Playlist),
     /// A collection or a playlist of films, drawn as a title with its first poster.
     Set(Set, Box<Media>),
+    /// A row of such a playlist, by its own number: OK plays it and those after it.
+    Listed(Box<Media>, i64, Queued),
 }
 
 impl Item {
@@ -62,6 +66,7 @@ impl Item {
             Self::Artist(artist) => artist.id,
             Self::Song(track) => track.item_id,
             Self::Playlist(list) => list.id,
+            Self::Listed(_, row, _) => *row,
         }
     }
 }
@@ -268,7 +273,7 @@ impl GridPage {
             View::History => format!("/api/playback/history?limit={HISTORY}&libraryId={}", self.library),
             View::Set => match self.set {
                 Some(Set::Collection(id)) => format!("/api/collections/{id}"),
-                Some(Set::Playlist(id)) => format!("/api/playlists/{id}/items"),
+                Some(Set::Playlist(id, _)) => format!("/api/playlists/{id}/items"),
                 Some(Set::Person(id)) => format!("/api/persons/{id}"),
                 None => String::new(),
             },
@@ -463,6 +468,12 @@ impl GridPage {
                 let before = songs(&self.items[..self.at()]).len();
                 return cx.cmds.push(Cmd::Song(Queue::new(songs(&self.items), before)));
             }
+            Some(Item::Listed(..)) => {
+                let Some(Set::Playlist(_, autoplay)) = self.set else { return };
+                let row = |item: &Item| if let Item::Listed(_, _, queued) = item { Some(queued.clone()) } else { None };
+                let queue = player::Queue { items: self.items.iter().filter_map(row).collect(), autoplay };
+                return cx.cmds.push(Cmd::PlayList(Rc::new(queue), self.at()));
+            }
             _ => return,
         };
         cx.cmds.push(Cmd::Open(page));
@@ -634,6 +645,12 @@ impl GridPage {
                     cells.push(Card { image, loaded, x, row, focused, ..poster(media) });
                     continue;
                 }
+                Item::Listed(media, _, queued) => {
+                    let (image, loaded) = draw::ready(&mut cx.images, draw::poster(media, width.round() as u32));
+                    let (season, episode) = queued.episode.as_ref().map_or((0, 0), |e| (e.0, e.1));
+                    cells.push(Card { image, loaded, x, row, focused, season, episode, ..poster(media) });
+                    continue;
+                }
                 Item::Title(media) | Item::Set(_, media) => (Thing::from(&**media), CoverKind::Cover),
                 Item::Artist(artist) => (Thing::from(artist), CoverKind::Round),
                 Item::Playlist(list) => (Thing::from(list), CoverKind::Cover),
@@ -680,10 +697,11 @@ fn whole(items: Vec<Item>) -> (Vec<Item>, Option<usize>) {
 }
 
 /// The collections or the playlists with something to watch.
-fn sets(lists: Vec<Playlist>, of: fn(i64) -> Set) -> (Vec<Item>, Option<usize>) {
+fn sets(lists: Vec<Playlist>, of: fn(&Playlist) -> Set) -> (Vec<Item>, Option<usize>) {
     let set = |l: Playlist| {
+        let set = of(&l);
         let poster_url = l.cover_image_url.or_else(|| l.posters.into_iter().next());
-        Item::Set(of(l.id), Box::new(Media { id: l.id, title: l.name, poster_url, ..Media::default() }))
+        Item::Set(set, Box::new(Media { id: l.id, title: l.name, poster_url, ..Media::default() }))
     };
     whole(lists.into_iter().map(set).collect())
 }
@@ -693,7 +711,8 @@ fn members(c: &Client, set: Set, path: &str) -> Result<Vec<Media>> {
     let of = |entries: Vec<Entry>| entries.into_iter().map(|e| e.media);
     Ok(match set {
         Set::Collection(_) => of(c.get::<Collection>(path)?.entries).collect(),
-        Set::Playlist(_) => c.get_of::<List<Entry>>(VIDEOS, path)?.0.into_iter().map(listed).collect(),
+        // Its rows are items, not titles: `ask` reads them.
+        Set::Playlist(..) => Vec::new(),
         Set::Person(_) => {
             let work = c.get::<Filmography>(path)?;
             let directed = work.crew.into_iter().filter(|e| e.job.as_deref().is_some_and(|j| j.eq_ignore_ascii_case("director")));
@@ -702,13 +721,18 @@ fn members(c: &Client, set: Set, path: &str) -> Result<Vec<Media>> {
     })
 }
 
-/// A film of a playlist, with what its item says; a show's item says it of one episode.
-fn listed(entry: Entry) -> Media {
-    let Entry { mut media, watched, progress_percent, .. } = entry;
-    if media.kind == Kind::Movie {
-        (media.watched, media.progress_percent) = (watched, progress_percent);
+/// A row of a playlist: a film or one episode, with what the row says of it.
+fn listed(entry: Entry) -> Option<Item> {
+    let Entry { mut media, watched, progress_percent, item_id, episode, .. } = entry;
+    // A show without its episode names nothing to play.
+    if !media.kind.supported() || media.kind == Kind::Album || media.kind == Kind::Series && episode.is_none() {
+        return None;
     }
-    media
+    (media.watched, media.progress_percent) = (watched, progress_percent);
+    let target = Target { media: media.id, episode: episode.as_ref().map(|e| e.episode.id) };
+    let episode = episode.map(|e| (e.season.map_or(0, |s| s.season_number), e.episode.episode_number, e.episode.title));
+    let queued = Queued { target, name: media.title.clone(), episode };
+    Some(Item::Listed(Box::new(media), item_id, queued))
 }
 
 /// A title's poster, with how far it was watched.
@@ -721,17 +745,18 @@ fn poster(media: &Media) -> Card {
 fn ask(c: &Client, view: View, set: Option<Set>, kinds: &[Kind], path: &str) -> Result<(Vec<Item>, Option<usize>)> {
     Ok(match view {
         View::Set => match set {
+            Some(Set::Playlist(..)) => whole(c.get_of::<List<Entry>>(VIDEOS, path)?.0.into_iter().filter_map(listed).collect()),
             Some(set) => titles(members(c, set, path)?),
             None => whole(Vec::new()),
         },
         // As the web: a saga with one film here is not worth a page.
         View::Collections => {
             let lists = c.get_of::<List<Playlist>>(VIDEOS, path)?.0;
-            sets(lists.into_iter().filter(|l| l.item_count > 1).collect(), Set::Collection)
+            sets(lists.into_iter().filter(|l| l.item_count > 1).collect(), |l| Set::Collection(l.id))
         }
         View::Lists => {
             let lists = c.get_of::<List<Playlist>>(VIDEOS, path)?.0;
-            sets(lists.into_iter().filter(|l| l.item_count > 0).collect(), Set::Playlist)
+            sets(lists.into_iter().filter(|l| l.item_count > 0).collect(), |l| Set::Playlist(l.id, l.auto_play))
         }
         View::Favourites => {
             let liked = c.get_of::<List<Listed>>(VIDEOS, path)?.0;
@@ -1090,9 +1115,18 @@ mod tests {
     }
 
     #[test]
-    fn a_playlist_marks_its_films_and_no_show_for_one_episode() {
-        let item = |kind: &str| format!(r#"{{"media":{{"id":1,"title":"A","type":"{kind}"}},"watched":true,"progressPercent":100}}"#);
-        let film = |kind| listed(serde_json::from_str::<Entry>(&item(kind)).unwrap()).watched;
-        assert!(film("movie") && !film("series"));
+    fn a_playlist_row_is_one_film_or_one_episode() {
+        let row = |item, kind: &str, episode: &str| {
+            let json = format!(
+                r#"{{"itemId":{item},"media":{{"id":1,"title":"A","type":"{kind}"}},"episode":{episode},"watched":true,"progressPercent":100}}"#
+            );
+            listed(serde_json::from_str::<Entry>(&json).unwrap())
+        };
+        let third = r#"{"id":7,"episodeNumber":3,"title":"C","season":{"seasonNumber":2}}"#;
+        let Some(Item::Listed(media, 40, queued)) = row(40, "series", third) else { panic!("no episode") };
+        assert!(media.watched && queued.target == Target { media: 1, episode: Some(7) });
+        assert_eq!(queued.episode, Some((2, 3, Some("C".into()))));
+        assert!(matches!(row(41, "movie", "null"), Some(Item::Listed(_, 41, q)) if q.target.episode.is_none()));
+        assert!(row(42, "series", "null").is_none() && row(43, "album", "null").is_none());
     }
 }
