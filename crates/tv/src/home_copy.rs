@@ -104,8 +104,18 @@ pub fn read(dir: &Path, account: &str) -> Option<(Answers, Vec<Picture>)> {
     Some((Answers(Mutex::new(header.answers)), pictures))
 }
 
+/// Whether what was asked at `turn` for `account` is still that account's to keep.
+pub fn still(client: &Client, turn: u64, account: &str) -> bool {
+    client.turn() == turn && current(client).as_deref() == Some(account)
+}
+
 /// Writes the copy if it changed, whole or not at all; pictures that no longer fit are left out.
-pub fn write(dir: &Path, account: &str, answers: &Answers, pictures: &[Picture]) -> io::Result<()> {
+/// `still` is asked under the lock removal takes: a copy removed meanwhile does not come back.
+pub fn write(dir: &Path, account: &str, answers: &Answers, pictures: &[Picture], still: impl FnOnce() -> bool) -> io::Result<()> {
+    let _one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    if !still() {
+        return Ok(());
+    }
     let path = file(dir, account);
     let mut header = Header { account: account.into(), answers: answers.lock().clone(), pictures: Vec::new() };
     let mut size = serde_json::to_vec(&header)?.len();
@@ -128,7 +138,6 @@ pub fn write(dir: &Path, account: &str, answers: &Answers, pictures: &[Picture])
     if fs::read(&path).is_ok_and(|old| old == out) {
         return Ok(());
     }
-    let _one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     fs::create_dir_all(dir)?;
     let new = path.with_extension("tmp");
     let mut file = fs::File::create(&new)?;
@@ -139,6 +148,7 @@ pub fn write(dir: &Path, account: &str, answers: &Answers, pictures: &[Picture])
 
 /// Removes the copy of every account no longer signed in here.
 pub fn keep(dir: &Path, accounts: &[Account]) {
+    let _one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     let held = accounts.iter().filter_map(|a| Some(file(dir, &account(&a.server, a.user.as_ref()?.id))));
     let held: Vec<PathBuf> = held.collect();
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -171,10 +181,27 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_asked_before_a_sign_out_is_not_written_after_it() {
+        let dir = temp("out");
+        fs::create_dir_all(&dir).unwrap();
+        let session = dir.join("session.json");
+        let signed = serde_json::json!({"device_id": "d", "server": "http://127.0.0.1:1",
+            "tokens": {"accessToken": "a", "refreshToken": "r"}, "user": {"id": 1, "username": "a", "avatar": null}});
+        fs::write(&session, signed.to_string()).unwrap();
+        let client = Client::open(session).unwrap();
+        let (turn, me) = (client.turn(), current(&client).unwrap());
+        assert!(still(&client, turn, &me));
+        let _ = client.sign_out(None);
+        write(&dir, &me, &answers("Film"), &[], || still(&client, turn, &me)).unwrap();
+        assert!(read(&dir, &me).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_copy_is_read_by_its_account_only_and_goes_with_it() {
         let dir = temp("own");
         let (one, two) = (account("http://a", 1), account("http://a", 2));
-        write(&dir, &one, &answers("Film"), &[picture(3)]).unwrap();
+        write(&dir, &one, &answers("Film"), &[picture(3)], || true).unwrap();
         let (read_back, pictures) = read(&dir, &one).unwrap();
         assert_eq!(Reader::Card(&read_back).get::<Vec<String>>("", "/api/x").unwrap(), ["Film"]);
         assert_eq!(pictures, [picture(3)]);
@@ -195,11 +222,11 @@ mod tests {
         use std::os::unix::fs::MetadataExt;
         let (dir, me) = (temp("budget"), account("http://a", 1));
         let inode = || fs::metadata(file(&dir, &me)).unwrap().ino();
-        write(&dir, &me, &answers("Film"), &[]).unwrap();
+        write(&dir, &me, &answers("Film"), &[], || true).unwrap();
         let first = inode();
-        write(&dir, &me, &answers("Film"), &[]).unwrap();
+        write(&dir, &me, &answers("Film"), &[], || true).unwrap();
         assert_eq!(inode(), first, "not written again");
-        write(&dir, &me, &answers("Other"), &[picture(BUDGET), picture(10)]).unwrap();
+        write(&dir, &me, &answers("Other"), &[picture(BUDGET), picture(10)], || true).unwrap();
         assert_ne!(inode(), first);
         assert_eq!(read(&dir, &me).unwrap().1, [picture(10)]);
         assert!(fs::metadata(file(&dir, &me)).unwrap().len() as usize <= BUDGET);
@@ -207,7 +234,7 @@ mod tests {
         let whole = fs::read(file(&dir, &me)).unwrap();
         fs::write(file(&dir, &me), &whole[..whole.len() - 1]).unwrap();
         assert!(read(&dir, &me).is_none());
-        write(&dir, &me, &answers(&"x".repeat(BUDGET)), &[]).unwrap();
+        write(&dir, &me, &answers(&"x".repeat(BUDGET)), &[], || true).unwrap();
         assert!(!file(&dir, &me).exists(), "too big to keep");
         fs::remove_dir_all(dir).unwrap();
     }
