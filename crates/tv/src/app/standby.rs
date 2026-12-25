@@ -246,11 +246,14 @@ impl App {
             || matches!(self.cx.sys.updates().read().state, State::Downloading(_) | State::Installing)
     }
 
-    /// At start: the TV may be on another input.
-    pub(super) fn take_input(&mut self) {
-        if self.cx.prefs.settings.power.wake_tv && self.cx.sys.powered_on() {
+    /// At start: the TV may be on another input. True when the box was just powered on.
+    pub(super) fn take_input(&mut self) -> bool {
+        // Asked once: it remembers that this start was seen.
+        let powered = self.cx.sys.powered_on();
+        if powered && self.cx.prefs.settings.power.wake_tv {
             self.standby.cec.claim();
         }
+        powered
     }
 
     /// The dev script's: as if two hours had gone by, short of the sleep when idle.

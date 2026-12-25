@@ -44,7 +44,8 @@ export enum Title {
     time-zone, check-now, update-now, try-again, automatic-updates, channel, box-restarts,
     up-to-date, update-available, update-checking, update-ready, update-refused, update-no-source,
     update-install-failed, update-server-old, update-server-away, update-no-space, update-download-failed,
-    update-damaged, update-installing, update-after-playback, app-version, about, licences, report, reset, system-version, temperature, weak-power,
+    update-damaged, update-installing, update-after-playback, update-back-app, update-back-storage,
+    update-back-network, update-back-source, update-back-server, app-version, about, licences, report, reset, system-version, temperature, weak-power,
 }
 
 export struct Row {
@@ -229,6 +230,11 @@ export global TitleText {
             : title == Title.update-damaged ? @tr("Damaged download")
             : title == Title.update-installing ? @tr("Installing, the box restarts")
             : title == Title.update-after-playback ? @tr("Restarts after playback")
+            : title == Title.update-back-app ? @tr("Undone: the app did not start")
+            : title == Title.update-back-storage ? @tr("Undone: memory card fault")
+            : title == Title.update-back-network ? @tr("Undone: no network")
+            : title == Title.update-back-source ? @tr("Undone: update site out of reach")
+            : title == Title.update-back-server ? @tr("Undone: the box's server did not start")
             : title == Title.app-version ? @tr("App version")
             : title == Title.about ? @tr("About")
             : title == Title.licences ? @tr("Licences")

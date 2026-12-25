@@ -103,15 +103,20 @@ never judges the card: it restarts on the old one, which asks if the card really
 - **It must create `$RUNTIME_DIRECTORY/healthy` once its first screen is up**, else every update
   is rolled back. It must also create `$RUNTIME_DIRECTORY/idle` while nothing plays and remove it
   while something does: updates wait for it, and one never seen is rolled back.
-- `/data/update/state`: the last update, `result=ok|failed|returned`, `version=`, `tries=`. No
-  `result` while it is on trial.
+- `/data/update/state`: the last update, `result=ok|failed|returned`, `version=`, `tries=`, and on a return
+  `why=app|data|net|source|server`, what was missing (absent after a hang or a power cut). No `result` while it is on trial.
+  The last 200 lines of the log of that trial stay in `/data/update/journal.log` until an update is kept.
+- The warnings of the last three starts stay in `/data/fliks/config/fliks-tv/starts.log`, for the problem report.
 - To update: write the bundle under another name in `/data/fliks/update/`, then rename it to
   `bundle.tar`.
+- A version still waiting three days after `/data/fliks/update/seen` first named it is offered on
+  screen, at power-on or after a film, once a day (`asked`).
 - Logo of the loading page, in 1920x1080 coordinates: `x 860, y 430, width 200, height 219`,
   on `#14191f`.
 - It must send `WATCHDOG=1` to `$NOTIFY_SOCKET` from its event loop at least every minute, else
   it is restarted. Five crashes or hangs in 15 minutes: the screen says to leave the box plugged
-  in, and the app is started again after 10 minutes.
+  in, and the app is started again after 10 minutes. The third time, its settings are renamed to `*.json.aside`
+  (sign-ins and Wi-Fi stay); after a day of that, the screen says the card has to be written again.
 
 ## Disks and network folders
 
@@ -241,6 +246,9 @@ the update source.
 A board's boot chain is one script, `/usr/libexec/fliks-boot`: `booted`, `default`, `on-trial`,
 `set-default`, `try-once`. `on-trial` exits 2 when it cannot tell: the trial is then not confirmed.
 
+The update site's certificate is checked once the clock was set from the network, and ignored again after seven
+days of failures: a box must still get out, and the signature protects what it installs.
+
 A release goes to the `beta` channel, and the `Stable` workflow moves `stable` to it. A box never
 installs an older version: a bad release is fixed by a newer one. The box asks the internet and its
 server, and takes the newest signed release of the two. So moving a channel back is not seen at once:
@@ -265,6 +273,10 @@ gone for good, `FLIKS_REMOVED=vX.Y.Z` names it and the channel moves anyway.
   new spare, and the secrets change with it. A box that skipped A cannot update: write its card again.
 - Main key lost or stolen: move the spare to `update.pub`, add a new spare, and give GitHub the spare
   private key. The boxes accept it already.
+
+A box that skipped release A above is not lost if `v1/<model>/bridge/manifest` and `manifest.sig` on the update
+site give the last release signed with the old key: a box asks there only when the channel's signature is one it
+does not know. Nothing is published there today.
 
 Once, before the first release, prove the spare key where it is kept. It must print `Verified OK`:
 

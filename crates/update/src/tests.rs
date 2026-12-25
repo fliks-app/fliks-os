@@ -85,6 +85,7 @@ struct Bench {
     base: String,
     site: Arc<Mutex<Site>>,
     uptime: u64,
+    time: u64,
     app_failed: bool,
 }
 
@@ -132,10 +133,11 @@ impl Bench {
             app_run: dir.join("app"),
             damaged: dir.join("fliks-data.state"),
             installing: dir.join("fliks-update.installing"),
+            synced: dir.join("synchronized"),
             url: base.clone(),
             own: "http://127.0.0.1:4848".into(),
         };
-        Self { dir, cfg, base, site, uptime: 600, app_failed: false }
+        Self { dir, cfg, base, site, uptime: 600, time: 1_000_000, app_failed: false }
     }
 
     /// Manifest, signature and bundle.
@@ -178,7 +180,7 @@ impl Bench {
     }
 
     fn step(&mut self) {
-        step(&self.cfg, &Now { uptime: self.uptime, app_failed: self.app_failed }).unwrap();
+        step(&self.cfg, &Now { uptime: self.uptime, time: self.time, app_failed: self.app_failed }).unwrap();
     }
 
     fn later(&mut self, seconds: u64) {
@@ -463,6 +465,119 @@ fn automatic_off_waits_for_update_now() {
     b.flag("now");
     b.later(60);
     assert!(b.file("bundle.tar").is_some());
+}
+
+#[test]
+fn takes_the_bridge_release_for_an_unknown_key_only() {
+    let mut b = Bench::new("bridge");
+    b.flag("off");
+    let publish = |b: &Bench, folder: &str, r: &Release| {
+        let (manifest, sig, _) = b.release(r);
+        b.route(&format!("/v1/pi4/{folder}/manifest"), Answer::Body(manifest));
+        b.route(&format!("/v1/pi4/{folder}/manifest.sig"), Answer::Body(sig));
+    };
+    // A wrong model is refused as it is.
+    publish(&b, "stable", &Release { model: "rk3576", ..GOOD });
+    b.step();
+    assert_eq!((b.status(), b.asked("/v1/pi4/bridge/manifest")), ("state=error\nreason=refused\n".into(), 0));
+
+    publish(&b, "stable", &Release { key: "other", version: "1.3.0", ..GOOD });
+    b.flag("check");
+    b.later(60);
+    assert_eq!(b.status(), "state=error\nreason=refused\n");
+    publish(&b, "bridge", &Release { version: "1.2.0", ..GOOD });
+    b.flag("check");
+    b.later(60);
+    assert_eq!(b.status(), "state=idle\nversion=1.2.0\n");
+    // Never an older one, which would say the box is up to date.
+    publish(&b, "bridge", &Release { version: "1.0.0", ..GOOD });
+    b.flag("check");
+    b.later(60);
+    assert_eq!(b.status(), "state=error\nreason=refused\n");
+
+    publish(&b, "stable", &GOOD);
+    let before = b.asked("/v1/pi4/bridge/manifest");
+    b.flag("check");
+    b.later(60);
+    assert_eq!((b.status(), b.asked("/v1/pi4/bridge/manifest")), ("state=idle\nversion=1.1.0\n".into(), before));
+}
+
+/// `openssl s_server` on the files of a folder, with a certificate nobody signed.
+struct Https(std::process::Child, String);
+
+impl Drop for Https {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn self_signed(dir: &Path) -> Https {
+    sh(
+        dir,
+        "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout tls.key -out tls.crt -days 1 -subj /CN=127.0.0.1 2>/dev/null",
+    );
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let child = Command::new("openssl")
+        .args(["s_server", "-quiet", "-WWW", "-cert", "tls.crt", "-key", "tls.key", "-accept", &format!("127.0.0.1:{port}")])
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let site = Https(child, format!("https://127.0.0.1:{port}"));
+    for _ in 0..100 {
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    site
+}
+
+#[test]
+fn checks_the_certificate_once_the_clock_is_right() {
+    let mut b = Bench::new("certificate");
+    let folder = b.dir.join("build/site");
+    fs::create_dir_all(folder.join("v1/pi4/stable")).unwrap();
+    let (manifest, sig, _) = b.release(&GOOD);
+    fs::write(folder.join("v1/pi4/stable/manifest"), manifest).unwrap();
+    fs::write(folder.join("v1/pi4/stable/manifest.sig"), sig).unwrap();
+    let site = self_signed(&folder);
+    b.cfg.url = site.1.clone();
+    b.flag("off");
+    b.step();
+    assert_eq!(b.status(), "state=idle\nversion=1.1.0\n");
+
+    fs::write(&b.cfg.synced, "").unwrap();
+    b.flag("check");
+    b.later(60);
+    assert_eq!(b.status(), "state=error\nreason=no_source\n");
+
+    // Days of failures: the box must still get out.
+    let mark = b.cfg.update.join("uncertified");
+    let since: u64 = fs::read_to_string(&mark).unwrap().parse().unwrap();
+    fs::write(&mark, (since - 8 * 86400).to_string()).unwrap();
+    b.flag("check");
+    b.later(60);
+    assert_eq!(b.status(), "state=idle\nversion=1.1.0\n");
+}
+
+#[test]
+fn the_day_a_version_was_first_seen_stays() {
+    let mut b = Bench::new("seen");
+    b.flag("off");
+    b.publish(&GOOD);
+    // Forty minutes of power a day: every start forgets `/run`, the day is kept.
+    for day in 0..4 {
+        let _ = fs::remove_dir_all(&b.cfg.run);
+        (b.uptime, b.time) = (600, 1_000_000 + day * 86400);
+        b.step();
+    }
+    assert_eq!(b.file("seen"), Some(b"1.1.0 1000000".to_vec()));
+    b.publish(&Release { version: "1.2.0", ..GOOD });
+    let _ = fs::remove_dir_all(&b.cfg.run);
+    b.step();
+    assert_eq!(b.file("seen"), Some(format!("1.2.0 {}", b.time).into_bytes()));
 }
 
 /// Signed in to a server, with the Internet closed.

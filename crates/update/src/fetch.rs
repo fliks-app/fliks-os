@@ -5,7 +5,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use fliks_core::api::{Client, Error};
 use ureq::tls::TlsConfig;
@@ -30,6 +30,8 @@ const MANIFEST_DOWNLOAD: Duration = Duration::from_secs(60);
 const LONGEST_WAIT: u64 = 15 * 60;
 /// After a download that got nowhere.
 const HOLD: u64 = 3600;
+/// How long the site's certificate may fail before the box goes without it, in seconds.
+const UNCERTIFIED_AFTER: u64 = 7 * 86400;
 
 /// What is brought.
 #[derive(Clone, Copy, PartialEq)]
@@ -56,6 +58,8 @@ pub struct Config {
     pub damaged: PathBuf,
     /// There while `fliks-update` installs.
     pub installing: PathBuf,
+    /// There once the clock was set from the network.
+    pub synced: PathBuf,
     pub url: String,
     /// Where a session with the box's own server points.
     pub own: String,
@@ -74,6 +78,7 @@ impl Default for Config {
             app_run: "/run/fliks".into(),
             damaged: "/run/fliks-data.state".into(),
             installing: "/run/fliks-update.installing".into(),
+            synced: "/run/systemd/timesync/synchronized".into(),
             url: "https://os.fliks.media".into(),
             own: OWN.into(),
         }
@@ -111,6 +116,8 @@ impl Config {
 pub struct Now {
     /// Seconds since the start: the box has no clock to trust.
     pub uptime: u64,
+    /// The wall clock, in seconds: only to count the days a version has waited.
+    pub time: u64,
     /// The app gave up after crashing in a loop: nobody is watching.
     pub app_failed: bool,
 }
@@ -151,6 +158,8 @@ struct Device<'a> {
     channel: &'static str,
     /// The server the box is signed in to, if any.
     server: Option<Client>,
+    /// Whether the site's certificate counts: a probe only asks if anything answers.
+    certify: bool,
 }
 
 impl<'a> Device<'a> {
@@ -163,17 +172,23 @@ impl<'a> Device<'a> {
         let session = cfg.data.join("config/fliks-tv/session.json");
         // `open` creates a missing session: not ours to do.
         let server = session.exists().then(|| Client::open(session).ok()).flatten();
-        Self { cfg, model, channel, server: server.filter(Client::signed_in) }
+        Self { cfg, model, channel, server: server.filter(Client::signed_in), certify: true }
     }
 
     fn path(&self, file: &str) -> String {
         format!("{}/{}/{file}", self.model, self.channel)
     }
 
-    /// No certificate check: the signature protects the content, and a wrong clock must not block.
-    fn internet(&self, url: &str, from: u64, whole: Duration) -> Option<ureq::http::Response<ureq::Body>> {
+    /// The last release signed with an old key, kept at a fixed address for a box that missed the change.
+    fn bridge(&self) -> Option<(Manifest, Vec<u8>)> {
+        let (manifest, sig) = self.published(false, "bridge")?;
+        let m = self.verified(&manifest, &sig)?;
+        (number(&m.version) > self.cfg.version()).then_some((m, sig))
+    }
+
+    fn request(&self, url: &str, from: u64, whole: Duration, certified: bool) -> Option<ureq::http::Response<ureq::Body>> {
         let agent: ureq::Agent = ureq::Agent::config_builder()
-            .tls_config(TlsConfig::builder().disable_verification(true).build())
+            .tls_config(TlsConfig::builder().disable_verification(!certified).build())
             .timeout_connect(Some(Duration::from_secs(15)))
             .timeout_recv_response(Some(Duration::from_secs(30)))
             .timeout_global(Some(whole))
@@ -188,18 +203,37 @@ impl<'a> Device<'a> {
         req.call().ok()
     }
 
-    fn server_get(&self, file: &str, from: u64, whole: Duration) -> Option<ureq::http::Response<ureq::Body>> {
-        self.server.as_ref()?.download(&format!("/api/box/update/{}", self.path(file)), from, whole).ok()
+    /// The certificate keeps an old answer from hiding a newer one. Not before the clock is right, nor after days of
+    /// failures: a box must still get out, and the signature protects the content anyway.
+    fn site(&self, url: &str) -> Option<ureq::http::Response<ureq::Body>> {
+        if self.certify && self.cfg.synced.exists() {
+            let mark = self.cfg.update.join("uncertified");
+            if let Some(res) = self.request(url, 0, MANIFEST_DOWNLOAD, true) {
+                take(&mark);
+                return Some(res);
+            }
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            let Some(since) = read(&mark).trim().parse::<u64>().ok() else {
+                let _ = fs::create_dir_all(&self.cfg.update).and_then(|()| fs::write(&mark, now.to_string()));
+                return None;
+            };
+            if now.saturating_sub(since) < UNCERTIFIED_AFTER {
+                return None;
+            }
+        }
+        self.request(url, 0, MANIFEST_DOWNLOAD, false)
     }
 
-    /// The signed manifest of one source: `None` if it does not answer.
-    fn published(&self, server: bool) -> Option<(Vec<u8>, Vec<u8>)> {
+    fn server_get(&self, file: &str, from: u64, whole: Duration) -> Option<ureq::http::Response<ureq::Body>> {
+        self.server.as_ref()?.download(&format!("/api/box/update/{file}"), from, whole).ok()
+    }
+
+    /// The signed manifest of one source, at `<model>/<folder>/`: `None` if it does not answer.
+    fn published(&self, server: bool, folder: &str) -> Option<(Vec<u8>, Vec<u8>)> {
         let get = |file: &str| {
-            let res = if server {
-                self.server_get(file, 0, MANIFEST_DOWNLOAD)
-            } else {
-                self.internet(&format!("{}/v1/{}", self.cfg.url, self.path(file)), 0, MANIFEST_DOWNLOAD)
-            }?;
+            let path = format!("{}/{folder}/{file}", self.model);
+            let res =
+                if server { self.server_get(&path, 0, MANIFEST_DOWNLOAD) } else { self.site(&format!("{}/v1/{path}", self.cfg.url)) }?;
             let mut body = Vec::new();
             (res.status() == 200).then(|| res.into_body().into_reader().take(SMALL).read_to_end(&mut body).ok())??;
             Some(body)
@@ -207,12 +241,14 @@ impl<'a> Device<'a> {
         Some((get("manifest")?, get("manifest.sig")?))
     }
 
-    /// Nothing in a manifest is read before this.
-    fn verified(&self, manifest: &[u8], sig: &[u8]) -> Option<Manifest> {
+    /// Whether a key of this image signed it.
+    fn signed(&self, manifest: &[u8], sig: &[u8]) -> bool {
         let file = self.cfg.run.join("manifest");
         let sig_file = self.cfg.run.join("manifest.sig");
-        fs::write(&file, manifest).and_then(|()| fs::write(&sig_file, sig)).ok()?;
-        let signed = ["fliks/update.pub", "fliks/update-spare.pub"].iter().any(|key| {
+        if fs::write(&file, manifest).and_then(|()| fs::write(&sig_file, sig)).is_err() {
+            return false;
+        }
+        ["fliks/update.pub", "fliks/update-spare.pub"].iter().any(|key| {
             Command::new("openssl")
                 .args(["dgst", "-sha256", "-verify"])
                 .arg(self.cfg.etc.join(key))
@@ -222,8 +258,12 @@ impl<'a> Device<'a> {
                 .stderr(Stdio::null())
                 .status()
                 .is_ok_and(|s| s.success())
-        });
-        if !signed {
+        })
+    }
+
+    /// Nothing in a manifest is read before this.
+    fn verified(&self, manifest: &[u8], sig: &[u8]) -> Option<Manifest> {
+        if !self.signed(manifest, sig) {
             return None;
         }
         let text = std::str::from_utf8(manifest).ok()?;
@@ -261,9 +301,15 @@ impl<'a> Device<'a> {
         let mut reason = "no_source";
         let mut newest: Option<(Manifest, Vec<u8>)> = None;
         for server in [false, true] {
-            let Some((manifest, sig)) = self.published(server) else { continue };
-            match self.verified(&manifest, &sig) {
-                Some(m) if newest.as_ref().is_none_or(|(n, _)| number(&m.version) > number(&n.version)) => newest = Some((m, sig)),
+            let Some((manifest, sig)) = self.published(server, self.channel) else { continue };
+            let found = match self.verified(&manifest, &sig) {
+                Some(m) => Some((m, sig)),
+                // Only the site, and only for a key this image does not know: never a wrong model or variant.
+                None if !server && !self.signed(&manifest, &sig) => self.bridge(),
+                None => None,
+            };
+            match found {
+                Some((m, sig)) if newest.as_ref().is_none_or(|(n, _)| number(&m.version) > number(&n.version)) => newest = Some((m, sig)),
                 Some(_) => {}
                 None => reason = "refused",
             }
@@ -348,9 +394,10 @@ pub(crate) fn watched(server: &Path, engine: &str) -> Option<bool> {
 /// Is there a source to update from? The updater asks before and after an update.
 /// The box's own server is none: its failure must not send a system back.
 pub fn probe(cfg: &Config) -> bool {
-    let b = Device::open(cfg);
+    // A system must not be sent back for a certificate it can live with.
+    let b = Device { certify: false, ..Device::open(cfg) };
     let own = b.server.as_ref().and_then(Client::server).is_some_and(|server| server == cfg.own);
-    b.published(false).is_some() || !own && b.published(true).is_some()
+    b.published(false, b.channel).is_some() || !own && b.published(true, b.channel).is_some()
 }
 
 /// What survives between two steps, until the box restarts.
@@ -399,7 +446,7 @@ fn status(cfg: &Config, state: &str, version: &str, more: &str) -> io::Result<()
 /// Present while nothing plays; its time is when the box was last used.
 fn idle_file(cfg: &Config) -> Option<u64> {
     let time = fs::metadata(cfg.app_run.join("idle")).and_then(|m| m.modified()).ok()?;
-    time.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_nanos() as u64)
+    time.duration_since(UNIX_EPOCH).ok().map(|d| d.as_nanos() as u64)
 }
 
 fn take(path: &Path) -> bool {
@@ -496,6 +543,11 @@ fn advance(cfg: &Config, now: &Now, mem: &mut Memory, asked: bool) -> io::Result
                     }
                     fs::write(&offer, &m.text)?;
                     fs::write(&offer_sig, sig)?;
+                    // The app offers it on screen after some days, counted from the first sight of it.
+                    let seen = update.join("seen");
+                    if cfg.kind == Kind::System && read(&seen).split(' ').next() != Some(&m.version) {
+                        fs::write(seen, format!("{} {}", m.version, now.time))?;
+                    }
                     status(cfg, "idle", &m.version, "")?;
                 }
             },
@@ -587,9 +639,10 @@ fn fetch(b: &Device, m: &Manifest, part: &Path, app_failed: bool) -> Result<Opti
         }
         // The server's copy is named by version: a resumed part never mixes two.
         let res = if server {
-            b.server_get(&format!("bundle?version={}", m.version), from, WHOLE_DOWNLOAD)
+            b.server_get(&b.path(&format!("bundle?version={}", m.version)), from, WHOLE_DOWNLOAD)
         } else {
-            b.internet(&m.url, from, WHOLE_DOWNLOAD)
+            // The manifest's sums are signed: the certificate protects nothing here.
+            b.request(&m.url, from, WHOLE_DOWNLOAD, false)
         };
         let Some(res) = res else { continue };
         let append = match res.status().as_u16() {

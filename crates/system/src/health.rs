@@ -1,7 +1,7 @@
-//! The board's temperature, power supply and USB disks, and the lines of the log worth showing.
+//! The board's temperature, power supply and USB disks, and the lines of the log worth showing and keeping.
 
 use std::fs::{self, File};
-use std::io::{Read, Seek};
+use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, MutexGuard, Once, PoisonError};
@@ -9,6 +9,120 @@ use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::io::Errno;
+
+/// The journal is in memory: the warnings of the last few starts are kept here.
+const KEPT: &str = "/data/fliks/config/fliks-tv/starts.log";
+/// What `fliks-update` saved before it went back.
+const WENT_BACK: &str = "/data/update/journal.log";
+const STARTS: usize = 3;
+const WIDE: usize = 240;
+/// Often enough to have them after a hang, seldom enough for the card.
+const KEEP_EVERY: Duration = Duration::from_secs(5 * 60);
+/// Set once the app is told to stop: nothing is written after that.
+static CLOSED: Mutex<bool> = Mutex::new(false);
+
+/// How long the box has been on.
+pub fn uptime() -> Option<Duration> {
+    let text = fs::read_to_string("/proc/uptime").ok()?;
+    Duration::try_from_secs_f64(text.split(' ').next()?.parse().ok()?).ok()
+}
+
+/// One start of the box, as kept.
+#[derive(Debug, PartialEq)]
+pub struct Start {
+    boot: String,
+    /// It was asked to stop; false: cut off or frozen.
+    pub clean: bool,
+    pub lines: Vec<String>,
+}
+
+/// Headed by `# BOOT clean|cut`; a line of the journal never starts with `#`.
+fn starts(text: &str) -> Vec<Start> {
+    let mut all: Vec<Start> = Vec::new();
+    for line in text.lines() {
+        if let Some((boot, end)) = line.strip_prefix("# ").and_then(|h| h.split_once(' ')) {
+            all.push(Start { boot: boot.into(), clean: end == "clean", lines: Vec::new() });
+        } else if let Some(start) = all.last_mut() {
+            start.lines.push(line.into());
+        }
+    }
+    all
+}
+
+fn written(all: &[Start]) -> String {
+    let start = |s: &Start| {
+        let end = if s.clean { "clean" } else { "cut" };
+        std::iter::once(format!("# {} {end}\n", s.boot)).chain(s.lines.iter().map(|l| format!("{l}\n"))).collect::<String>()
+    };
+    all.iter().map(start).collect()
+}
+
+/// This start put in its place, the oldest one dropped.
+fn recorded(mut all: Vec<Start>, boot: &str, clean: bool, lines: Vec<String>) -> Vec<Start> {
+    all.retain(|s| s.boot != boot);
+    all.push(Start { boot: boot.into(), clean, lines });
+    all.drain(..all.len().saturating_sub(STARTS));
+    all
+}
+
+fn boot_id() -> io::Result<String> {
+    Ok(fs::read_to_string("/proc/sys/kernel/random/boot_id")?.trim().into())
+}
+
+/// Written only when something is new, then aside and renamed.
+fn keep_now(file: &Path, clean: bool) -> io::Result<()> {
+    let cut = |l: String| l.chars().take(WIDE).collect();
+    let lines = journal(&["-p", "warning", "-n", "40"]).into_iter().map(cut).collect();
+    let before = fs::read_to_string(file).unwrap_or_default();
+    let after = written(&recorded(starts(&before), &boot_id()?, clean, lines));
+    if after == before {
+        return Ok(());
+    }
+    if let Some(dir) = file.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let tmp = file.with_extension("tmp");
+    fs::write(&tmp, after)?;
+    fs::rename(tmp, file)
+}
+
+/// Keeps this start's warnings, now and as they come.
+pub fn keep() {
+    std::thread::spawn(|| {
+        loop {
+            {
+                let closed = CLOSED.lock().unwrap_or_else(PoisonError::into_inner);
+                if *closed {
+                    return;
+                }
+                let _ = keep_now(Path::new(KEPT), false);
+            }
+            std::thread::sleep(KEEP_EVERY);
+        }
+    });
+}
+
+/// The app was asked to stop: this start did not end on its own.
+pub fn closed() {
+    let mut closed = CLOSED.lock().unwrap_or_else(PoisonError::into_inner);
+    *closed = true;
+    let _ = keep_now(Path::new(KEPT), true);
+}
+
+/// The starts before this one, the latest last.
+pub fn earlier_starts() -> Vec<Start> {
+    let boot = boot_id().unwrap_or_default();
+    let mut all = starts(&fs::read_to_string(KEPT).unwrap_or_default());
+    all.retain(|s| s.boot != boot);
+    all
+}
+
+/// The last lines of the log of an update that was gone back from.
+pub fn went_back_log() -> Vec<String> {
+    let text = fs::read_to_string(WENT_BACK).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    lines[lines.len().saturating_sub(30)..].iter().map(|l| l.to_string()).collect()
+}
 
 /// Degrees Celsius.
 pub fn temperature() -> Option<u32> {
@@ -69,8 +183,7 @@ fn logged_drop(log: &str) -> Option<Duration> {
 /// One from before the app started.
 fn earlier_drop() -> Option<Instant> {
     let log = Command::new("journalctl").args(["-k", "-b", "-q", "--no-pager", "-o", "short-monotonic"]).output().ok()?;
-    let up = fs::read_to_string("/proc/uptime").ok()?.split(' ').next()?.parse().ok()?;
-    let ago = Duration::try_from_secs_f64(up).ok()?.saturating_sub(logged_drop(&String::from_utf8_lossy(&log.stdout))?);
+    let ago = uptime()?.saturating_sub(logged_drop(&String::from_utf8_lossy(&log.stdout))?);
     Instant::now().checked_sub(ago)
 }
 
@@ -137,14 +250,16 @@ fn reset(text: &str) -> Option<Reset> {
     Some(Reset { dead: value("result")? == "dead", power: value("power")? == "1", at: value("at")?.into() })
 }
 
+/// Lines of the log of this start.
+fn journal(args: &[&str]) -> Vec<String> {
+    let out = Command::new("journalctl").args(["-b", "--no-pager", "-o", "short"]).args(args).output();
+    out.map(|o| String::from_utf8_lossy(&o.stdout).lines().map(str::to_string).collect()).unwrap_or_default()
+}
+
 /// The app's last lines, then the system's warnings, of this start.
 pub fn log() -> Vec<String> {
-    let journal = |args: &[&str]| {
-        let out = Command::new("journalctl").args(["-b", "--no-pager", "-o", "short", "-n", "60"]).args(args).output();
-        out.map(|o| String::from_utf8_lossy(&o.stdout).lines().map(str::to_string).collect::<Vec<_>>()).unwrap_or_default()
-    };
-    let mut lines = journal(&["-u", "fliks-app"]);
-    lines.extend(journal(&["-p", "warning"]));
+    let mut lines = journal(&["-u", "fliks-app", "-n", "60"]);
+    lines.extend(journal(&["-p", "warning", "-n", "60"]));
     lines
 }
 
@@ -164,6 +279,20 @@ mod tests {
         std::os::unix::fs::symlink("../devices/mmc/block/mmcblk0", root.join("mmcblk0")).unwrap();
         assert_eq!(usb_disks(&root), ["sda"]);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_last_three_starts_are_kept_and_this_one_replaced() {
+        let line = |s: &str| vec![s.to_string()];
+        let mut all = Vec::new();
+        for boot in ["a", "b", "c", "d"] {
+            all = recorded(starts(&written(&all)), boot, false, line(boot));
+        }
+        all = recorded(all, "d", true, line("end"));
+        assert_eq!(all.iter().map(|s| (s.boot.as_str(), s.clean)).collect::<Vec<_>>(), [("b", false), ("c", false), ("d", true)]);
+        assert_eq!(all[2].lines, ["end"]);
+        assert_eq!(starts(&written(&all)), all);
+        assert_eq!(starts("junk before any start\n"), []);
     }
 
     #[test]
