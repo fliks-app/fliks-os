@@ -8,6 +8,7 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, ExitCode};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 mod fetch;
 #[cfg(test)]
@@ -30,6 +31,7 @@ fn main() -> ExitCode {
     let uptime = std::fs::read_to_string("/proc/uptime").unwrap_or_default();
     let now = Now {
         uptime: uptime.split('.').next().and_then(|s| s.parse().ok()).unwrap_or(0),
+        time: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
         // Only the system can repair the app.
         app_failed: !server
             && Command::new("systemctl")

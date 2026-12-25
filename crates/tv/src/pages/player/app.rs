@@ -198,6 +198,7 @@ impl App {
             entry.read = Some(std::time::Instant::now());
             entry.page.returned(true, &mut self.cx);
         }
+        self.offer_update();
     }
 
     /// Another episode, or the same again after a failure: the old session goes first.

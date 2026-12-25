@@ -13,6 +13,12 @@ pub fn default_name() -> Option<String> {
     Some(suffixed(&product()?, &address.unwrap_or_default()))
 }
 
+/// The board's model, such as "pi4".
+pub fn model() -> Option<String> {
+    let file = std::fs::read_to_string(FILE).ok()?;
+    file.lines().find_map(|l| l.strip_prefix("model=")).map(|m| m.trim().to_string())
+}
+
 fn suffixed(product: &str, address: &str) -> String {
     let hex: String = address.chars().filter(char::is_ascii_hexdigit).collect::<String>().to_uppercase();
     match hex.len().checked_sub(4) {

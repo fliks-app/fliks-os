@@ -1,12 +1,16 @@
 //! A long text shown a screenful at a time: the licences, the problem report.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use fliks_core::focus::Key;
+use fliks_system::updates::{Outcome, Update, Why};
+use fliks_system::{device, health};
 use slint::{ComponentHandle, SharedString, VecModel};
 
 use super::{Cmd, Cx, Page};
 use crate::draw::sync;
+use crate::system::System;
 use crate::{AppWindow, Screen, TextData, Title};
 
 const LICENCES: &str = "/usr/share/fliks/licenses.txt";
@@ -31,6 +35,83 @@ fn wrap(text: &str) -> Vec<String> {
             lines.push(String::new());
         }
     }
+    lines
+}
+
+fn since(french: bool, up: Duration) -> String {
+    let (days, hours, minutes) = (up.as_secs() / 86400, up.as_secs() / 3600 % 24, up.as_secs() / 60 % 60);
+    match (days, hours) {
+        (0, 0) => format!("{minutes} min"),
+        (0, _) => format!("{hours} h {minutes} min"),
+        _ => format!("{days} {} {hours} h", if french { "j" } else { "d" }),
+    }
+}
+
+fn ended(french: bool, clean: bool) -> &'static str {
+    match (french, clean) {
+        (true, true) => "arrêt demandé",
+        (true, false) => "coupure ou blocage",
+        (false, true) => "stopped on request",
+        (false, false) => "cut off or frozen",
+    }
+}
+
+fn outcome(french: bool, outcome: Outcome) -> String {
+    let (word, why) = match outcome {
+        Outcome::Installed => (["installed", "installée"], None),
+        Outcome::Failed => (["failed", "échouée"], None),
+        Outcome::Returned(why) => (["undone", "annulée"], why),
+    };
+    let why = why.map(|why| match why {
+        Why::App => ["the app did not start", "l'app n'a pas démarré"],
+        Why::Storage => ["memory card", "carte mémoire"],
+        Why::Network => ["no network", "pas de réseau"],
+        Why::Source => ["update site out of reach", "site de mise à jour injoignable"],
+        Why::Server => ["the box's server did not start", "le serveur de la box n'a pas démarré"],
+    });
+    let language = usize::from(french);
+    why.map_or_else(|| word[language].into(), |why| format!("{} ({})", word[language], why[language]))
+}
+
+/// What the box is and what happened to it, ahead of its log.
+fn header(french: bool, device: &str, update: &Update, up: Option<Duration>, previous: Option<bool>) -> Vec<String> {
+    let say = |en: &str, fr: &str| if french { fr.to_string() } else { en.to_string() };
+    let colon = say(":", " :");
+    let mut lines = vec![device.to_string()];
+    let (system, app) = (say("System", "Système"), say("app", "application"));
+    lines.push(format!("{system} {} · {app} {}", update.installed, env!("CARGO_PKG_VERSION")));
+    lines.extend(up.map(|up| format!("{} {}", say("On for", "Allumée depuis"), since(french, up))));
+    lines.extend(previous.map(|clean| format!("{}{colon} {}", say("Previous start", "Démarrage précédent"), ended(french, clean))));
+    if let Some(tried) = &update.tried {
+        let label = say("Last update", "Dernière mise à jour");
+        lines.push(format!("{label}{colon} {}, {}", tried.version, outcome(french, tried.outcome)));
+    }
+    lines
+}
+
+/// The problem report: what matters after a restart first, this start's log last.
+fn report(french: bool, sys: &dyn System) -> Vec<String> {
+    let product = device::product().unwrap_or_else(|| sys.product().into());
+    let device = device::model().map_or(product.clone(), |model| format!("{product} ({model})"));
+    let update = sys.updates().read();
+    let earlier = health::earlier_starts();
+    let mut lines = header(french, &device, &update, health::uptime(), earlier.last().map(|s| s.clean));
+    let mut section = |title: &str, of: &[String]| {
+        if !of.is_empty() {
+            lines.push(String::new());
+            lines.push(format!("— {title} —"));
+            lines.extend_from_slice(of);
+        }
+    };
+    let say = |en: &'static str, fr: &'static str| if french { fr } else { en };
+    for start in &earlier {
+        let title = format!("{}, {}", say("Earlier start", "Démarrage d'avant"), ended(french, start.clean));
+        section(&title, &start.lines);
+    }
+    if update.went_back().is_some() {
+        section(say("Update undone", "Mise à jour annulée"), &health::went_back_log());
+    }
+    section(say("This start", "Ce démarrage"), &sys.log());
     lines
 }
 
@@ -65,17 +146,13 @@ impl Page for TextPage {
     }
 
     fn load(&mut self, cx: &mut Cx) {
-        let (licences, sys) = (self.title == Title::Licences, cx.sys.clone());
+        let (licences, french, sys) = (self.title == Title::Licences, cx.prefs.french(), cx.sys.clone());
         cx.run(
             move || match licences {
                 true => wrap(&std::fs::read_to_string(LICENCES).unwrap_or_default()),
-                false => wrap(&sys.log().join("\n")),
+                false => wrap(&report(french, sys.as_ref()).join("\n")),
             },
-            move |page: &mut Self, _, lines| {
-                // The log is read from its end.
-                page.top = if licences { 0 } else { lines.len().saturating_sub(SHOWN) };
-                page.lines = Some(lines);
-            },
+            |page: &mut Self, _, lines| page.lines = Some(lines),
         );
     }
 
@@ -101,6 +178,27 @@ impl Page for TextPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_report_starts_with_what_happened() {
+        use fliks_system::updates::Tried;
+        let tried = Some(Tried { version: "1.3.0".into(), outcome: Outcome::Returned(Some(Why::Network)) });
+        let update = Update { installed: "1.2.0".into(), tried, ..Update::default() };
+        let lines = header(true, "Fliks Box (pi4)", &update, Some(Duration::from_secs(90_000)), Some(false));
+        let app = env!("CARGO_PKG_VERSION");
+        assert_eq!(
+            lines,
+            [
+                "Fliks Box (pi4)".to_string(),
+                format!("Système 1.2.0 · application {app}"),
+                "Allumée depuis 1 j 1 h".into(),
+                "Démarrage précédent : coupure ou blocage".into(),
+                "Dernière mise à jour : 1.3.0, annulée (pas de réseau)".into(),
+            ]
+        );
+        assert_eq!(header(false, "Fliks Box", &Update::default(), None, None).len(), 2);
+        assert_eq!(since(false, Duration::from_secs(3900)), "1 h 5 min");
+    }
 
     #[test]
     fn long_texts_are_cut_and_scrolled_within_their_ends() {

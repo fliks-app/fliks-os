@@ -103,6 +103,25 @@ pub struct Account {
 }
 
 impl Session {
+    /// What this version can read of a file it cannot read whole, one account at a time.
+    fn salvaged(bytes: &[u8]) -> Self {
+        fn part<T: DeserializeOwned>(value: &Value) -> Option<T> {
+            T::deserialize(value).ok()
+        }
+        let Ok(Value::Object(mut file)) = serde_json::from_slice(bytes) else { return Self::default() };
+        let mut take = |key| file.remove(key).unwrap_or_default();
+        let other = |o: &Value| Some(Other { server: part(&o["server"])?, tokens: part(&o["tokens"])?, user: part(&o["user"]) });
+        Self {
+            device_id: part(&take("device_id")).unwrap_or_default(),
+            server: part(&take("server")),
+            tokens: part(&take("tokens")),
+            user: part(&take("user")),
+            others: take("others").as_array().into_iter().flatten().filter_map(other).collect(),
+            turn: 0,
+            newer: file,
+        }
+    }
+
     /// The account in use, if any, goes with the others.
     fn park(&mut self) {
         self.turn += 1;
@@ -192,9 +211,20 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Client {
     pub fn open(file: PathBuf) -> io::Result<Self> {
         let mut session: Session = match fs::read(&file) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+                eprintln!("<3>sign-ins not read whole, a copy kept: {e}");
+                if let Err(e) = copy_aside(&file, &bytes) {
+                    eprintln!("<3>no copy of the sign-ins: {e}");
+                }
+                Session::salvaged(&bytes)
+            }),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Session::default(),
-            Err(e) => return Err(e),
+            // A card that cannot give the file back must not keep the app from starting.
+            Err(e) => {
+                eprintln!("<3>sign-ins unreadable, set aside: {e}");
+                let _ = fs::rename(&file, file.with_extension("bad"));
+                Session::default()
+            }
         };
         if session.device_id.is_empty() {
             session.device_id = fs::read_to_string("/proc/sys/kernel/random/uuid")?.trim().into();
@@ -214,6 +244,11 @@ impl Client {
 
     pub fn server(&self) -> Option<String> {
         lock(&self.session).server.clone()
+    }
+
+    /// The copy of a sign-in file that could not be read holds tokens: gone at the next sign-in or sign-out.
+    fn forget_copy(&self) {
+        let _ = fs::remove_file(self.file.with_extension("bad"));
     }
 
     pub(crate) fn device_id(&self) -> String {
@@ -363,6 +398,7 @@ impl Client {
 
     /// Ends the session of `account`, by default the one in use.
     pub fn sign_out(&self, account: Option<&Account>) -> Result<()> {
+        self.forget_copy();
         let mut gone = None;
         let saved = self.update(|s| {
             gone = match account.filter(|a| !a.current) {
@@ -391,6 +427,7 @@ impl Client {
 
     /// Ends every session on this device, waiting for the server at most `limit`.
     pub fn sign_out_all(&self, limit: Duration) {
+        self.forget_copy();
         let mut gone = Vec::new();
         let _ = self.update(|s| {
             s.park();
@@ -456,6 +493,7 @@ impl Client {
     /// Puts the approved account in use; who was signed in stays on the device.
     pub fn sign_in(&self, mut approval: Approval) -> Result<()> {
         let Some((server, tokens)) = approval.session.take() else { return Ok(()) };
+        self.forget_copy();
         self.update(|s| {
             s.park();
             s.server = Some(server);
@@ -703,6 +741,12 @@ fn save(file: &Path, session: &Session) -> io::Result<()> {
     out.write_all(&serde_json::to_vec(session)?)?;
     out.sync_all()?;
     fs::rename(tmp, file)
+}
+
+fn copy_aside(file: &Path, bytes: &[u8]) -> io::Result<()> {
+    let copy = file.with_extension("bad");
+    let _ = fs::remove_file(&copy);
+    fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&copy)?.write_all(bytes)
 }
 
 /// A name or an address that only means something on a home network.
@@ -1221,6 +1265,32 @@ pub(crate) mod tests {
         let c = client("empty", &base, Some(("a", "r")));
         assert_eq!(c.get::<Option<i32>>("/api/x").unwrap(), None);
         assert!(matches!(c.get::<Vec<i32>>("/api/x"), Err(Error::Decode(_))));
+        cleanup(&c);
+    }
+
+    #[test]
+    fn a_session_that_cannot_be_read_is_set_aside_and_read_account_by_account() {
+        use std::os::unix::fs::PermissionsExt;
+        let c = client("unreadable", "http://x.test", None);
+        let copy = c.file.with_extension("bad");
+        // The account in use has a shape this version does not know, one other is fine, one is not.
+        let text = r#"{"device_id":"d","server":"http://a","tokens":{"accessToken":"a","refreshToken":"r"},"user":{"id":"new"},
+            "later":[1],"others":[{"server":"http://b","tokens":{"accessToken":"a2","refreshToken":"r2"},"user":{"id":2,"username":"Alex"}},
+            {"server":"http://c","tokens":"sealed"}]}"#;
+        fs::write(&c.file, text).unwrap();
+        let c = Client::open(c.file.clone()).unwrap();
+        assert!(c.signed_in() && c.user().is_none() && c.device_id() == "d");
+        let servers: Vec<_> = c.accounts().into_iter().map(|a| (a.server, a.current)).collect();
+        assert_eq!(servers, [("http://a".into(), true), ("http://b".into(), false)]);
+        assert_eq!(fs::read_to_string(&copy).unwrap(), text);
+        assert_eq!(fs::metadata(&copy).unwrap().permissions().mode() & 0o777, 0o600);
+        c.sign_out(None).unwrap();
+        assert!(!copy.exists(), "the tokens of the copy are gone");
+        assert!(fs::read_to_string(&c.file).unwrap().contains(r#""later":[1]"#));
+
+        fs::write(&c.file, "junk").unwrap();
+        let c = Client::open(c.file.clone()).unwrap();
+        assert!(!c.signed_in() && copy.exists() && !c.device_id().is_empty());
         cleanup(&c);
     }
 
