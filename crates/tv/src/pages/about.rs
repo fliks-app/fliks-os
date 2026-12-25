@@ -58,6 +58,7 @@ impl Page for AboutPage {
             health::Card::ReadOnly => sheet.card(Row { title: Title::CardReadOnly, ..row() }, None),
             health::Card::Ok => {}
         }
+        sheet.card(Row { title: Title::ServerSees, ..row() }, None);
         self.view.draw(window, Head { title: Title::About, ..Head::default() }, sheet);
     }
 }

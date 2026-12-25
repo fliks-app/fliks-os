@@ -41,8 +41,8 @@ use crate::images::{Images, Spec};
 use crate::nav::{LastOk, Nav};
 use crate::pages;
 use crate::pages::{
-    Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, PhonePage, SearchPage, Section, SettingsPage, Sought, WhoPage, player,
-    remote_key,
+    Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, PhonePage, ProofPage, SearchPage, Section, SettingsPage, Sought,
+    WhoPage, player, remote_key,
 };
 use crate::prefs::Prefs;
 use crate::system::System;
@@ -117,9 +117,10 @@ pub fn start(
         }
     });
     let name = Arc::new(RwLock::new(prefs.name().to_string()));
-    let (driven, shown) = (client.clone(), name.clone());
+    let (driven, shown, asked) = (client.clone(), name.clone(), sys.clone());
     std::thread::spawn(move || {
-        fliks_core::remote::listen(&driven, &shown, |event| {
+        let state = || crate::told::state(asked.as_ref());
+        fliks_core::remote::listen(&driven, &shown, state, |event| {
             let _ = slint::invoke_from_event_loop(move || with(|a| a.remote(event)));
         });
     });
@@ -564,7 +565,9 @@ impl App {
     fn answered(&mut self, question: Question) {
         let asked = match question.ask {
             Ask::SignOut => return self.sign_out(question.account),
-            Ask::Reset | Ask::ResetServer | Ask::ResetAgain => return self.factory_reset(),
+            Ask::Reset => return self.factory_reset(),
+            // A box that hosts a server asks its administrator's password first.
+            Ask::ResetServer | Ask::ResetAgain => return self.cx.cmds.push(Cmd::Open(Box::new(ProofPage::new(Cmd::Reset)))),
             Ask::Restart | Ask::Card => return self.restart(),
             Ask::Replace => return,
             Ask::Update => {
@@ -898,6 +901,13 @@ impl App {
                         self.chosen(index);
                     }
                     Cmd::AskReset => self.ask_reset(),
+                    Cmd::Reset => self.factory_reset(),
+                    Cmd::Proven => {
+                        if let Some(entry) = self.nav.top_mut() {
+                            self.cx.id = entry.id;
+                            entry.page.proven(&mut self.cx);
+                        }
+                    }
                     Cmd::AskDeleteServer => self.confirm = Some(Question::new(Ask::DeleteServer)),
                     Cmd::ServerDeleted if self.cx.client.accounts().is_empty() => {
                         self.reset(Box::new(Blank));

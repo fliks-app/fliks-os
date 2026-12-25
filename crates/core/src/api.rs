@@ -202,6 +202,8 @@ pub struct Client {
     refreshing: Mutex<()>,
     /// The name other devices command this one by, once registered.
     target: Mutex<Option<String>>,
+    /// The session turn whose server knows nothing of boxes.
+    refused: Mutex<Option<u64>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -244,7 +246,14 @@ impl Client {
             .http_status_as_error(false)
             .build()
             .into();
-        let client = Self { agent, file, session: Mutex::new(session), refreshing: Mutex::new(()), target: Mutex::new(None) };
+        let client = Self {
+            agent,
+            file,
+            session: Mutex::new(session),
+            refreshing: Mutex::new(()),
+            target: Mutex::new(None),
+            refused: Mutex::new(None),
+        };
         // Written whole at once: the next reader finds a sound file and takes no new copy.
         if damaged && let Err(e) = client.update(|_| {}) {
             eprintln!("<3>sign-ins not saved: {e:?}");
@@ -259,6 +268,14 @@ impl Client {
     /// The copy of a sign-in file that could not be read holds tokens: gone at the next sign-in or sign-out.
     fn forget_copy(&self) {
         let _ = fs::remove_file(self.file.with_extension("bad"));
+    }
+
+    pub(crate) fn refused(&self) -> Option<u64> {
+        *lock(&self.refused)
+    }
+
+    pub(crate) fn refuse(&self, turn: u64) {
+        *lock(&self.refused) = Some(turn);
     }
 
     pub(crate) fn device_id(&self) -> String {
@@ -463,6 +480,17 @@ impl Client {
     pub fn awaits_admin(&self, server: &str) -> Result<bool> {
         let answer: Value = read(&mut self.send("GET", &format!("{server}/api/auth/setup"), &[], None)?)?;
         answer["required"].as_bool().ok_or_else(|| Error::Decode("no setup state".into()))
+    }
+
+    /// Whether these are an administrator's, by the server's own sign-in; the session it opens is closed at once.
+    pub fn proves_admin(&self, server: &str, username: &str, password: &str) -> Result<bool> {
+        let body = json!({"username": username, "password": password});
+        let res = self.send("POST", &format!("{server}/api/auth/login"), &[], Some(&body))?;
+        let answer: Value = read(&mut from_server(res)?)?;
+        if let Some(token) = answer["refreshToken"].as_str() {
+            let _ = self.send("POST", &format!("{server}/api/auth/logout"), &[], Some(&json!({"refreshToken": token})));
+        }
+        Ok(answer["user"]["isAdmin"].as_bool() == Some(true))
     }
 
     pub fn pairing_request(&self, device_name: &str) -> Result<Pairing> {
@@ -894,6 +922,32 @@ pub(crate) mod tests {
 
     pub(crate) fn cleanup(client: &Client) {
         fs::remove_dir_all(client.file.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn an_administrators_password_is_checked_and_nothing_is_kept() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = calls.clone();
+        let base = serve(move |target, _, body| {
+            seen.lock().unwrap().push(format!("{target} {body}"));
+            let user = |admin: bool| format!(r#"{{"accessToken":"a","refreshToken":"r","user":{{"isAdmin":{admin}}}}}"#);
+            match body {
+                _ if target.contains("logout") => (200, "{}".into()),
+                b if b.contains("wrong") => (401, "{}".into()),
+                b if b.contains("kid") => (200, user(false)),
+                _ => (200, user(true)),
+            }
+        });
+        let client = client("proof", &base, None);
+        assert!(matches!(client.proves_admin(&base, "ada", "wrong"), Err(Error::Status(401))));
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        assert!(!client.proves_admin(&base, "kid", "secret").unwrap());
+        assert!(client.proves_admin(&base, "ada", "secret").unwrap());
+        // Every session opened was closed, admin or not, and the box keeps none.
+        assert_eq!(calls.lock().unwrap().iter().filter(|c| c.contains("logout") && c.contains(r#""r""#)).count(), 2);
+        assert!(!client.signed_in());
+        assert!(matches!(client.proves_admin("http://127.0.0.1:1", "ada", "secret"), Err(Error::Offline(_))));
+        cleanup(&client);
     }
 
     fn approved(client: &Client, pairing: &str) -> Approval {

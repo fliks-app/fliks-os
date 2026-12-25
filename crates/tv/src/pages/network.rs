@@ -16,6 +16,8 @@ use crate::{Btn, Head, Note, Row, RowIcon, Sub, Title, notes};
 pub enum Item {
     Network(Vec<u8>),
     Other,
+    /// Another home's Wi-Fi, saved untried.
+    Save,
     Advanced,
     Continue,
 }
@@ -118,6 +120,7 @@ impl NetworkPane {
                 }
             }
             Some(Item::Other) => cx.cmds.push(Cmd::Open(Box::new(JoinPage::hidden()))),
+            Some(Item::Save) => cx.cmds.push(Cmd::Open(Box::new(JoinPage::add()))),
             Some(Item::Advanced) => {
                 let state = self.snapshot.as_ref().and_then(|s| s.state.as_ref().ok());
                 let link = state.and_then(|s| s.active).unwrap_or(Link::Ethernet);

@@ -4,6 +4,8 @@ import { Heading, Label } from "../components/basics.slint";
 import { Icon } from "../components/basics.slint";
 import { Title, TitleText } from "../components/sheet.slint";
 import { Spinner } from "../components/spinner.slint";
+import { Button } from "../components/button.slint";
+import { StatusLine, Note } from "../components/status.slint";
 
 export global TextData {
     in property <Title> title;
@@ -11,6 +13,9 @@ export global TextData {
     in property <bool> waiting;
     in property <bool> empty;
     in property <bool> more;
+    // 0 no button, 1 send, 2 sent
+    in property <int> send;
+    in property <Note> note;
 }
 
 export component TextPage inherits Rectangle {
@@ -23,6 +28,13 @@ export component TextPage inherits Rectangle {
         horizontal-alignment: center;
         text: TitleText.of(TextData.title, "");
     }
+    if TextData.send != 0: Button {
+        x: parent.width - self.width - 160px;
+        y: 96px;
+        text: TextData.send == 2 ? @tr("Sent") : @tr("Send to my server");
+        focused: TextData.send == 1;
+    }
+    StatusLine { x: 160px; y: 164px; width: 1600px; horizontal-alignment: right; note: TextData.note; }
     for line[i] in TextData.lines: Label {
         x: 160px;
         y: 200px + i * 32px;

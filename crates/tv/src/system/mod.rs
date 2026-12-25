@@ -35,6 +35,8 @@ pub trait System: Send + Sync {
     }
     fn join(&self, ssid: &[u8], security: Security, password: Option<&str>, hidden: bool) -> Result<(), net::Error>;
     fn cancel_join(&self);
+    /// Keeps a network for later, without trying it.
+    fn save_network(&self, ssid: &[u8], password: Option<&str>) -> Result<(), net::Error>;
     fn forget_network(&self, ssid: &[u8]) -> Result<(), net::Error>;
     fn set_address(&self, link: Link, address: &Address) -> Result<(), net::Error>;
     fn is_fixed(&self, link: Link) -> bool;

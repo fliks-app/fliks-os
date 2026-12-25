@@ -211,6 +211,14 @@ impl Root {
 
 #[interface(name = "org.freedesktop.NetworkManager.Settings")]
 impl Store {
+    fn add_connection(&self, connection: Settings) -> OwnedObjectPath {
+        let mut nm = self.0.nm.lock().unwrap();
+        nm.profiles.push(Some(connection));
+        let index = nm.profiles.len() - 1;
+        nm.log.push(format!("add {index}"));
+        path(&profile_path(index))
+    }
+
     fn list_connections(&self) -> Vec<OwnedObjectPath> {
         let mut nm = self.0.nm.lock().unwrap();
         if let Some(network) = nm.cancel_on_list.take() {
@@ -446,4 +454,28 @@ fn cancelling_a_saved_network_with_nothing_to_go_back_to_stops_it() {
     network.cancel();
     assert_eq!(attempt.join().unwrap(), Err(Error::Cancelled));
     assert_eq!(log(&fake), ["activate 1", "deactivate"]);
+}
+
+#[test]
+fn a_network_out_of_reach_is_saved_without_being_tried() {
+    let (_bus, fake, network) = setup();
+    assert_eq!(network.add(b"cabin", Some("short")), Err(Error::WrongPassword));
+    network.add(b"cabin", Some("cabin-password")).unwrap();
+    // Added, never activated: the connection in use stays.
+    assert_eq!(log(&fake), ["add 2"]);
+    let nm = fake.nm.lock().unwrap();
+    let added = nm.profiles[2].as_ref().unwrap();
+    assert_eq!(text(added, "802-11-wireless-security", "psk"), "cabin-password");
+    // Left to NetworkManager, which connects by itself: nothing turns that off.
+    assert!(!added["connection"].contains_key("autoconnect"));
+}
+
+#[test]
+fn saving_again_replaces_the_profile_but_never_the_one_in_use() {
+    let (_bus, fake, network) = setup();
+    network.add(b"home", Some("new-password")).unwrap();
+    assert_eq!(log(&fake), ["add 2", "delete 1"]);
+    fake.nm.lock().unwrap().active = 2;
+    network.add(b"home", Some("other-password")).unwrap();
+    assert!(log(&fake).is_empty());
 }

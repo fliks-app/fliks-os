@@ -1,6 +1,7 @@
 //! Everything the box does that needs neither a screen nor a device: API, session, focus, text entry.
 
 pub mod api;
+pub mod boxes;
 pub mod focus;
 pub mod keyboard;
 pub mod memory;
@@ -9,6 +10,7 @@ pub mod music;
 pub mod playback;
 pub mod portal;
 pub mod profile;
+pub mod redact;
 pub mod remote;
 pub mod spoiler;
 pub mod tracks;

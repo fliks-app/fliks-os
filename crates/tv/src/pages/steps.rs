@@ -91,8 +91,8 @@ impl NetworkStep {
 
     fn buttons_for(online: Option<bool>) -> &'static [(Item, Btn)] {
         match online {
-            Some(true) => &[(Item::Other, Btn::OtherNetwork), (Item::Continue, Btn::Continue)],
-            _ => &[(Item::Other, Btn::OtherNetwork)],
+            Some(true) => &[(Item::Other, Btn::OtherNetwork), (Item::Save, Btn::AddNetwork), (Item::Continue, Btn::Continue)],
+            _ => &[(Item::Other, Btn::OtherNetwork), (Item::Save, Btn::AddNetwork)],
         }
     }
 
@@ -204,6 +204,6 @@ mod tests {
         page.show(Snapshot { state: Err(net::Error::Unavailable), nearby: Vec::new() });
         page.pane.cursor.press(Key::Right);
         page.pane.cursor.press(Key::Down);
-        assert!(page.pane.cursor.current() == Some(&Item::Other));
+        assert!(page.pane.cursor.current() == Some(&Item::Save));
     }
 }

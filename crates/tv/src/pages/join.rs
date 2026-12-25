@@ -6,10 +6,11 @@ use std::time::Duration;
 use fliks_core::focus::Key;
 use fliks_core::keyboard::{Event, Keyboard};
 use fliks_system::network::{self as net, Nearby, Security};
-use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, SharedString, TimerMode, VecModel};
 
+use super::secret::Secret;
 use super::{Cmd, Cx, Page};
-use crate::{AppWindow, EntryData, KeyboardData, Note, Screen, Title, draw, notes};
+use crate::{AppWindow, EntryData, Note, Screen, Title, draw, notes};
 
 pub struct JoinPage {
     ssid: Vec<u8>,
@@ -20,23 +21,14 @@ pub struct JoinPage {
     /// Open or saved: nothing to type before trying.
     direct: bool,
     joining: bool,
+    /// Kept for later rather than joined, and whether that is done.
+    later: bool,
+    saved: bool,
     keyboard: Keyboard,
-    revealed: bool,
-    /// Focus is on "Show", beside the field.
-    on_reveal: bool,
+    secret: Secret,
     note: Note,
     attempt: u32,
-    /// The last character typed has been shown long enough.
-    hide: bool,
-    timer: Timer,
     chars: Rc<VecModel<SharedString>>,
-}
-
-/// Dots; with `hide` false the last character is left readable.
-fn masked(text: &str, hide: bool) -> String {
-    let mut chars = text.chars();
-    let last = chars.next_back().map(|c| if hide { '•' } else { c });
-    chars.map(|_| '•').chain(last).collect()
 }
 
 impl JoinPage {
@@ -51,13 +43,12 @@ impl JoinPage {
             naming,
             direct,
             joining: false,
+            later: false,
+            saved: false,
             keyboard,
-            revealed: true,
-            on_reveal: false,
+            secret: Secret::new(true),
             note: Note::None,
             attempt: 0,
-            hide: false,
-            timer: Timer::default(),
             chars,
         }
     }
@@ -69,6 +60,11 @@ impl JoinPage {
 
     pub fn hidden() -> Self {
         Self::build(Vec::new(), Security::Wpa2, true, false)
+    }
+
+    /// A network typed by name and saved untried: of another home, or out of reach.
+    pub fn add() -> Self {
+        Self { later: true, ..Self::hidden() }
     }
 
     /// Which text is being typed, for the draft.
@@ -88,21 +84,27 @@ impl JoinPage {
 
     fn join(&mut self, cx: &mut Cx) {
         self.joining = true;
-        self.on_reveal = false;
-        self.note = Note::Connecting;
+        self.secret.on_reveal = false;
+        self.note = if self.later { Note::PleaseWait } else { Note::Connecting };
         self.attempt += 1;
         let password = (!self.direct).then(|| self.keyboard.text.clone()).filter(|p| !p.is_empty());
         // A hidden network's security is read once it answers.
         let security = if self.hidden && password.is_none() { Security::Open } else { self.security };
-        let (sys, ssid, hidden, attempt) = (cx.sys.clone(), self.ssid.clone(), self.hidden, self.attempt);
+        let (sys, ssid, hidden, attempt, later) = (cx.sys.clone(), self.ssid.clone(), self.hidden, self.attempt, self.later);
         cx.run(
-            move || sys.join(&ssid, security, password.as_deref(), hidden),
+            move || {
+                if later { sys.save_network(&ssid, password.as_deref()) } else { sys.join(&ssid, security, password.as_deref(), hidden) }
+            },
             move |page: &mut Self, cx, result: Result<(), net::Error>| {
                 if attempt != page.attempt {
                     return;
                 }
                 page.joining = false;
                 match result {
+                    Ok(()) if page.later => {
+                        cx.draft = None;
+                        (page.saved, page.note) = (true, Note::Saved);
+                    }
                     Ok(()) => {
                         cx.draft = None;
                         cx.cmds.push(Cmd::Back);
@@ -133,6 +135,8 @@ impl Page for JoinPage {
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
         match key {
+            Key::Ok | Key::Back if self.saved => cx.cmds.push(Cmd::Back),
+            _ if self.saved => {}
             _ if self.joining => {
                 if matches!(key, Key::Back | Key::Ok) {
                     let sys = cx.sys.clone();
@@ -148,7 +152,7 @@ impl Page for JoinPage {
             Key::Back if self.hidden && !self.naming => {
                 self.keep(cx);
                 self.naming = true;
-                self.on_reveal = false;
+                self.secret.on_reveal = false;
                 self.keyboard = Keyboard::new(&String::from_utf8_lossy(&self.ssid), 0, true);
             }
             Key::Back => {
@@ -160,10 +164,7 @@ impl Page for JoinPage {
             // Open or saved and it failed: the button tries again.
             Key::Ok if self.direct => self.join(cx),
             _ if self.direct => {}
-            Key::Ok if self.on_reveal => self.revealed = !self.revealed,
-            Key::Down if self.on_reveal => self.on_reveal = false,
-            _ if self.on_reveal => {}
-            Key::Up if self.keyboard.row() == 0 && !self.naming => self.on_reveal = true,
+            _ if self.secret.key(key, self.keyboard.row() == 0 && !self.naming) => {}
             _ => {
                 let event = self.keyboard.press(key);
                 self.text_event(event, cx);
@@ -172,7 +173,7 @@ impl Page for JoinPage {
     }
 
     fn keyboard(&mut self) -> Option<&mut Keyboard> {
-        (!self.joining && !self.direct && !self.on_reveal).then_some(&mut self.keyboard)
+        (!self.joining && !self.saved && !self.direct && !self.secret.on_reveal).then_some(&mut self.keyboard)
     }
 
     fn text_event(&mut self, event: Event, cx: &mut Cx) {
@@ -185,47 +186,33 @@ impl Page for JoinPage {
             }
             Event::Submit if !self.naming => self.join(cx),
             Event::Changed => {
-                (self.note, self.hide) = (Note::None, false);
-                cx.after(&self.timer, TimerMode::SingleShot, Duration::from_secs(1), |page: &mut Self, _| page.hide = true);
+                (self.note, self.secret.hide) = (Note::None, false);
+                cx.after(&self.secret.timer, TimerMode::SingleShot, Duration::from_secs(1), |page: &mut Self, _| page.secret.hide = true);
             }
             _ => {}
         }
     }
 
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
-        let typing = !self.direct && !self.joining;
-        draw::keyboard(window, &self.chars, &self.keyboard, cx.focused && !self.on_reveal);
-        let secret = !self.naming;
-        if secret && !self.revealed {
-            window.global::<KeyboardData>().set_text(masked(&self.keyboard.text, self.hide).into());
-        }
+        let typing = !self.direct && !self.joining && !self.saved;
+        draw::keyboard(window, &self.chars, &self.keyboard, cx.focused && !self.secret.on_reveal);
+        self.secret.draw(window, &self.keyboard.text, !self.naming);
         let data = window.global::<EntryData>();
         data.set_title(if self.naming { Title::NetworkName } else { Title::PasswordOf });
         data.set_name(String::from_utf8_lossy(&self.ssid).into_owned().into());
-        if self.direct && self.security == Security::Open {
+        if self.saved || (self.direct && self.security == Security::Open) {
             data.set_title(Title::None);
         }
         data.set_typing(typing);
-        data.set_secret(secret);
-        data.set_revealed(self.revealed);
-        data.set_reveal_focused(self.on_reveal);
         data.set_submit(if self.joining {
             3
-        } else if self.naming {
+        } else if self.naming || self.saved {
             0
+        } else if self.later {
+            2
         } else {
             1
         });
         data.set_note(self.note);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn only_the_last_character_shows() {
-        assert_eq!(super::masked("abc", false), "••c");
-        assert_eq!(super::masked("abc", true), "•••");
-        assert_eq!(super::masked("", false), "");
     }
 }
