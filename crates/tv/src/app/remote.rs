@@ -100,7 +100,7 @@ impl App {
             session.watched();
         }
         self.answer = Some(Answer { id: id.clone(), refused: None });
-        self.launch(target, Some(id), load);
+        self.launch(target, Some(id), load, None);
     }
 
     /// Finds the songs, then plays them; a play asked for in the meantime wins.

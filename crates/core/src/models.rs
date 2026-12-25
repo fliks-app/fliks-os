@@ -53,6 +53,8 @@ pub struct ContinueItem {
     #[serde(default)]
     pub media_type: Kind,
     pub episode_id: Option<i64>,
+    /// The version that was playing.
+    pub media_file_id: Option<i64>,
     pub episode_label: Option<String>,
     pub poster_url: Option<String>,
     pub fanart_url: Option<String>,
@@ -107,6 +109,9 @@ pub struct Media {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct File {
+    /// Sent with a title's own answer, not with the lists.
+    pub id: Option<i64>,
+    pub episode_id: Option<i64>,
     pub stream_info: Option<Streams>,
 }
 
@@ -133,6 +138,12 @@ pub struct Audio {
 }
 
 impl Media {
+    /// The file of a film or an episode that has no other version.
+    pub fn only_file(&self, episode: Option<i64>) -> Option<i64> {
+        let mut files = self.files.iter().filter(|f| f.episode_id == episode);
+        files.next().filter(|_| files.next().is_none())?.id
+    }
+
     /// What its first file offers, in the words written on boxes: 4K, HDR10, 5.1.
     pub fn tags(&self) -> Vec<String> {
         let Some(streams) = self.files.first().and_then(|f| f.stream_info.as_ref()) else { return Vec::new() };
@@ -239,6 +250,23 @@ pub struct Entry {
     pub watched: bool,
     #[serde(default)]
     pub progress_percent: f32,
+    /// A playlist's own number for this row, and its episode when it is one.
+    #[serde(default)]
+    pub item_id: i64,
+    pub episode: Option<ListedEpisode>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListedEpisode {
+    #[serde(flatten)]
+    pub episode: Episode,
+    pub season: Option<SeasonNumber>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeasonNumber {
+    pub season_number: i32,
 }
 
 #[derive(Debug, Deserialize)]

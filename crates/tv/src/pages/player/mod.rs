@@ -2,8 +2,10 @@
 
 mod app;
 mod controls;
+mod freeze;
 mod hold;
 mod preview;
+mod queue;
 mod replay;
 mod stalls;
 mod stats;
@@ -24,17 +26,20 @@ use fliks_core::tracks::{remembered_audio, remembered_subtitle};
 use fliks_system::audio::DELAY_STEP;
 use slint::{Timer, VecModel};
 
+use crate::pages::report::Report;
 use crate::pages::settings::raised;
 use crate::prefs::{self, SubtitleStyle};
-use crate::video::Video;
+use crate::video::{Health, Video};
 use crate::{PlayerChoice, StatLine};
 use controls::{Action, Context, Controls, Menu, Watching, seek_step};
+use freeze::Freeze;
 use preview::Sheet;
+pub use queue::{Queue, Queued};
 use replay::replay_after;
 use stalls::Stalls;
 
 /// What to play: a film, or an episode of a series.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Target {
     pub media: i64,
     pub episode: Option<i64>,
@@ -57,6 +62,8 @@ pub enum Leave {
     Night,
     /// Clearer voices, likewise.
     Voices,
+    /// A problem with what plays, and the reason's row.
+    Report(Report, usize),
 }
 
 #[derive(Clone, Copy)]
@@ -65,6 +72,7 @@ enum More {
     Zoom,
     Chapters,
     Versions,
+    Report,
 }
 
 /// A lower quality offered and left alone goes after this.
@@ -168,6 +176,15 @@ pub struct Session {
     offered: bool,
     /// The lower quality taken from the offer, for this title only.
     lowered: Option<String>,
+    /// The playlist this plays from.
+    pub queue: Option<Rc<Queue>>,
+    /// The file the page under the player expects this to be.
+    pub likely_file: Option<i64>,
+    /// The server takes problem reports.
+    pub reportable: bool,
+    /// The film was playing when the reasons were opened.
+    resumes: bool,
+    freeze: Freeze,
 }
 
 impl Session {
@@ -219,13 +236,21 @@ impl Session {
             offer: None,
             offered: false,
             lowered: None,
+            queue: None,
+            likely_file: None,
+            reportable: false,
+            resumes: false,
+            freeze: Freeze::default(),
         }
     }
 
     /// Takes over what the previous session of the same sitting had.
     pub fn continues(&mut self, old: &Session) {
         (self.speed, self.zoom, self.watching, self.stats) = (old.speed, old.zoom, old.watching, old.stats);
-        if old.target.media == self.target.media {
+        self.queue = old.queue.clone();
+        let same_title = old.target.media == self.target.media;
+        self.reportable = same_title && old.reportable;
+        if same_title || self.queue.is_some() {
             self.controls = Controls::following();
         }
         if old.target == self.target {
@@ -261,6 +286,8 @@ impl Session {
             saved_audio: audio,
             saved_subtitle: subtitle,
             kept: self.kept,
+            likely_file: self.likely_file,
+            queued: self.queue.as_ref().map(|q| q.after(self.target).is_some()),
             ..Request::default()
         };
         eprintln!("player: ok");
@@ -300,19 +327,33 @@ impl Session {
         self.trouble = Some(trouble);
     }
 
+    /// What follows: in a playlist its next item, else the show's next episode.
     fn next(&self) -> Option<Target> {
+        if let Some(queue) = &self.queue {
+            return queue.after(self.target).map(|q| q.target);
+        }
         let next = self.playback.as_ref()?.info().next.as_ref()?;
         Some(Target { media: self.target.media, episode: Some(next.episode_id) })
     }
 
-    /// Whether the next episode may start by itself.
-    fn chains(&self) -> bool {
-        self.habits.next_episode && !(self.habits.still_watching && self.watching.asks(Instant::now()))
+    /// The item of a playlist to go on to when this one no longer exists.
+    fn skips(&self, error: &PlaybackError) -> Option<Target> {
+        let gone = matches!(error, PlaybackError::FileMissing) && self.picture_since.is_none();
+        self.queue.as_ref().filter(|_| gone)?.after(self.target).map(|q| q.target)
     }
 
-    /// Why the next episode waits: 1 the setting, 2 nobody may be watching.
+    /// Whether what follows is played by itself, were someone watching.
+    fn follows(&self) -> bool {
+        self.queue.as_ref().map_or(self.habits.next_episode, |q| q.autoplay)
+    }
+
+    fn chains(&self) -> bool {
+        self.follows() && !(self.habits.still_watching && self.watching.asks(Instant::now()))
+    }
+
+    /// Why what follows waits: 1 the setting, 2 nobody may be watching.
     pub(super) fn waits(&self) -> Option<i32> {
-        (!self.chains()).then_some(if self.habits.next_episode { 2 } else { 1 })
+        (!self.chains()).then_some(if self.follows() { 2 } else { 1 })
     }
 
     fn chain(&mut self, next: Target) -> Leave {
@@ -354,6 +395,11 @@ impl Session {
     pub fn tick(&mut self, video: &mut Video, sheet_wanted: &mut Option<i64>) -> Option<Leave> {
         let now = Instant::now();
         let elapsed = now - std::mem::replace(&mut self.ticked, now);
+        // The reasons closed, by any way: the film goes on where it was, with no step back.
+        if self.resumes && !matches!(self.controls.menu, Some((Menu::Report, _))) {
+            (self.resumes, self.paused_at) = (false, None);
+            self.set_paused(video, false);
+        }
         let playback = self.playback.as_mut()?;
         let mut ended = false;
         let notices = playback.sync(video);
@@ -378,12 +424,15 @@ impl Session {
                 Notice::Ended => ended = true,
                 Notice::Reconnecting => self.reconnecting = true,
                 Notice::Failed(PlaybackError::SignedOut) => return Some(Leave::SignIn),
-                Notice::Failed(e) => self.failed(Trouble::Failed(e)),
+                Notice::Failed(e) => match self.skips(&e) {
+                    Some(next) => return Some(Leave::Next(next)),
+                    None => self.failed(Trouble::Failed(e)),
+                },
                 Notice::Superseded => self.failed(Trouble::Superseded),
             }
         }
         if ended {
-            let next = self.next().filter(|_| !self.controls.countdown.cancelled() && self.habits.next_episode);
+            let next = self.next().filter(|_| !self.controls.countdown.cancelled() && self.follows());
             return match next {
                 Some(next) if self.chains() && self.controls.menu.is_none() => Some(self.chain(next)),
                 Some(_) => {
@@ -398,6 +447,7 @@ impl Session {
         }
         if !video.has_picture() || self.trouble.is_some() {
             self.stalls.disturbed(now);
+            self.freeze.rest();
             return None;
         }
         if self.picture_since.is_none() {
@@ -412,8 +462,15 @@ impl Session {
         let away = self.reconnecting || self.reopening || self.playback.as_ref().is_some_and(Playback::unanswered);
         if away || video.seeking() || self.position.paused {
             self.stalls.disturbed(now);
+            self.freeze.rest();
         } else {
-            self.stalls.tick(now, video.stalled());
+            let stalled = video.stalled();
+            self.stalls.tick(now, stalled);
+            if stalled {
+                self.freeze.rest();
+            } else if self.freeze.tick(now, self.position.seconds) {
+                log_freeze(self.position.seconds, &video.health());
+            }
             // OK is the intro's while its button shows.
             let skip = self.context().skip && !self.controls.skip_dismissed();
             if self.offers(now, skip) && self.lower().is_some() {
@@ -635,6 +692,10 @@ impl Session {
                 let current = self.choices().iter().position(|c| c.current).unwrap_or(0);
                 self.controls.menu = Some((menu, current));
             }
+            Action::Choose(Menu::Report, row) => {
+                let file = Some(self.playback.as_ref()?.info().file_id).filter(|&id| id > 0);
+                return Some(Leave::Report(Report { media: self.target.media, item: self.target.episode, file }, row));
+            }
             Action::Choose(Menu::More, row) => match self.more().get(row).copied() {
                 Some(More::Zoom) => {
                     self.zoom = !self.zoom;
@@ -645,8 +706,13 @@ impl Session {
                     let menu = match item {
                         More::Chapters => Menu::Chapters,
                         More::Versions => Menu::Versions,
+                        More::Report => Menu::Report,
                         _ => Menu::Speed,
                     };
+                    if menu == Menu::Report {
+                        self.resumes = !self.position.paused;
+                        self.set_paused(video, true);
+                    }
                     self.controls.open(menu);
                     let current = self.choices().iter().position(|c| c.current).unwrap_or(0);
                     self.controls.menu = Some((menu, current));
@@ -729,6 +795,8 @@ impl Session {
         let mut rows = vec![More::Speed, More::Zoom];
         rows.extend((info.chapters.len() > 1).then_some(More::Chapters));
         rows.extend((info.versions.len() > 1).then_some(More::Versions));
+        // Last.
+        rows.extend(self.reportable.then_some(More::Report));
         rows
     }
 
@@ -810,7 +878,7 @@ impl Session {
                 return Some(self.pick_quality(row, &rungs));
             }
             // Handled where the key is.
-            Menu::More | Menu::Speed | Menu::Chapters | Menu::Versions => return None,
+            Menu::More | Menu::Speed | Menu::Chapters | Menu::Versions | Menu::Report => return None,
         };
         if let Err(e) = stored {
             eprintln!("cannot remember the choice: {e}");
@@ -929,6 +997,15 @@ fn comfort(info: &Info, style: SubtitleStyle, menu: Menu, row: usize, way: Optio
         _ => return None,
     }
     (next != style).then_some(Leave::Subtitles(next))
+}
+
+/// What may say why, and no name of what played.
+fn log_freeze(position: f64, health: &Health) {
+    let decoder = health.decoder.as_deref().unwrap_or("software");
+    eprintln!(
+        "player: picture frozen at {position:.0} s, decoder {decoder}, {}x{}, {} frames dropped, {:.1} s in cache",
+        health.width, health.height, health.dropped, health.buffer
+    );
 }
 
 fn key(client: &Client, media: i64) -> String {
@@ -1149,5 +1226,33 @@ mod tests {
         assert!(matches!(pressed(4, None), Some(Leave::Voices)));
         assert!(pressed(2, None).is_none(), "that one is the delay");
         assert!(pressed(3, Some(1)).is_none());
+    }
+
+    #[test]
+    fn a_playlist_goes_on_to_its_next_item_and_stops_after_the_last() {
+        let item = |media| Queued { target: Target { media, episode: None }, name: String::new(), episode: None };
+        let queue = Rc::new(Queue { items: vec![item(1), item(2), item(3)], autoplay: true });
+        let at = |media| {
+            let mut session = Session::new(1, Target { media, episode: None });
+            session.queue = Some(queue.clone());
+            session
+        };
+        assert_eq!(at(1).next(), Some(item(2).target));
+        assert_eq!(at(3).next(), None);
+        assert_eq!(at(1).skips(&PlaybackError::FileMissing), Some(item(2).target), "gone");
+        assert_eq!(at(1).skips(&PlaybackError::Unplayable), None);
+        assert_eq!(at(3).skips(&PlaybackError::FileMissing), None, "nothing left");
+        let mut shown = at(1);
+        shown.picture_since = Some(Instant::now());
+        assert_eq!(shown.skips(&PlaybackError::FileMissing), None, "lost while playing");
+        // The list's own choice, whatever the setting says of episodes.
+        assert!(at(1).follows() && at(1).chains());
+        let mut held = at(1);
+        held.queue = Some(Rc::new(Queue { items: Vec::new(), autoplay: false }));
+        held.habits.next_episode = true;
+        assert!(!held.follows() && held.waits() == Some(1));
+        let mut after = Session::new(2, item(2).target);
+        after.continues(&at(1));
+        assert_eq!(after.next(), Some(item(3).target), "the list goes with it");
     }
 }

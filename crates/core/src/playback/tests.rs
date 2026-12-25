@@ -1231,3 +1231,30 @@ fn a_slow_resume_place_does_not_hold_the_start() {
     assert!(!server.last("POST /api/stream/9/playback-info").0.contains("startAt"));
     cleanup(&client);
 }
+
+#[test]
+fn the_token_of_the_expected_file_is_asked_once_and_again_when_the_guess_was_wrong() {
+    let (server, client) = server("likely");
+    let tokens = |request: Request| {
+        let before = server.count("POST /api/auth/stream-token");
+        let (mut m, updates) = machine(&client, request);
+        let url = opened(&updates).load.url.clone();
+        assert!(url.contains("/api/stream/9?token=st"), "{url}");
+        m.finish();
+        server.count("POST /api/auth/stream-token") - before
+    };
+    assert_eq!(tokens(Request { likely_file: Some(9), ..film() }), 1);
+    assert_eq!(tokens(Request { likely_file: Some(77), ..film() }), 2, "asked again for the file that plays");
+    cleanup(&client);
+}
+
+#[test]
+fn a_playlist_says_itself_whether_something_follows() {
+    let (server, client) = server("queued");
+    let (mut m, updates) = machine(&client, Request { queued: Some(true), ..film() });
+    opened(&updates);
+    report(&mut m, 125.4, false, Instant::now());
+    assert_eq!(server.beat()["hasNext"], true);
+    m.finish();
+    cleanup(&client);
+}

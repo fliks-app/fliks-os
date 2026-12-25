@@ -34,6 +34,7 @@ struct Item {
 /// Where a "continue watching" title was left.
 struct Resumed {
     episode: Option<i64>,
+    file: Option<i64>,
     label: String,
     minutes: i32,
     progress: f32,
@@ -345,6 +346,11 @@ impl Page for HomePage {
         self.item(self.at()).is_some_and(Self::playable)
     }
 
+    fn likely_file(&self, target: Target) -> Option<i64> {
+        let item = self.item(self.at()).filter(|i| i.media.id == target.media)?;
+        item.resume.as_ref().filter(|r| r.episode == target.episode)?.file
+    }
+
     fn menu(&mut self, cx: &mut Cx) -> bool {
         self.leaving = self.removable();
         let asked = self.leaving.and(self.item(self.at()));
@@ -535,6 +541,7 @@ fn started(list: Vec<ContinueItem>) -> Vec<Item> {
         };
         let resume = Resumed {
             episode: i.episode_id,
+            file: i.media_file_id,
             label: i.episode_label.unwrap_or_default(),
             minutes: draw::minutes(i.duration_seconds - i.position_seconds),
             progress: if i.duration_seconds > 0.0 { (i.position_seconds / i.duration_seconds) as f32 } else { 0.0 },
@@ -595,7 +602,7 @@ mod tests {
     #[test]
     fn only_a_started_card_in_the_rows_can_be_removed() {
         let resumed = Item {
-            resume: Some(Resumed { episode: None, label: String::new(), minutes: 1, progress: 0.5, seconds: 1.0 }),
+            resume: Some(Resumed { episode: None, file: None, label: String::new(), minutes: 1, progress: 0.5, seconds: 1.0 }),
             ..plain(vec![Media { id: 4, kind: Kind::Movie, ..Media::default() }]).remove(0)
         };
         let mut page = HomePage::new();

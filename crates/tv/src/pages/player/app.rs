@@ -1,5 +1,6 @@
 //! The app's side of the player: getting in, getting out, and what arrives for it.
 
+use std::rc::Rc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -14,8 +15,9 @@ use slint::{ComponentHandle, Timer, TimerMode};
 use super::controls::Watching;
 use super::preview::Sheet;
 use super::view;
-use super::{Leave, Session, Target};
+use super::{Leave, Queue, Session, Target};
 use crate::app::{self, App};
+use crate::pages::report::{self, Report};
 use crate::prefs;
 use crate::{PlayerData, Screen, StageState, Transition, Ui};
 
@@ -49,24 +51,31 @@ fn carried(kept: Option<f64>, again: bool, given: bool, at: f64) -> Option<f64> 
 
 impl App {
     pub fn play(&mut self, target: Target) {
-        self.launch(target, None, Load::default());
+        self.launch(target, None, Load::default(), None);
+    }
+
+    /// Plays the item `at` of a playlist, then those after it.
+    pub fn play_list(&mut self, queue: Rc<Queue>, at: usize) {
+        let Some(target) = queue.items.get(at).map(|q| q.target) else { return };
+        self.launch(target, None, Load::default(), Some(queue));
     }
 
     /// `asked` is the command of another app, which may come over a playback.
-    pub fn launch(&mut self, target: Target, asked: Option<Asked>, load: Load) {
+    pub fn launch(&mut self, target: Target, asked: Option<Asked>, load: Load, queue: Option<Rc<Queue>>) {
         self.cx.sought.forget();
         // The remote search would go on under the film, sharing its radio.
         if self.nav.top().is_some_and(|e| e.page.screen() == Screen::Welcome) {
             self.nav.back(Transition::Back);
         }
         if self.playing.is_some() {
-            return self.replace(target, asked, load);
+            return self.replace(target, asked, load, queue);
         }
         self.adopt_choices();
         self.players += 1;
         let id = self.players;
         let mut session = Session::new(id, target);
-        session.asked = asked;
+        (session.asked, session.queue) = (asked, queue);
+        session.likely_file = self.nav.top().and_then(|e| e.page.likely_file(target));
         session.timer.start(TimerMode::Repeated, TICK, || app::with(App::player_tick));
         self.video.set_subtitle_delay(0.0);
         self.video.set_subtitle_style(&self.cx.prefs.settings.playback.subtitles);
@@ -126,6 +135,14 @@ impl App {
     }
 
     fn describe(&self, id: u64, media: i64) {
+        let client = self.cx.client.clone();
+        // An older server, or a refusal: no row and no word.
+        std::thread::spawn(move || {
+            let reportable = report::offered(&client).is_ok();
+            let _ = slint::invoke_from_event_loop(move || {
+                app::with(|a| a.playing.iter_mut().filter(|p| p.id == id).for_each(|p| p.reportable = reportable));
+            });
+        });
         let client = self.cx.client.clone();
         std::thread::spawn(move || {
             let found = client.get::<Media>(&format!("/api/media/{media}"));
@@ -202,7 +219,7 @@ impl App {
     }
 
     /// Another episode, or the same again after a failure: the old session goes first.
-    fn replace(&mut self, target: Target, asked: Option<Asked>, mut load: Load) {
+    fn replace(&mut self, target: Target, asked: Option<Asked>, mut load: Load, queue: Option<Rc<Queue>>) {
         let Some(old) = self.playing.as_mut() else { return };
         self.video.halt();
         let again = old.target == target;
@@ -224,6 +241,10 @@ impl App {
         self.video.set_subtitle_delay(0.0);
         session.title = old.title.take().filter(|_| known);
         session.continues(old);
+        // Another app's title leaves the list.
+        if queue.is_some() || session.asked.is_some() {
+            session.queue = queue;
+        }
         if session.asked.is_some() {
             session.watching = Watching::new(Instant::now());
         }
@@ -251,10 +272,10 @@ impl App {
     pub(crate) fn leave(&mut self, leave: Option<Leave>) {
         match leave {
             Some(Leave::Close) => self.close_player(),
-            Some(Leave::Next(target)) => self.replace(target, None, Load::default()),
+            Some(Leave::Next(target)) => self.replace(target, None, Load::default(), None),
             Some(Leave::Version(file)) => {
                 if let Some(target) = self.playing.as_ref().map(|p| p.target) {
-                    self.replace(target, None, Load { file: Some(file), ..Load::default() });
+                    self.replace(target, None, Load { file: Some(file), ..Load::default() }, None);
                 }
             }
             Some(Leave::SoundDelay(steps)) => {
@@ -281,9 +302,20 @@ impl App {
                 self.cx.save_prefs();
                 self.apply_sound();
             }
+            Some(Leave::Report(report, row)) => self.report_problem(report, row),
             Some(Leave::SignIn) => self.expired(),
             None => {}
         }
+    }
+
+    /// The player's list of reasons is no page to answer to: the toast says how it went.
+    fn report_problem(&mut self, report: Report, row: usize) {
+        let Some((path, body)) = report.request(row) else { return };
+        let client = self.cx.client.clone();
+        std::thread::spawn(move || {
+            let answer = client.call("POST", &path, &body);
+            let _ = slint::invoke_from_event_loop(move || app::with(|a| a.cx.cmds.push(report::outcome(answer))));
+        });
     }
 
     pub fn player_tick(&mut self) {

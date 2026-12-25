@@ -1850,3 +1850,9 @@ msgstr "Signalement envoyé"
 
 msgid "Already reported"
 msgstr "Déjà signalé"
+
+msgid "Next film"
+msgstr "Film suivant"
+
+msgid "Next film in {} s"
+msgstr "Film suivant dans {} s"

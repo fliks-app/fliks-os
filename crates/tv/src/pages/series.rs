@@ -417,6 +417,10 @@ impl Page for SeriesPage {
         self.next_episode().is_some()
     }
 
+    fn likely_file(&self, target: Target) -> Option<i64> {
+        self.state.media.only_file(target.episode).filter(|_| target.media == self.state.media.id)
+    }
+
     fn key(&mut self, key: Key, cx: &mut Cx) {
         let armed = self.armed.take();
         self.held |= self.state.loaded;
