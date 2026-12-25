@@ -48,6 +48,9 @@ pub struct Settings {
     pub reduce_motion: bool,
     /// Brighter text and a thicker focus ring.
     pub contrast: bool,
+
+    /// The administrator's password is not asked before the library is destroyed, turned off or opened to writing.
+    pub without_password: bool,
     /// What a newer version wrote, kept for when it comes back.
     #[serde(flatten)]
     pub other: serde_json::Map<String, Value>,

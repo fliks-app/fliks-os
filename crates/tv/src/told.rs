@@ -11,11 +11,11 @@ use crate::system::System;
 fn update(update: &Update) -> (Option<&'static str>, Option<&'static str>) {
     if let Some(Outcome::Returned(why)) = update.tried.as_ref().map(|t| t.outcome) {
         let why = why.map(|why| match why {
-            Why::App => "the app did not start",
-            Why::Storage => "memory card",
-            Why::Network => "no network",
-            Why::Source => "update site out of reach",
-            Why::Server => "the box's server did not start",
+            Why::App => "app",
+            Why::Storage => "storage",
+            Why::Network => "network",
+            Why::Source => "source",
+            Why::Server => "server",
         });
         return (Some("returned"), why);
     }
@@ -61,7 +61,7 @@ mod tests {
     fn an_update_gone_back_from_wins_over_one_on_offer() {
         let tried = Some(Tried { version: "1.3.0".into(), outcome: Outcome::Returned(Some(Why::Network)) });
         let back = Update { state: State::Available, tried, ..Update::default() };
-        assert_eq!(update(&back), (Some("returned"), Some("no network")));
+        assert_eq!(update(&back), (Some("returned"), Some("network")));
         assert_eq!(update(&Update { state: State::Ready, ..Update::default() }), (Some("available"), None));
         assert_eq!(update(&Update::default()), (None, None));
     }

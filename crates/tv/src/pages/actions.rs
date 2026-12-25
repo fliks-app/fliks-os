@@ -40,7 +40,7 @@ impl ActionsPage {
     fn list(&self) -> &'static [Btn] {
         match &self.target {
             _ if self.asking => &[Btn::Cancel, Btn::Forget],
-            Target::Network(n) if n.connected => &[Btn::Forget],
+            Target::Network(n) if n.connected || n.away => &[Btn::Forget],
             Target::Network(_) => &[Btn::Connect, Btn::Forget],
             Target::Device(d) if d.connected => &[Btn::Rename, Btn::Forget],
             Target::Device(_) => &[Btn::Connect, Btn::Rename, Btn::Forget],
@@ -153,7 +153,12 @@ impl Page for ActionsPage {
         let mut sheet = Sheet::new(ListView::WIDTH);
         let card = match &self.target {
             Target::Network(n) => {
-                Row { icon: RowIcon::Wifi, title: Title::Network, sub: if n.connected { Sub::Connected } else { Sub::Saved }, ..row() }
+                let sub = match () {
+                    _ if n.connected => Sub::Connected,
+                    _ if n.away => Sub::OutOfRange,
+                    _ => Sub::Saved,
+                };
+                Row { icon: RowIcon::Wifi, title: Title::Network, sub, ..row() }
             }
             Target::Device(d) => Row {
                 icon: icon(d.kind),

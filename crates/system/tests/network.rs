@@ -236,8 +236,10 @@ impl Profile {
         // Like NetworkManager, never hand the secrets out.
         Ok(settings
             .iter()
-            .filter(|(name, _)| *name != "802-11-wireless-security")
-            .map(|(name, p)| (name.clone(), p.iter().map(|(k, v)| (k.clone(), v.try_clone().unwrap())).collect()))
+            .map(|(name, p)| {
+                let shown = p.iter().filter(|(k, _)| *k != "psk");
+                (name.clone(), shown.map(|(k, v)| (k.clone(), v.try_clone().unwrap())).collect())
+            })
             .collect())
     }
 
@@ -325,6 +327,8 @@ fn state_and_nearby_networks() {
             (b"cafe".to_vec(), 90, Security::Open, false, false),
             (b"home".to_vec(), 70, Security::Wpa2, true, true),
             (b"office".to_vec(), 50, Security::Unsupported, false, false),
+            // Saved and not in range.
+            (b"old".to_vec(), 0, Security::Wpa2, true, false),
         ]
     );
     network.scan().unwrap();
@@ -463,6 +467,7 @@ fn a_network_out_of_reach_is_saved_without_being_tried() {
     network.add(b"cabin", Some("cabin-password")).unwrap();
     // Added, never activated: the connection in use stays.
     assert_eq!(log(&fake), ["add 2"]);
+    assert!(network.nearby().unwrap().iter().any(|n| n.ssid == b"cabin" && n.known && n.away), "it can be forgotten");
     let nm = fake.nm.lock().unwrap();
     let added = nm.profiles[2].as_ref().unwrap();
     assert_eq!(text(added, "802-11-wireless-security", "psk"), "cabin-password");
@@ -476,6 +481,6 @@ fn saving_again_replaces_the_profile_but_never_the_one_in_use() {
     network.add(b"home", Some("new-password")).unwrap();
     assert_eq!(log(&fake), ["add 2", "delete 1"]);
     fake.nm.lock().unwrap().active = 2;
-    network.add(b"home", Some("other-password")).unwrap();
+    assert_eq!(network.add(b"home", Some("other-password")), Err(Error::InUse));
     assert!(log(&fake).is_empty());
 }

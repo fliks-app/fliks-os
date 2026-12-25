@@ -13,7 +13,7 @@ export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
     reachable, unreachable, auto, fixed, going-back, replay, hides-spoilers, set-on, asks-then-sleeps, asks-then-stops,
     ready, starting, updating, free, unreadable, denied, nas, computer, already-added, no-folder,
-    encrypted, damaged, bad-format, folder-gone, other-device,
+    encrypted, damaged, bad-format, folder-gone, other-device, for-password, out-of-range,
 }
 export enum Title {
     none, server, account, network, device-name, language, version, wired, wifi, address, gateway, dns, mode,
@@ -24,7 +24,7 @@ export enum Title {
     problem, problem-picture, problem-sound, problem-subtitles, problem-playback, problem-other,
     // the box's own server
     place, place-existing, place-here, host-unavailable, host-box-old, host-no-internet, host-not-starting,
-    web-page, disk, disk-writable, disk-eject, network-folder, share-add, share-type, share-accept, share-remove, share-host, share-path, share-user, share-password, server-delete, admin-name, server-sees,
+    web-page, disk, disk-writable, disk-eject, network-folder, share-add, share-type, share-accept, share-remove, share-host, share-path, share-user, share-password, server-delete, admin-name, server-sees, other-account, ask-password,
     // One block per settings section: add under its own comment.
     // picture
     resolution, automatic, match-rate, hdr, reduce-motion, contrast, keep-picture, manual,
@@ -101,6 +101,8 @@ export global TitleText {
             : title == Title.network-folder ? @tr("Network folder")
             : title == Title.share-add ? @tr("Add a network folder")
             : title == Title.share-accept ? @tr("Use this device")
+            : title == Title.other-account ? @tr("Other account")
+            : title == Title.ask-password ? @tr("Ask for the password")
             : title == Title.share-remove ? @tr("Remove")
             : title == Title.share-type ? @tr("Type the address")
             : title == Title.share-host ? @tr("Name or address of the NAS")
@@ -108,7 +110,7 @@ export global TitleText {
             : title == Title.share-user ? @tr("User (empty if none)")
             : title == Title.share-password ? @tr("Password")
             : title == Title.admin-name ? @tr("Server administrator")
-            : title == Title.server-sees ? @tr("Your server sees the box's health, never what you watch")
+            : title == Title.server-sees ? @tr("Your server also sees the box's health")
             : title == Title.host-unavailable ? @tr("Not possible on this box")
             : title == Title.host-box-old ? @tr("Update the box first")
             : title == Title.host-no-internet ? @tr("No Internet, or no server for this box")
@@ -327,6 +329,8 @@ export component RowView inherits Rectangle {
         : data.sub == Sub.bad-format ? @tr("Format not supported")
         : data.sub == Sub.folder-gone ? @tr("Folder not found")
         : data.sub == Sub.other-device ? @tr("Another device answers at this address")
+        : data.sub == Sub.out-of-range ? @tr("Out of range")
+        : data.sub == Sub.for-password ? @tr("To delete, turn off, reset or write on a disk")
         : data.sub == Sub.going-back ? @tr("Going back in {} s", data.text)
         : data.sub == Sub.replay ? @tr("Even when off, shown after going back up to 30 s")
         : data.sub == Sub.hides-spoilers ? @tr("For films and episodes not watched yet, on all your devices")
