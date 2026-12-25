@@ -18,14 +18,15 @@ pub fn line(line: &str, names: &[String]) -> String {
     if ["server[", "db["].iter().any(|s| speaker.starts_with(s)) {
         return format!("{}{GONE}", &line[..message(line)]);
     }
-    let mut line = quoted(line);
+    // Before the names: one called "media" must not hide the folder that marks what follows as the viewer's.
+    let mut line = files(&secrets(&quoted(line)));
     // Each part of a folder's path is a name; the longest goes first, so that none leaves a piece behind.
     let mut names: Vec<&str> = names.iter().flat_map(|n| n.split('/').chain([n.as_str()])).filter(|n| n.chars().count() >= 3).collect();
     names.sort_by_key(|n| std::cmp::Reverse(n.len()));
     for name in names {
         line = without(&line, name);
     }
-    addresses(&hosts(&files(&secrets(&line))))
+    addresses(&hosts(&line))
 }
 
 /// The kernel and programs write a name in their own case.
@@ -34,6 +35,10 @@ fn without(line: &str, name: &str) -> String {
     let (lower, name) = (line.to_ascii_lowercase(), name.to_ascii_lowercase());
     let (mut out, mut from) = (String::new(), 0);
     for (at, found) in lower.match_indices(&name) {
+        // The box's own units keep their name: "fliks-data.service".
+        if lower[..at].ends_with("fliks-") {
+            continue;
+        }
         out.push_str(&line[from..at]);
         out.push_str(GONE);
         from = at + found.len();
@@ -159,7 +164,7 @@ mod tests {
 
     #[test]
     fn addresses_network_names_and_titles_leave_no_trace() {
-        let names = ["Maison", "Maison Martin", "Films Nas", "Paul/Films", "tv"].map(String::from);
+        let names = ["Maison", "Maison Martin", "Films Nas", "Paul/Films", "volume1/media/data", "tv"].map(String::from);
         let cases = [
             (
                 "Dec 25 10:00:01 fliks-box NetworkManager[412]: <info> (wlan0): Activation: starting connection 'Chez Zoé' (1a2b)",
@@ -189,6 +194,9 @@ mod tests {
             ("retry with token=eyJhbGci and sid=9f3c", "retry with token=… and sid=…"),
             ("fliks-app[77]: cannot open Zélie.webm: gone", "fliks-app[77]: …"),
             ("lost FILMS NAS", "lost …"),
+            ("fliks-app[77]: cannot open /media/usb/Vacances/Zelie et moi/bonus", "fliks-app[77]: cannot open …"),
+            ("fliks-app[77]: cannot open /data/disks/Vacances/Zelie et moi/bonus", "fliks-app[77]: cannot open …"),
+            ("systemd: Started fliks-data.service", "systemd: Started fliks-data.service"),
             ("kernel: CIFS: VFS: \\\\NAS\\Paul gone", "kernel: CIFS: VFS: \\\\…\\… gone"),
             (
                 "the TV can't start: 10:00:00 is not an address, nor is kernel 6.12.25",
