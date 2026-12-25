@@ -31,9 +31,10 @@ export enum Title {
     tv-screen, speakers, sound-auto, stereo, surround, passthrough, night, voices, level, connect-headset,
     // playback
     quality, quality-eco, audio-language, subtitle-mode, subtitle-language, hearing, sub-size, sub-color, sub-background, sub-height,
-    language-code, audio-default, audio-original, first-track, not-chosen,
+    language-code, audio-default, audio-original, first-track, not-chosen, audio-description,
     never, forced-only, when-needed, always, avoid, either, prefer,
     very-small, small, medium, large, very-large, huge, largest, white, yellow, green, cyan, no-background, translucent, black,
+    sub-edge, sub-top, no-edge, drop-shadow, outline, raised,
     next-episode, skip-intro, skip-credits, still-watching,
     replay-subtitles, hide-spoilers,
     // power
@@ -151,7 +152,14 @@ export global TitleText {
             : title == Title.sub-size ? @tr("Size")
             : title == Title.sub-color ? @tr("Color")
             : title == Title.sub-background ? @tr("Background")
-            : title == Title.sub-height ? @tr("Height")
+            : title == Title.sub-height ? @tr("Bottom edge position")
+            : title == Title.sub-top ? @tr("Top edge position")
+            : title == Title.sub-edge ? @tr("Drop shadow")
+            : title == Title.no-edge ? @tr("edge" => "None")
+            : title == Title.drop-shadow ? @tr("Drop shadow")
+            : title == Title.outline ? @tr("Outline")
+            : title == Title.raised ? @tr("Raised")
+            : title == Title.audio-description ? @tr("Audio description")
             : title == Title.language-code ? Languages.name(text)
             : title == Title.audio-default ? @tr("Default")
             : title == Title.audio-original ? @tr("Original version")
@@ -244,6 +252,8 @@ export global RowHint {
             : title == Title.when-needed ? @tr("When the sound is not in the subtitle language")
             : title == Title.hearing ? @tr("They also describe noises and music")
             : title == Title.sub-height ? @tr("Above the bottom of the picture")
+            : title == Title.sub-top ? @tr("For text placed at the top")
+            : title == Title.audio-description ? @tr("For films that have one")
             : title == Title.next-episode ? @tr("It starts after a 10 s countdown")
             : title == Title.skip-intro ? @tr("As soon as they start, when Fliks has found them")
             : title == Title.skip-credits ? @tr("Straight to the next episode, or to the scene after them")

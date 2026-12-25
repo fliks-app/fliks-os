@@ -30,6 +30,8 @@ struct Server {
     away: AtomicBool,
     /// The resume place is not answered in time.
     slow: AtomicBool,
+    /// The film has a second file, 10, and this is what the state route says of it.
+    versions: Mutex<Option<&'static str>>,
     /// What the next heartbeats are answered, before the usual.
     proxy: Mutex<Vec<u16>>,
 }
@@ -65,6 +67,9 @@ fn server(name: &str) -> (Arc<Server>, Arc<Client>) {
         }
         let path = target.split_once(' ').unwrap().1.split('?').next().unwrap();
         match path {
+            "/api/media/5" if state.versions.lock().unwrap().is_some() => {
+                (200, MEDIA.replacen("\"files\":[", "\"files\":[{\"id\":10,\"episodeId\":null},", 1))
+            }
             "/api/media/5" => (200, MEDIA.into()),
             "/api/media/5/subtitles" => (200, SUBS.into()),
             "/api/auth/stream-token" if state.away.load(Ordering::SeqCst) => (502, "{}".into()),
@@ -77,7 +82,9 @@ fn server(name: &str) -> (Arc<Server>, Arc<Client>) {
                 std::thread::sleep(Duration::from_secs(5));
                 (200, String::new())
             }
-            "/api/playback/media/5/state" if target.starts_with("GET ") => (200, r#"{"positionSeconds":125.4,"completed":false}"#.into()),
+            "/api/playback/media/5/state" if target.starts_with("GET ") => {
+                (200, state.versions.lock().unwrap().unwrap_or(r#"{"positionSeconds":125.4,"completed":false}"#).into())
+            }
             "/api/playback/media/5/state" => {
                 let lost = state.lost.swap(false, Ordering::SeqCst);
                 let superseded = state.superseded.load(Ordering::SeqCst);
@@ -675,7 +682,7 @@ fn a_track_picked_while_the_session_reopens_is_kept() {
     let mut player = FakePlayer::default();
     let open = |number| {
         let info = Info { audio: vec![AudioTrack::default(); 2], audio_index: Some(0), ..Default::default() };
-        let load = Load { url: String::new(), start: 0.0, paused: false, audio_language: None, music: None, direct: false };
+        let load = Load { url: String::new(), start: 0.0, paused: false, audio_language: None, music: None, direct: false, crop: None };
         out.send(Update::Open(Box::new(Opened { number, info, load, subtitle: None, sources: Vec::new() }))).unwrap();
     };
     open(1);
@@ -839,7 +846,7 @@ fn an_end_far_from_the_server_duration_is_a_broken_stream() {
     let (mut playback, inbox, out) = detached();
     let mut player = FakePlayer::default();
     let info = Info { duration: 600.0, ..Default::default() };
-    let load = Load { url: String::new(), start: 100.0, paused: false, audio_language: None, music: None, direct: false };
+    let load = Load { url: String::new(), start: 100.0, paused: false, audio_language: None, music: None, direct: false, crop: None };
     out.send(Update::Open(Box::new(Opened { number: 1, info, load, subtitle: None, sources: Vec::new() }))).unwrap();
     playback.sync(&mut player);
     player.position.duration = 0.0;
@@ -854,7 +861,7 @@ fn a_seek_made_while_the_session_reopens_is_kept() {
     let (mut playback, _inbox, out) = detached();
     let mut player = FakePlayer::default();
     let open = |number| {
-        let load = Load { url: String::new(), start: 100.0, paused: false, audio_language: None, music: None, direct: false };
+        let load = Load { url: String::new(), start: 100.0, paused: false, audio_language: None, music: None, direct: false, crop: None };
         out.send(Update::Open(Box::new(Opened { number, info: Info::default(), load, subtitle: None, sources: Vec::new() }))).unwrap();
     };
     open(1);
@@ -873,7 +880,7 @@ fn a_pause_asked_while_the_session_reopens_holds_for_the_next_file() {
     let (mut playback, _inbox, out) = detached();
     let mut player = FakePlayer::default();
     let open = |number| {
-        let load = Load { url: String::new(), start: 0.0, paused: false, audio_language: None, music: None, direct: false };
+        let load = Load { url: String::new(), start: 0.0, paused: false, audio_language: None, music: None, direct: false, crop: None };
         out.send(Update::Open(Box::new(Opened { number, info: Info::default(), load, subtitle: None, sources: Vec::new() }))).unwrap();
     };
     open(1);
@@ -885,6 +892,24 @@ fn a_pause_asked_while_the_session_reopens_holds_for_the_next_file() {
     open(2);
     playback.sync(&mut player);
     assert!(player.position.paused, "the new load arrives paused");
+}
+
+#[test]
+fn a_film_reopens_on_the_version_last_watched() {
+    let (server, client) = server("watched-version");
+    let watched = r#"{"positionSeconds":30,"completed":false,"mediaFileId":9}"#;
+    // File 10 is the first of the list.
+    let opens = |state: &'static str, request: Request| {
+        *server.versions.lock().unwrap() = Some(state);
+        let (_machine, updates) = machine(&client, request);
+        opened(&updates).info.file_id
+    };
+    assert_eq!(opens(watched, film()), 9);
+    assert_eq!(opens(watched, Request { file_id: Some(10), ..film() }), 10, "named wins");
+    assert_eq!(opens(watched, Request { start_at: Some(0.0), ..film() }), 10, "not asked");
+    assert_eq!(opens(r#"{"positionSeconds":0,"completed":true,"mediaFileId":9}"#, film()), 10, "finished");
+    assert_eq!(opens(r#"{"positionSeconds":30,"completed":false,"mediaFileId":99}"#, film()), 10, "gone");
+    cleanup(&client);
 }
 
 #[test]

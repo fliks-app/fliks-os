@@ -26,25 +26,29 @@ pub(crate) const SIZES: [Title; 7] =
     [Title::VerySmall, Title::Small, Title::Medium, Title::Large, Title::VeryLarge, Title::Huge, Title::Largest];
 pub(crate) const COLORS: [Title; 4] = [Title::White, Title::Yellow, Title::Green, Title::Cyan];
 pub(crate) const BACKGROUNDS: [Title; 3] = [Title::NoBackground, Title::Translucent, Title::Black];
+pub(crate) const EDGES: [Title; 4] = [Title::NoEdge, Title::DropShadow, Title::Outline, Title::Raised];
 const VISIBLE: usize = 7;
 
-/// The subtitles' height one press further, `way` being -1 or 1.
-pub(crate) fn raised(margin: u32, way: i32) -> u32 {
-    margin.saturating_add_signed(5 * way).min(prefs::MARGIN_MAX)
+/// A subtitle margin one press further, `way` being -1 or 1.
+pub(crate) fn raised(margin: u32, way: i32, max: u32) -> u32 {
+    margin.saturating_add_signed(5 * way).min(max)
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Item {
     Quality,
     Audio,
+    Described,
     Mode,
     Language,
     Replay,
     Hearing,
     Size,
     Color,
+    Edge,
     Background,
     Height,
+    Top,
     NextEpisode,
     SkipIntro,
     SkipCredits,
@@ -52,17 +56,20 @@ enum Item {
     Spoilers,
 }
 
-const ITEMS: [Item; 15] = [
+const ITEMS: [Item; 18] = [
     Item::Quality,
     Item::Audio,
+    Item::Described,
     Item::Mode,
     Item::Language,
     Item::Replay,
     Item::Hearing,
     Item::Size,
     Item::Color,
+    Item::Edge,
     Item::Background,
     Item::Height,
+    Item::Top,
     Item::NextEpisode,
     Item::SkipIntro,
     Item::SkipCredits,
@@ -170,7 +177,9 @@ fn options(item: Item, tracks: &Prefs, style: &SubtitleStyle, quality: Option<&s
         }
         Item::Size => (Title::SubSize, checked(&SIZES, style.size)),
         Item::Color => (Title::SubColor, checked(&COLORS, style.color)),
+        Item::Edge => (Title::SubEdge, checked(&EDGES, style.edge)),
         Item::Background => (Title::SubBackground, checked(&BACKGROUNDS, style.background)),
+        Item::Top => (Title::SubTop, Vec::new()),
         _ => (Title::SubHeight, Vec::new()),
     }
 }
@@ -189,6 +198,7 @@ fn pick(item: Item, index: usize, tracks: &mut Prefs, style: &mut SubtitleStyle)
         Item::Hearing => tracks.hearing_impaired = HEARING.get(index).map_or_else(Default::default, |h| h.0),
         Item::Size => style.size = index,
         Item::Color => style.color = index,
+        Item::Edge => style.edge = index,
         Item::Background => style.background = index,
         _ => {}
     }
@@ -220,9 +230,13 @@ impl Pane for Playback {
     fn key(&mut self, key: Key, cx: &mut Cx) -> bool {
         let Some(&item) = self.cursor.current() else { return false };
         match key {
-            Key::Left | Key::Right if item == Item::Height => {
-                let margin = &mut cx.prefs.settings.playback.subtitles.margin;
-                let next = raised(*margin, if key == Key::Left { -1 } else { 1 });
+            Key::Left | Key::Right if matches!(item, Item::Height | Item::Top) => {
+                let style = &mut cx.prefs.settings.playback.subtitles;
+                let (margin, max) = match item {
+                    Item::Top => (&mut style.top, prefs::TOP_MAX),
+                    _ => (&mut style.margin, prefs::MARGIN_MAX),
+                };
+                let next = raised(*margin, if key == Key::Left { -1 } else { 1 }, max);
                 // Nothing to write at either end.
                 if std::mem::replace(margin, next) != next {
                     cx.save_prefs();
@@ -236,11 +250,19 @@ impl Pane for Playback {
                 cx.save_prefs();
                 true
             }
+            Key::Ok if item == Item::Described => {
+                let account = prefs::account(&cx.client);
+                let mut tracks = cx.prefs.tracks(&account);
+                tracks.audio_description = !tracks.audio_description;
+                cx.prefs.settings.playback.languages.insert(account, tracks);
+                cx.save_prefs();
+                true
+            }
             Key::Ok if item == Item::Spoilers => {
                 self.hide_spoilers(cx);
                 true
             }
-            Key::Ok if item != Item::Height => {
+            Key::Ok if !matches!(item, Item::Height | Item::Top) => {
                 let (tracks, playback) = (cx.prefs.tracks(&prefs::account(&cx.client)), &cx.prefs.settings.playback);
                 let (title, rows) = options(item, &tracks, &playback.subtitles, playback.quality.as_deref());
                 self.open = item;
@@ -276,6 +298,10 @@ impl Pane for Playback {
                 rows.push(Row { title: Title::HideSpoilers, sub: Sub::HidesSpoilers, switch: true, on, ..row() });
                 continue;
             }
+            if item == Item::Described {
+                rows.push(Row { title: Title::AudioDescription, switch: true, on: tracks.audio_description, ..row() });
+                continue;
+            }
             if let Some((title, &mut on)) = switched(item, &mut settings) {
                 // With no idle delay the box stays on, and only the playback stops.
                 let sub = match item {
@@ -290,6 +316,7 @@ impl Pane for Playback {
             let (title, choices) = options(item, &tracks, &style, settings.quality.as_deref());
             rows.push(match item {
                 Item::Height => Row { title, stepper: true, value_text: format!("{} %", style.margin).into(), ..row() },
+                Item::Top => Row { title, stepper: true, value_text: format!("{} %", style.top).into(), ..row() },
                 _ => choice(title, &choices),
             });
         }
