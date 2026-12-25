@@ -80,7 +80,7 @@ use crate::first_start::Step;
 use crate::images::{Images, Spec};
 use crate::prefs::Prefs;
 use crate::system::System;
-use crate::{AppWindow, Motion, RemoteKey, Screen};
+use crate::{AppWindow, Failure, Motion, RemoteKey, Screen};
 
 /// Where the top bar leads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -600,8 +600,8 @@ impl App {
                 if let Some(entry) = self.nav.get_mut(id) {
                     entry.tries = 0;
                     // Loaded again by itself.
-                    if matches!(entry.failure, 1 | 3) {
-                        entry.failure = 0;
+                    if matches!(entry.failure, Failure::Unreachable | Failure::SignIn) {
+                        entry.failure = Failure::None;
                     }
                 }
                 self.on_page(id, |page, cx| done(page, cx, data));
@@ -615,11 +615,11 @@ impl App {
                 if !self.cx.fetches.fails(id, fetch) {
                     return;
                 }
-                if entry.failure == 0 {
+                if entry.failure == Failure::None {
                     eprintln!("page load failed: {}", redact(&format!("{e:?}")));
                 }
                 if !e.passes() {
-                    entry.failure = 2;
+                    entry.failure = Failure::Other;
                     return;
                 }
                 // A server that answers is not asked again as fast, and one that says "too often" even less.
@@ -633,8 +633,8 @@ impl App {
                 if shown {
                     let page = matches!(e, Error::SignInPage);
                     // What the last check said stands until this one answers.
-                    let kind = notice(page && entry.failure == 3);
-                    let first = std::mem::replace(&mut entry.failure, kind) == 0;
+                    let kind = notice(page && entry.failure == Failure::SignIn);
+                    let first = std::mem::replace(&mut entry.failure, kind) == Failure::None;
                     self.check_network(id, first, page);
                 }
                 self.retry_later(id, delay);
@@ -656,8 +656,8 @@ fn slowed(delay: Duration, tries: u32) -> Duration {
 }
 
 /// The notice for a server that cannot be had: the Wi-Fi is blamed only for a sign-in page it really has.
-pub fn notice(sign_in_page: bool) -> i32 {
-    if sign_in_page { 3 } else { 1 }
+pub fn notice(sign_in_page: bool) -> Failure {
+    if sign_in_page { Failure::SignIn } else { Failure::Unreachable }
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@ use fliks_core::focus::Key;
 use fliks_system::webos::{Problem, Relay};
 
 use super::{App, with};
+use crate::Message;
 
 #[derive(Default)]
 pub struct TvScreen {
@@ -20,7 +21,7 @@ impl App {
     }
 
     pub(super) fn open_tv_app(&mut self, id: String) {
-        let Some(tv) = self.cx.prefs.settings.tv_apps.tv.clone() else { return self.show_toast(11) };
+        let Some(tv) = self.cx.prefs.settings.tv_apps.tv.clone() else { return self.show_toast(Message::TvRefused) };
         if std::mem::replace(&mut self.tv_screen.opening, true) {
             return;
         }
@@ -31,7 +32,7 @@ impl App {
             let opened = sys.open_tv_app(&tv, &id, Box::new(ended));
             let _ = slint::invoke_from_event_loop(move || with(|a| a.tv_app_opened(number, opened)));
         });
-        self.show_toast(9);
+        self.show_toast(Message::TvOpening);
     }
 
     fn tv_app_opened(&mut self, number: u64, opened: Result<Relay, Problem>) {
@@ -47,9 +48,9 @@ impl App {
             Err(problem) => {
                 eprintln!("TV app not opened: {problem:?}");
                 self.show_toast(match problem {
-                    Problem::Refused => 11,
-                    Problem::Unreachable => 10,
-                    Problem::Failed => 2,
+                    Problem::Refused => Message::TvRefused,
+                    Problem::Unreachable => Message::TvSilent,
+                    Problem::Failed => Message::Failed,
                 });
             }
         }

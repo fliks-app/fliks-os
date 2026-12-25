@@ -16,7 +16,7 @@ use slint::{ComponentHandle, Timer, TimerMode};
 
 use super::{APP, App, with};
 use crate::system::System;
-use crate::{Screen, StandbyData};
+use crate::{Failure, Message, Screen, StandbyData};
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(default)]
@@ -229,7 +229,9 @@ impl App {
     /// The saver never covers the setup, a sign-in code or a failure: without a paired remote,
     /// nothing would bring the picture back.
     fn may_cover(&mut self) -> bool {
-        !self.on_tv_app() && self.signed_in() && self.nav.top_mut().is_some_and(|e| e.failure == 0 && e.page.screen() != Screen::Welcome)
+        !self.on_tv_app()
+            && self.signed_in()
+            && self.nav.top_mut().is_some_and(|e| e.failure == Failure::None && e.page.screen() != Screen::Welcome)
     }
 
     /// The first setup, or an update on its way: the box does not go to sleep by itself.
@@ -441,7 +443,7 @@ impl App {
         let sys = self.cx.sys.clone();
         std::thread::spawn(move || {
             if !sys.restart() {
-                let _ = slint::invoke_from_event_loop(|| with(|a| a.show_toast(2)));
+                let _ = slint::invoke_from_event_loop(|| with(|a| a.show_toast(Message::Failed)));
             }
         });
     }

@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use fliks_system::bluetooth as bt;
 
 use super::{App, with};
+use crate::Message;
 
 const EVERY: Duration = Duration::from_secs(600);
 const QUIET: Duration = Duration::from_secs(86_400);
@@ -35,7 +36,7 @@ impl App {
                 let _ = slint::invoke_from_event_loop(move || {
                     with(|a| {
                         a.battery.told = Some(now);
-                        a.show_toast(5);
+                        a.show_toast(Message::BatteryLow);
                     })
                 });
             }

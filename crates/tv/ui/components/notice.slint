@@ -1,5 +1,5 @@
 import { Theme } from "../theme.slint";
-import { Ui } from "../ui.slint";
+import { Ui, Failure } from "../ui.slint";
 import { Label } from "basics.slint";
 import { Button, ButtonRow } from "button.slint";
 
@@ -13,16 +13,16 @@ export component Notice inherits Rectangle {
         font-size: Theme.key;
         font-weight: 700;
         text: Ui.no-network ? @tr("No Wi-Fi. Choose your network")
-            : Ui.failure == 3 ? @tr("This Wi-Fi won't work here")
-            : Ui.failure == 1 ? @tr("Fliks is not answering") : @tr("Something went wrong");
+            : Ui.failure == Failure.sign-in ? @tr("This Wi-Fi won't work here")
+            : Ui.failure == Failure.unreachable ? @tr("Fliks is not answering") : @tr("Something went wrong");
     }
-    if Ui.failure != 2 && !Ui.no-network: Label {
+    if Ui.failure != Failure.other && !Ui.no-network: Label {
         y: 470px;
         width: 100%;
         height: 36px;
         horizontal-alignment: center;
         color: Theme.mu;
-        text: Ui.failure == 3 ? @tr("Choose another") : @tr("Trying again by itself");
+        text: Ui.failure == Failure.sign-in ? @tr("Choose another") : @tr("Trying again by itself");
     }
     ButtonRow {
         x: (parent.width - self.width) / 2;

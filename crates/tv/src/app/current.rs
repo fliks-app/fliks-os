@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use fliks_system::health::Current;
 
 use super::*;
+use crate::Message;
 
 /// A voltage drop this close to a disk appearing comes from that disk.
 const NEAR: Duration = Duration::from_secs(10);
@@ -75,8 +76,8 @@ impl App {
             && let Some(say) = self.current.pending.take()
         {
             self.show_toast(match say {
-                Say::Power => 7,
-                Say::Dead => 8,
+                Say::Power => Message::WeakPower,
+                Say::Dead => Message::DisksGone,
             });
             self.update();
         }

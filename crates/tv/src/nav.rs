@@ -4,13 +4,12 @@ use fliks_core::focus::Key;
 use slint::Timer;
 use std::time::{Duration, Instant};
 
-use crate::Transition;
+use crate::{Failure, Transition};
 
 pub struct Entry<P> {
     pub id: u64,
     pub page: P,
-    /// 1: unreachable, 2: other failure, 3: a sign-in page in the way.
-    pub failure: i32,
+    pub failure: Failure,
     pub failure_focus: usize,
     /// Loads an unreachable page again; each page has its own.
     pub retry: Timer,
@@ -69,7 +68,7 @@ impl<P> Nav<P> {
         self.stack.push(Entry {
             id: self.next,
             page,
-            failure: 0,
+            failure: Failure::None,
             failure_focus: 0,
             retry: Timer::default(),
             tries: 0,

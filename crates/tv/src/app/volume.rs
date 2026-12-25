@@ -6,7 +6,7 @@ use fliks_core::focus::Key;
 use slint::{Timer, TimerMode};
 
 use super::{App, with};
-use crate::Ui;
+use crate::{Message, Sent, Ui};
 
 const STEP: u8 = 5;
 const SHOWN: Duration = Duration::from_millis(1800);
@@ -58,10 +58,10 @@ impl Volume {
         ui.set_volume(self.level.value.into());
         ui.set_volume_muted(self.level.muted || self.level.value == 0);
         ui.set_volume_sent(match self.sent {
-            None => 0,
-            Some(Key::VolumeUp) => 1,
-            Some(Key::VolumeDown) => 2,
-            Some(_) => 3,
+            None => Sent::None,
+            Some(Key::VolumeUp) => Sent::Up,
+            Some(Key::VolumeDown) => Sent::Down,
+            Some(_) => Sent::Mute,
         });
         ui.set_volume_shown(self.shown);
     }
@@ -91,7 +91,7 @@ impl App {
     pub fn set_level(&mut self, level: Level) {
         // A bar would move and the sound would not.
         if self.video.sends_sound_raw() {
-            return self.show_toast(6);
+            return self.show_toast(Message::Amplifier);
         }
         (self.volume.level, self.volume.sent, self.volume.full) = (level, None, false);
         self.cx.sound.set_volume(level.value, &mut self.cx.prefs.settings.sound);
