@@ -199,7 +199,16 @@ mod tests {
     #[test]
     fn a_silent_tv_remote_is_not_a_way_to_control() {
         let id = DeviceId { vendor: 0, product: 0 };
-        let cec = input::Device { node: "event0".into(), name: "vc4".into(), id, address: String::new(), cec: true, navigates: true };
+        let cec = input::Device {
+            node: "event0".into(),
+            name: "vc4".into(),
+            id,
+            address: String::new(),
+            cec: true,
+            navigates: true,
+            headset: false,
+            gamepad: false,
+        };
         assert!(controls(&[], std::slice::from_ref(&cec), &[]).is_empty());
         assert_eq!(controls(&[], &[cec], &[id]), ["vc4"]);
     }
@@ -207,8 +216,16 @@ mod tests {
     #[test]
     fn media_keys_alone_are_not_a_way_to_control() {
         let id = DeviceId { vendor: 0, product: 0 };
-        let headset =
-            input::Device { node: "event1".into(), name: "AVRCP".into(), id, address: String::new(), cec: false, navigates: false };
+        let headset = input::Device {
+            node: "event1".into(),
+            name: "AVRCP".into(),
+            id,
+            address: String::new(),
+            cec: false,
+            navigates: false,
+            headset: true,
+            gamepad: false,
+        };
         assert!(controls(&[], &[headset], &[]).is_empty());
     }
 }

@@ -49,9 +49,14 @@ impl Volume {
         self.level
     }
 
+    /// Whether what plays has its level on the TV: ours changes nothing there.
+    fn held_by_tv(&self, on_tv: bool) -> bool {
+        self.full && on_tv
+    }
+
     /// What mpv plays at: in full under a TV that has the level, ours would be out of reach there.
     fn played(&self, on_tv: bool) -> Level {
-        if self.full && on_tv { Level { value: 100, muted: false } } else { self.level }
+        if self.held_by_tv(on_tv) { Level { value: 100, muted: false } } else { self.level }
     }
 
     pub fn render(&self, ui: &Ui) {
@@ -68,6 +73,15 @@ impl Volume {
 }
 
 impl App {
+    pub fn tv_holds_volume(&self) -> bool {
+        self.volume.held_by_tv(self.on_tv())
+    }
+
+    /// A headset or a USB card has its own level.
+    fn on_tv(&self) -> bool {
+        self.cx.prefs.settings.power.tv_volume && self.heard_on_tv()
+    }
+
     /// Acts on a volume button, wherever the user is; false for any other.
     pub fn volume_key(&mut self, key: Key) -> bool {
         let Some(level) = self.volume.level.after(key) else { return false };
@@ -114,9 +128,7 @@ impl App {
         let settings = &mut self.cx.prefs.settings;
         self.cx.sound.adopt_volume(&mut settings.volume, &mut settings.sound);
         self.volume.level.value = self.cx.sound.volume(&settings.sound);
-        // A headset or a USB card has its own level.
-        let on_tv = settings.power.tv_volume && self.heard_on_tv();
-        self.video.set_volume(self.volume.played(on_tv));
+        self.video.set_volume(self.volume.played(self.on_tv()));
     }
 
     /// A file is about to load: the only time the level may jump to full.
@@ -156,7 +168,9 @@ mod tests {
         let kept = volume.level;
         // Its answer only writes the setting, which what plays never reads.
         assert_eq!(volume.played(true), kept);
+        assert!(!volume.held_by_tv(true), "a phone still has its slider");
         volume.full = true;
+        assert!(volume.held_by_tv(true) && !volume.held_by_tv(false));
         assert_eq!(volume.played(true), full);
         assert_eq!(volume.played(false), kept, "a headset has its own level");
     }
