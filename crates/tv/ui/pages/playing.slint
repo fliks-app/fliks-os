@@ -91,7 +91,7 @@ component Words inherits Rectangle {
                     font-size: Theme.key;
                     font-weight: 700;
                     color: Theme.tx;
-                    opacity: parent.near * (!PlayingData.timed ? 0.85 : i == PlayingData.line ? 1 : 0.34);
+                    opacity: parent.near * max(!PlayingData.timed ? 0.85 : i == PlayingData.line ? 1 : 0.34, Theme.floor);
                     animate opacity { duration: Motion.base; easing: Motion.enter; }
                 }
             }

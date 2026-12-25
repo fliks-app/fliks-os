@@ -3,11 +3,13 @@ import { Motion } from "../motion.slint";
 import { Icon, Label } from "basics.slint";
 import { Card, Tile } from "tile.slint";
 
-export enum CoverKind { cover, round, song }
+export enum CoverKind { cover, round, song, poster }
+// Of a title outside the library.
+export enum Standing { none, askable, requested, held }
 
 // `count` replaces `sub` when it is a number of titles; -1 for none.
 export struct Cover {
-    title: string, sub: string, count: int, image: image, loaded: bool, now: bool,
+    title: string, sub: string, count: int, standing: Standing, image: image, loaded: bool, now: bool,
     x: length, row: int, shown: bool, focused: bool,
 }
 
@@ -18,6 +20,7 @@ export component CoverView inherits Rectangle {
     in property <float> strength: 1;
     private property <bool> song: kind == CoverKind.song;
     private property <length> side: song ? self.height : self.width;
+    private property <length> tall: kind == CoverKind.poster ? side * 1.5 : side;
     private property <Card> card: { image: data.image, loaded: data.loaded, focused: !song && data.focused };
     if song: Rectangle {
         border-radius: Theme.radius-poster;
@@ -31,7 +34,7 @@ export component CoverView inherits Rectangle {
         x: 0;
         y: 0;
         width: root.side;
-        height: root.side;
+        height: root.tall;
         lift: !root.song;
         radius: root.kind == CoverKind.round ? self.width / 2 : Theme.radius-poster;
         card: root.card;
@@ -46,7 +49,7 @@ export component CoverView inherits Rectangle {
         // Under a focused picture the text moves out of the ring.
         private property <length> left: root.song ? root.side + 20px : 0px;
         x: self.left;
-        y: root.song ? (parent.height - 66px) / 2 : root.side + (root.data.focused ? 24px : 14px);
+        y: root.song ? (parent.height - 66px) / 2 : root.tall + (root.data.focused ? 24px : 14px);
         width: parent.width - self.left - (root.song ? 20px : 0px);
         height: 66px;
         animate y { duration: Motion.quick; easing: Motion.enter; }
@@ -71,8 +74,9 @@ export component CoverView inherits Rectangle {
             font-size: Theme.caption;
             overflow: elide;
             opacity: root.strength;
-            color: root.song && root.data.focused ? Theme.s2 : Theme.mu;
-            text: root.data.count >= 0 ? @tr("{n} title" | "{n} titles" % root.data.count) : root.data.sub;
+            color: root.song && root.data.focused ? Theme.s2 : root.data.focused && root.data.standing == Standing.askable ? Theme.tx : Theme.mu;
+            text: root.data.standing == Standing.askable ? @tr("Request") : root.data.standing == Standing.requested ? @tr("Already requested")
+                : root.data.standing == Standing.held ? @tr("Already in Fliks") : root.data.count >= 0 ? @tr("{n} title" | "{n} titles" % root.data.count) : root.data.sub;
         }
     }
 }
@@ -84,6 +88,7 @@ export component CoverRow inherits Rectangle {
     in property <length> scroll;
     in property <float> strength: 1;
     private property <length> side: kind == CoverKind.song ? 460px : kind == CoverKind.round ? 200px : 220px;
+    private property <length> tall: kind == CoverKind.poster ? side * 1.5 : side;
     width: 0;
     height: 0;
     Rectangle {
@@ -96,7 +101,7 @@ export component CoverRow inherits Rectangle {
             x: cover.x;
             y: 0;
             width: root.side;
-            height: root.kind == CoverKind.song ? 104px : root.side + 76px;
+            height: root.kind == CoverKind.song ? 104px : root.tall + 76px;
             visible: cover.shown;
             kind: root.kind;
             data: cover;

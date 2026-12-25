@@ -1,9 +1,11 @@
 export global Theme {
+    // Higher contrast: every value it changes is here, and `false` is the approved look.
+    in property <bool> contrast;
     out property <color> bg: #14191f;
     out property <color> s1: #20272f;
     out property <color> s2: #2a323d;
     out property <color> tx: #ecf9ff;
-    out property <color> mu: #b3bdc7;
+    out property <color> mu: contrast ? tx : #b3bdc7;
     out property <color> pr: #605dff;
     // What plays, in a list.
     out property <color> playing: #a9a7ff;
@@ -11,12 +13,16 @@ export global Theme {
     out property <color> star: #fbbf24;
     out property <color> error: #ff8a8a;
     out property <color> track: #7d878f;
+    // Text of what cannot be chosen.
+    out property <color> disabled: contrast ? #9aa4ae : track;
     out property <color> scrim: #000000b0;
     out property <color> black: #000000;
     // Behind the initial of an account without a picture.
     out property <[color]> faces: [#605dff, #b4532a, #1b7f6b, #56606d];
     // How much of the rows without focus shows.
-    out property <float> dim: 0.55;
+    out property <float> dim: contrast ? 0.75 : 0.55;
+    // Nothing that is read fades under this.
+    out property <float> floor: contrast ? 0.6 : 0;
 
     out property <length> caption: 24px;
     out property <length> small: 26px;
@@ -36,7 +42,7 @@ export global Theme {
     out property <length> page-top: 178px;
     out property <length> gap-s: 16px;
     out property <length> gap: 24px;
-    out property <length> ring: 6px;
+    out property <length> ring: contrast ? 9px : 6px;
     out property <length> ring-offset: 11px;
 
     out property <length> radius-still: 12px;
