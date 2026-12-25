@@ -241,20 +241,25 @@ impl Storage {
     /// Mounts a folder over itself at its machine's new address; `None` leaves it as it is.
     fn follow(&self, share: &Share, from: IpAddr, machines: &Machines) -> Option<(Share, String)> {
         let there = self.elsewhere(share, Some(from), machines)?;
-        // A password refused there is not sent again: it locks accounts.
-        if lock(&self.refused).contains(&there) {
-            return None;
+        // NFS knows a server by its identity and would reuse the dead connection; it has no password to lock.
+        if there.kind == "nfs" {
+            let _ = mount::detach(&self.net.folder.join(&there.name), true);
         }
         match self.attach(there.clone()) {
             Ok(done) => Some(done),
             Err(error) => {
                 if matches!(error, Error::Denied(_)) {
-                    eprintln!("{}: {error}", there.name);
-                    lock(&self.refused).push(there);
+                    self.refuse(there, &error);
                 }
                 None
             }
         }
+    }
+
+    /// A password refused at a new address is not sent there again: it locks accounts.
+    fn refuse(&self, there: Share, error: &Error) {
+        eprintln!("{}: {error}", there.name);
+        lock(&self.refused).push(there);
     }
 
     /// Mounts a folder that is not there, at its machine's new address if it moved.
@@ -264,7 +269,14 @@ impl Storage {
             done => return done,
         };
         match self.elsewhere(share, None, machines) {
-            Some(there) => self.attach(there),
+            Some(there) => match self.attach(there.clone()) {
+                // Not the kept address: whoever refused may not be the machine, which is still awaited.
+                Err(refused @ Error::Denied(_)) if there.host != share.host => {
+                    self.refuse(there, &refused);
+                    Err(error)
+                }
+                done => done,
+            },
             // Without a password there is nothing to protect.
             None if share.password.is_empty() && matches!(error, Error::OtherDevice(_)) => self.attach(share.anyone()),
             None => Err(error),
@@ -276,7 +288,8 @@ impl Storage {
         if share.mac.is_empty() {
             return None;
         }
-        share.hosts(|| machines).into_iter().map(|host| Share { host, ..share.clone() }).find(|there| there.is_at(from))
+        let found = share.hosts(|| machines).into_iter().map(|host| Share { host, ..share.clone() });
+        found.filter(|there| !lock(&self.refused).contains(there)).find(|there| there.is_at(from))
     }
 
     /// Saved once it has worked, when its machine or address is news.
