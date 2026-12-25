@@ -6,7 +6,7 @@ export enum Failure { none, unreachable, other, sign-in, gone }
 // What the dialog asks. `replace`: nothing to do but say it. `unresume-show`: a series leaves whole.
 // `update`: a new version has waited some days. `card`: it can no longer be written.
 export enum Ask { sign-out, reset, reset-server, erase, replace, reset-again, restart, unresume, unresume-show, delete-server, update, card }
-export enum Message { remote-connected, failed, session-expired, unavailable, battery-low, amplifier, weak-power, disks-gone, tv-opening, tv-silent, tv-refused, reported, already-reported, updating }
+export enum Message { remote-connected, failed, session-expired, unavailable, battery-low, amplifier, weak-power, disks-gone, tv-opening, tv-silent, tv-refused, reported, already-reported, too-many-reports, updating }
 // The volume button the TV took; `none`: the box's own level.
 export enum Sent { none, up, down, mute }
 
