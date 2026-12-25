@@ -21,6 +21,9 @@ export global EntryData {
     // "Other account", beside the field.
     in property <bool> other;
     in property <bool> other-focused;
+    // "Continue" beside "Cancel", on a server that cannot check the password.
+    in property <bool> anyway;
+    in property <bool> anyway-focused;
 }
 
 export component EntryPage inherits Rectangle {
@@ -51,11 +54,17 @@ export component EntryPage inherits Rectangle {
     }
     StatusLine { x: 96px; y: 432px; width: parent.width - 192px; horizontal-alignment: center; note: EntryData.note; }
     if EntryData.typing: KeyboardLine { x: Theme.page-margin; y: 500px; width: parent.width - 2 * Theme.page-margin; }
-    Button {
+    main := Button {
         x: (parent.width - self.width) / 2;
         y: EntryData.typing ? 800px : 560px;
         text: EntryData.submit == 1 ? @tr("Connect") : EntryData.submit == 2 ? @tr("Save") : EntryData.submit == 3 ? @tr("Cancel") : EntryData.submit == 4 ? @tr("Try again") : @tr("Continue");
-        focused: !EntryData.typing || KeyboardData.row == 2;
+        focused: (!EntryData.typing || KeyboardData.row == 2) && !EntryData.anyway-focused;
+    }
+    if EntryData.anyway: Button {
+        x: main.x + main.width + 20px;
+        y: main.y;
+        text: @tr("Continue");
+        focused: EntryData.anyway-focused;
     }
     if EntryData.typing: KeyboardHints { x: 0; y: 976px; width: parent.width; }
 }

@@ -98,7 +98,7 @@ impl Job {
     fn join(&self, wifi: &Join) -> Result<(), Fault> {
         let ssid = wifi.ssid.as_bytes();
         let password = wifi.password.as_deref().filter(|p| !p.is_empty());
-        let seen = self.network.nearby().ok().and_then(|list| list.into_iter().find(|n| n.ssid == ssid));
+        let seen = self.network.nearby().ok().and_then(|list| list.into_iter().find(|n| n.ssid == ssid && !n.away));
         // ponytail: a hidden WPA3-only network is taken for WPA2; ask for the security if it ever matters.
         let security = seen.map_or(if password.is_some() { Security::Wpa2 } else { Security::Open }, |n| n.security);
         self.network.join(ssid, security, password, wifi.hidden).map_err(|e| match e {

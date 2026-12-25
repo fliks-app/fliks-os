@@ -19,7 +19,10 @@ pub fn line(line: &str, names: &[String]) -> String {
         return format!("{}{GONE}", &line[..message(line)]);
     }
     let mut line = quoted(line);
-    for name in names.iter().filter(|n| n.chars().count() >= 3) {
+    // Each part of a folder's path is a name; the longest goes first, so that none leaves a piece behind.
+    let mut names: Vec<&str> = names.iter().flat_map(|n| n.split('/').chain([n.as_str()])).filter(|n| n.chars().count() >= 3).collect();
+    names.sort_by_key(|n| std::cmp::Reverse(n.len()));
+    for name in names {
         line = without(&line, name);
     }
     addresses(&hosts(&files(&secrets(&line))))
@@ -156,7 +159,7 @@ mod tests {
 
     #[test]
     fn addresses_network_names_and_titles_leave_no_trace() {
-        let names = ["Maison Martin".to_string(), "Films Nas".to_string(), "tv".to_string()];
+        let names = ["Maison", "Maison Martin", "Films Nas", "Paul/Films", "tv"].map(String::from);
         let cases = [
             (
                 "Dec 25 10:00:01 fliks-box NetworkManager[412]: <info> (wlan0): Activation: starting connection 'Chez Zoé' (1a2b)",
@@ -186,6 +189,7 @@ mod tests {
             ("retry with token=eyJhbGci and sid=9f3c", "retry with token=… and sid=…"),
             ("fliks-app[77]: cannot open Zélie.webm: gone", "fliks-app[77]: …"),
             ("lost FILMS NAS", "lost …"),
+            ("kernel: CIFS: VFS: \\\\NAS\\Paul gone", "kernel: CIFS: VFS: \\\\…\\… gone"),
             (
                 "the TV can't start: 10:00:00 is not an address, nor is kernel 6.12.25",
                 "the TV can't start: 10:00:00 is not an address, nor is kernel 6.12.25",
