@@ -32,6 +32,11 @@ impl AudioTrack {
             "main"
         }
     }
+
+    /// Not the film's sound as everyone hears it.
+    fn side(&self) -> bool {
+        self.role() != "main" || self.marked("karaoke") || self.marked("musicAndEffects")
+    }
 }
 
 /// A row of `GET /api/media/:id/subtitles`.
@@ -191,6 +196,8 @@ pub struct Prefs {
     pub subtitle_mode: SubtitleMode,
     pub subtitle_language: Option<String>,
     pub hearing_impaired: HearingImpaired,
+    /// The described track of the person's language comes first.
+    pub audio_description: bool,
 }
 
 impl Prefs {
@@ -231,7 +238,7 @@ fn matching_audio(saved: &str, tracks: &[AudioTrack]) -> Option<usize> {
 }
 
 /// Position in the file's audio list to start with; `None` only when it has none.
-pub fn pick_audio(tracks: &[AudioTrack], mode: &AudioMode, original: Option<&str>, saved: Option<&str>) -> Option<usize> {
+pub fn pick_audio(tracks: &[AudioTrack], mode: &AudioMode, described: bool, original: Option<&str>, saved: Option<&str>) -> Option<usize> {
     if tracks.is_empty() {
         return None;
     }
@@ -247,14 +254,21 @@ pub fn pick_audio(tracks: &[AudioTrack], mode: &AudioMode, original: Option<&str
         (0..tracks.len()).filter(|&i| language(tracks[i].language.as_deref()).as_ref() == Some(&w)).min_by_key(|&i| {
             let t = &tracks[i];
             let dubbed = *mode == AudioMode::Original && !t.marked("original");
-            (t.role() != "main", dubbed, t.is_default != Some(true))
+            (t.side(), dubbed, t.is_default != Some(true))
         })
     };
     // A wanted language the file lacks gives the original sound.
     let in_language =
-        wanted.and_then(spoken).or_else(|| matches!(mode, AudioMode::Language(_)).then(|| language(original).and_then(spoken))?);
+        wanted.clone().and_then(spoken).or_else(|| matches!(mode, AudioMode::Language(_)).then(|| language(original).and_then(spoken))?);
     let by_default = || (*mode == AudioMode::Default).then(|| tracks.iter().position(|t| t.is_default == Some(true)));
-    in_language.or_else(|| by_default().flatten()).or(Some(0))
+    let usual = in_language.or_else(|| by_default().flatten()).unwrap_or(0);
+    if !described {
+        return Some(usual);
+    }
+    // Their language: the one the rule asks for, else the one it would play.
+    let theirs = wanted.or_else(|| language(tracks[usual].language.as_deref()));
+    let in_theirs = |i: &usize| tracks[*i].role() == "ad" && language(tracks[*i].language.as_deref()) == theirs;
+    (0..tracks.len()).filter(in_theirs).min_by_key(|&i| tracks[i].is_default != Some(true)).or(Some(usual))
 }
 
 /// The stored form of a subtitle pick, `language[:forced][:embedded][:image][:hi][:variant]`, or `off`.
@@ -381,11 +395,11 @@ mod tests {
         let audio = |l: &str| AudioTrack { language: Some(l.into()), ..Default::default() };
         let subs = [Subtitle { language: Some("fr".into()), ..Default::default() }];
         let both = [audio("eng"), audio("fre")];
-        assert_eq!(pick_audio(&both, &prefs.audio, Some("en"), None), Some(1));
+        assert_eq!(pick_audio(&both, &prefs.audio, false, Some("en"), None), Some(1));
         assert_eq!(pick_subtitle(&subs, &prefs, Some("fre"), None, true), None);
         // No French sound: the original, with French subtitles.
         let dubbed = [audio("ger"), audio("jpn")];
-        assert_eq!(pick_audio(&dubbed, &prefs.audio, Some("ja"), None), Some(1));
+        assert_eq!(pick_audio(&dubbed, &prefs.audio, false, Some("ja"), None), Some(1));
         assert_eq!(pick_subtitle(&subs, &prefs, Some("jpn"), None, true), Some(0));
     }
 
@@ -400,19 +414,35 @@ mod tests {
     }
 
     #[test]
+    fn a_side_track_is_not_the_film_sound_and_the_described_one_is_asked_for() {
+        let marked = |lang: &str, marker: &str| AudioTrack { track_markers: Some(List(vec![marker.into()])), ..audio(lang, 2) };
+        let french = AudioMode::Language("fr".into());
+        for marker in ["musicAndEffects", "karaoke", "audioDescription"] {
+            let tracks = [marked("fre", marker), audio("fre", 2)];
+            assert_eq!(pick_audio(&tracks, &french, false, None, None), Some(1), "{marker}");
+        }
+        let tracks = [audio("eng", 6), marked("eng", "audioDescription"), audio("fre", 6), marked("fre", "audioDescription")];
+        assert_eq!(pick_audio(&tracks, &french, true, None, None), Some(3));
+        assert_eq!(pick_audio(&tracks, &french, false, None, None), Some(2), "off by default");
+        assert_eq!(pick_audio(&tracks, &french, true, None, Some("fr:main:6")), Some(2), "picked by hand");
+        assert_eq!(pick_audio(&tracks, &AudioMode::Default, true, None, None), Some(1), "the language it would play");
+        assert_eq!(pick_audio(&tracks[..3], &french, true, None, None), Some(2), "none in their language");
+    }
+
+    #[test]
     fn audio_follows_the_memory_then_the_mode_then_the_first() {
         let mut tracks = vec![audio("eng", 6), audio("fre", 2), audio("fre", 6), audio("fre", 2)];
         tracks[1].commentary = Some(true);
         tracks[0].is_default = Some(true);
         let french = AudioMode::Language("fr".into());
-        assert_eq!(pick_audio(&tracks, &AudioMode::Default, None, None), Some(0));
-        assert_eq!(pick_audio(&tracks, &french, None, None), Some(2));
-        assert_eq!(pick_audio(&tracks, &AudioMode::Original, Some("fr"), None), Some(2));
-        assert_eq!(pick_audio(&tracks, &AudioMode::Language("de".into()), None, None), Some(0));
-        assert_eq!(pick_audio(&tracks, &french, None, Some("fr:main:2")), Some(3));
-        assert_eq!(pick_audio(&tracks, &french, None, Some(&remembered_audio(&tracks[1]))), Some(1));
-        assert_eq!(pick_audio(&tracks, &french, None, Some("de:main:2")), Some(2));
-        assert_eq!(pick_audio(&[], &french, None, None), None);
+        assert_eq!(pick_audio(&tracks, &AudioMode::Default, false, None, None), Some(0));
+        assert_eq!(pick_audio(&tracks, &french, false, None, None), Some(2));
+        assert_eq!(pick_audio(&tracks, &AudioMode::Original, false, Some("fr"), None), Some(2));
+        assert_eq!(pick_audio(&tracks, &AudioMode::Language("de".into()), false, None, None), Some(0));
+        assert_eq!(pick_audio(&tracks, &french, false, None, Some("fr:main:2")), Some(3));
+        assert_eq!(pick_audio(&tracks, &french, false, None, Some(&remembered_audio(&tracks[1]))), Some(1));
+        assert_eq!(pick_audio(&tracks, &french, false, None, Some("de:main:2")), Some(2));
+        assert_eq!(pick_audio(&[], &french, false, None, None), None);
     }
 
     #[test]

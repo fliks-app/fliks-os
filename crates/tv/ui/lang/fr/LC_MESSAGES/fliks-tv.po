@@ -825,8 +825,33 @@ msgstr "Couleur"
 msgid "Background"
 msgstr "Fond"
 
-msgid "Height"
-msgstr "Hauteur"
+msgid "Bottom edge position"
+msgstr "Position du bord inférieur"
+
+msgid "Top edge position"
+msgstr "Position du bord supérieur"
+
+msgid "Drop shadow"
+msgstr "Ombre portée"
+
+msgctxt "edge"
+msgid "None"
+msgstr "Aucune"
+
+msgid "Outline"
+msgstr "Contour"
+
+msgid "Raised"
+msgstr "Relief"
+
+msgid "Audio description"
+msgstr "Audiodescription"
+
+msgid "For text placed at the top"
+msgstr "Pour le texte placé en haut"
+
+msgid "For films that have one"
+msgstr "Pour les films qui en ont une"
 
 msgid "Original version"
 msgstr "Version originale"

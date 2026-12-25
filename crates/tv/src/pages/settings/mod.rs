@@ -10,7 +10,7 @@ mod server;
 mod sound;
 mod system;
 
-pub(super) use playback::{BACKGROUNDS, COLORS, SIZES, raised};
+pub(super) use playback::{BACKGROUNDS, COLORS, EDGES, SIZES, raised};
 
 use std::any::Any;
 use std::rc::Rc;

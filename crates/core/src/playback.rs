@@ -53,6 +53,17 @@ pub struct Load {
     pub music: Option<f64>,
     /// The file as it is: what it names is not followed.
     pub direct: bool,
+    /// The black bars the picture holds, to cut when it fills the screen.
+    pub crop: Option<Crop>,
+}
+
+/// In pixels of the source.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+pub struct Crop {
+    pub width: u32,
+    pub height: u32,
+    pub x: u32,
+    pub y: u32,
 }
 
 /// No `Debug`: the URL carries a token.
@@ -214,6 +225,8 @@ impl Info {
 #[serde(rename_all = "camelCase", default)]
 pub struct Delivery {
     pub play_method: String,
+    /// The video is the file's own, bars included.
+    pub video_copy_stream: bool,
     pub hw_accel: Option<String>,
     pub output_video_codec: Option<String>,
     pub output_audio_codec: Option<String>,
@@ -239,6 +252,7 @@ pub struct Source {
     pub audio_codec: Option<String>,
     pub audio_channels: Option<u32>,
     pub audio_sample_rate: Option<u32>,
+    pub crop: Option<Crop>,
 }
 
 /// Another session holding one of the account's slots: `DELETE /api/stream/sessions/{sid}` frees it.
@@ -983,11 +997,11 @@ impl Machine {
             (request::<Title>(client, turn, "GET", &format!("/api/media/{media}"), None), rows.join())
         });
         let title = title?;
-        if let Some(place) = resume.and_then(|r| r.recv_timeout(GRACE).ok()).flatten() {
-            self.kept = Some(place);
-        }
+        let (place, watched) = resume.and_then(|r| r.recv_timeout(GRACE).ok()).unwrap_or_default();
+        self.kept = place.or(self.kept);
         let mut files = title.files.0.iter().filter(|f| f.episode_id == self.request.episode_id);
-        let named = files.clone().find(|f| Some(f.id) == self.request.file_id);
+        // A title reopens on the version last watched, unless another was asked for.
+        let named = files.clone().find(|f| Some(f.id) == self.request.file_id.or(watched));
         let file = named.or_else(|| files.next()).ok_or(PlaybackError::FileMissing)?;
         self.file_id = file.id;
         // A title still plays when its subtitle list cannot be read.
@@ -1007,8 +1021,8 @@ impl Machine {
             info.versions.push(Version { file_id: f.id, label });
         }
         info.audio = streams.audio.clone();
-        info.audio_index =
-            tracks::pick_audio(&info.audio, &prefs.audio, title.original_language.as_deref(), self.request.saved_audio.as_deref());
+        let (original, saved) = (title.original_language.as_deref(), self.request.saved_audio.as_deref());
+        info.audio_index = tracks::pick_audio(&info.audio, &prefs.audio, prefs.audio_description, original, saved);
         info.audio_index = self.request.audio.filter(|&i| i < info.audio.len()).or(info.audio_index);
         info.subtitles = tracks::subtitles(&rows, file.id, &streams.subtitles);
         info.next = self.request.episode_id.and_then(|e| next_episode(&title, e));
@@ -1016,23 +1030,24 @@ impl Machine {
         Ok(())
     }
 
-    /// Where the server would resume, on a thread of its own: a late answer leaves it to say so.
-    fn ask_resume_place(&self) -> Receiver<Option<f64>> {
+    /// Where the server would resume and in which file, on a thread of its own: a late answer leaves it to say so.
+    fn ask_resume_place(&self) -> Receiver<(Option<f64>, Option<i64>)> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct State {
             position_seconds: f64,
             completed: bool,
+            media_file_id: Option<i64>,
         }
         let episode = self.request.episode_id.map_or_else(String::new, |e| format!("?episodeId={e}"));
         let path = format!("{}{episode}", self.state_path());
         let (client, turn) = (self.client.clone(), self.turn);
         let (out, answer) = channel();
         std::thread::spawn(move || {
-            let state = request::<State>(&client, turn, "GET", &path, None).ok();
+            let state = request::<State>(&client, turn, "GET", &path, None).ok().filter(|s| !s.completed);
             // The server's own rule for a place worth resuming.
-            let place = state.filter(|s| !s.completed && s.position_seconds > 10.0).map(|s| s.position_seconds);
-            let _ = out.send(place);
+            let place = state.as_ref().filter(|s| s.position_seconds > 10.0).map(|s| s.position_seconds);
+            let _ = out.send((place, state.and_then(|s| s.media_file_id)));
         });
         answer
     }
@@ -1167,6 +1182,8 @@ impl Machine {
             audio_language: self.info.audio_index.and_then(|i| tracks::language(self.info.audio[i].language.as_deref())),
             music: self.request.track.map(|t| t.level),
             direct: self.info.direct_play,
+            // A converted picture comes already cut.
+            crop: self.info.delivery.source.crop.filter(|_| self.info.delivery.video_copy_stream),
         };
         let subtitle = self.subtitle_source()?;
         let sources = self.info.subtitles.iter().map(|s| self.source_of(s)).collect::<Result<_, _>>()?;
