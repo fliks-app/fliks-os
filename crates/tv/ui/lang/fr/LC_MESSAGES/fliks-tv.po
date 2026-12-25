@@ -1899,8 +1899,8 @@ msgstr "Trop d'essais. Patientez"
 msgid "Add another Wi-Fi"
 msgstr "Ajouter un autre Wi-Fi"
 
-msgid "Your server sees the box's health, never what you watch"
-msgstr "Votre serveur voit l'état de la box, jamais ce que vous regardez"
+msgid "Your server also sees the box's health"
+msgstr "Votre serveur voit aussi l'état de la box"
 
 msgid "Sent"
 msgstr "Envoyé"
