@@ -99,7 +99,7 @@ written counts as damaged; `state=replace` means formatting failed too, or the p
 found. A file system error turns `/data` read-only until the next start repairs it. A system on trial
 never judges the card: it restarts on the old one, which asks if the card really is damaged.
 While it runs, the app asks to restart a box whose card turned read-only. Each start that finds an error the
-kernel met, or that the gentle check cannot repair, adds a line to `/data/card-faults`: from the second one the
+kernel met adds a line to `/data/card-faults`: from the second one the
 app says the card is worn (`fliks_system::health::card()`).
 
 The time is asked from two public servers of two operators, PTB and Netnod (`timesyncd.conf.d`).
@@ -120,7 +120,7 @@ The time is asked from two public servers of two operators, PTB and Netnod (`tim
 - To update: write the bundle under another name in `/data/fliks/update/`, then rename it to
   `bundle.tar`.
 - A version still waiting three days after `/data/fliks/update/seen` first named it is offered on
-  screen, at power-on or after a film, once a day (`asked`), and only once the network has set the clock.
+  screen once a day (`asked`): after a film, or at power-on once the network has set the clock.
 - Logo of the loading page, in 1920x1080 coordinates: `x 860, y 430, width 200, height 219`,
   on `#14191f`.
 - It must send `WATCHDOG=1` to `$NOTIFY_SOCKET` from its event loop at least every minute, else

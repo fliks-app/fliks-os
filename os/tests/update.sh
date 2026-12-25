@@ -401,7 +401,7 @@ data; ok "an error the kernel met is counted" 'called "e2fsck -p" && ! called "e
 mv "$t/databin/tune2fs.4k" "$t/databin/tune2fs"
 data; ok "a clean start adds nothing" '[ "$(wc -l < "$t/card-faults")" = 1 ]'
 cp "$t/databin/e2fsck" "$t/databin/e2fsck.ok"; sed -i '2i [ "$1" != -p ] || { echo "e2fsck $*" >> "'"$t"'/calls"; exit 4; }' "$t/databin/e2fsck"
-data; ok "a check that gives up is forced, and counted" 'called "e2fsck -y" && called "mount -t ext4" && [ ! -e "$t/fliks-data.state" ] && [ "$(wc -l < "$t/card-faults")" = 2 ]'
+data; ok "a check that gives up is forced, not counted: a power cut can do that" 'called "e2fsck -y" && called "mount -t ext4" && [ ! -e "$t/fliks-data.state" ] && [ "$(wc -l < "$t/card-faults")" = 1 ]'
 mv "$t/databin/e2fsck.ok" "$t/databin/e2fsck"; rm "$t/card-faults"
 data erase
 ok "sound partition: never erased" '! called mke2fs'
