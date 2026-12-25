@@ -344,7 +344,8 @@ pub struct App {
     offer_until: Option<Instant>,
     /// When the last key came.
     pressed: Instant,
-    last_ok: LastOk<(Option<u64>, bool)>,
+    /// Its screen: the page, whether the player is up, whether the saver or its notice was on.
+    last_ok: LastOk<(Option<u64>, bool, bool)>,
     confirm: Option<Question>,
     /// Which message, and whether it is up.
     pub toast: (Message, bool),
@@ -1114,7 +1115,7 @@ impl App {
             return;
         }
         // A double press would start the film of a page not seen yet, or the one just stopped.
-        let screen = (self.nav.top().map(|e| e.id), self.playing.is_some());
+        let screen = (self.nav.top().map(|e| e.id), self.playing.is_some(), false);
         if self.last_ok.doubles(key, screen, Instant::now()) {
             return;
         }
