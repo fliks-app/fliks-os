@@ -396,7 +396,10 @@ impl App {
                 self.used();
             }
             Event::Asked => {}
-            Event::Taken => self.keep_tv_takes_volume(true),
+            Event::Taken(key) => {
+                self.keep_tv_takes_volume(true);
+                self.show_volume_sent(key);
+            }
             Event::Refused(key) => {
                 self.keep_tv_takes_volume(false);
                 self.standby.refused = true;

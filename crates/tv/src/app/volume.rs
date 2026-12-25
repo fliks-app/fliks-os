@@ -33,6 +33,8 @@ impl Level {
 pub struct Volume {
     level: Level,
     pub shown: bool,
+    /// The button the TV or its soundbar took: they do not say their level.
+    sent: Option<Key>,
     /// The file that plays was loaded for a TV that has the level.
     full: bool,
     timer: Timer,
@@ -40,7 +42,7 @@ pub struct Volume {
 
 impl Volume {
     pub fn new() -> Self {
-        Self { level: Level { value: 50, muted: false }, shown: false, full: false, timer: Timer::default() }
+        Self { level: Level { value: 50, muted: false }, shown: false, sent: None, full: false, timer: Timer::default() }
     }
 
     pub fn level(&self) -> Level {
@@ -55,6 +57,12 @@ impl Volume {
     pub fn render(&self, ui: &Ui) {
         ui.set_volume(self.level.value.into());
         ui.set_volume_muted(self.level.muted || self.level.value == 0);
+        ui.set_volume_sent(match self.sent {
+            None => 0,
+            Some(Key::VolumeUp) => 1,
+            Some(Key::VolumeDown) => 2,
+            Some(_) => 3,
+        });
         ui.set_volume_shown(self.shown);
     }
 }
@@ -85,9 +93,19 @@ impl App {
         if self.video.sends_sound_raw() {
             return self.show_toast(6);
         }
-        (self.volume.level, self.volume.shown, self.volume.full) = (level, true, false);
+        (self.volume.level, self.volume.sent, self.volume.full) = (level, None, false);
         self.cx.sound.set_volume(level.value, &mut self.cx.prefs.settings.sound);
         self.video.set_volume(level);
+        self.show_volume();
+    }
+
+    pub(super) fn show_volume_sent(&mut self, key: Key) {
+        self.volume.sent = Some(key);
+        self.show_volume();
+    }
+
+    fn show_volume(&mut self) {
+        self.volume.shown = true;
         self.volume.timer.start(TimerMode::SingleShot, SHOWN, || with(App::hide_volume));
     }
 
@@ -119,6 +137,9 @@ impl App {
     /// Saved here rather than at each press, to spare the card.
     fn hide_volume(&mut self) {
         self.volume.shown = false;
+        if self.volume.sent.is_some() {
+            return;
+        }
         if let Err(e) = self.cx.prefs.save() {
             eprintln!("volume not saved: {e}");
         }
