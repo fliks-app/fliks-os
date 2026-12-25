@@ -906,7 +906,8 @@ fn a_film_reopens_on_the_version_last_watched() {
     };
     assert_eq!(opens(watched, film()), 9);
     assert_eq!(opens(watched, Request { file_id: Some(10), ..film() }), 10, "named wins");
-    assert_eq!(opens(watched, Request { start_at: Some(0.0), ..film() }), 10, "not asked");
+    assert_eq!(opens(watched, Request { start_at: Some(0.0), ..film() }), 9, "from the beginning too");
+    assert!(server.last("POST /api/stream/9/playback-info").0.contains("&startAt=0&"), "at the beginning");
     assert_eq!(opens(r#"{"positionSeconds":0,"completed":true,"mediaFileId":9}"#, film()), 10, "finished");
     assert_eq!(opens(r#"{"positionSeconds":30,"completed":false,"mediaFileId":99}"#, film()), 10, "gone");
     cleanup(&client);
