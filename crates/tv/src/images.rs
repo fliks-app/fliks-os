@@ -313,7 +313,11 @@ fn load(client: &Client, files: &Files, spec: &Spec, small: bool, most: u64) -> 
         let bytes = match kept {
             Some(bytes) => bytes,
             None => {
-                let bytes = Arc::new(client.image(&key.0, key.1).ok()?);
+                let bytes = match crate::tiles::read(url) {
+                    Some(tile) => tile.ok()?,
+                    None => client.image(&key.0, key.1).ok()?,
+                };
+                let bytes = Arc::new(bytes);
                 lock(files).put(key, bytes.clone(), bytes.len());
                 bytes
             }
@@ -331,7 +335,7 @@ fn load(client: &Client, files: &Files, spec: &Spec, small: bool, most: u64) -> 
 const SIDE: u32 = 8192;
 
 /// A picture too big for the board reads as none, rather than have the app killed.
-fn decode(bytes: &[u8], most: u64) -> Option<DynamicImage> {
+pub fn decode(bytes: &[u8], most: u64) -> Option<DynamicImage> {
     let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
     let mut limits = image::Limits::default();
     (limits.max_image_width, limits.max_image_height, limits.max_alloc) = (Some(SIDE), Some(SIDE), Some(most));

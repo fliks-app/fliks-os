@@ -10,6 +10,7 @@ mod recover;
 mod remote;
 mod sound;
 pub mod standby;
+mod tv_app;
 pub mod volume;
 
 use std::cell::RefCell;
@@ -192,6 +193,7 @@ pub fn start(
         started: Instant::now(),
         booting: false,
         standby,
+        tv_screen: Default::default(),
         battery: Default::default(),
         current: Default::default(),
         zone: String::new(),
@@ -375,6 +377,7 @@ pub struct App {
     /// The first real page is ready: the boot logo is on its way out.
     booting: bool,
     standby: standby::Standby,
+    tv_screen: tv_app::TvScreen,
     battery: battery::Battery,
     current: current::Watch,
     /// The time zone last applied.
@@ -790,6 +793,7 @@ impl App {
                     Cmd::Song(queue) => self.listen(queue, true),
                     Cmd::Music(act) => self.act(act),
                     Cmd::Restart(target) => self.launch(target, None, Load { at: Some(0.0), ..Load::default() }),
+                    Cmd::TvApp(id) => self.open_tv_app(id),
                     Cmd::Unavailable => self.show_toast(4),
                     Cmd::ActionFailed => self.show_toast(2),
                     Cmd::Partial => {
@@ -955,6 +959,9 @@ impl App {
     pub fn key(&mut self, key: Key) {
         self.cx.running = self.pressed.elapsed() < HELD;
         self.pressed = Instant::now();
+        if self.tv_app_key(key) {
+            return;
+        }
         // Before `wake`, which would spend it on the screen saver or the sleep notice.
         if key == Key::Power && !self.asleep() {
             self.used();

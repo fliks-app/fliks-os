@@ -41,7 +41,7 @@ const MOVE: Duration = Duration::from_secs(30);
 pub(crate) const SLEEP: u16 = 142;
 
 pub struct Standby {
-    cec: Cec,
+    pub(super) cec: Cec,
     pub(super) asleep: bool,
     /// Asleep because the TV went off: the TV coming back ends it.
     by_tv: bool,
@@ -172,6 +172,8 @@ impl App {
         let film = self.playing.as_ref().is_some_and(|s| s.runs()) && !self.standby.asleep && !self.video.position().paused;
         let music = heard(self.cx.music.as_ref().map(|m| m.music.position()));
         let (plays, film) = running(film, music);
+        // An update would take the TV back from its app.
+        let plays = plays || self.on_tv_app();
         let covers = self.may_cover();
         let standby = &mut self.standby;
         if film {
@@ -227,7 +229,7 @@ impl App {
     /// The saver never covers the setup, a sign-in code or a failure: without a paired remote,
     /// nothing would bring the picture back.
     fn may_cover(&mut self) -> bool {
-        self.signed_in() && self.nav.top_mut().is_some_and(|e| e.failure == 0 && e.page.screen() != Screen::Welcome)
+        !self.on_tv_app() && self.signed_in() && self.nav.top_mut().is_some_and(|e| e.failure == 0 && e.page.screen() != Screen::Welcome)
     }
 
     /// The first setup, or an update on its way: the box does not go to sleep by itself.
@@ -372,6 +374,7 @@ impl App {
     pub fn tv(&mut self, event: Event) {
         match event {
             Event::Standby => {
+                self.leave_tv_app();
                 if self.cx.prefs.settings.power.pause_with_tv {
                     self.pause_tv_music();
                     let top = self.nav.top_mut().map(|e| e.page.screen());
@@ -382,7 +385,10 @@ impl App {
                 // Even after "Sleep now": the TV coming back then wakes the box.
                 self.standby.by_tv = self.standby.asleep;
             }
-            Event::Selected => drop(self.wake()),
+            Event::Selected => {
+                self.leave_tv_app();
+                self.wake();
+            }
             Event::Left => {
                 if self.cx.prefs.settings.power.pause_with_tv && !self.standby.asleep {
                     self.pause_tv_music();
@@ -403,7 +409,11 @@ impl App {
             Event::Refused(key) => {
                 self.keep_tv_takes_volume(false);
                 self.standby.refused = true;
-                self.box_volume_key(key);
+                if self.on_tv_app() {
+                    self.press_on_tv(key);
+                } else {
+                    self.box_volume_key(key);
+                }
             }
         }
     }

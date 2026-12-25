@@ -1729,3 +1729,30 @@ msgstr "Aucun dossier partagé"
 
 msgid "No network disk found"
 msgstr "Aucun disque réseau trouvé"
+
+msgid "TV apps"
+msgstr "Applications de la TV"
+
+msgid "Open Netflix, YouTube… from Fliks. LG TVs only"
+msgstr "Ouvrir Netflix, YouTube… depuis Fliks. TV LG uniquement"
+
+msgid "Disconnect the TV"
+msgstr "Déconnecter la TV"
+
+msgid "Accept on the TV, with its own remote"
+msgstr "Acceptez sur la TV, avec sa télécommande"
+
+msgid "Not accepted on the TV"
+msgstr "Refusé sur la TV"
+
+msgid "The TV is not answering"
+msgstr "La TV ne répond pas"
+
+msgid "No LG TV found. It must be on the same network"
+msgstr "Aucune TV LG trouvée. Elle doit être sur le même réseau"
+
+msgid "Opening on the TV…"
+msgstr "Ouverture sur la TV…"
+
+msgid "Connect the TV again in the settings"
+msgstr "Reconnectez la TV dans les paramètres"

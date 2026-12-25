@@ -10,13 +10,13 @@ use std::time::{Duration, Instant};
 
 use fliks_system::audio;
 use fliks_system::bluetooth::{self as bt, Device, Kind, Step};
-use fliks_system::cec;
 use fliks_system::hosting::{Disk, Folder, Machine, NewShare, Own, Problem, Share};
 use fliks_system::input;
 use fliks_system::network::{self as net, Address, Connected, Ethernet, Ip, Link, Nearby, Security, Wifi};
 use fliks_system::remotes::{DeviceId, UserMaps};
 use fliks_system::storage::Storage;
 use fliks_system::updates::Updates;
+use fliks_system::{cec, webos};
 
 use super::{Abilities, System};
 
@@ -488,6 +488,36 @@ impl System for Fake {
 
     fn cec(&self) -> Arc<dyn cec::Adapter> {
         Arc::new(Tv)
+    }
+
+    fn find_tvs(&self) -> Vec<webos::Tv> {
+        thread::sleep(self.delay);
+        vec![webos::Tv { id: "fake".into(), name: "LG OLED48".into(), address: "192.0.2.8".into(), key: String::new() }]
+    }
+
+    fn pair_tv(&self, tv: &webos::Tv) -> webos::Result<(webos::Tv, Vec<webos::TvApp>)> {
+        thread::sleep(self.delay);
+        self.tv_apps(&webos::Tv { key: "fake".into(), ..tv.clone() })
+    }
+
+    fn tv_apps(&self, tv: &webos::Tv) -> webos::Result<(webos::Tv, Vec<webos::TvApp>)> {
+        let app = |(n, title): (u32, &str)| webos::TvApp {
+            id: format!("fake.{n}"),
+            title: title.into(),
+            color: format!("#{:06x}", 0x33_55_77 * n),
+            icon: String::new(),
+        };
+        Ok((tv.clone(), (1..).zip(["Channels", "Films", "Replay", "Sport", "Kids", "Radio", "News"]).map(app).collect()))
+    }
+
+    fn tv_icon(&self, _tv: &webos::Tv, _app: &webos::TvApp) -> Option<Vec<u8>> {
+        let mut icon = std::io::Cursor::new(Vec::new());
+        let dot = image::RgbaImage::from_fn(130, 130, |x, y| {
+            let inside = (x as i32 - 65).pow(2) + (y as i32 - 65).pow(2) < 2500;
+            image::Rgba([255, 255, 255, if inside { 255 } else { 0 }])
+        });
+        dot.write_to(&mut icon, image::ImageFormat::Png).ok()?;
+        Some(icon.into_inner())
     }
 
     fn restart(&self) -> bool {

@@ -36,7 +36,7 @@ export enum Title {
     next-episode, skip-intro, skip-credits, still-watching,
     replay-subtitles, hide-spoilers,
     // power
-    off, screen-saver, sleep-idle, pause-with-tv, wake-tv, tv-volume,
+    off, screen-saver, sleep-idle, pause-with-tv, wake-tv, tv-volume, tv-apps,
     // system
     time-zone, check-now, update-now, try-again, automatic-updates, channel, box-restarts,
     up-to-date, update-available, update-checking, update-ready, update-refused, update-no-source,
@@ -54,7 +54,7 @@ export struct Row {
     key: RemoteKey,
 }
 
-export enum Btn { none, connect, forget, rename, cancel, other-network, advanced, add-device, sign-out, learn, done, search-again, continue, apply, reset-buttons, undo, standby, restart, yes, no }
+export enum Btn { none, connect, forget, rename, cancel, other-network, advanced, add-device, sign-out, learn, done, search-again, continue, apply, reset-buttons, undo, standby, restart, yes, no, disconnect-tv }
 export struct SheetButton { label: Btn, focused: bool }
 
 // Static titles of rows and pages; `text` wins when it holds a name.
@@ -189,6 +189,7 @@ export global TitleText {
             : title == Title.pause-with-tv ? @tr("Pause when the TV turns off")
             : title == Title.wake-tv ? @tr("Turn the TV on and off with the box")
             : title == Title.tv-volume ? @tr("Control the TV's volume")
+            : title == Title.tv-apps ? @tr("TV apps")
             // system
             : title == Title.time-zone ? @tr("Time zone")
             : title == Title.check-now ? @tr("Check for updates")
@@ -249,6 +250,7 @@ export global RowHint {
             : title == Title.pause-with-tv ? @tr("Also when you switch input. With the TV off, the box sleeps too")
             : title == Title.wake-tv ? @tr("When you wake the box and when you put it to sleep")
             : title == Title.tv-volume ? @tr("The volume buttons act on the TV, no longer on the box")
+            : title == Title.tv-apps ? @tr("Open Netflix, YouTube… from Fliks. LG TVs only")
             : title == Title.automatic-updates ? @tr("Installed once the box has not been used for 2 h")
             : title == Title.channel ? @tr("Less tested versions, sometimes with faults")
             : "";
@@ -479,6 +481,7 @@ export component Sheet inherits Rectangle {
             icon: @image-url("../icons/plus.svg");
             text: button.label == Btn.connect ? @tr("Connect")
                 : button.label == Btn.forget ? @tr("Forget")
+                : button.label == Btn.disconnect-tv ? @tr("Disconnect the TV")
                 : button.label == Btn.rename ? @tr("Rename")
                 : button.label == Btn.cancel ? @tr("Cancel")
                 : button.label == Btn.other-network ? @tr("Hidden network")
