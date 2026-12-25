@@ -61,7 +61,7 @@ impl Spec {
             w if w <= thumb => "thumb",
             w if w <= 780 => "medium",
             // 1280 wide; a server without it gives the original.
-            _ if matches!(self.fit, Fit::Backdrop | Fit::Faint) => "large",
+            _ if matches!(self.fit, Fit::Backdrop | Fit::Faint | Fit::Cover(0)) => "large",
             _ => "full",
         }
     }
