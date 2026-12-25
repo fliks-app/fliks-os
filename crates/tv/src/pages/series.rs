@@ -225,7 +225,10 @@ impl SeriesPage {
             }
             Key::Ok => self.play((self.season, self.episodes.row()), cx),
             _ => {
-                self.episodes.press(key);
+                match key {
+                    Key::Rewind | Key::Forward => self.episodes.jump(key, EPISODES),
+                    _ => self.episodes.press(key),
+                };
                 self.first = scroll(self.first, self.episodes.row(), EPISODES);
             }
         }

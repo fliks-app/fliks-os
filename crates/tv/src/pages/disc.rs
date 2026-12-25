@@ -8,11 +8,13 @@ use slint::ComponentHandle;
 use super::{Cmd, Cx, Page};
 use crate::draw;
 use crate::images::Spec;
-use crate::songs::{Line, SongList};
+use crate::songs::{Line, SongList, WITH_COVER};
 use crate::{AppWindow, Card, DiscData, Screen};
 
 /// The height the songs have.
 const ROOM: f32 = 900.0;
+/// The songs that fit in it.
+const SHOWN: usize = (ROOM / WITH_COVER) as usize;
 
 /// An album, or a playlist.
 pub struct DiscPage {
@@ -131,6 +133,8 @@ impl DiscPage {
             Key::Up if self.on_songs => self.at -= 1,
             Key::Down if self.on_songs => self.at = (self.at + 1).min(self.tracks.len() - 1),
             Key::Down => self.on_songs = true,
+            Key::Rewind if self.on_songs => self.at = self.at.saturating_sub(SHOWN),
+            Key::Forward if self.on_songs => self.at = (self.at + SHOWN).min(self.tracks.len() - 1),
             Key::Left if self.on_songs => self.on_songs = false,
             Key::Left => self.button = self.button.saturating_sub(1),
             Key::Right if self.button < last && !self.on_songs => self.button += 1,
@@ -258,6 +262,18 @@ mod tests {
         let on = |disc| Row { disc, ..Row::of_playlist(Song::default()) };
         assert_eq!(discs(&[on(1), on(1), on(2), on(2), on(3)]), [0, 2, 4]);
         assert!(discs(&[on(1), on(1)]).is_empty() && discs(&[]).is_empty());
+    }
+
+    #[test]
+    fn rewind_and_forward_move_by_a_screen_of_songs() {
+        let mut page = DiscPage::new(0, true, String::new(), String::new(), None);
+        page.set((0..20).map(|_| Row::of_playlist(Song::default())).collect());
+        let mut press = |key| {
+            page.move_to(key);
+            page.at
+        };
+        press(Key::Down);
+        assert_eq!([Key::Forward, Key::Forward, Key::Forward, Key::Rewind].map(&mut press), [SHOWN, 2 * SHOWN, 19, 19 - SHOWN]);
     }
 
     #[test]
