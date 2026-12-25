@@ -202,8 +202,8 @@ impl Drop for Approval {
 #[derive(Debug)]
 struct Local {
     ask: fn(&str) -> Option<Ipv4Addr>,
-    /// The last answer, kept a minute: a page opens many connections at once, which wait for one question.
-    kept: Mutex<Option<(String, Ipv4Addr, Instant)>>,
+    /// The last answer: a page opens many connections at once, which wait for one question.
+    kept: Mutex<Option<(String, Option<Ipv4Addr>, Instant)>>,
 }
 
 impl Local {
@@ -218,13 +218,14 @@ impl Local {
         let mut kept = lock(&self.kept);
         if let Some((name, address, at)) = kept.as_ref()
             && name == host
-            && at.elapsed() < Duration::from_secs(60)
+            // No answer is asked again sooner: a server just turned on.
+            && at.elapsed() < Duration::from_secs(if address.is_some() { 60 } else { 5 })
         {
-            return Some(*address);
+            return *address;
         }
-        let address = (self.ask)(host)?;
+        let address = (self.ask)(host);
         *kept = Some((host.into(), address, Instant::now()));
-        Some(address)
+        address
     }
 
     /// The server as a program that looks names up itself can open it; `https` stays by name, as its certificate is.
