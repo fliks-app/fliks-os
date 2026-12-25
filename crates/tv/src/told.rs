@@ -46,7 +46,8 @@ pub fn state(sys: &dyn System) -> BoxState {
         update_reason,
         power: Some(sys.current().dropped.is_some()),
         card: Some(health::card().name()),
-        disk_full: full(&sys.disks()),
+        // Asking for the disks starts the storage service, which a box that hosts nothing does not run.
+        disk_full: sys.holds_server().then(|| full(&sys.disks())).flatten(),
         remote_battery: sys.bluetooth().ok().and_then(|s| battery(&s.devices)),
     }
 }
@@ -56,6 +57,13 @@ mod tests {
     use fliks_system::updates::Tried;
 
     use super::*;
+    use crate::system::Fake;
+
+    #[test]
+    fn a_box_that_hosts_nothing_is_not_asked_for_its_disks() {
+        // The fake has a mounted disk, and no server.
+        assert_eq!(state(&Fake::new("", std::time::Duration::ZERO)).disk_full, None);
+    }
 
     #[test]
     fn an_update_gone_back_from_wins_over_one_on_offer() {
