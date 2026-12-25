@@ -83,7 +83,7 @@ pub struct Share {
     /// Where it is on that machine.
     pub path: String,
     pub mounted: bool,
-    /// Why it is not there: `denied`, `not-found`, `unreachable`, `unsupported` or `failed`.
+    /// Why it is not there: `denied`, `not-found`, `unreachable`, `other-device`, `unsupported` or `failed`.
     pub problem: String,
 }
 
@@ -172,6 +172,11 @@ pub fn add_share(share: &NewShare) -> Result<(), Problem> {
     let NewShare { host, path, user, password, nfs } = share;
     let kind = if *nfs { "nfs" } else { "smb" };
     call("AddShare", &(share.name(), kind, host, path, user, password, false))
+}
+
+/// Takes the machine that now answers at this folder's address. Waits on the network.
+pub fn accept_share(name: &str) -> Result<(), Problem> {
+    call("AcceptShare", &name)
 }
 
 pub fn remove_share(name: &str) -> Result<(), Problem> {

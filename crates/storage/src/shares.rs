@@ -2,7 +2,7 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 use std::time::Duration;
@@ -27,9 +27,39 @@ pub struct Share {
     pub writable: bool,
     /// The hardware address of the machine it was last mounted from, empty when unknown.
     pub mac: String,
+    /// The name that machine announced when the folder was added, empty when unknown.
+    pub machine: String,
 }
 
 impl Share {
+    /// Without what is known of its machine: whoever answers there is taken.
+    pub fn anyone(&self) -> Self {
+        Self { mac: String::new(), machine: String::new(), ..self.clone() }
+    }
+
+    /// Where the kept machine may be now: the machines of its name, or what its own name leads to.
+    pub fn hosts(&self, machines: &[find::Machine]) -> Vec<String> {
+        if self.host.parse::<Ipv4Addr>().is_err() {
+            return vec![self.host.clone()];
+        }
+        let named = |m: &&find::Machine| self.machine.is_empty() || m.name.eq_ignore_ascii_case(&self.machine);
+        machines.iter().filter(named).map(|m| m.address.clone()).collect()
+    }
+
+    /// Whether the kept machine answers there, and it is not at `from`.
+    pub fn is_at(&self, from: Option<IpAddr>) -> bool {
+        self.reach().is_ok_and(|(there, _)| Some(there) != from && !self.mac.is_empty() && mac_at(there) == self.mac)
+    }
+
+    /// Whether this folder's service answers at `address`.
+    pub fn answers(&self, address: IpAddr) -> bool {
+        TcpStream::connect_timeout(&SocketAddr::new(address, self.port()), PATIENCE).is_ok()
+    }
+
+    fn port(&self) -> u16 {
+        if self.kind == "nfs" { 2049 } else { 445 }
+    }
+
     /// The same folder of the same machine, whatever its name here.
     pub fn same_folder(&self, other: &Self) -> bool {
         self.host.eq_ignore_ascii_case(&other.host) && self.path.trim_matches('/') == other.path.trim_matches('/')
@@ -65,7 +95,7 @@ impl Share {
 
     /// The address that answers, and ours as it sees it. Quick, where the kernel would wait much longer.
     fn reach(&self) -> Result<(IpAddr, IpAddr), Error> {
-        let port = if self.kind == "nfs" { 2049 } else { 445 };
+        let port = self.port();
         let found = (self.host.as_str(), port).to_socket_addrs().map(Iterator::collect::<Vec<_>>);
         let addresses = found.or_else(|e| {
             let local = self.host.to_ascii_lowercase().ends_with(".local");
@@ -74,7 +104,7 @@ impl Share {
         })?;
         addresses
             .into_iter()
-            .filter_map(|address| TcpStream::connect_timeout(&address, Duration::from_secs(3)).ok())
+            .filter_map(|address| TcpStream::connect_timeout(&address, PATIENCE).ok())
             .find_map(|stream| Some((stream.peer_addr().ok()?.ip(), stream.local_addr().ok()?.ip())))
             .ok_or_else(|| Error::Unreachable("no answer".into()))
     }
@@ -83,12 +113,9 @@ impl Share {
     pub fn mount(&self, folder: &Path, gid: &str) -> Result<String, Error> {
         let target = &folder.join(&self.name);
         let (there, here) = self.reach()?;
-        let mac = match there {
-            IpAddr::V4(ip) => mac_of(ip).unwrap_or_default(),
-            IpAddr::V6(_) => String::new(),
-        };
+        let mac = mac_at(there);
         if !self.may_answer(&mac) {
-            return Err(Error::Unreachable("another machine at this address".into()));
+            return Err(Error::OtherDevice("another machine at this address".into()));
         }
         let (there, here) = (there.to_string(), here.to_string());
         if self.kind == "nfs" {
@@ -118,8 +145,9 @@ impl Share {
         attach("cifs", &options, self.writable, target).map_err(reason).map(|()| mac)
     }
 
+    /// An address that cannot be read is unknown, not another.
     fn may_answer(&self, mac: &str) -> bool {
-        self.mac.is_empty() || self.mac == mac
+        self.mac.is_empty() || mac.is_empty() || self.mac == mac
     }
 
     fn nfs(&self, there: &str, here: &str, target: &Path) -> Result<(), Error> {
@@ -148,8 +176,9 @@ impl Share {
     }
 
     fn to_text(&self) -> String {
-        let Self { kind, host, path, user, password, writable, mac, .. } = self;
-        format!("kind={kind}\nhost={host}\npath={path}\nuser={user}\npassword={password}\nwritable={writable}\nmac={mac}\n")
+        let Self { kind, host, path, user, password, writable, mac, machine, .. } = self;
+        let text = format!("kind={kind}\nhost={host}\npath={path}\nuser={user}\npassword={password}\nwritable={writable}\n");
+        format!("{text}mac={mac}\nmachine={machine}\n")
     }
 
     fn from_text(name: &str, text: &str) -> Self {
@@ -163,6 +192,7 @@ impl Share {
             password: get("password"),
             writable: get("writable") == "true",
             mac: get("mac"),
+            machine: get("machine"),
         }
     }
 
@@ -175,6 +205,15 @@ impl Share {
         file.sync_all()?;
         fs::rename(new, folder.join(&self.name))?;
         File::open(folder)?.sync_all()
+    }
+}
+
+const PATIENCE: Duration = Duration::from_secs(3);
+
+fn mac_at(address: IpAddr) -> String {
+    match address {
+        IpAddr::V4(ip) => mac_of(ip).unwrap_or_default(),
+        IpAddr::V6(_) => String::new(),
     }
 }
 
@@ -272,7 +311,17 @@ mod tests {
     #[test]
     fn the_password_goes_to_the_kept_machine_only() {
         let known = Share { mac: "aa".into(), ..share("smb", "nas", "films") };
-        assert!(known.may_answer("aa") && !known.may_answer("bb") && !known.may_answer(""));
+        assert!(known.may_answer("aa") && !known.may_answer("bb"));
+        assert!(known.may_answer(""), "unreadable is not another");
         assert!(share("smb", "nas", "films").may_answer("bb"), "nothing known yet");
+    }
+
+    #[test]
+    fn a_moved_machine_is_searched_by_its_name() {
+        let found = [("192.0.2.7", "NAS"), ("192.0.2.8", "PC")].map(|(a, n)| find::Machine { address: a.into(), name: n.into() });
+        let kept = Share { machine: "nas".into(), ..share("smb", "192.0.2.5", "films") };
+        assert_eq!(kept.hosts(&found), ["192.0.2.7"]);
+        assert_eq!(kept.anyone().hosts(&found), ["192.0.2.7", "192.0.2.8"], "no name kept: any of them");
+        assert_eq!(share("smb", "nas.local", "films").hosts(&found), ["nas.local"]);
     }
 }

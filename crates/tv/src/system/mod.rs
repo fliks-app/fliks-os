@@ -146,6 +146,9 @@ pub trait System: Send + Sync {
     fn add_share(&self, _share: &NewShare) -> Result<(), Problem> {
         Err(Problem::Failed)
     }
+    fn accept_share(&self, _name: &str) -> Result<(), Problem> {
+        Err(Problem::Failed)
+    }
     fn remove_share(&self, _name: &str) -> Result<(), Problem> {
         Err(Problem::Failed)
     }

@@ -7,10 +7,11 @@ mod mount;
 mod server;
 mod shares;
 
+use std::cell::LazyCell;
 use std::collections::HashMap;
 use std::fs::{self, Permissions};
 use std::io;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -47,6 +48,8 @@ pub enum Error {
     /// Wrong user or password, or no right to this folder.
     Denied(String),
     Unreachable(String),
+    /// Another machine than the kept one answers at that address.
+    OtherDevice(String),
     /// The NAS only speaks a version that is too old.
     Unsupported(String),
     Failed(String),
@@ -75,7 +78,7 @@ struct ShareState {
     user: String,
     mounted: bool,
     writable: bool,
-    /// Empty, `denied`, `not-found`, `unreachable`, `unsupported` or `failed`.
+    /// Empty, `denied`, `not-found`, `unreachable`, `other-device`, `unsupported` or `failed`.
     problem: String,
 }
 
@@ -127,8 +130,6 @@ struct Storage {
     usb: Place,
     net: Place,
     gid: String,
-    /// When the network was last searched for a folder's machine.
-    searched: Mutex<Option<Instant>>,
 }
 
 impl Storage {
@@ -138,13 +139,7 @@ impl Storage {
         let server = PathBuf::from("/data/server");
         // Tried again at the next start: the disks must not wait for it.
         let _ = server::clear(&server).inspect_err(|error| eprintln!("deleted server: {error}"));
-        Ok(Self {
-            server,
-            usb: Place::new("/media/usb", gid)?,
-            net: Place::new("/media/net", gid)?,
-            gid: gid.into(),
-            searched: Mutex::default(),
-        })
+        Ok(Self { server, usb: Place::new("/media/usb", gid)?, net: Place::new("/media/net", gid)?, gid: gid.into() })
     }
 
     fn shares(&self) -> PathBuf {
@@ -189,20 +184,30 @@ impl Storage {
         }
     }
 
-    /// Tries the folders that are not there. Says whether some are still awaited.
+    /// Tries the folders that are not there and follows those whose machine moved. Says whether some are still awaited.
     fn retry(&self) -> bool {
         let mut waiting = false;
+        // One search of the network serves every folder that waits.
+        let machines = LazyCell::new(find::machines);
         for share in shares::all(&self.shares()) {
             let _work = lock(&self.net.work);
             // Removed meanwhile, or refused: many NAS lock the account after a few wrong passwords.
             let left = !self.shares().join(&share.name).exists();
-            if left || self.net.mount(&share.name).is_some() || self.net.problem(&share.name) == Some("denied") {
+            if left || self.net.problem(&share.name) == Some("denied") {
                 continue;
             }
-            let done = share.mount(&self.net.folder, &self.gid);
-            let done = match done {
-                Err(Error::Unreachable(why)) => self.moved(&share).ok_or(Error::Unreachable(why)),
-                done => done.map(|mac| (share.clone(), mac)),
+            let done = match self.net.mount(&share.name) {
+                // Never let go for silence alone: the server would see an empty folder.
+                Some(mount) => {
+                    let Some(from) = mount.address.filter(|&from| !share.answers(from)) else { continue };
+                    let Some(there) = self.elsewhere(&share, Some(from), &machines) else {
+                        waiting = true;
+                        continue;
+                    };
+                    let _ = mount::detach(&mount.target, true);
+                    self.attach(there)
+                }
+                None => self.reconnect(&share, &machines),
             };
             let problem = done.map(|(share, mac)| self.keep(share, mac)).map_err(|error| (problem(&error), error));
             let news = self.net.set_problem(&share.name, problem.as_ref().err().map(|(name, _)| *name));
@@ -216,28 +221,38 @@ impl Storage {
         waiting
     }
 
-    /// A NAS that changed address: only the machine with the same hardware address is given the password.
-    fn moved(&self, share: &Share) -> Option<(Share, String)> {
-        if share.mac.is_empty() || share.host.parse::<Ipv4Addr>().is_err() {
+    fn attach(&self, share: Share) -> Result<(Share, String), Error> {
+        share.mount(&self.net.folder, &self.gid).map(|mac| (share, mac))
+    }
+
+    /// Mounts a folder that is not there, at its machine's new address if it moved.
+    fn reconnect(&self, share: &Share, machines: &[find::Machine]) -> Result<(Share, String), Error> {
+        let error = match self.attach(share.clone()) {
+            Err(error @ (Error::Unreachable(_) | Error::OtherDevice(_))) => error,
+            done => return done,
+        };
+        match self.elsewhere(share, None, machines) {
+            Some(there) => self.attach(there),
+            // Without a password there is nothing to protect.
+            None if share.password.is_empty() && matches!(error, Error::OtherDevice(_)) => self.attach(share.anyone()),
+            None => Err(error),
+        }
+    }
+
+    /// The folder where the kept machine answers now, other than at `from`.
+    fn elsewhere(&self, share: &Share, from: Option<IpAddr>, machines: &[find::Machine]) -> Option<Share> {
+        if share.mac.is_empty() {
             return None;
         }
-        let mut searched = lock(&self.searched);
-        if searched.is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
-            return None;
-        }
-        *searched = Some(Instant::now());
-        drop(searched);
-        find::machines().into_iter().filter(|a| *a != share.host).find_map(|host| {
-            let there = Share { host, ..share.clone() };
-            let mac = there.mount(&self.net.folder, &self.gid).ok()?;
-            Some((there, mac))
-        })
+        share.hosts(machines).into_iter().map(|host| Share { host, ..share.clone() }).find(|there| there.is_at(from))
     }
 
     /// Saved once it has worked, when its machine or address is news.
     fn keep(&self, share: Share, mac: String) {
+        // Unreadable this time: what is known stays.
+        let mac = if mac.is_empty() { share.mac.clone() } else { mac };
         let kept = shares::all(&self.shares()).into_iter().find(|s| s.name == share.name);
-        if kept.is_some_and(|k| k.host != share.host || k.mac != mac)
+        if kept.is_some_and(|k| k.host != share.host || k.mac != mac || k.machine != share.machine)
             && let Err(error) = (Share { mac, ..share }).save(&self.shares())
         {
             eprintln!("share not saved: {error}");
@@ -340,11 +355,27 @@ impl Storage {
         }
         share.name = Share::free_name(&share.name, &others);
         share.mac = share.mount(&self.net.folder, &self.gid)?;
+        share.machine = announced(&share.host);
         self.net.set_problem(&share.name, None);
         share.save(&self.shares()).map_err(|error| {
             let _ = mount::detach(&self.net.folder.join(&share.name), true);
             failed(error)
         })
+    }
+
+    /// The user's yes to the machine that answers at the folder's address now.
+    fn accept_share(&self, name: &str) -> Result<(), Error> {
+        let _work = lock(&self.net.work);
+        let share = shares::all(&self.shares()).into_iter().find(|share| share.name == name);
+        let share = share.ok_or_else(|| Error::NotFound("share".into()))?.anyone();
+        if self.net.mount(&share.name).is_some() {
+            return Ok(());
+        }
+        let (mut share, mac) = self.attach(share)?;
+        share.machine = announced(&share.host);
+        self.net.set_problem(&share.name, None);
+        self.keep(share, mac);
+        Ok(())
     }
 
     fn remove_share(&self, name: &str) -> Result<(), Error> {
@@ -383,9 +414,18 @@ fn problem(error: &Error) -> &'static str {
         Error::Denied(_) => "denied",
         Error::NotFound(_) => "not-found",
         Error::Unreachable(_) => "unreachable",
+        Error::OtherDevice(_) => "other-device",
         Error::Unsupported(_) => "unsupported",
         _ => "failed",
     }
+}
+
+/// The name the machine at this address announces, to know it again when it moves.
+fn announced(host: &str) -> String {
+    if host.parse::<Ipv4Addr>().is_err() {
+        return String::new();
+    }
+    find::machines().into_iter().find(|m| m.address == host).map(|m| m.name).unwrap_or_default()
 }
 
 /// Nobody plays anything from the box's own server, and it said so.
@@ -440,7 +480,11 @@ impl Bus {
         password: String,
         writable: bool,
     ) -> Result<(), Error> {
-        self.work(move |storage| storage.add_share(Share { name, kind, host, path, user, password, writable, mac: String::new() })).await
+        self.work(move |storage| storage.add_share(Share { name, kind, host, path, user, password, writable, ..Share::default() })).await
+    }
+
+    async fn accept_share(&self, name: String) -> Result<(), Error> {
+        self.work(move |storage| storage.accept_share(&name)).await
     }
 
     async fn remove_share(&self, name: String) -> Result<(), Error> {
@@ -475,10 +519,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (nas, signal) = (storage.clone(), bus.clone());
     thread::spawn(move || {
         let mut before = nas.share_states();
+        let mut wait = 0;
         loop {
             let waiting = nas.retry();
             changed(&signal, &mut before, nas.share_states());
-            thread::sleep(Duration::from_secs(if waiting { 15 } else { 60 }));
+            // A folder that stays away is tried less and less often.
+            wait = if waiting { (wait * 2).clamp(15, 120) } else { 0 };
+            thread::sleep(Duration::from_secs(if waiting { wait } else { 60 }));
         }
     });
 
