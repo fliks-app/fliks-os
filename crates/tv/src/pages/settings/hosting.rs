@@ -5,7 +5,7 @@ use fliks_system::updates::State;
 
 use super::run;
 use super::server::Server;
-use crate::pages::{ChoicePage, Cmd, Cx, HostPage, ProofPage, SharesPage};
+use crate::pages::{ChoicePage, Cmd, Cx, HostPage, ProofPage, SharesPage, proof_for};
 use crate::sheet::row;
 use crate::system::System;
 use crate::{Head, Note, Row, RowIcon, RowKind, Sub, Title, notes};
@@ -15,6 +15,8 @@ pub enum Item {
     Install,
     On,
     Web,
+    /// Whether the password is asked.
+    AskPassword,
     Disk(String),
     Share(String),
     AddShare,
@@ -31,7 +33,8 @@ enum Asking {
     /// A folder where another machine answers now.
     Other(String),
     Delete,
-    // These three wait for the password.
+    // These four wait for the password.
+    Unlock,
     Off,
     Write(String),
     Destroy,
@@ -97,7 +100,7 @@ impl Hosting {
         if own.on {
             all.push(Item::Web);
         }
-        all.push(Item::Delete);
+        all.extend([Item::AskPassword, Item::Delete]);
         all.extend(self.seen.disks.iter().map(|d| Item::Disk(d.name.clone())));
         all.extend(self.seen.shares.iter().map(|s| Item::Share(s.name.clone())));
         all.push(Item::AddShare);
@@ -147,6 +150,11 @@ impl Hosting {
             cx,
             move || (sys.delete_server() || gone(sys.own_server().as_ref())) && client.leave(hosting::URL).is_ok(),
             move |pane: &mut Server, cx, done| {
+                if done {
+                    // The next server is guarded again.
+                    cx.prefs.settings.without_password = false;
+                    cx.save_prefs();
+                }
                 pane.hosting.doing = false;
                 pane.hosting.note = if done { Note::None } else { Note::Failed };
                 pane.hosting.refresh(cx);
@@ -167,6 +175,15 @@ impl Hosting {
             Item::Install | Item::Web => cx.cmds.push(Cmd::Open(Box::new(HostPage::from_settings()))),
             Item::On if self.seen.own.as_ref().is_some_and(|o| o.on) => self.prove(Asking::Off, cx),
             Item::On => self.host(true, cx),
+            Item::AskPassword if cx.prefs.settings.without_password => {
+                cx.prefs.settings.without_password = false;
+                cx.save_prefs();
+            }
+            // Turned off only with a password the server has checked.
+            Item::AskPassword => {
+                self.asking = Asking::Unlock;
+                cx.cmds.push(Cmd::Open(Box::new(ProofPage::new(Cmd::Proven).strict())));
+            }
             Item::Disk(name) => {
                 let Some(disk) = self.seen.disks.iter().find(|d| d.name == *name).cloned() else { return };
                 if !disk.mounted {
@@ -202,11 +219,15 @@ impl Hosting {
 
     fn prove(&mut self, asking: Asking, cx: &mut Cx) {
         self.asking = asking;
-        cx.cmds.push(Cmd::Open(Box::new(ProofPage::new(Cmd::Proven))));
+        cx.cmds.push(proof_for(cx.prefs.settings.without_password, Cmd::Proven));
     }
 
     pub fn proven(&mut self, cx: &mut Cx) {
         match std::mem::take(&mut self.asking) {
+            Asking::Unlock => {
+                cx.prefs.settings.without_password = true;
+                cx.save_prefs();
+            }
             Asking::Off => self.host(false, cx),
             Asking::Write(name) => self.act(cx, Note::Saved, move |sys| sys.set_writable(&name, true)),
             Asking::Destroy => self.delete(cx),
@@ -239,7 +260,8 @@ impl Hosting {
         Some(Row { kind: RowKind::Header, head: first, ..row() })
     }
 
-    pub fn row(&self, item: &Item) -> Row {
+    /// `asks`: the password is asked before what destroys the library.
+    pub fn row(&self, item: &Item, asks: bool) -> Row {
         match item {
             Item::Install => Row { icon: RowIcon::Server, title: Title::PlaceHere, chevron: true, ..row() },
             Item::On => {
@@ -254,6 +276,9 @@ impl Hosting {
                 Row { icon: RowIcon::Server, title: Title::Server, sub, switch: true, on, ..row() }
             }
             Item::Web => Row { icon: RowIcon::Address, title: Title::WebPage, chevron: true, ..row() },
+            Item::AskPassword => {
+                Row { icon: RowIcon::Server, title: Title::AskPassword, sub: Sub::ForPassword, switch: true, on: asks, ..row() }
+            }
             Item::Disk(name) => {
                 let Some(disk) = self.seen.disks.iter().find(|d| d.name == *name) else { return row() };
                 let label = if disk.label.is_empty() { &disk.name } else { &disk.label };
@@ -302,8 +327,10 @@ mod tests {
         assert_eq!(Hosting::default().items(false, false), []);
         assert_eq!(hosting(false, false, None).items(false, false), [Item::Install]);
         let disk = Item::Disk("Films-1".into());
-        assert_eq!(hosting(true, false, None).items(true, true), [Item::On, Item::Delete, disk.clone(), Item::AddShare]);
-        assert_eq!(hosting(true, true, Some(false)).items(true, true), [Item::On, Item::Web, Item::Delete, disk, Item::AddShare]);
+        let off = [Item::On, Item::AskPassword, Item::Delete, disk.clone(), Item::AddShare];
+        assert_eq!(hosting(true, false, None).items(true, true), off);
+        let on = [Item::On, Item::Web, Item::AskPassword, Item::Delete, disk, Item::AddShare];
+        assert_eq!(hosting(true, true, Some(false)).items(true, true), on);
     }
 
     #[test]

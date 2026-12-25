@@ -117,6 +117,8 @@ pub struct Nearby {
     pub security: Security,
     pub known: bool,
     pub connected: bool,
+    /// Saved and not in range: listed so that it can be forgotten.
+    pub away: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,6 +138,8 @@ pub enum Error {
     Cancelled,
     /// No NetworkManager, or no such network device.
     Unavailable,
+    /// Saving a new password for the network in use would cut it.
+    InUse,
     /// Anything else, as the D-Bus error name.
     Bus(String),
 }
@@ -242,7 +246,7 @@ impl Network {
         let (path, _) = device(&objects, Link::Wifi).ok_or(Error::Unavailable)?;
         let wireless = objects.get(path, WIRELESS).ok_or(Error::Unavailable)?;
         let current = object(wireless, "ActiveAccessPoint").and_then(|p| Some(bytes(objects.get(&p, AP)?, "Ssid")));
-        let known: Vec<Vec<u8>> = self.profiles()?.into_iter().filter_map(|(_, s)| wifi_ssid(&s)).collect();
+        let saved: Vec<_> = self.profiles()?.into_iter().filter_map(|(_, s)| Some((wifi_ssid(&s)?, s))).collect();
         let mut found = HashMap::<Vec<u8>, Nearby>::new();
         for (_, ap) in access_points(&objects, wireless) {
             let ssid = bytes(ap, "Ssid");
@@ -252,15 +256,21 @@ impl Network {
             }
             let nearby = Nearby {
                 security: security(ap),
-                known: known.contains(&ssid),
+                known: saved.iter().any(|(s, _)| *s == ssid),
                 connected: current.as_ref() == Some(&ssid),
+                away: false,
                 ssid: ssid.clone(),
                 signal,
             };
             found.insert(ssid, nearby);
         }
+        for (ssid, settings) in saved {
+            let security = if settings.contains_key("802-11-wireless-security") { Security::Wpa2 } else { Security::Open };
+            let away = Nearby { ssid: ssid.clone(), signal: 0, security, known: true, connected: false, away: true };
+            found.entry(ssid).or_insert(away);
+        }
         let mut list: Vec<_> = found.into_values().collect();
-        list.sort_by(|a, b| b.signal.cmp(&a.signal).then_with(|| a.ssid.cmp(&b.ssid)));
+        list.sort_by(|a, b| a.away.cmp(&b.away).then(b.signal.cmp(&a.signal)).then_with(|| a.ssid.cmp(&b.ssid)));
         Ok(list)
     }
 
@@ -367,7 +377,7 @@ impl Network {
         let in_use = active_profile(&objects, device_props);
         let known: Vec<_> = self.profiles()?.into_iter().filter(|(_, s)| wifi_ssid(s).as_deref() == Some(ssid)).collect();
         if known.iter().any(|(path, _)| Some(path) == in_use.as_ref()) {
-            return Ok(());
+            return Err(Error::InUse);
         }
         let ipv4 = known.first().and_then(|(_, s)| s.get("ipv4"));
         let settings = wifi_settings(ssid, security, password, true, ipv4)?;

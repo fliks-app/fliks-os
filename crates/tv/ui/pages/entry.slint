@@ -16,8 +16,11 @@ export global EntryData {
     in property <bool> secret;
     in property <bool> revealed;
     in property <bool> reveal-focused;
-    // 0 continue, 1 connect, 2 save, 3 cancel
+    // 0 continue, 1 connect, 2 save, 3 cancel, 4 try again
     in property <int> submit;
+    // "Other account", beside the field.
+    in property <bool> other;
+    in property <bool> other-focused;
 }
 
 export component EntryPage inherits Rectangle {
@@ -40,12 +43,18 @@ export component EntryPage inherits Rectangle {
         text: EntryData.revealed ? @tr("Hide") : @tr("Show");
         focused: EntryData.reveal-focused;
     }
+    if EntryData.typing && EntryData.other: Button {
+        x: (parent.width - 900px) / 2 - self.width - 20px;
+        y: 324px;
+        text: @tr("Other account");
+        focused: EntryData.other-focused;
+    }
     StatusLine { x: 96px; y: 432px; width: parent.width - 192px; horizontal-alignment: center; note: EntryData.note; }
     if EntryData.typing: KeyboardLine { x: Theme.page-margin; y: 500px; width: parent.width - 2 * Theme.page-margin; }
     Button {
         x: (parent.width - self.width) / 2;
         y: EntryData.typing ? 800px : 560px;
-        text: EntryData.submit == 1 ? @tr("Connect") : EntryData.submit == 2 ? @tr("Save") : EntryData.submit == 3 ? @tr("Cancel") : @tr("Continue");
+        text: EntryData.submit == 1 ? @tr("Connect") : EntryData.submit == 2 ? @tr("Save") : EntryData.submit == 3 ? @tr("Cancel") : EntryData.submit == 4 ? @tr("Try again") : @tr("Continue");
         focused: !EntryData.typing || KeyboardData.row == 2;
     }
     if EntryData.typing: KeyboardHints { x: 0; y: 976px; width: parent.width; }

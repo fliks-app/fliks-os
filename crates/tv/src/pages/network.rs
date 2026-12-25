@@ -67,7 +67,8 @@ fn merge(old: &[Nearby], mut new: Vec<Nearby>) -> Vec<Nearby> {
     if old.is_empty() {
         new.sort_by_key(|n| (!n.connected, !n.known));
     }
-    new.sort_by_key(|n| old.iter().position(|o| o.ssid == n.ssid).unwrap_or(old.len()));
+    // Those out of range stay after those in range.
+    new.sort_by_key(|n| (n.away, old.iter().position(|o| o.ssid == n.ssid).unwrap_or(old.len())));
     new
 }
 
@@ -165,16 +166,17 @@ impl NetworkPane {
         sheet.header(Head::Nearby);
         let current = self.cursor.current().filter(|_| focused);
         let list = self.nearby.iter().map(|n| Row {
-            icon: signal(n.signal).0,
+            icon: if n.away { RowIcon::Wifi } else { signal(n.signal).0 },
             text: String::from_utf8_lossy(&n.ssid).into_owned().into(),
             sub: match n.security {
                 Security::Unsupported => Sub::Unsupported,
                 _ if n.connected => Sub::Connected,
+                _ if n.away => Sub::OutOfRange,
                 _ if n.known => Sub::Saved,
                 Security::Open => Sub::NoPassword,
                 _ => Sub::None,
             },
-            lock: !matches!(n.security, Security::Open | Security::Unsupported),
+            lock: !n.away && !matches!(n.security, Security::Open | Security::Unsupported),
             chevron: true,
             ..row()
         });
@@ -203,7 +205,14 @@ mod tests {
     use super::*;
 
     fn network(name: &str, signal: u8) -> Nearby {
-        Nearby { ssid: name.into(), signal, security: Security::Open, known: false, connected: false }
+        Nearby { ssid: name.into(), signal, security: Security::Open, known: false, connected: false, away: false }
+    }
+
+    #[test]
+    fn a_saved_network_out_of_range_stays_last() {
+        let away = |name| Nearby { known: true, away: true, ..network(name, 0) };
+        let shown = merge(&[away("old")], vec![network("a", 90), away("old")]);
+        assert_eq!(shown.iter().map(|n| n.ssid.as_slice()).collect::<Vec<_>>(), [b"a".as_slice(), b"old"]);
     }
 
     #[test]
