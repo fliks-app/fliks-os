@@ -1,7 +1,8 @@
 //! fliks-fetch: brings the next system image to /data; `fliks-update` installs it.
 //!
 //! `fliks-fetch` does one step (run every minute), `fliks-fetch server` one for the box's own server,
-//! `fliks-fetch probe` says if a source answers, `fliks-fetch ask` what the box's own server says.
+//! `fliks-fetch probe` says if a source answers, `fliks-fetch ask` what the box's own server says
+//! (0 yes, 1 no, 2 it does not say).
 
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
@@ -17,7 +18,7 @@ use fetch::{Config, Now};
 fn main() -> ExitCode {
     if let Some("ask") = std::env::args().nth(1).as_deref() {
         let said = fetch::ask(&Config::server().server, &std::env::args().nth(2).unwrap_or_default());
-        return if said { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+        return ExitCode::from(said.map_or(2, |yes| u8::from(!yes)));
     }
     let server = std::env::args().nth(1).is_some_and(|a| a == "server");
     let cfg = if server { Config::server() } else { Config::default() };

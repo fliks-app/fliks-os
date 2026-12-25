@@ -12,6 +12,7 @@ use zbus::zvariant::{OwnedObjectPath, SerializeDict, Type};
 use crate::{Error, failed};
 
 const SERVICE: &str = "fliks-server.service";
+const DB: &str = "fliks-db.service";
 /// The files both services run from: stopping it stops them, the server first.
 const FILES: &str = "run-hosting.mount";
 /// The second one starts the first as long as there is something to install or to try.
@@ -83,7 +84,10 @@ pub fn delete(server: &Path) -> Result<(), Error> {
 fn delete_stopped(bus: &zbus::blocking::Connection, server: &Path) -> Result<(), Error> {
     fs::remove_dir_all(OFFERS).or_else(absent).map_err(failed)?;
     set(server, false)?;
+    // SIGQUIT, or it writes out all it is about to lose. An error: it was not running.
+    let _ = systemd(bus)?.call::<_, _, ()>("KillUnit", &(DB, "main", 3i32));
     stop(bus, FILES)?;
+    let _ = systemd(bus)?.call::<_, _, ()>("ResetFailedUnit", &DB);
     // At once for whoever looks: a power cut leaves no half of a server.
     clear(server).map_err(failed)?;
     fs::rename(server, deleted(server)).or_else(absent).map_err(failed)?;

@@ -91,12 +91,12 @@ fn read(node: &Path) -> Option<Disk> {
     describe(&String::from_utf8_lossy(&udev.stdout), name, text("dev")?, size, sys.join("partition").exists())
 }
 
-/// `None` for what is not worth showing: an empty card reader, a disk with partitions, Windows' own ones.
+/// `None` for what is not worth showing: one udev has not read yet, an empty card reader, a disk with partitions, Windows' own ones.
 fn describe(udev: &str, node: String, dev: String, size: u64, partition: bool) -> Option<Disk> {
     let get = |key: &str| udev.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix('=')).unwrap_or_default();
     let format = get("ID_FS_TYPE");
     let blank_disk = !partition && get("ID_PART_TABLE_TYPE").is_empty();
-    if size == 0 || get("ID_PART_ENTRY_TYPE") == EFI || (format.is_empty() && !blank_disk) {
+    if get("USEC_INITIALIZED").is_empty() || size == 0 || get("ID_PART_ENTRY_TYPE") == EFI || (format.is_empty() && !blank_disk) {
         return None;
     }
     let label = [unescape(get("ID_FS_LABEL_ENC"), b'\\', 16), get("ID_MODEL").replace('_', " "), "Disk".into()]
@@ -119,7 +119,7 @@ mod tests {
     use super::*;
 
     fn disk(udev: &str, partition: bool) -> Option<Disk> {
-        describe(udev, "sdb1".into(), "8:17".into(), 1 << 30, partition)
+        describe(&format!("USEC_INITIALIZED=1\n{udev}"), "sdb1".into(), "8:17".into(), 1 << 30, partition)
     }
 
     #[test]
@@ -148,6 +148,8 @@ mod tests {
 
     #[test]
     fn hides_what_is_not_a_disk_of_films() {
+        // Just plugged in: it would be said to be unreadable.
+        assert_eq!(describe("DEVNAME=/dev/sdb", "sdb".into(), "8:16".into(), 1 << 30, false), None);
         assert_eq!(disk("ID_PART_TABLE_TYPE=gpt", false), None);
         assert_eq!(disk("ID_PART_ENTRY_TYPE=e3c9e316-0b5c-4db8-817d-f92df00215ae", true), None);
         assert_eq!(disk(&format!("ID_FS_TYPE=vfat\nID_PART_ENTRY_TYPE={EFI}"), true), None);

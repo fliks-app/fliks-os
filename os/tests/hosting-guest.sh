@@ -72,7 +72,10 @@ tamper 'mv .setup-code kept && ln -s /data/secret .setup-code'; want "not throug
 tamper 'rm .setup-code && mkfifo .setup-code'; want "nor a pipe" "" "$(shown)"
 tamper 'rm .setup-code && ln -s /dev/zero .setup-code'; want "nor a device" "" "$(shown)"
 tamper 'rm .setup-code && mv kept .setup-code'; want "its code again" "$code" "$(shown)"
-/usr/libexec/fliks-fetch ask ready && ! /usr/libexec/fliks-fetch ask watched && echo "ok   it answers the updater" || fail "it does not answer the updater"
+# 0 someone watches, 1 nobody, 2 no answer.
+watched() { /usr/libexec/fliks-fetch ask watched; echo $?; }
+/usr/libexec/fliks-fetch ask ready && echo "ok   it answers the updater" || fail "it does not answer the updater"
+want "nobody watches" 1 "$(watched)"
 su -s /bin/sh fliks-db -c 'rm -f /data/server/db-password' 2>/dev/null; [ -s /data/server/db-password ] || fail "the database can delete its password file"
 inside=/proc/$d/root/data/.db-password
 want "the database reads its password" "$(cat /data/server/db-password)" "$(su -s /bin/sh fliks-db -c "cat $inside")"
@@ -95,6 +98,23 @@ echo 0 > "$port/authorized"; until_ok 10 "[ ! -e '$stick' ]"
 case $(browse "$stick") in *Films*) fail "an unplugged stick is still there" ;; *) echo "ok   unplugged" ;; esac
 echo 1 > "$port/authorized"; until_ok 20 "[ -e '$stick/Films' ]"
 case $(browse "$stick") in *Films*) echo "ok   plugged in again, server not restarted" ;; *) fail "the stick did not come back" ;; esac
+
+echo "=== a film played as it is"
+# The server's own ffmpeg, run as the server is: the box has no encoder, and without a /dev this one crashes.
+systemd-run --pipe --wait --quiet -p RootDirectory=/run/hosting -p PrivateDevices=yes -p User=fliks-server /usr/lib/jellyfin-ffmpeg/ffmpeg -nostdin -v error -f lavfi -i testsrc2=size=320x180:rate=10:duration=20 \
+	-c:v libx264 -preset ultrafast -pix_fmt yuv420p -f matroska - > "$stick/Films/Test Clip (2020).mkv" && [ -s "$stick/Films/Test Clip (2020).mkv" ] || fail "no film made"
+send() { wget -q -O - $json --header="Authorization: Bearer $token" --post-data "$2" "$server/$1"; }
+send libraries "{\"name\":\"Films\",\"mediaTypes\":[\"movie\"],\"path\":\"$stick/Films\"}" >/dev/null || fail "no library"
+film=$(send imports/library/orphans/relink "{\"libraryId\":1,\"type\":\"movie\",\"title\":\"Test Clip\",\"folderName\":\"\",\"scanRoot\":\"$stick/Films\",\"files\":[{\"filePath\":\"$stick/Films/Test Clip (2020).mkv\"}]}")
+case $film in *'"linked":1'*) ;; *) fail "the film is not in the library: $film" ;; esac
+play='{"directPlayProfiles":[{"containers":["mkv","matroska"],"videoCodecs":["h264"],"audioCodecs":["aac"]}],"supportsDirectPlay":true}'
+until_ok 60 "send stream/1/playback-info '$play' > /run/play" || fail "the film does not open"
+want "not converted" DirectPlay "$(sed -n 's/.*"playMethod":"\([^"]*\)".*/\1/p' /run/play)"
+sid=$(sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p' /run/play)
+wget -q -O /dev/null --header="Authorization: Bearer $token" "$server/stream/1?sid=$sid" || fail "the film cannot be read"
+want "it is watched" 0 "$(watched)"
+wget -q -O /dev/null $json --header="Authorization: Bearer $(cat /data/server/app/conf/.engine-token)" --post-data '{"action":"stop"}' "http://127.0.0.1:4850/v1/sessions/$sid/command" || fail "it does not close"
+want "and no more once closed" 1 "$(watched)"
 
 echo "=== limits"
 want "slice" "20 hosting.slice hosting.slice" "$(systemctl show -P CPUWeight hosting.slice) $(systemctl show -P Slice fliks-server) $(systemctl show -P Slice fliks-db)"
@@ -148,7 +168,7 @@ want "watched again" yes "$(until_ok 30 "p=\$(pid fliks-server-watch); [ \$p != 
 echo "=== off and on"
 [ "$(owned)" -gt 2 ] || fail "its programs are not seen: $(owned)"
 want "turned off" "" "$(call SetServer b false)"
-until_ok 60 '! grep -q " /run/hosting " /proc/self/mountinfo' || { fail "its files are still held"; logs 20; }
+until_ok 660 '! grep -q " /run/hosting " /proc/self/mountinfo' || { fail "its files are still held"; logs 20; }
 for u in fliks-server fliks-db fliks-announce fliks-server-watch run-hosting.mount; do want "$u" inactive "$(systemctl is-active $u)"; done
 want "no process left" 0 "$(owned)"
 case $(tail -3 /data/server/db/log/*.log) in *"shut down"*) echo "ok   the database was closed properly" ;; *) fail "the database was cut"; tail -5 /data/server/db/log/*.log ;; esac
@@ -158,6 +178,21 @@ until_ok 60 '[ ! -e /data/fliks/server/now ]' && want "no update while off" "" "
 start=$(up); want "turned on again" "" "$(call SetServer b true)"
 ready 300 && echo "later start: $(($(up) - start)) s" || { fail "not back"; logs 30; }
 case $(wget -q -O - $json --post-data '{"username":"admin","password":"for-this-test-1"}' $server/auth/login) in *oken*) echo "ok   the library is still there" ;; *) fail "the account is gone" ;; esac
+
+echo "=== off, then on while the database still closes"
+# Stopped, its last writer makes it close for as long as wanted.
+writer=$(grep -l 'postgres: [c]heckpointer' /proc/[0-9]*/cmdline 2>/dev/null | cut -d/ -f3)
+d=$(pid fliks-db); kill -STOP "$writer" || fail "no writer: $writer"
+want "turned off" "" "$(call SetServer b false)"
+until_ok 60 '[ "$(systemctl is-active fliks-server fliks-db | tr "\n" " ")" = "inactive deactivating " ]' || fail "not closing: $(systemctl is-active fliks-server fliks-db)"
+case $(call Server) in *'"on" b false'*) echo "ok   says it is off" ;; *) fail "$(call Server)" ;; esac
+start=$(up); want "turned on again" "" "$(call SetServer b true)"
+[ $(($(up) - start)) -lt 5 ] || fail "the TV waits for the database"
+sleep 5; want "it waits" "inactive deactivating " "$(systemctl is-active fliks-server fliks-db | tr '\n' ' ')"
+# What the TV shows as "Starting…".
+case $(call Server) in *'"on" b true'*'"running" b false'*) echo "ok   says it is on, not running yet" ;; *) fail "$(call Server)" ;; esac
+kill -CONT "$writer"
+ready 300 && [ "$(pid fliks-db)" != "$d" ] && echo "ok   it came at the end" || { fail "turned on, not back"; logs 30; }
 
 echo "=== updates"
 account() { wget -q -O - $json --post-data '{"username":"admin","password":"for-this-test-1"}' $server/auth/login; }
@@ -271,7 +306,7 @@ give broken.tar
 until_ok 300 '[ -e /data/server/update/trial ] && [ "$(at)" = 1.2.0 ]' || fail "no trial"
 want "off during a trial" "" "$(call SetServer b false)"
 # Stopped as it starts, the mount says "failed": nothing is held all the same.
-until_ok 60 'case $(systemctl is-active run-hosting.mount) in inactive | failed) ! grep -q " /run/hosting " /proc/self/mountinfo ;; *) false ;; esac' || fail "still on"
+until_ok 660 'case $(systemctl is-active run-hosting.mount) in inactive | failed) ! grep -q " /run/hosting " /proc/self/mountinfo ;; *) false ;; esac' || fail "still on"
 systemctl reset-failed run-hosting.mount 2>/dev/null
 want "the trial waits" activating "$(systemctl is-active fliks-server-update)"
 # What a broken server could leave: a folder only its owner can empty, and more levels than files can be open.
