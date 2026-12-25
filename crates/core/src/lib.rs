@@ -14,3 +14,6 @@ pub mod redact;
 pub mod remote;
 pub mod spoiler;
 pub mod tracks;
+
+/// Where a box asks for its updates.
+pub const UPDATE_SITE: &str = "https://os.fliks.media";
