@@ -161,34 +161,38 @@ fn leaves(french: bool) -> &'static str {
         "L'heure : ptbtime1.ptb.de (Allemagne) et ntp.netnod.se (Suède).
 Nécessaire aux connexions sécurisées, sans réglage pour le couper.
 
-Les mises à jour : os.fliks.media, puis github.com pour les télécharger.
+Les mises à jour : os.fliks.media, puis GitHub pour les télécharger.
 Vérifiées toutes les 6 heures environ, même avec les mises à jour automatiques coupées.
+La demande indique le modèle de la box, et stable ou bêta.
 
 Les pages de connexion d'hôtel : nmcheck.gnome.org.
 À l'installation, et quand une page ne charge pas en Wi-Fi.
 
 Votre serveur Fliks : ce que vous lisez, pour le diffuser et le reprendre,
 l'état de la box, et un rapport de problème quand vous l'envoyez.
-Une box qui héberge le serveur va chercher affiches et résumés sur Internet.
+Une box qui héberge le serveur appelle aussi les services d'affiches, de résumés,
+de paroles et de sous-titres, et ceux des notifications.
 
 Chaque adresse appelée voit l'adresse Internet de chez vous.
-La box n'en appelle pas d'autre d'elle-même."
+Sans serveur hébergé, la box n'en appelle pas d'autre d'elle-même."
     } else {
         "The time: ptbtime1.ptb.de (Germany) and ntp.netnod.se (Sweden).
 Needed for secure connections, with no setting to turn it off.
 
-Updates: os.fliks.media, then github.com to download them.
+Updates: os.fliks.media, then GitHub to download them.
 Asked about every 6 hours, even with automatic updates off.
+The request names the box's model, and stable or beta.
 
 Hotel sign-in pages: nmcheck.gnome.org.
 During setup, and when a page does not load on Wi-Fi.
 
 Your Fliks server: what you play, to stream and resume it,
 the box's health, and a problem report when you send it.
-A box that hosts the server looks up posters and summaries on the Internet.
+A box that hosts the server also calls the services for posters, summaries,
+lyrics and subtitles, and those of the notifications.
 
 Each address called sees your home's Internet address.
-The box calls no other one by itself."
+With no server hosted, the box calls no other one by itself."
     }
 }
 
@@ -331,9 +335,11 @@ mod tests {
         let time = include_str!("../../../../os/board/common/rootfs/etc/systemd/timesyncd.conf.d/fliks.conf");
         let time = time.lines().find_map(|l| l.strip_prefix("NTP=")).unwrap();
         let portal = fliks_core::portal::CHECK.split('/').nth(2).unwrap();
+        let updates = fliks_core::UPDATE_SITE.split('/').nth(2).unwrap();
         for french in [true, false] {
             let page = leaves(french);
-            assert!(time.split(' ').chain([portal, "os.fliks.media", "github.com"]).all(|host| page.contains(host)));
+            // The downloads are where the site's manifest sends the box: GitHub, not an address of the updater.
+            assert!(time.split(' ').chain([portal, updates, "GitHub"]).all(|host| page.contains(host)));
             assert!(wrap(page).len() <= SHOWN, "read without scrolling");
         }
     }

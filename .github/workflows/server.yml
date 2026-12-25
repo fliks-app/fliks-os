@@ -60,11 +60,12 @@ jobs:
           [ ! -f box/min-os ] || cp box/min-os file/
       - name: Every tool starts
         run: |
+          set -o pipefail
           sudo mkdir /srv/root
           sudo mount -o loop,ro file/server.squashfs /srv/root
           for tool in "fliks-engine --version" "ffmpeg -version" "ffprobe -version" "mkvmerge --version" "fpcalc -version" \
             "/usr/lib/postgresql/18/bin/postgres --version" "/usr/lib/postgresql/18/bin/pg_dump --version"; do
-            sudo chroot /srv/root /usr/bin/sh -c "PATH=/usr/local/bin:/usr/bin $tool" | head -n 1
+            sudo chroot /srv/root /usr/bin/sh -c "PATH=/usr/local/bin:/usr/bin $tool" | sed -n 1p
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -102,6 +103,9 @@ jobs:
           read -r start size < <(sfdisk -d images/sdcard.img | sed -n 's/.*start= *\([0-9]*\), size= *\([0-9]*\),.*name="rootA".*/\1 \2/p')
           dd if=images/sdcard.img of=images/rootfs.squashfs bs=512 skip="$start" count="$size"
       - name: It serves a box
+        env:
+          # Seconds the emulated box may run: under the job's limit, which also covers the downloads.
+          QEMU_TIMEOUT: 4500
         run: |
           FLIKS_SERVER_FILE=file/server.squashfs IMAGES=$PWD/images QEMU_KERNEL=images/fliks-os-pi4-test-kernel \
             BR_CACHE=$RUNNER_TEMP/br os/tests/qemu.sh pi4 hosting
