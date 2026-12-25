@@ -1102,8 +1102,8 @@ msgstr "Réduire les animations"
 msgid "Nothing to show"
 msgstr "Rien à afficher"
 
-msgid "No Wi-Fi. Choose your network"
-msgstr "Pas de Wi-Fi. Choisissez votre réseau"
+msgid "No connection. Choose your network"
+msgstr "Pas de connexion. Choisissez votre réseau"
 
 msgid "Choose Wi-Fi"
 msgstr "Choisir le Wi-Fi"
@@ -1243,14 +1243,14 @@ msgstr "Tout marquer comme non vu"
 msgid "Change address"
 msgstr "Changer d’adresse"
 
-msgid "This Wi-Fi won't work here"
-msgstr "Ce Wi-Fi ne convient pas"
+msgid "This Wi-Fi asks for a web page"
+msgstr "Ce Wi-Fi demande une page web"
 
-msgid "Choose another"
-msgstr "Choisissez-en un autre"
+msgid "Share your phone's connection"
+msgstr "Partagez la connexion de votre téléphone"
 
-msgid "This Wi-Fi won't work here. Choose another"
-msgstr "Ce Wi-Fi ne convient pas. Choisissez-en un autre"
+msgid "This Wi-Fi asks for a web page. Share your phone's connection"
+msgstr "Ce Wi-Fi demande une page web. Partagez la connexion de votre téléphone"
 
 msgid "Trying again by itself"
 msgstr "Nouvel essai automatique"
@@ -1756,3 +1756,12 @@ msgstr "Ouverture sur la TV…"
 
 msgid "Connect the TV again in the settings"
 msgstr "Reconnectez la TV dans les paramètres"
+
+msgid "Also erases the server and its library. Your films stay"
+msgstr "Efface aussi le serveur et sa bibliothèque. Vos films restent"
+
+msgid "Ask the person who runs Fliks for access"
+msgstr "Demandez un accès à la personne qui gère Fliks"
+
+msgid "Not available yet"
+msgstr "Pas encore disponible"

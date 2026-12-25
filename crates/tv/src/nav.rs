@@ -4,14 +4,14 @@ use fliks_core::focus::Key;
 use slint::Timer;
 use std::time::{Duration, Instant};
 
-use crate::Transition;
+use crate::{Failure, Transition};
 
 pub struct Entry<P> {
     pub id: u64,
     pub page: P,
-    /// 1: unreachable, 2: other failure, 3: a sign-in page in the way.
-    pub failure: i32,
-    pub failure_focus: usize,
+    pub failure: Failure,
+    /// `None` until the person moves it: the sentence names the button to start on.
+    pub failure_focus: Option<usize>,
     /// Loads an unreachable page again; each page has its own.
     pub retry: Timer,
     /// Loads in a row the server did not answer.
@@ -20,6 +20,14 @@ pub struct Entry<P> {
     visited: bool,
     /// When the page last read its data on coming back; `None` when it is due again.
     pub read: Option<Instant>,
+}
+
+impl<P> Entry<P> {
+    /// The failure page's button in focus: "Choose Wi-Fi" where the sentence asks for a network.
+    pub fn failure_focus(&self, no_network: bool) -> usize {
+        let network = self.failure == Failure::SignIn || self.failure == Failure::Unreachable && no_network;
+        self.failure_focus.unwrap_or(usize::from(network))
+    }
 }
 
 /// Two OK this close are one double press.
@@ -69,8 +77,8 @@ impl<P> Nav<P> {
         self.stack.push(Entry {
             id: self.next,
             page,
-            failure: 0,
-            failure_focus: 0,
+            failure: Failure::None,
+            failure_focus: None,
             retry: Timer::default(),
             tries: 0,
             visited: false,
@@ -121,6 +129,11 @@ impl<P> Nav<P> {
             self.kind = Transition::Back;
         }
         above
+    }
+
+    /// Whether page `id` has a page below, for Back to go to.
+    pub fn is_above_root(&self, id: u64) -> bool {
+        self.stack.iter().skip(1).any(|e| e.id == id)
     }
 
     pub fn top(&self) -> Option<&Entry<P>> {
@@ -182,6 +195,19 @@ impl<P> Nav<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_failure_page_starts_on_the_button_its_sentence_names() {
+        let mut nav = Nav::default();
+        nav.push((), Transition::Fade);
+        let entry = nav.top_mut().unwrap();
+        entry.failure = Failure::Unreachable;
+        assert_eq!((entry.failure_focus(false), entry.failure_focus(true)), (0, 1));
+        entry.failure = Failure::SignIn;
+        assert_eq!(entry.failure_focus(false), 1);
+        entry.failure_focus = Some(2);
+        assert_eq!(entry.failure_focus(true), 2, "a focus the person moved stays");
+    }
 
     #[test]
     fn a_navigation_retargets_the_running_transition() {

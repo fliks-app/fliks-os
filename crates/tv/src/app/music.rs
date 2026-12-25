@@ -12,7 +12,7 @@ use slint::{ComponentHandle, Timer, TimerMode};
 use super::{App, with};
 use crate::draw;
 use crate::pages::{PlayingPage, Section};
-use crate::{AppWindow, NowData, Screen, Transition};
+use crate::{AppWindow, Failure, Message, NowData, Screen, Transition};
 
 const TICK: Duration = Duration::from_millis(250);
 const POPUP: Duration = Duration::from_millis(2200);
@@ -69,7 +69,7 @@ impl App {
             }
             return self.show_playing();
         }
-        let Some(mut queue) = queue else { return self.show_toast(2) };
+        let Some(mut queue) = queue else { return self.show_toast(Message::Failed) };
         // The choice to repeat stays.
         if let Some(playing) = &self.cx.music {
             queue.repeat = playing.music.queue().repeat;
@@ -152,7 +152,7 @@ impl App {
             Some(News::Failed(PlaybackError::SignedOut)) => self.expired(),
             Some(News::Failed(e)) => {
                 eprintln!("music: {e:?}");
-                self.show_toast(2);
+                self.show_toast(Message::Failed);
             }
         }
     }
@@ -208,7 +208,8 @@ impl App {
         if self.on_playing() {
             return false;
         }
-        let page_plays = self.bar.is_none() && self.confirm.is_none() && self.nav.top().is_some_and(|e| e.failure == 0 && e.page.plays());
+        let page_plays =
+            self.bar.is_none() && self.confirm.is_none() && self.nav.top().is_some_and(|e| e.failure == Failure::None && e.page.plays());
         let Some(act) = button(key, self.typing(), paused, page_plays) else { return false };
         self.act(act);
         self.popup = true;
