@@ -9,6 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use fliks_core::focus::Key;
+use fliks_files::mac_of;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::aws_lc_rs;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -58,6 +59,10 @@ pub struct Tv {
     pub address: String,
     /// Given by the TV once accepted there.
     pub key: String,
+    /// Paired on the plain port of the TVs of before 2018; never set for another.
+    pub plain: bool,
+    /// Its hardware address: what proves it is still the same at another address.
+    pub mac: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +78,11 @@ pub struct TvApp {
 }
 
 impl Tv {
+    /// Its id is public: only a TV whose hardware address can be checked is tried at a new address.
+    fn may_be(&self, found: &Tv) -> bool {
+        !self.mac.is_empty() && found.id == self.id && found.address != self.address
+    }
+
     fn ip(&self) -> Result<Ipv4Addr> {
         self.address.parse().map_err(|_| Problem::Unreachable)
     }
@@ -102,7 +112,8 @@ pub fn find() -> Vec<Tv> {
     let named = |(ip, id, port, path): (Ipv4Addr, String, u16, String)| {
         let card = dial(ip, port).ok().and_then(|mut s| get(&mut s, ip, &path));
         let name = card.map(|c| name(&String::from_utf8_lossy(&c))).unwrap_or_default();
-        Tv { id, name: if name.is_empty() { "LG".into() } else { name }, address: ip.to_string(), key: String::new() }
+        let name = if name.is_empty() { "LG".into() } else { name };
+        Tv { id, name, address: ip.to_string(), ..Tv::default() }
     };
     found.into_iter().map(named).collect()
 }
@@ -246,23 +257,42 @@ impl Session {
         Ok(Self { socket, raw, last: 0 })
     }
 
-    /// Signs in with the key of `tv`, or asks for one on its screen while `wanted`.
-    fn open_while(tv: &mut Tv, wanted: &dyn Fn() -> bool) -> Result<Self> {
+    /// Pairs on the port that answers, and remembers which.
+    fn pair_while(tv: &mut Tv, wanted: &dyn Fn() -> bool) -> Result<Self> {
         let ip = tv.ip()?;
-        let mut session = Self::connect(ip, PORT).or_else(|_| Self::connect(ip, PLAIN_PORT))?;
+        let (mut session, plain) = match Self::connect(ip, PORT) {
+            Ok(session) => (session, false),
+            Err(_) => (Self::connect(ip, PLAIN_PORT)?, true),
+        };
+        (tv.plain, tv.mac) = (plain, mac_of(ip).unwrap_or_default());
         tv.key = session.register(&tv.key, wanted)?;
         Ok(session)
     }
 
+    /// Signs in with the key of `tv`, on the port it was paired on and to that TV only.
     fn open(tv: &mut Tv) -> Result<Self> {
-        Self::open_while(tv, &|| true)
+        Self::open_on(tv, if tv.plain { PLAIN_PORT } else { PORT })
+    }
+
+    fn open_on(tv: &mut Tv, port: u16) -> Result<Self> {
+        let ip = tv.ip()?;
+        let mut session = Self::connect(ip, port)?;
+        let mac = mac_of(ip).unwrap_or_default();
+        if !tv.mac.is_empty() && mac != tv.mac {
+            return Err(Problem::Unreachable);
+        }
+        if tv.mac.is_empty() {
+            tv.mac = mac;
+        }
+        tv.key = session.register(&tv.key, &|| true)?;
+        Ok(session)
     }
 
     /// `open`, wherever the TV is now.
     fn reach(tv: &mut Tv) -> Result<Self> {
         match Self::open(tv) {
             Err(Problem::Unreachable) => {
-                let now = find().into_iter().find(|t| t.id == tv.id && t.address != tv.address).ok_or(Problem::Unreachable)?;
+                let now = find().into_iter().find(|t| tv.may_be(t)).ok_or(Problem::Unreachable)?;
                 tv.address = now.address;
                 Self::open(tv)
             }
@@ -358,7 +388,9 @@ impl Session {
         let (scheme, rest) = url.split_once("://").ok_or(Problem::Failed)?;
         let path = rest.split_once('/').map_or("", |(_, path)| path);
         let Ok(SocketAddr::V4(tv)) = self.raw.peer_addr() else { return Err(Problem::Unreachable) };
-        let port = if scheme == "wss" { PORT } else { PLAIN_PORT };
+        let tv_port = tv.port();
+        // Never from the secure connection to a plain one, whatever the TV names.
+        let (port, scheme) = if tv_port == PORT { (PORT, "wss") } else { (tv_port, scheme) };
         let (stream, raw) = wire(*tv.ip(), port)?;
         Self::shake(stream, raw, &format!("{scheme}://{}:{port}/{path}", tv.ip()))
     }
@@ -367,7 +399,7 @@ impl Session {
 /// Asks to be let in: someone accepts it on the TV, within a minute and while it is `wanted`.
 pub fn pair(tv: &Tv, wanted: &dyn Fn() -> bool) -> Result<(Tv, Vec<TvApp>)> {
     let mut tv = Tv { key: String::new(), ..tv.clone() };
-    let mut session = Session::open_while(&mut tv, wanted)?;
+    let mut session = Session::pair_while(&mut tv, wanted)?;
     let _ = session.raw.set_read_timeout(Some(ANSWER));
     Ok((tv, list(&mut session)?))
 }
@@ -777,5 +809,25 @@ mod tests {
         };
         assert_eq!(page(b"HTTP/1.1 200 OK\r\nA: b\r\n\r\nhello"), Some(b"hello".to_vec()));
         assert_eq!(page(b"HTTP/1.1 404 Not Found\r\n\r\nno"), None);
+    }
+
+    #[test]
+    fn a_tv_paired_securely_never_hears_its_key_in_clear() {
+        // Only the plain port answers.
+        let plain = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        plain.set_nonblocking(true).unwrap();
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let mut tv = Tv { address: "127.0.0.1".into(), key: "secret".into(), ..Tv::default() };
+        assert!(Session::open_on(&mut tv, closed).is_err());
+        assert!(!tv.plain && plain.accept().is_err(), "nothing was asked of the plain port");
+    }
+
+    #[test]
+    fn only_a_tv_that_can_be_checked_is_followed() {
+        let tv = Tv { id: "a".into(), address: "192.0.2.8".into(), mac: "aa".into(), ..Tv::default() };
+        let there = Tv { address: "192.0.2.9".into(), mac: String::new(), ..tv.clone() };
+        assert!(tv.may_be(&there));
+        assert!(!Tv { mac: String::new(), ..tv.clone() }.may_be(&there));
+        assert!(!tv.may_be(&Tv { id: "b".into(), ..there }));
     }
 }

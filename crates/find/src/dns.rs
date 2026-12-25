@@ -4,6 +4,7 @@ use crate::{Kind, clean};
 
 const ID: u16 = 0x464b;
 const SERVICES: [&str; 5] = ["_smb", "_nfs", "_device-info", "_http", "_qdiscover"];
+const A: u16 = 1;
 const PTR: u16 = 12;
 const TXT: u16 = 16;
 
@@ -13,16 +14,54 @@ pub fn question() -> Vec<u8> {
         q.extend(word.to_be_bytes());
     }
     for service in SERVICES {
-        for label in [service, "_tcp", "local"] {
-            q.push(label.len() as u8);
-            q.extend(label.as_bytes());
-        }
-        q.push(0);
-        q.extend(PTR.to_be_bytes());
-        // Internet class, answer to the asker alone.
-        q.extend(0x8001u16.to_be_bytes());
+        ask(&mut q, [service, "_tcp", "local"], PTR);
     }
     q
+}
+
+fn ask<'a>(q: &mut Vec<u8>, labels: impl IntoIterator<Item = &'a str>, kind: u16) {
+    for label in labels {
+        q.push(label.len() as u8);
+        q.extend(label.as_bytes());
+    }
+    q.push(0);
+    q.extend(kind.to_be_bytes());
+    // Internet class, answer to the asker alone.
+    q.extend(0x8001u16.to_be_bytes());
+}
+
+/// The address of `name`, `None` when it is no name of one.
+pub fn address_question(name: &str) -> Option<Vec<u8>> {
+    let labels: Vec<&str> = name.trim_end_matches('.').split('.').collect();
+    let sound = labels.len() > 1 && labels.iter().all(|l| (1..=63).contains(&l.len()));
+    sound.then(|| {
+        let mut q: Vec<u8> = [ID, 0, 1, 0, 0, 0].iter().flat_map(|w| w.to_be_bytes()).collect();
+        ask(&mut q, labels, A);
+        q
+    })
+}
+
+/// The address an answer gives for `name`.
+pub fn address(p: &[u8], wanted: &str) -> Option<std::net::Ipv4Addr> {
+    if word(p, 0)? != ID || word(p, 2)? & 0x8000 == 0 {
+        return None;
+    }
+    let mut at = 12;
+    for _ in 0..word(p, 4)?.min(16) {
+        at = name(p, at)?.1 + 4;
+    }
+    let wanted: Vec<&[u8]> = wanted.trim_end_matches('.').split('.').map(str::as_bytes).collect();
+    for _ in 0..(usize::from(word(p, 6)?) + usize::from(word(p, 8)?) + usize::from(word(p, 10)?)).min(64) {
+        let (owner, next) = name(p, at)?;
+        let (kind, size) = (word(p, next)?, usize::from(word(p, next + 8)?));
+        let data = p.get(next + 10..next + 10 + size)?;
+        let same = owner.len() == wanted.len() && owner.iter().zip(&wanted).all(|(a, b)| a.eq_ignore_ascii_case(b));
+        if kind == A && same {
+            return <[u8; 4]>::try_from(data).ok().map(Into::into);
+        }
+        at = next + 10 + size;
+    }
+    None
 }
 
 /// One packet of a machine. It shares folders only if `shares`.
@@ -185,5 +224,14 @@ mod tests {
         let q = question();
         let (first, _) = name(&q, 12).unwrap();
         assert_eq!(first, [&b"_smb"[..], b"_tcp", b"local"]);
+    }
+
+    #[test]
+    fn a_local_name_gives_its_address() {
+        let answer = packet(&[("nas|local", A, vec![192, 0, 2, 7])]);
+        assert_eq!(address(&answer, "NAS.local."), Some([192, 0, 2, 7].into()));
+        assert_eq!(address(&answer, "other.local"), None);
+        assert_eq!(address(&address_question("nas.local").unwrap(), "nas.local"), None, "a question");
+        assert_eq!(address_question("nas"), None);
     }
 }

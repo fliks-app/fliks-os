@@ -231,7 +231,13 @@ impl Hosting {
                 if disk.mounted {
                     Row { sub: Sub::Free, detail: gigabytes(disk.free).into(), chevron: true, ..line }
                 } else {
-                    Row { sub: Sub::Unreadable, ..line }
+                    let sub = match disk.problem.as_str() {
+                        "encrypted" => Sub::Encrypted,
+                        "damaged" => Sub::Damaged,
+                        "format" => Sub::BadFormat,
+                        _ => Sub::Unreadable,
+                    };
+                    Row { sub, ..line }
                 }
             }
             Item::Share(name) => {
@@ -239,6 +245,7 @@ impl Hosting {
                 let sub = match share.problem.as_str() {
                     _ if share.mounted => Sub::Connected,
                     "denied" => Sub::Denied,
+                    "not-found" => Sub::FolderGone,
                     _ => Sub::Unreachable,
                 };
                 Row { icon: RowIcon::Ethernet, text: share.name.as_str().into(), sub, chevron: true, ..row() }

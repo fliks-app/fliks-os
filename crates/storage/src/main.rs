@@ -2,6 +2,7 @@
 //! Runs as root and answers the app on the system bus.
 
 mod disks;
+mod find;
 mod mount;
 mod server;
 mod shares;
@@ -9,6 +10,7 @@ mod shares;
 use std::collections::HashMap;
 use std::fs::{self, Permissions};
 use std::io;
+use std::net::Ipv4Addr;
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -125,6 +127,8 @@ struct Storage {
     usb: Place,
     net: Place,
     gid: String,
+    /// When the network was last searched for a folder's machine.
+    searched: Mutex<Option<Instant>>,
 }
 
 impl Storage {
@@ -134,7 +138,13 @@ impl Storage {
         let server = PathBuf::from("/data/server");
         // Tried again at the next start: the disks must not wait for it.
         let _ = server::clear(&server).inspect_err(|error| eprintln!("deleted server: {error}"));
-        Ok(Self { server, usb: Place::new("/media/usb", gid)?, net: Place::new("/media/net", gid)?, gid: gid.into() })
+        Ok(Self {
+            server,
+            usb: Place::new("/media/usb", gid)?,
+            net: Place::new("/media/net", gid)?,
+            gid: gid.into(),
+            searched: Mutex::default(),
+        })
     }
 
     fn shares(&self) -> PathBuf {
@@ -189,7 +199,12 @@ impl Storage {
             if left || self.net.mount(&share.name).is_some() || self.net.problem(&share.name) == Some("denied") {
                 continue;
             }
-            let problem = share.mount(&self.net.folder, &self.gid).map_err(|error| (problem(&error), error));
+            let done = share.mount(&self.net.folder, &self.gid);
+            let done = match done {
+                Err(Error::Unreachable(why)) => self.moved(&share).ok_or(Error::Unreachable(why)),
+                done => done.map(|mac| (share.clone(), mac)),
+            };
+            let problem = done.map(|(share, mac)| self.keep(share, mac)).map_err(|error| (problem(&error), error));
             let news = self.net.set_problem(&share.name, problem.as_ref().err().map(|(name, _)| *name));
             match &problem {
                 Ok(()) => eprintln!("{}: mounted", share.name),
@@ -199,6 +214,34 @@ impl Storage {
             waiting |= problem.is_err_and(|(name, _)| name != "denied");
         }
         waiting
+    }
+
+    /// A NAS that changed address: only the machine with the same hardware address is given the password.
+    fn moved(&self, share: &Share) -> Option<(Share, String)> {
+        if share.mac.is_empty() || share.host.parse::<Ipv4Addr>().is_err() {
+            return None;
+        }
+        let mut searched = lock(&self.searched);
+        if searched.is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
+            return None;
+        }
+        *searched = Some(Instant::now());
+        drop(searched);
+        find::machines().into_iter().filter(|a| *a != share.host).find_map(|host| {
+            let there = Share { host, ..share.clone() };
+            let mac = there.mount(&self.net.folder, &self.gid).ok()?;
+            Some((there, mac))
+        })
+    }
+
+    /// Saved once it has worked, when its machine or address is news.
+    fn keep(&self, share: Share, mac: String) {
+        let kept = shares::all(&self.shares()).into_iter().find(|s| s.name == share.name);
+        if kept.is_some_and(|k| k.host != share.host || k.mac != mac)
+            && let Err(error) = (Share { mac, ..share }).save(&self.shares())
+        {
+            eprintln!("share not saved: {error}");
+        }
     }
 
     fn disk(&self, name: &str) -> Result<Disk, Error> {
@@ -289,12 +332,14 @@ impl Storage {
         if !self.server.is_dir() {
             return Err(Error::NotHosting("no server here".into()));
         }
-        let share = share.checked()?;
+        let mut share = share.checked()?;
         let _work = lock(&self.net.work);
-        if self.shares().join(&share.name).exists() {
+        let others = shares::all(&self.shares());
+        if others.iter().any(|s| s.same_folder(&share)) {
             return Err(Error::NameTaken(share.name));
         }
-        share.mount(&self.net.folder, &self.gid)?;
+        share.name = Share::free_name(&share.name, &others);
+        share.mac = share.mount(&self.net.folder, &self.gid)?;
         self.net.set_problem(&share.name, None);
         share.save(&self.shares()).map_err(|error| {
             let _ = mount::detach(&self.net.folder.join(&share.name), true);
@@ -395,7 +440,7 @@ impl Bus {
         password: String,
         writable: bool,
     ) -> Result<(), Error> {
-        self.work(move |storage| storage.add_share(Share { name, kind, host, path, user, password, writable })).await
+        self.work(move |storage| storage.add_share(Share { name, kind, host, path, user, password, writable, mac: String::new() })).await
     }
 
     async fn remove_share(&self, name: String) -> Result<(), Error> {
