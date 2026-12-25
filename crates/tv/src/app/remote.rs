@@ -1,16 +1,17 @@
 //! Commands from the other Fliks apps, applied as the same actions a remote control takes.
 
+use fliks_core::keyboard;
 use fliks_core::models::{Kind, Media};
 use fliks_core::music;
 use fliks_core::music::player::Start;
 use fliks_core::playback::Status;
-use fliks_core::remote::{self, Action, Answer, Asked, Event, Listen, Load};
+use fliks_core::remote::{self, Action, Answer, Asked, Event, Listen, Load, ScreenState, TypedField};
 
 use super::volume::Level;
 use super::{App, with};
 use crate::pages::player::{Leave, Target};
-use crate::pages::title;
-use crate::{Screen, Transition};
+use crate::pages::{Field, title};
+use crate::{Failure, Screen, Transition};
 
 impl App {
     /// What the heartbeat says of this device.
@@ -24,6 +25,9 @@ impl App {
         let (id, action) = match event {
             // It was for the account that left.
             Event::Command { id, .. } if id.turn != self.cx.client.turn() => return,
+            // Before `used` and `wake` below: a press on a sleeping box only wakes it.
+            Event::Command { action: Action::Key(key), .. } => return self.key(key),
+            Event::Command { action: Action::Text { field, text, submit }, .. } => return self.phone_text(&field, text, submit),
             Event::Command { id, action } => (id, action),
             Event::Superseded(sid) => {
                 self.cx.music.iter().for_each(|m| m.music.taken_over(&sid));
@@ -96,6 +100,46 @@ impl App {
                 self.settle(id, refused);
             }
         }
+    }
+
+    /// The text field on screen and its id.
+    fn field(&mut self) -> Option<(String, Field<'_>)> {
+        if self.playing.is_some() || self.confirm.is_some() || self.on_tv_app() || self.asleep() {
+            return None;
+        }
+        let entry = self.nav.top_mut().filter(|e| e.failure == Failure::None)?;
+        let field = entry.page.field()?;
+        Some((self.asked.1.to_string(), field))
+    }
+
+    /// What a phone typed, taken as the page's own keyboard would.
+    fn phone_text(&mut self, id: &str, text: String, submit: bool) {
+        let Some((_, field)) = self.field().filter(|(open, _)| open == id) else { return };
+        let changed = field.keyboard.text != text;
+        field.keyboard.text = text;
+        let enter = field.keyboard.enter();
+        self.wake();
+        self.bar = None;
+        self.typist.moved();
+        let Some(entry) = self.nav.top_mut() else { return };
+        self.cx.id = entry.id;
+        if changed {
+            entry.page.text_event(keyboard::Event::Changed, &mut self.cx);
+        }
+        if submit {
+            entry.page.text_event(enter, &mut self.cx);
+        }
+    }
+
+    pub(super) fn say_screen(&mut self) {
+        let asked = self.nav.top_mut().and_then(|e| Some((e.id, e.page.field()?.kind)));
+        let new = asked.is_some() && asked != self.asked.0;
+        self.asked = (asked, self.asked.1 + u64::from(new));
+        let active = self.signed_in() && self.in_use();
+        let field = self.field().filter(|_| active);
+        let field = field.map(|(id, f)| TypedField::new(id, f.kind, f.secret, &f.keyboard.text));
+        // The thread ends with the app only.
+        let _ = self.screens.send(ScreenState { active, field });
     }
 
     /// The first heartbeat of the new playback answers the command.

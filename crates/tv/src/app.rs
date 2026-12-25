@@ -17,6 +17,7 @@ pub mod volume;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -27,7 +28,7 @@ use fliks_core::keyboard::Keyboard;
 use fliks_core::memory::Memory;
 use fliks_core::models::Library;
 use fliks_core::playback::Player;
-use fliks_core::remote::{Answer, Load};
+use fliks_core::remote::{Answer, Load, ScreenState, typable};
 use fliks_system::bluetooth as bt;
 use fliks_system::clock;
 use fliks_system::input::{self, Action};
@@ -126,6 +127,9 @@ pub fn start(
         });
     });
     crate::pages::watch_server(sys.clone(), client.clone());
+    let (screens, shown) = std::sync::mpsc::channel();
+    let telling = client.clone();
+    std::thread::spawn(move || fliks_core::remote::say(&telling, shown));
     let saved = client.clone();
     std::thread::spawn(move || {
         // The network comes after the app, and a server may get https later.
@@ -191,6 +195,7 @@ pub fn start(
         back_held: Default::default(),
         volume,
         answer: None,
+        screens,
         popup: false,
         popup_timer: Timer::default(),
         video: Video::new(window, screen, able.demuxer, || drop(slint::invoke_from_event_loop(woken)))?,
@@ -203,6 +208,8 @@ pub fn start(
         backdrop: Backdrop::default(),
         drives_keys,
         typist: Typing::default(),
+        // From the clock: a number used before a restart does not come back.
+        asked: (None, SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())),
         greeted: HashSet::new(),
         advancing: false,
         started: Instant::now(),
@@ -359,6 +366,8 @@ pub struct App {
     popup_timer: Timer,
     /// To the last command of another app.
     pub answer: Option<Answer>,
+    /// To the thread that tells the server what the screen does.
+    screens: Sender<ScreenState>,
     pub video: Video,
     pub memory: Memory,
     pub playing: Option<player::Session>,
@@ -373,6 +382,8 @@ pub struct App {
     /// The remote is read from its input devices, not from the window.
     drives_keys: bool,
     typist: Typing,
+    /// The page and kind of the text field on screen, and its number: asked again, it is another field.
+    asked: (Option<(u64, &'static str)>, u64),
     /// The addresses of the remotes already announced.
     greeted: HashSet<String>,
     /// The next step of the first start is being looked for.
@@ -1076,8 +1087,7 @@ impl App {
     }
 
     pub fn char(&mut self, c: char) {
-        // Slint names special keys with control and private-use characters.
-        if !c.is_control() && !('\u{e000}'..='\u{f8ff}').contains(&c) {
+        if typable(c) {
             self.edit(Some(c));
         }
     }
@@ -1216,6 +1226,7 @@ impl App {
         }
         self.run_commands();
         self.refuse_void();
+        self.say_screen();
         self.cx.top = self.nav.top().map_or(0, |e| e.id);
         let Some(window) = self.cx.window.upgrade() else { return };
         let ui = window.global::<Ui>();

@@ -121,10 +121,12 @@ impl Standby {
 /// Draws only when something changes, unlike `with`.
 fn tick(now: Instant) {
     APP.with_borrow_mut(|app| {
-        if let Some(app) = app
-            && app.idle(now)
-        {
-            app.update();
+        if let Some(app) = app {
+            if app.idle(now) {
+                app.update();
+            } else {
+                app.say_screen();
+            }
         }
     });
 }
@@ -297,6 +299,12 @@ impl App {
                 with(|a| (a.standby.films, a.standby.turned) = (films, Instant::now()));
             });
         });
+    }
+
+    /// Used in the last ten minutes, or something plays or is paused: a phone offers its remote then.
+    pub(super) fn in_use(&self) -> bool {
+        let quiet = quiet(Instant::now(), self.standby.busy, self.standby.played);
+        !self.asleep() && (self.cx.plays || self.playing.is_some() || quiet < Duration::from_secs(10 * 60))
     }
 
     /// Nothing shown now would be seen.

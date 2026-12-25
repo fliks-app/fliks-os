@@ -9,7 +9,7 @@ use fliks_system::network::{self as net, Nearby, Security};
 use slint::{ComponentHandle, SharedString, TimerMode, VecModel};
 
 use super::secret::Secret;
-use super::{Cmd, Cx, Page};
+use super::{Cmd, Cx, Field, Page};
 use crate::{AppWindow, EntryData, Note, Screen, Title, draw, notes};
 
 pub struct JoinPage {
@@ -174,6 +174,11 @@ impl Page for JoinPage {
 
     fn keyboard(&mut self) -> Option<&mut Keyboard> {
         (!self.joining && !self.saved && !self.direct && !self.secret.on_reveal).then_some(&mut self.keyboard)
+    }
+
+    fn field(&mut self) -> Option<Field<'_>> {
+        let (kind, secret) = if self.naming { ("name", false) } else { ("password", true) };
+        (!self.joining && !self.saved && !self.direct).then_some(Field { kind, secret, keyboard: &mut self.keyboard })
     }
 
     fn text_event(&mut self, event: Event, cx: &mut Cx) {

@@ -1,13 +1,15 @@
 //! Being driven from another Fliks app: this device registers as a target, then asks for its commands.
 
-use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::api::{Client, Error, encode};
 use crate::boxes::{BoxState, Reporter};
+use crate::focus::Key;
 use crate::music::queue::Repeat;
 
 /// Between two requests to a server that does not hold them.
@@ -16,8 +18,25 @@ const POLL: Duration = Duration::from_secs(2);
 const HELD: &str = "&wait=15";
 /// How often a held request looks whether its account is still the one in use.
 const CHECK: Duration = Duration::from_millis(250);
-const ACTIONS: [&str; 13] =
-    ["load", "browse", "play", "pause", "playpause", "stop", "seek", "volume", "mute", "next", "audio", "subtitle", "quality"];
+/// The longest text a phone types or is told.
+const TEXT: usize = 512;
+const ACTIONS: [&str; 15] = [
+    "load",
+    "browse",
+    "play",
+    "pause",
+    "playpause",
+    "stop",
+    "seek",
+    "volume",
+    "mute",
+    "next",
+    "audio",
+    "subtitle",
+    "quality",
+    "key",
+    "text",
+];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
@@ -43,6 +62,14 @@ pub enum Action {
     Subtitle(Option<String>),
     /// `None` lets the server decide.
     Quality(Option<String>),
+    /// A button of a remote.
+    Key(Key),
+    /// The whole text of the field `field`.
+    Text {
+        field: String,
+        text: String,
+        submit: bool,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -122,6 +149,28 @@ fn music(v: &Value) -> Option<Listen> {
     })
 }
 
+/// Slint names special keys with control and private-use characters.
+pub fn typable(c: char) -> bool {
+    !c.is_control() && !('\u{e000}'..='\u{f8ff}').contains(&c)
+}
+
+fn key(name: &str) -> Option<Key> {
+    Some(match name {
+        "up" => Key::Up,
+        "down" => Key::Down,
+        "left" => Key::Left,
+        "right" => Key::Right,
+        "ok" => Key::Ok,
+        "back" => Key::Back,
+        "home" => Key::Home,
+        "playpause" => Key::PlayPause,
+        "volume_up" => Key::VolumeUp,
+        "volume_down" => Key::VolumeDown,
+        "mute" => Key::Mute,
+        _ => return None,
+    })
+}
+
 /// The action of a command, or why it is refused.
 fn action(v: &Value) -> Result<Action, &'static str> {
     const BAD: &str = "bad_args";
@@ -151,8 +200,77 @@ fn action(v: &Value) -> Result<Action, &'static str> {
         "audio" => Action::Audio(audio_index(v).ok_or("no_track")?),
         "subtitle" => Action::Subtitle(subtitle(v)),
         "quality" => Action::Quality(Some(v["qualityId"].as_str().ok_or(BAD)?).filter(|q| *q != "auto").map(Into::into)),
+        "key" => Action::Key(v["key"].as_str().and_then(key).ok_or(BAD)?),
+        "text" => Action::Text {
+            field: v["fieldId"].as_str().ok_or(BAD)?.into(),
+            text: v["text"].as_str().ok_or(BAD)?.chars().filter(|&c| typable(c)).take(TEXT).collect(),
+            submit: v["submit"] == true,
+        },
         _ => return Err("unsupported_action"),
     })
+}
+
+/// What the screen does, for the phones of the account.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScreenState {
+    pub active: bool,
+    pub field: Option<TypedField>,
+}
+
+/// A text field on screen.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct TypedField {
+    id: String,
+    kind: &'static str,
+    secret: bool,
+    text: Option<String>,
+}
+
+impl TypedField {
+    /// A secret text is not kept.
+    pub fn new(id: String, kind: &'static str, secret: bool, text: &str) -> Self {
+        Self { id, kind, secret, text: (!secret).then(|| text.chars().take(TEXT).collect()) }
+    }
+}
+
+/// What the server last heard of the screen, since one registration.
+#[derive(Default)]
+struct Said {
+    registration: u64,
+    screen: Option<ScreenState>,
+    /// A server without the route.
+    old: bool,
+}
+
+impl Said {
+    fn tell(&mut self, client: &Client, screen: ScreenState) {
+        let registration = client.registrations();
+        if self.registration != registration {
+            *self = Self { registration, ..Self::default() };
+        }
+        if self.old || self.screen.as_ref() == Some(&screen) || !client.signed_in() {
+            return;
+        }
+        let Some(target) = client.target() else { return };
+        let body = json!({"targetId": target, "active": screen.active, "field": screen.field});
+        match client.exchange(client.turn(), "PUT", "/api/remote/screen", Some(&body)) {
+            Ok((404, answer))
+                if serde_json::from_slice::<Value>(&answer).map_or(true, |a| a["message"] != "remote.error_device_offline") =>
+            {
+                self.old = true;
+            }
+            Ok((status, _)) if !Error::Status(status).passes() => self.screen = Some(screen),
+            _ => {}
+        }
+    }
+}
+
+/// Tells the server of the latest of `screens`, on a thread of its own, for as long as the app does.
+pub fn say(client: &Client, screens: Receiver<ScreenState>) {
+    let mut said = Said::default();
+    for screen in &screens {
+        said.tell(client, screens.try_iter().last().unwrap_or(screen));
+    }
 }
 
 /// Answers a command no heartbeat can answer: nothing plays.
@@ -351,6 +469,54 @@ mod tests {
         assert_eq!(c.target(), None);
         turn(&c, &name, &mut registered, &mut false, &each);
         assert_eq!((count("/register"), c.target().as_deref()), (3, Some("box#native")));
+        cleanup(&c);
+    }
+
+    #[test]
+    fn a_phone_presses_buttons_and_types() {
+        assert_eq!(action(&json!({"action": "key", "key": "volume_up"})), Ok(Action::Key(Key::VolumeUp)));
+        assert_eq!(action(&json!({"action": "key", "key": "power"})), Err("bad_args"));
+        assert_eq!(action(&json!({"action": "key"})), Err("bad_args"));
+        let long = format!("a\n\u{7}é{}", "b".repeat(600));
+        let Ok(Action::Text { field, text, submit }) = action(&json!({"action": "text", "fieldId": "4-search", "text": long})) else {
+            panic!("not read");
+        };
+        assert_eq!((field.as_str(), text.chars().count(), submit), ("4-search", TEXT, false));
+        assert!(text.starts_with("aéb"));
+        assert_eq!(action(&json!({"action": "text", "text": "x"})), Err("bad_args"));
+        assert_eq!(action(&json!({"action": "text", "fieldId": "4-search"})), Err("bad_args"));
+    }
+
+    #[test]
+    fn the_screen_is_said_once_then_on_change_and_an_older_server_is_left_alone() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let answer = Arc::new(Mutex::new((204, String::new())));
+        let (seen, answers) = (log.clone(), answer.clone());
+        let base = serve(move |target, _, body| {
+            seen.lock().unwrap().push(format!("{target} {body}"));
+            answers.lock().unwrap().clone()
+        });
+        let c = client("screen", &base, Some(("a", "r")));
+        c.set_target(Some("box".into()));
+        let count = || log.lock().unwrap().len();
+        let screen = |active| ScreenState { active, field: Some(TypedField::new("1-password".into(), "password", true, "hunter2")) };
+        let mut said = Said::default();
+        said.tell(&c, screen(true));
+        said.tell(&c, screen(true));
+        assert_eq!(count(), 1);
+        let sent = log.lock().unwrap()[0].clone();
+        assert!(sent.starts_with("PUT /api/remote/screen ") && sent.contains(r#""text":null"#) && !sent.contains("hunter2"), "{sent}");
+        *answer.lock().unwrap() = (404, r#"{"message":"remote.error_device_offline"}"#.into());
+        said.tell(&c, screen(false));
+        said.tell(&c, screen(false));
+        assert_eq!(count(), 2);
+        c.set_target(Some("box".into()));
+        said.tell(&c, screen(false));
+        assert_eq!(count(), 3, "again after a registration");
+        *answer.lock().unwrap() = (404, r#"{"message":"Cannot PUT"}"#.into());
+        said.tell(&c, screen(true));
+        said.tell(&c, screen(false));
+        assert_eq!(count(), 4);
         cleanup(&c);
     }
 
