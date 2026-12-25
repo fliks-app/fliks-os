@@ -38,12 +38,17 @@ impl Share {
     }
 
     /// Where the kept machine may be now: the machines of its name, or what its own name leads to.
-    pub fn hosts(&self, machines: &[find::Machine]) -> Vec<String> {
+    pub fn hosts<'a>(&self, machines: impl FnOnce() -> &'a [find::Machine]) -> Vec<String> {
         if self.host.parse::<Ipv4Addr>().is_err() {
             return vec![self.host.clone()];
         }
         let named = |m: &&find::Machine| self.machine.is_empty() || m.name.eq_ignore_ascii_case(&self.machine);
-        machines.iter().filter(named).map(|m| m.address.clone()).collect()
+        machines().iter().filter(named).map(|m| m.address.clone()).collect()
+    }
+
+    /// Kept by its address alone: whatever shows its hardware address could be taken for it.
+    pub fn nameless(&self) -> bool {
+        self.machine.is_empty() && self.host.parse::<Ipv4Addr>().is_ok()
     }
 
     /// Whether the kept machine answers there, and it is not at `from`.
@@ -97,11 +102,13 @@ impl Share {
     fn reach(&self) -> Result<(IpAddr, IpAddr), Error> {
         let port = self.port();
         let found = (self.host.as_str(), port).to_socket_addrs().map(Iterator::collect::<Vec<_>>);
-        let addresses = found.or_else(|e| {
+        let mut addresses = found.or_else(|e| {
             let local = self.host.to_ascii_lowercase().ends_with(".local");
             let ip = local.then(|| resolve_local(&self.host)).flatten().ok_or_else(|| Error::Unreachable(e.to_string()))?;
             Ok::<_, Error>(vec![SocketAddr::new(ip.into(), port)])
         })?;
+        // A hardware address is known over IPv4 only, and it is what a moved machine is followed by.
+        addresses.sort_by_key(SocketAddr::is_ipv6);
         addresses
             .into_iter()
             .filter_map(|address| TcpStream::connect_timeout(&address, PATIENCE).ok())
@@ -320,8 +327,9 @@ mod tests {
     fn a_moved_machine_is_searched_by_its_name() {
         let found = [("192.0.2.7", "NAS"), ("192.0.2.8", "PC")].map(|(a, n)| find::Machine { address: a.into(), name: n.into() });
         let kept = Share { machine: "nas".into(), ..share("smb", "192.0.2.5", "films") };
-        assert_eq!(kept.hosts(&found), ["192.0.2.7"]);
-        assert_eq!(kept.anyone().hosts(&found), ["192.0.2.7", "192.0.2.8"], "no name kept: any of them");
-        assert_eq!(share("smb", "nas.local", "films").hosts(&found), ["nas.local"]);
+        assert_eq!(kept.hosts(|| &found), ["192.0.2.7"]);
+        assert_eq!(kept.anyone().hosts(|| &found), ["192.0.2.7", "192.0.2.8"], "no name kept: any of them");
+        assert_eq!(share("smb", "nas.local", "films").hosts(|| panic!("searched")), ["nas.local"]);
+        assert!(kept.anyone().nameless() && !kept.nameless() && !share("smb", "nas.local", "films").nameless());
     }
 }

@@ -57,6 +57,7 @@ pub fn unescape(text: &str, mark: u8, radix: u32) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// What was mounted at `target` goes only once this one has connected: a failure changes nothing.
 pub fn attach(kind: &str, options: &[(&str, &str)], writable: bool, target: &Path) -> Result<(), Errno> {
     let context = fsopen(kind, FsOpenFlags::FSOPEN_CLOEXEC)?;
     configure(&context, options, writable).and_then(|()| fsconfig_create(context.as_fd())).inspect_err(|_| explain(&context))?;
@@ -66,6 +67,8 @@ pub fn attach(kind: &str, options: &[(&str, &str)], writable: bool, target: &Pat
         attributes |= MountAttrFlags::MOUNT_ATTR_RDONLY;
     }
     let mount = fsmount(context.as_fd(), FsMountFlags::FSMOUNT_CLOEXEC, attributes)?;
+    // Refused when nothing is mounted there.
+    let _ = unmount(target, UnmountFlags::DETACH);
     fs::create_dir_all(target).map_err(errno)?;
     move_mount(mount.as_fd(), "", CWD, target, MoveMountFlags::MOVE_MOUNT_F_EMPTY_PATH).inspect_err(|_| drop(fs::remove_dir(target)))
 }
