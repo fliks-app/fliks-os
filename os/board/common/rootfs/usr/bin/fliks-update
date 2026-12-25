@@ -23,7 +23,8 @@ running=$(val "$etc/fliks/release" VERSION)
 
 # What the trial lacks, for the check that sends the system back.
 trial_why=${FLIKS_RUN:-/run}/fliks-trial.why
-lacks() { echo "$1" > "$trial_why"; }
+# Never what stops a good version from being kept, a full /run included.
+lacks() { echo "$1" > "$trial_why" || true; }
 # The state file, read by the app. Without a result, a version is on trial.
 state() { # [result=R] version=V tries=N ...
 	mkdir -p "$work"
