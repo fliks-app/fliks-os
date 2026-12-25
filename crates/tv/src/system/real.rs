@@ -194,6 +194,10 @@ impl System for Real {
         hosting::add_share(share)
     }
 
+    fn accept_share(&self, name: &str) -> Result<(), hosting::Problem> {
+        hosting::accept_share(name)
+    }
+
     fn remove_share(&self, name: &str) -> Result<(), hosting::Problem> {
         hosting::remove_share(name)
     }

@@ -70,6 +70,8 @@ impl App {
                 self.end_music();
                 self.settle(id, None);
             }
+            // The TV holds the volume: the box's own level stays whole under it.
+            Action::Volume(_) | Action::Mute(_) if self.tv_holds_volume() => self.settle(id, Some("unsupported_action")),
             Action::Volume(level) => {
                 self.set_level(Level { value: (level.clamp(0.0, 1.0) * 100.0).round() as u8, muted: false });
                 self.settle(id, None);

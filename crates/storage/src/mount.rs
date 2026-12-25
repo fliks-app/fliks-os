@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::io;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
 use rustix::fd::{AsFd, OwnedFd};
@@ -18,6 +19,8 @@ pub struct Mount {
     pub dev: String,
     pub target: PathBuf,
     pub writable: bool,
+    /// The machine a network folder was mounted from.
+    pub address: Option<IpAddr>,
 }
 
 /// What is mounted right under this folder.
@@ -33,7 +36,9 @@ fn parse(mountinfo: &str, folder: &Path) -> Vec<Mount> {
             let dev = fields.nth(2)?.to_string();
             let target = PathBuf::from(unescape(fields.nth(1)?, b'\\', 8));
             let superblock = line.rsplit(' ').next()?;
-            (target.parent() == Some(folder)).then(|| Mount { dev, target, writable: superblock.split(',').any(|o| o == "rw") })
+            let options = || superblock.split(',');
+            let address = options().find_map(|o| o.strip_prefix("addr=")?.parse().ok());
+            (target.parent() == Some(folder)).then(|| Mount { dev, target, writable: options().any(|o| o == "rw"), address })
         })
         .collect()
 }
@@ -115,8 +120,10 @@ mod tests {
 91 36 0:55 / /media/net/nas rw,nosuid,nodev shared:41 master:3 - cifs //nas/films rw,vers=3.1.1
 ";
         let usb = parse(info, Path::new("/media/usb"));
-        assert_eq!(usb, [Mount { dev: "8:17".into(), target: "/media/usb/My Films-1A2B3C4D".into(), writable: false }]);
+        assert_eq!(usb, [Mount { dev: "8:17".into(), target: "/media/usb/My Films-1A2B3C4D".into(), writable: false, address: None }]);
         assert!(parse(info, Path::new("/media/net"))[0].writable);
+        let nas = info.replace("vers=3.1.1", "vers=3.1.1,addr=192.0.2.7");
+        assert_eq!(parse(&nas, Path::new("/media/net"))[0].address, Some("192.0.2.7".parse().unwrap()));
     }
 
     #[test]

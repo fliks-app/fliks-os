@@ -1283,6 +1283,7 @@ dependencies = [
 name = "fliks-core"
 version = "0.1.0"
 dependencies = [
+ "fliks-files",
  "serde",
  "serde_json",
  "ureq",
@@ -1304,6 +1305,7 @@ name = "fliks-files"
 version = "0.1.0"
 dependencies = [
  "rustix 1.1.7",
+ "serde_json",
 ]
 
 [[package]]

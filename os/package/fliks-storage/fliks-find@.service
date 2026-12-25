@@ -7,6 +7,8 @@ ExecStart=/usr/libexec/fliks-find
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
+# Asked every time a folder is tried: its starts would push the useful lines out of the log.
+LogLevelMax=notice
 # It reads what any machine of the network sends: no file, no right, little memory, little time.
 DynamicUser=yes
 RuntimeMaxSec=30
