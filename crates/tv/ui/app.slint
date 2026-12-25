@@ -1,7 +1,7 @@
 import "fonts/Figtree.ttf";
 import { Theme } from "theme.slint";
 import { Motion, StageState, Transition } from "motion.slint";
-import { Ui, Screen } from "ui.slint";
+import { Ui, Screen, Failure, Ask, Message, Sent } from "ui.slint";
 import { Caption } from "components/shelf.slint";
 import { Spinner } from "components/spinner.slint";
 import { KeyboardData } from "components/keyboard.slint";
@@ -41,7 +41,7 @@ import { RemoteKey } from "components/remote.slint";
 export { Row, RowKind, RowIcon, Head, Sub, Title, Btn, SheetButton, Note, RemoteKey }
 export { StandbyData, TextData }
 export { SettingsData, ListData, EntryData, WelcomeData, LearnPhase, PhoneData, HostData, HostView, WhoData, Face }
-export { Ui, Screen, Caption, StageState, Transition, KeyboardData, Card, Meta, HomeRow, SeasonRow, EpisodeRow, PlayerChoice, Stat, StatLine }
+export { Ui, Screen, Failure, Ask, Message, Sent, Caption, StageState, Transition, KeyboardData, Card, Meta, HomeRow, SeasonRow, EpisodeRow, PlayerChoice, Stat, StatLine }
 export { DiscData, ArtistData, ArtistRow, ArtistGroup, PlayingData, Cover, CoverKind, NowData, Song, View, SearchRow, Found }
 export { Motion, AddressData, CodeData, HomeData, GridData, SearchData, FilmData, SeriesData, PlayerData }
 
@@ -74,26 +74,26 @@ export component AppWindow inherits Window {
 
         Stage {
             for id in Ui.visit: Rectangle {
-                if Ui.failure != 0: Notice { }
-                if Ui.failure == 0 && Ui.screen == Screen.loading: Spinner { }
-                if Ui.failure == 0 && Ui.screen == Screen.address: Centred { AddressPage { } }
-                if Ui.failure == 0 && Ui.screen == Screen.code: Centred { CodePage { } }
-                if Ui.failure == 0 && Ui.screen == Screen.home: HomePage { }
-                if Ui.failure == 0 && Ui.screen == Screen.grid: GridPage { }
-                if Ui.failure == 0 && Ui.screen == Screen.search: SearchPage { }
-                if Ui.failure == 0 && Ui.screen == Screen.film: FilmPage { }
-                if Ui.failure == 0 && Ui.screen == Screen.series: SeriesPage { }
-                if Ui.failure == 0 && Ui.screen == Screen.disc: DiscPage { }
-                if Ui.failure == 0 && Ui.screen == Screen.artist: ArtistPage { }
-                if Ui.failure == 0 && Ui.screen == Screen.playing: PlayingPage { }
-                if Ui.failure == 0 && Ui.screen == Screen.settings: SettingsPage { }
-                if Ui.failure == 0 && Ui.screen == Screen.list: Centred { ListPage { } }
-                if Ui.failure == 0 && Ui.screen == Screen.entry: Centred { EntryPage { } }
-                if Ui.failure == 0 && Ui.screen == Screen.welcome: Centred { WelcomePage { } }
-                if Ui.failure == 0 && Ui.screen == Screen.phone: Centred { PhonePage { } }
-                if Ui.failure == 0 && Ui.screen == Screen.host: Centred { HostPage { } }
-                if Ui.failure == 0 && Ui.screen == Screen.who: WhoPage { }
-                if Ui.failure == 0 && Ui.screen == Screen.text: Centred { TextPage { } }
+                if Ui.failure != Failure.none: Notice { }
+                if Ui.failure == Failure.none && Ui.screen == Screen.loading: Spinner { }
+                if Ui.failure == Failure.none && Ui.screen == Screen.address: Centred { AddressPage { } }
+                if Ui.failure == Failure.none && Ui.screen == Screen.code: Centred { CodePage { } }
+                if Ui.failure == Failure.none && Ui.screen == Screen.home: HomePage { }
+                if Ui.failure == Failure.none && Ui.screen == Screen.grid: GridPage { }
+                if Ui.failure == Failure.none && Ui.screen == Screen.search: SearchPage { }
+                if Ui.failure == Failure.none && Ui.screen == Screen.film: FilmPage { }
+                if Ui.failure == Failure.none && Ui.screen == Screen.series: SeriesPage { }
+                if Ui.failure == Failure.none && Ui.screen == Screen.disc: DiscPage { }
+                if Ui.failure == Failure.none && Ui.screen == Screen.artist: ArtistPage { }
+                if Ui.failure == Failure.none && Ui.screen == Screen.playing: PlayingPage { }
+                if Ui.failure == Failure.none && Ui.screen == Screen.settings: SettingsPage { }
+                if Ui.failure == Failure.none && Ui.screen == Screen.list: Centred { ListPage { } }
+                if Ui.failure == Failure.none && Ui.screen == Screen.entry: Centred { EntryPage { } }
+                if Ui.failure == Failure.none && Ui.screen == Screen.welcome: Centred { WelcomePage { } }
+                if Ui.failure == Failure.none && Ui.screen == Screen.phone: Centred { PhonePage { } }
+                if Ui.failure == Failure.none && Ui.screen == Screen.host: Centred { HostPage { } }
+                if Ui.failure == Failure.none && Ui.screen == Screen.who: WhoPage { }
+                if Ui.failure == Failure.none && Ui.screen == Screen.text: Centred { TextPage { } }
             }
         }
     }

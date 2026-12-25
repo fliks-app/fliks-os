@@ -1,6 +1,14 @@
 // What the frame around the pages shows; each page has its own global in its file.
 export enum Screen { loading, address, code, home, grid, search, film, series, settings, list, entry, welcome, phone, who, disc, artist, playing, text, host }
 
+// `gone`: what the page is about is no longer on the server.
+export enum Failure { none, unreachable, other, sign-in, gone }
+// What the dialog asks. `replace`: nothing to do but say it. `unresume-show`: a series leaves whole.
+export enum Ask { sign-out, reset, reset-server, erase, replace, reset-again, restart, unresume, unresume-show, delete-server }
+export enum Message { remote-connected, failed, session-expired, unavailable, battery-low, amplifier, weak-power, disks-gone, tv-opening, tv-silent, tv-refused }
+// The volume button the TV took; `none`: the box's own level.
+export enum Sent { none, up, down, mute }
+
 export global Ui {
     callback key(string, bool);
     callback resized();
@@ -8,8 +16,7 @@ export global Ui {
     in property <Screen> screen;
     // Holds one id: a new one rebuilds the page.
     in property <[int]> visit;
-    // 0 none, 1 server unreachable, 2 other failure, 3 sign-in page
-    in property <int> failure;
+    in property <Failure> failure;
     // The failure is that no network is up.
     in property <bool> no-network;
     in property <int> failure-focus;
@@ -18,17 +25,14 @@ export global Ui {
     // An account is removed, instead of the one in use signing out.
     in property <bool> confirm-remove;
     in property <string> confirm-name;
-    // What the dialog asks: sign out, reset, erase.
-    in property <int> ask;
-    // 1 remote connected, 2 action failed
-    in property <int> toast;
+    in property <Ask> ask;
+    in property <Message> toast;
     in property <bool> toast-shown;
     // Percent
     in property <int> volume;
     in property <bool> volume-muted;
     in property <bool> volume-shown;
-    // 0 the box's own level, else the button sent to the TV: 1 up, 2 down, 3 mute
-    in property <int> volume-sent;
+    in property <Sent> volume-sent;
     in property <bool> bar-shown;
     // The first one, empty, is home.
     in property <[string]> tabs;

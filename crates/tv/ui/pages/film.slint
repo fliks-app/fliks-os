@@ -21,6 +21,8 @@ export global FilmData {
     // OK once more marks it watched.
     in property <bool> confirm;
     in property <int> resume-seconds;
+    // False once the server says there is no file.
+    in property <bool> playable: true;
     // -1 when focus is elsewhere
     in property <int> button: -1;
     // Focus is on the similar films: the page moves up by this much.
@@ -77,18 +79,20 @@ export component FilmPage inherits Rectangle {
                 aside: Motion.aside;
                 index: 4;
                 ButtonRow {
+                    private property <int> first: FilmData.playable ? 1 : 0;
                     x: 0;
                     y: 482px;
-                    PlayButton { seconds: FilmData.resume-seconds; focused: FilmData.button == 0; }
-                    LikeButton { liked: FilmData.liked; focused: FilmData.button == 1; }
+                    if !FilmData.playable: Label { color: Theme.mu; text: @tr("Not available yet"); vertical-alignment: center; }
+                    if FilmData.playable: PlayButton { seconds: FilmData.resume-seconds; focused: FilmData.button == 0; }
+                    LikeButton { liked: FilmData.liked; focused: FilmData.button == parent.first; }
                     Button {
                         has-icon: true;
                         icon: FilmData.watched ? @image-url("../icons/check-filled.svg") : @image-url("../icons/check.svg");
                         hint: FilmData.confirm ? @tr("OK to confirm") : FilmData.watched ? @tr("Mark as unwatched") : @tr("Mark as watched");
-                        focused: FilmData.button == 2;
+                        focused: FilmData.button == parent.first + 1;
                         icon-color: FilmData.watched ? Theme.ok : self.focused ? Theme.bg : Theme.tx;
                     }
-                    if FilmData.resume-seconds > 0: RestartButton { focused: FilmData.button == 3; }
+                    if FilmData.playable && FilmData.resume-seconds > 0: RestartButton { focused: FilmData.button == parent.first + 2; }
                     if FilmData.unresume-button >= 0: UnresumeButton { focused: FilmData.button == FilmData.unresume-button; }
                     if FilmData.cast-button >= 0: CastButton { focused: FilmData.button == FilmData.cast-button; }
                 }
