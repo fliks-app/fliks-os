@@ -79,6 +79,8 @@ unknown=$(cd "$root" && find etc/systemd/system usr/lib/systemd/system -path '*.
 [ -z "$unknown" ] || fail "units not in the list: $unknown"
 
 grep -qx VARIANT=release "$root/etc/fliks/release" || fail "VARIANT is not release"
+# The Licences page of the box, the app's font included: an image built without FLIKS_LICENSES has none.
+grep -qs "SIL OPEN FONT LICENSE" "$root/usr/share/fliks/licenses.txt" || fail "no licence file, or the font's licence is not in it"
 cmp -s "$key" "$root/etc/fliks/update.pub" || fail "update key is not the release one"
 cmp -s "$spare" "$root/etc/fliks/update-spare.pub" || fail "spare key is not the release one"
 

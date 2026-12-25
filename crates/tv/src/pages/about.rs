@@ -6,9 +6,9 @@ use fliks_core::focus::Key;
 use fliks_system::health;
 
 use super::list::{Head, ListView};
-use super::{Cmd, Cx, Page};
+use super::{Cmd, Cx, Page, TextPage};
 use crate::sheet::{Sheet, row};
-use crate::{AppWindow, Row, Screen, Title};
+use crate::{AppWindow, Btn, Row, Screen, Title};
 
 #[derive(Default)]
 pub struct AboutPage {
@@ -35,21 +35,25 @@ impl Page for AboutPage {
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
-        if matches!(key, Key::Back | Key::Ok) {
-            cx.cmds.push(Cmd::Back);
+        match key {
+            Key::Back => cx.cmds.push(Cmd::Back),
+            Key::Ok => cx.cmds.push(Cmd::Open(Box::new(TextPage::leaves()))),
+            _ => {}
         }
     }
 
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let mut sheet = Sheet::new(ListView::WIDTH);
         let card = |title, text: String| Row { title, value_text: text.into(), ..row() };
-        sheet.card(card(Title::DeviceName, cx.prefs.name().into()), None);
-        sheet.card(card(Title::SystemVersion, cx.sys.updates().read().installed), None);
-        sheet.card(card(Title::AppVersion, env!("CARGO_PKG_VERSION").into()), None);
-        sheet.card(card(Title::Address, self.addresses.clone()), None);
-        if let Some(degrees) = health::temperature() {
-            sheet.card(card(Title::Temperature, format!("{degrees} °C")), None);
+        // Two to a line, for the button under them to stay on screen.
+        let temperature = health::temperature();
+        sheet.card(card(Title::DeviceName, cx.prefs.name().into()), temperature.map(|_| 0));
+        if let Some(degrees) = temperature {
+            sheet.card(card(Title::Temperature, format!("{degrees} °C")), Some(1));
         }
+        sheet.card(card(Title::SystemVersion, cx.sys.updates().read().installed), Some(0));
+        sheet.card(card(Title::AppVersion, env!("CARGO_PKG_VERSION").into()), Some(1));
+        sheet.card(card(Title::Address, self.addresses.clone()), None);
         if health::weak_power() {
             sheet.card(Row { title: Title::WeakPower, ..row() }, None);
         }
@@ -59,6 +63,7 @@ impl Page for AboutPage {
             health::Card::Ok => {}
         }
         sheet.card(Row { title: Title::ServerSees, ..row() }, None);
+        sheet.buttons(&[Btn::Leaves], cx.focused.then_some(Btn::Leaves));
         self.view.draw(window, Head { title: Title::About, ..Head::default() }, sheet);
     }
 }

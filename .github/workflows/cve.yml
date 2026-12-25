@@ -1,4 +1,4 @@
-# Buildroot's own CVE check on the versions the image pins, kept in one issue.
+# Buildroot's own CVE check on the versions the image pins and `cargo audit` on the app's, kept in one issue.
 name: CVE check
 
 on:
@@ -28,13 +28,26 @@ jobs:
         run: |
           os/build.sh pi4 release sbom > "$RUNNER_TEMP/sbom.json"
           echo "SRC=$(echo "$HOME"/.cache/fliks-os/buildroot/src-*)" >> "$GITHUB_ENV"
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-audit@0.22.2
+      - name: The Rust libraries
+        run: |
+          i=0
+          for lock in $(git ls-files '*Cargo.lock'); do
+            i=$((i + 1))
+            # A finding is an exit code too: a run that failed leaves no JSON, which stops the report.
+            cargo audit --json -f "$lock" > "$RUNNER_TEMP/audit-$i.json" || true
+            echo "$lock=$RUNNER_TEMP/audit-$i.json" >> "$RUNNER_TEMP/audits"
+          done
       - name: Against the CVE database
         run: |
           # The mirror's history is huge and unused.
           git clone -q --depth 1 https://github.com/fkie-cad/nvd-json-data-feeds "$RUNNER_TEMP/nvd/git"
           "$SRC/support/scripts/cve-check" --nvd-path "$RUNNER_TEMP/nvd" --no-nvd-update \
             < "$RUNNER_TEMP/sbom.json" > "$RUNNER_TEMP/cve.json"
-          .github/scripts/cve-report.py "$RUNNER_TEMP/cve.json" > "$RUNNER_TEMP/report.md"
+          mapfile -t audits < "$RUNNER_TEMP/audits"
+          .github/scripts/cve-report.py "$RUNNER_TEMP/cve.json" "${audits[@]}" > "$RUNNER_TEMP/report.md"
           cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

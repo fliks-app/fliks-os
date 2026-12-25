@@ -13,7 +13,8 @@ reset() {
 	r=$t/root
 	mkdir -p "$r/etc/fliks" "$r/etc/systemd/system" "$r/usr/bin" "$r/usr/lib/systemd/system" "$t/boot"
 	printf '\177ELF app' > "$r/usr/bin/fliks-tv"
-	mkdir -p "$r/usr/libexec" "$r/etc/systemd/system/timers.target.wants" "$r/etc/systemd/system/multi-user.target.wants"
+	mkdir -p "$r/usr/share/fliks" "$r/usr/libexec" "$r/etc/systemd/system/timers.target.wants" "$r/etc/systemd/system/multi-user.target.wants"
+	echo "SIL OPEN FONT LICENSE Version 1.1" > "$r/usr/share/fliks/licenses.txt"
 	printf '\177ELF fetcher' > "$r/usr/libexec/fliks-fetch"
 	printf '\177ELF storage' > "$r/usr/libexec/fliks-storage"
 	printf '\177ELF find' > "$r/usr/libexec/fliks-find"
@@ -76,6 +77,8 @@ refused "MCP in the app" "SLINT_MCP_PORT" 'echo SLINT_MCP_PORT >> root/usr/bin/f
 refused "control pipe in the app" "FLIKS_TV_CONTROL" 'echo FLIKS_TV_CONTROL >> root/usr/bin/fliks-tv'
 refused "mpv socket in the app" "FLIKS_TV_MPV_SOCKET" 'echo FLIKS_TV_MPV_SOCKET >> root/usr/bin/fliks-tv'
 refused "placeholder app" "no app" 'echo "#!/bin/sh" > root/usr/bin/fliks-tv'
+refused "no licence file" "licence" 'rm root/usr/share/fliks/licenses.txt'
+refused "the font's licence left out" "licence" 'echo AGPL > root/usr/share/fliks/licenses.txt'
 refused "no fetcher" "no fetcher" 'rm root/usr/libexec/fliks-fetch'
 refused "no storage helper" "no storage helper" 'rm root/usr/libexec/fliks-storage'
 refused "no search" "no search of network disks" 'rm root/usr/libexec/fliks-find'
