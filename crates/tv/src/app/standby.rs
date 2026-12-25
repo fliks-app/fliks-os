@@ -421,11 +421,13 @@ impl App {
         let asked = self.standby.saver && key == Some(Key::Ok) && self.confirm.is_none();
         let shown = opens(asked, self.standby.warned.is_some());
         let film = self.standby.on_screen.clone().filter(|_| shown);
+        // The second OK of a double press would press what was under the saver or its notice.
+        if key == Some(Key::Ok) && (self.standby.saver || self.standby.warned.is_some()) {
+            let screen = (self.nav.top().map(|e| e.id), self.playing.is_some(), true);
+            self.last_ok.doubles(Key::Ok, screen, Instant::now());
+        }
         let woke = self.wake();
         if let Some(film) = film {
-            // The second OK of a double press would press "Play" on the page that opens.
-            let screen = (self.nav.top().map(|e| e.id), self.playing.is_some());
-            self.last_ok.doubles(Key::Ok, screen, Instant::now());
             self.open(crate::pages::title(film), Transition::Forward);
         }
         woke
