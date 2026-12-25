@@ -3,13 +3,14 @@ use fliks_system::audio::{Channels, Kind, Output};
 
 use super::Pane;
 use crate::cursor::Cursor;
-use crate::pages::{ChoicePage, Cmd, Cx, choice as choice_row};
+use crate::pages::{AddPage, ChoicePage, Cmd, Cx, choice as choice_row};
 use crate::sheet::{Sheet, row};
 use crate::{Head, Note, Row, RowIcon, Title};
 
 #[derive(Clone, PartialEq)]
 enum Item {
     Output(String),
+    AddHeadset,
     Channels,
     Passthrough,
     Night,
@@ -28,7 +29,7 @@ pub struct Sound {
 fn settings(cx: &Cx) -> Vec<Item> {
     let passthrough = cx.sound.passes_through().then_some(Item::Passthrough);
     let rest = [Item::Night, Item::Voices, Item::Level];
-    [Item::Channels].into_iter().chain(passthrough).chain(rest).collect()
+    [Item::AddHeadset, Item::Channels].into_iter().chain(passthrough).chain(rest).collect()
 }
 
 fn setting_row(item: &Item, cx: &Cx) -> Row {
@@ -39,6 +40,7 @@ fn setting_row(item: &Item, cx: &Cx) -> Row {
         Item::Night => switch(Title::Night, choice.night),
         Item::Voices => switch(Title::Voices, choice.voices),
         Item::Level => switch(Title::Level, choice.level),
+        Item::AddHeadset => Row { icon: RowIcon::Headphones, title: Title::ConnectHeadset, chevron: true, ..row() },
         _ => choice_row(Title::Speakers, &options(cx)),
     }
 }
@@ -92,6 +94,7 @@ impl Pane for Sound {
         }
         let choice = &mut cx.prefs.settings.sound;
         match self.cursor.current().cloned() {
+            Some(Item::AddHeadset) => cx.cmds.push(Cmd::Open(Box::new(AddPage::headset()))),
             Some(Item::Output(id)) => {
                 cx.sound.pick(&id, choice);
                 Self::changed(cx);

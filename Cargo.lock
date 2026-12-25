@@ -1348,6 +1348,7 @@ dependencies = [
  "fliks-files",
  "rustix 1.1.7",
  "serde",
+ "serde_json",
  "zbus",
 ]
 
@@ -1356,6 +1357,7 @@ name = "fliks-system"
 version = "0.1.0"
 dependencies = [
  "fliks-core",
+ "fliks-files",
  "libc",
  "rustix 1.1.7",
  "rustls",
