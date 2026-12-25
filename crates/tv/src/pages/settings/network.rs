@@ -6,7 +6,7 @@ use crate::pages::network::{self, Item, NetworkPane};
 use crate::sheet::Sheet;
 use crate::{Btn, Note};
 
-const BUTTONS: [(Item, Btn); 2] = [(Item::Other, Btn::OtherNetwork), (Item::Advanced, Btn::Advanced)];
+const BUTTONS: [(Item, Btn); 3] = [(Item::Other, Btn::OtherNetwork), (Item::Save, Btn::AddNetwork), (Item::Advanced, Btn::Advanced)];
 
 #[derive(Default)]
 pub struct Network {
@@ -45,7 +45,7 @@ impl Pane for Network {
             },
             |pane: &mut Self, _, snapshot| {
                 pane.busy = false;
-                pane.links.update(snapshot, &[Item::Other, Item::Advanced]);
+                pane.links.update(snapshot, &[Item::Other, Item::Save, Item::Advanced]);
             },
         );
     }

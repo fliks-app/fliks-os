@@ -24,7 +24,7 @@ export enum Title {
     problem, problem-picture, problem-sound, problem-subtitles, problem-playback, problem-other,
     // the box's own server
     place, place-existing, place-here, host-unavailable, host-box-old, host-no-internet, host-not-starting,
-    web-page, disk, disk-writable, disk-eject, network-folder, share-add, share-type, share-remove, share-host, share-path, share-user, share-password, server-delete,
+    web-page, disk, disk-writable, disk-eject, network-folder, share-add, share-type, share-remove, share-host, share-path, share-user, share-password, server-delete, admin-name, server-sees,
     // One block per settings section: add under its own comment.
     // picture
     resolution, automatic, match-rate, hdr, reduce-motion, keep-picture, manual,
@@ -58,7 +58,7 @@ export struct Row {
     key: RemoteKey,
 }
 
-export enum Btn { none, connect, forget, rename, cancel, other-network, advanced, add-device, sign-out, learn, done, search-again, continue, apply, reset-buttons, undo, standby, restart, yes, no, disconnect-tv }
+export enum Btn { none, connect, forget, rename, cancel, other-network, advanced, add-device, sign-out, learn, done, search-again, continue, apply, reset-buttons, undo, standby, restart, yes, no, disconnect-tv, add-network }
 export struct SheetButton { label: Btn, focused: bool }
 
 // Static titles of rows and pages; `text` wins when it holds a name.
@@ -106,6 +106,8 @@ export global TitleText {
             : title == Title.share-path ? @tr("Name of the shared folder")
             : title == Title.share-user ? @tr("User (empty if none)")
             : title == Title.share-password ? @tr("Password")
+            : title == Title.admin-name ? @tr("Server administrator")
+            : title == Title.server-sees ? @tr("Your server sees the box's health, never what you watch")
             : title == Title.host-unavailable ? @tr("Not possible on this box")
             : title == Title.host-box-old ? @tr("Update the box first")
             : title == Title.host-no-internet ? @tr("No Internet, or no server for this box")
@@ -517,6 +519,7 @@ export component Sheet inherits Rectangle {
                 : button.label == Btn.cancel ? @tr("Cancel")
                 : button.label == Btn.other-network ? @tr("Hidden network")
                 : button.label == Btn.advanced ? @tr("Advanced")
+                : button.label == Btn.add-network ? @tr("Add another Wi-Fi")
                 : button.label == Btn.add-device ? @tr("Add")
                 : button.label == Btn.sign-out ? @tr("Sign out")
                 : button.label == Btn.learn ? @tr("Set up buttons")

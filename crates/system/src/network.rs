@@ -290,15 +290,7 @@ impl Network {
             Some((_, found)) if hidden => *found,
             _ => security,
         };
-        let valid = match (security, password) {
-            (Security::Unsupported, _) => return Err(Error::Unsupported),
-            (Security::Wpa2, Some(p)) => (8..=63).contains(&p.len()) || (p.len() == 64 && p.bytes().all(|b| b.is_ascii_hexdigit())),
-            (Security::Wpa3, Some(p)) => !p.is_empty(),
-            _ => true,
-        };
-        if !valid {
-            return Err(Error::WrongPassword);
-        }
+        check_password(security, password)?;
         let ap = ap.map_or_else(|| "/".into(), |(path, _)| path);
         let device_props = objects.get(&device_path, DEVICE).ok_or(Error::Unavailable)?;
         let previous = active_profile(&objects, device_props);
@@ -357,6 +349,31 @@ impl Network {
             }
         }
         result
+    }
+
+    /// Saves a network without trying it, hidden or out of range: NetworkManager joins it by itself when it appears.
+    /// The network in use is left as it is.
+    pub fn add(&self, ssid: &[u8], password: Option<&str>) -> Result<(), Error> {
+        let _one = ATTEMPT.lock().unwrap_or_else(PoisonError::into_inner);
+        let objects = self.objects()?;
+        let (device_path, device_props) = device(&objects, Link::Wifi).ok_or(Error::Unavailable)?;
+        // One that is in range says what it takes.
+        let security = access_point(&objects, device_path, ssid)
+            .map_or(if password.is_some() { Security::Wpa2 } else { Security::Open }, |(_, found)| found);
+        if security != Security::Open && password.is_none() {
+            return Err(Error::WrongPassword);
+        }
+        check_password(security, password)?;
+        let in_use = active_profile(&objects, device_props);
+        let known: Vec<_> = self.profiles()?.into_iter().filter(|(_, s)| wifi_ssid(s).as_deref() == Some(ssid)).collect();
+        if known.iter().any(|(path, _)| Some(path) == in_use.as_ref()) {
+            return Ok(());
+        }
+        let ipv4 = known.first().and_then(|(_, s)| s.get("ipv4"));
+        let settings = wifi_settings(ssid, security, password, true, ipv4)?;
+        let _: OwnedObjectPath = self.call("/org/freedesktop/NetworkManager/Settings", SETTINGS, "AddConnection", &(settings,))?;
+        known.iter().for_each(|(old, _)| self.delete(old));
+        Ok(())
     }
 
     /// Asks a hidden network to show itself, and waits a little for it.
@@ -576,6 +593,16 @@ fn ip(objects: &Objects, device: &Props) -> Ip {
 fn wifi_ssid(settings: &Settings) -> Option<Vec<u8>> {
     let wifi = settings.get(WIFI_TYPE)?;
     (prop::<String>(wifi, "mode").as_deref() != Some("ap")).then(|| bytes(wifi, "ssid"))
+}
+
+fn check_password(security: Security, password: Option<&str>) -> Result<(), Error> {
+    let valid = match (security, password) {
+        (Security::Unsupported, _) => return Err(Error::Unsupported),
+        (Security::Wpa2, Some(p)) => (8..=63).contains(&p.len()) || (p.len() == 64 && p.bytes().all(|b| b.is_ascii_hexdigit())),
+        (Security::Wpa3, Some(p)) => !p.is_empty(),
+        _ => true,
+    };
+    valid.then_some(()).ok_or(Error::WrongPassword)
 }
 
 fn wifi_settings(ssid: &[u8], security: Security, password: Option<&str>, hidden: bool, ipv4: Option<&Props>) -> Result<Settings, Error> {
