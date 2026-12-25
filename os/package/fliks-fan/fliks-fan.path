@@ -1,0 +1,9 @@
+[Unit]
+Description=Pin of the fan chosen in the app
+After=fliks-data.service
+
+[Path]
+PathChanged=/data/fliks/fan
+
+[Install]
+WantedBy=multi-user.target

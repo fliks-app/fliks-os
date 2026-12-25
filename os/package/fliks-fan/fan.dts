@@ -1,0 +1,60 @@
+// A fan whose command wire is on GPIO @PIN@: the kernel's pwm-gpio-fan overlay, with a full-speed start.
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2835";
+
+	fragment@0 {
+		target = <&gpio>;
+		__overlay__ {
+			fan_pin: fliks-fan-pin {
+				brcm,pins = <@PIN@>;
+				brcm,function = <1>; /* output */
+				brcm,pull = <0>;
+			};
+		};
+	};
+
+	fragment@1 {
+		target-path = "/";
+		__overlay__ {
+			fan_pwm: fliks-fan-pwm {
+				compatible = "pwm-gpio";
+				#pwm-cells = <2>;
+				pinctrl-names = "default";
+				pinctrl-0 = <&fan_pin>;
+				gpios = <&gpio @PIN@ 0>;
+			};
+			fan: fliks-fan {
+				compatible = "pwm-fan";
+				#cooling-cells = <2>;
+				pwms = <&fan_pwm 0 20000000 0>;
+				cooling-levels = <0 114 152 204 255>;
+				/* A small fan may not start by itself at 45 % */
+				fan-stop-to-start-percent = <100>;
+				fan-stop-to-start-us = <500000>;
+			};
+		};
+	};
+
+	fragment@2 {
+		target = <&thermal_trips>;
+		__overlay__ {
+			fan_low: fan-low { temperature = <55000>; hysteresis = <5000>; type = "active"; };
+			fan_medium: fan-medium { temperature = <60000>; hysteresis = <5000>; type = "active"; };
+			fan_high: fan-high { temperature = <67500>; hysteresis = <5000>; type = "active"; };
+			fan_full: fan-full { temperature = <75000>; hysteresis = <5000>; type = "active"; };
+		};
+	};
+
+	fragment@3 {
+		target = <&cooling_maps>;
+		__overlay__ {
+			fan-low { trip = <&fan_low>; cooling-device = <&fan 0 1>; };
+			fan-medium { trip = <&fan_medium>; cooling-device = <&fan 1 2>; };
+			fan-high { trip = <&fan_high>; cooling-device = <&fan 2 3>; };
+			fan-full { trip = <&fan_full>; cooling-device = <&fan 3 4>; };
+		};
+	};
+};

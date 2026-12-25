@@ -6,7 +6,7 @@ use slint::{ComponentHandle, VecModel};
 
 use crate::draw::sync;
 use crate::sheet::Sheet;
-use crate::{AppWindow, ListData, Note, Row, SheetButton, Title};
+use crate::{AppWindow, Board, ListData, Note, Row, SheetButton, Title};
 
 #[derive(Default)]
 pub struct ListView {
@@ -25,10 +25,14 @@ pub struct Head<'a> {
     pub waiting: bool,
     /// Nothing found: the note goes to the middle.
     pub empty: bool,
+    /// Drawn beside the rows, which are then `BESIDE` wide, with this pin of its header shown.
+    pub board: Board,
+    pub pin: u8,
 }
 
 impl ListView {
     pub const WIDTH: f32 = 1184.0;
+    pub const BESIDE: f32 = 620.0;
 
     pub fn draw(&self, window: &AppWindow, head: Head, sheet: Sheet) {
         let data = window.global::<ListData>();
@@ -40,6 +44,8 @@ impl ListView {
         data.set_logo(head.logo);
         data.set_waiting(head.waiting);
         data.set_empty(head.empty);
+        data.set_board(head.board);
+        data.set_pin(head.pin.into());
         sync(&self.rows, sheet.rows);
         sync(&self.buttons, sheet.buttons);
         data.set_rows(self.rows.clone().into());

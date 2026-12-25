@@ -1,0 +1,138 @@
+// A Raspberry Pi seen from above, its USB ports at the top and its header on the left, with one pin named.
+import { Theme } from "../theme.slint";
+import { Label } from "basics.slint";
+
+// `other`: a board with the same header and its parts elsewhere, none is drawn.
+export enum Board { none, pi3, pi4, other }
+
+global Paint {
+    out property <length> mm: 10.2px;
+    out property <color> silk: #ffffff38;
+    out property <color> chip: #1a2026;
+    out property <color> chip-edge: #2f3943;
+    out property <color> metal-edge: #dde3e8;
+    out property <color> gold: #d9b65c;
+    out property <color> ground: #6d7985;
+    out property <color> power: #ff6b62;
+    out property <brush> board: @linear-gradient(160deg, #2a8a5a 0%, #1c6843 60%, #17573a 100%);
+    out property <brush> metal: @linear-gradient(180deg, #c9d0d6 0%, #a3adb7 100%);
+}
+
+// Placed as on the mechanical drawing, in mm: `along` the header from its pin 1 end, `down` from its edge.
+component Part inherits Rectangle {
+    in property <float> along;
+    in property <float> down;
+    in property <float> long;
+    in property <float> deep;
+    x: down * Paint.mm;
+    y: (85 - along - long) * Paint.mm;
+    width: deep * Paint.mm;
+    height: long * Paint.mm;
+    background: Paint.chip;
+    border-radius: 6px;
+    border-width: 2px;
+    border-color: Paint.chip-edge;
+}
+
+component Port inherits Part {
+    in property <string> name;
+    background: Paint.metal;
+    border-radius: 8px;
+    border-color: Paint.metal-edge;
+    Label { width: 100%; height: 100%; horizontal-alignment: center; font-size: Theme.caption; font-weight: 600; color: Theme.bg; text: name; }
+}
+
+component Legend inherits HorizontalLayout {
+    in property <color> dot;
+    in property <string> text;
+    spacing: 14px;
+    VerticalLayout {
+        alignment: center;
+        Rectangle { width: 18px; height: 18px; border-radius: 5px; background: dot; }
+    }
+    Label { color: Theme.mu; text: root.text; }
+}
+
+export component BoardView inherits Rectangle {
+    in property <Board> board;
+    // Its number on the header, from 1; 0 is none.
+    in property <int> pin;
+    private property <bool> pi3: board == Board.pi3;
+    // Middle of a pin: odd numbers inside, even ones along the edge.
+    pure function pin-x(number: int) -> length { (mod(number, 2) == 1 ? 4.9 : 2.1) * Paint.mm }
+    pure function pin-y(number: int) -> length { (85 - 8.37 - floor((number - 1) / 2) * 2.54) * Paint.mm }
+    width: 56 * Paint.mm;
+    height: 85 * Paint.mm;
+
+    Part { long: 85; deep: 56; border-radius: 3.5 * Paint.mm; background: Paint.board; border-color: Paint.silk; }
+    for hole in [{ along: 3.5, down: 3.5 }, { along: 61.5, down: 3.5 }, { along: 3.5, down: 52.5 }, { along: 61.5, down: 52.5 }]: Part {
+        along: hole.along - 2; down: hole.down - 2; long: 4; deep: 4;
+        border-radius: self.width / 2;
+        background: Theme.bg;
+        border-width: 6px;
+        border-color: Paint.gold;
+    }
+    if board != Board.other: Rectangle {
+        x: 0; y: 0; width: 100%; height: 100%;
+        // Processor under its lid, memory, then the chip of the ports.
+        if pi3: Part { along: 22; down: 18; long: 15; deep: 15; }
+        if !pi3: Port { along: 22; down: 18; long: 15; deep: 15; }
+        if !pi3: Part { along: 40.5; down: 18.5; long: 10; deep: 14; }
+        Part { along: 55.5; down: 24; long: 6; deep: 6; }
+        // The flat cables of a screen and of a camera.
+        Part { along: 3; down: 19; long: 2.6; deep: 20; }
+        Part { along: 44; down: 34; long: 2.6; deep: 20; }
+        // Along the right edge: power, screen, sound.
+        Port { along: (pi3 ? 10.6 : 11.2) - 4.5; down: 50.5; long: 9; deep: 6.5; }
+        for middle in pi3 ? [32] : [26, 39.5]: Port { along: middle - self.long / 2; down: 57 - self.deep; long: pi3 ? 15 : 7.5; deep: pi3 ? 11 : 8.5; name: "HDMI"; }
+        Part { along: 50.5; down: 45; long: 7; deep: 12; }
+        Port { along: 66.7; down: pi3 ? 37.75 : 2.25; long: 20.3; deep: 16; name: "Ethernet"; }
+        for middle in pi3 ? [9, 27] : [29, 47]: Port { along: 70; down: middle - 7.2; long: 17; deep: 14.4; name: "USB"; }
+    }
+    Part { along: 6.8; down: 0.7; long: 51.4; deep: 5.6; border-color: Paint.silk; }
+    for i in 40: Rectangle {
+        private property <int> number: i + 1;
+        width: 15px;
+        height: 15px;
+        x: pin-x(number) - self.width / 2;
+        y: pin-y(number) - self.height / 2;
+        border-radius: 4px;
+        background: number == 2 || number == 4 ? Paint.power
+            : number == 6 || number == 9 || number == 14 || number == 20 || number == 25 || number == 30 || number == 34 || number == 39 ? Paint.ground
+            : Paint.gold;
+    }
+    if pin != 0: Rectangle {
+        x: -56px;
+        y: pin-y(pin) - 2px;
+        width: pin-x(pin) + 56px;
+        height: 4px;
+        background: Theme.tx;
+    }
+    if pin != 0: Rectangle {
+        x: pin-x(pin) - 15px;
+        y: pin-y(pin) - 15px;
+        width: 30px;
+        height: 30px;
+        border-radius: 15px;
+        border-width: 4px;
+        border-color: Theme.tx;
+        background: Theme.pr;
+    }
+    if pin != 0: Rectangle {
+        x: -56px - self.width;
+        y: pin-y(pin) - 26px;
+        width: 164px;
+        height: 52px;
+        border-radius: 26px;
+        background: Theme.pr;
+        Label { width: 100%; height: 100%; horizontal-alignment: center; font-size: Theme.small; font-weight: 600; text: @tr("Pin {}", pin); }
+    }
+    VerticalLayout {
+        x: parent.width + 48px;
+        y: parent.height - 120px;
+        spacing: 24px;
+        alignment: start;
+        Legend { dot: Paint.power; text: "5 V"; }
+        Legend { dot: Paint.ground; text: @tr("Ground"); }
+    }
+}

@@ -1,0 +1,5 @@
+config BR2_PACKAGE_FLIKS_FAN
+	bool "fliks-fan"
+	depends on BR2_LINUX_KERNEL
+	help
+	  A fan on a pin of the Raspberry Pi header, faster as the chip gets warmer. The kernel drives it.

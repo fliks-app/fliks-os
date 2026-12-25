@@ -31,6 +31,21 @@ active NetworkManager dbus polkit systemd-timesyncd fliks-data fliks-confirm fli
 want "the database's cut when the box turns off" enabled "$(systemctl is-enabled fliks-db-cut)"
 want "user namespaces" none "$([ -e /proc/self/ns/user ] && echo there || echo none)"
 want "storage helper on a box that hosts nothing" inactive "$(systemctl is-active fliks-storage)"
+echo "=== fan"
+active fliks-fan.path
+for sensor in /sys/bus/platform/drivers/bcm2*_thermal/*thermal; do
+	[ -e "$sensor" ] || { echo "SKIPPED: no Raspberry Pi here"; continue; }
+	pwm() { cat /sys/bus/platform/drivers/pwm-fan/fliks-fan/hwmon/hwmon*/pwm1 2>/dev/null; }
+	# The sensor of this machine always says 25 C.
+	as "echo 18 > /data/fliks/fan"; sleep 10
+	want "the fan of a cold chip" 0 "$(pwm)"
+	want "what cools the chip" pwm-fan "$(cat /sys/class/thermal/thermal_zone0/cdev0/type)"
+	as "echo 14 > /data/fliks/fan"; sleep 10
+	want "the fan's pin" fliks-fan-14 "$(ls /sys/kernel/config/device-tree/overlays)"
+	as ": > /data/fliks/fan"; sleep 10
+	want "no fan" "" "$(pwm)"
+	[ -e /sys/class/thermal/thermal_zone0/temp ] || fail "the temperature is gone"
+done
 echo "=== fetcher"
 systemctl start fliks-fetch.service
 want "fliks-fetch" success "$(systemctl show -P Result fliks-fetch.service)"

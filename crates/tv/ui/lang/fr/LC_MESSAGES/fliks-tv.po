@@ -1988,3 +1988,15 @@ msgstr "Ajouté"
 
 msgid "Request “{}”"
 msgstr "Demander « {} »"
+
+msgid "Fan"
+msgstr "Ventilateur"
+
+msgid "Select the pin used by the fan"
+msgstr "Sélectionner la broche utilisée par le ventilateur"
+
+msgid "Pin {}"
+msgstr "Broche {}"
+
+msgid "Ground"
+msgstr "Masse"

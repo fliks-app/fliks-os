@@ -1,5 +1,6 @@
 source "$BR2_EXTERNAL_FLIKS_OS_PATH/package/fliks-app/Config.in"
 source "$BR2_EXTERNAL_FLIKS_OS_PATH/package/fliks-splash/Config.in"
 source "$BR2_EXTERNAL_FLIKS_OS_PATH/package/fliks-fetch/Config.in"
+source "$BR2_EXTERNAL_FLIKS_OS_PATH/package/fliks-fan/Config.in"
 source "$BR2_EXTERNAL_FLIKS_OS_PATH/package/fliks-storage/Config.in"
 source "$BR2_EXTERNAL_FLIKS_OS_PATH/package/noto-thai/Config.in"
