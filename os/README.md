@@ -118,7 +118,7 @@ The time is asked from two public servers of two operators, PTB and Netnod (`tim
 - To update: write the bundle under another name in `/data/fliks/update/`, then rename it to
   `bundle.tar`.
 - A version still waiting three days after `/data/fliks/update/seen` first named it is offered on
-  screen, at power-on or after a film, once a day (`asked`).
+  screen, at power-on or after a film, once a day (`asked`), and only once the network has set the clock.
 - Logo of the loading page, in 1920x1080 coordinates: `x 860, y 430, width 200, height 219`,
   on `#14191f`.
 - It must send `WATCHDOG=1` to `$NOTIFY_SOCKET` from its event loop at least every minute, else

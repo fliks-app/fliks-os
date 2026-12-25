@@ -329,9 +329,12 @@ failed 100; failed 800
 ok "the first rounds: settings stay" '[ -e "$cfg/settings.json" ] && grep -q "Repairing" "$t/tty"'
 failed 1500
 ok "after a few: settings set aside, sign-in kept" '[ ! -e "$cfg/settings.json" ] && [ -e "$cfg/settings.json.aside" ] && [ -e "$cfg/remotes.json.aside" ] && [ -e "$cfg/choices.json.aside" ] && [ -e "$cfg/session.json" ]'
-echo new > "$cfg/settings.json"; rm "$t/fliks-failed.rounds"
-failed 200; failed 900; failed 1600
-ok "once only: nothing set aside again, nothing erased" '[ "$(cat "$cfg/settings.json")" = new ] && [ "$(cat "$cfg/settings.json.aside")" = settings ]'
+echo new > "$cfg/settings.json"; failed 2200
+ok "once in an episode" '[ "$(cat "$cfg/settings.json")" = new ] && [ "$(cat "$cfg/settings.json.aside")" = settings ]'
+rm "$t/fliks-failed.rounds"
+failed 200; failed 900; said=$(failed 1600)
+want="set aside"
+ok "a later episode: the new file is set aside too, the others kept, and it is logged" '[ ! -e "$cfg/settings.json" ] && [ "$(cat "$cfg/settings.json.aside")" = new ] && [ "$(cat "$cfg/remotes.json.aside")" = remotes ] && echo "$said" | grep -q "$want"'
 now=1600; while [ $now -lt 90000 ]; do now=$((now + 700)); failed $now; done
 ok "after a day: says what to do" 'grep -q "has to be written again" "$t/tty"'
 failed $((now + 4000))

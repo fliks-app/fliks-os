@@ -29,6 +29,7 @@ use fliks_core::models::Library;
 use fliks_core::playback::Player;
 use fliks_core::remote::{Answer, Load};
 use fliks_system::bluetooth as bt;
+use fliks_system::clock;
 use fliks_system::input::{self, Action};
 use fliks_system::network as net;
 use fliks_system::storage::Storage;
@@ -171,6 +172,7 @@ pub fn start(
         tab_timer: Timer::default(),
         clock: Timer::default(),
         freshener: Timer::default(),
+        offer_until: None,
         pressed: Instant::now(),
         last_ok: Default::default(),
         confirm: None,
@@ -253,9 +255,8 @@ pub fn start(
     } else if app.cx.sys.storage().take_reset_failure() {
         app.confirm = Some(Question::new(Ask::ResetAgain));
     }
-    if app.take_input() {
-        app.offer_update();
-    }
+    // Its day is counted on the clock, not yet set at power-on.
+    app.offer_until = app.take_input().then(|| Instant::now() + OFFER_WAIT);
     if app.cx.client.server().is_some() && !app.cx.prefs.settings.tv_remote {
         app.watch_remote();
     }
@@ -328,6 +329,8 @@ pub struct App {
     tab_timer: Timer,
     clock: Timer,
     freshener: Timer,
+    /// Until when the question of the power-on may still come.
+    offer_until: Option<Instant>,
     /// When the last key came.
     pressed: Instant,
     last_ok: LastOk<(Option<u64>, bool)>,
@@ -386,6 +389,8 @@ pub const RETRY: Duration = Duration::from_secs(2);
 const ROUTER_WAIT: Duration = Duration::from_secs(60);
 /// How long the boot logo waits for the network before the failure shows.
 const NETWORK_WAIT: Duration = Duration::from_secs(20);
+/// Past this, a question out of the blue is no longer the one of the power-on.
+const OFFER_WAIT: Duration = Duration::from_secs(2 * 60);
 
 impl App {
     fn signed_in(&self) -> bool {
@@ -566,10 +571,22 @@ impl App {
         }
     }
 
+    /// The question of the power-on, once the network has set the clock.
+    fn watch_offer(&mut self, now: Instant) {
+        let Some(until) = self.offer_until else { return };
+        if clock::synced() {
+            self.offer_until = None;
+            self.offer_update();
+            self.update();
+        } else if now > until {
+            self.offer_until = None;
+        }
+    }
+
     /// The version that has waited some days, asked once a day, at power-on or after a film.
     pub(crate) fn offer_update(&mut self) {
         // "Who is watching" has an account too.
-        if self.confirm.is_some() || self.playing.is_some() || self.standby.asleep || !self.cx.client.signed_in() {
+        if self.confirm.is_some() || self.playing.is_some() || self.standby.asleep || !self.cx.client.signed_in() || !clock::synced() {
             return;
         }
         let (updates, now) = (self.cx.sys.updates(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()));

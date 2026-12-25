@@ -13,11 +13,12 @@ count=0 first=$now last=$now
 count=$((count + 1))
 echo "$count $first $now" > "$run/fliks-failed.rounds"
 
-# Once, and never erased: sign-ins and Wi-Fi stay. As the app, whose folder it is.
+# Once in an episode, the copy of an earlier one replaced: sign-ins and Wi-Fi stay. As the app, whose folder it is.
 if [ $count = 3 ]; then
 	systemd-run --quiet --wait --uid=fliks /bin/sh -c 'cd "$1" && for f in settings remotes choices; do
-		[ -e $f.json.aside ] || [ ! -e $f.json ] || mv $f.json $f.json.aside
-	done' sh "$data/fliks/config/fliks-tv" || true
+		[ ! -e $f.json ] || mv $f.json $f.json.aside
+	done' sh "$data/fliks/config/fliks-tv" &&
+		echo "<4>fliks-failed: the app keeps failing, settings set aside (*.json.aside)" || true
 fi
 
 if [ $((now - first)) -lt 86400 ]; then
