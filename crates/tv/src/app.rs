@@ -46,6 +46,7 @@ use crate::pages::{
 };
 use crate::prefs::Prefs;
 use crate::system::{System, hear};
+use crate::typing::Typing;
 use crate::video::Video;
 use crate::{AppWindow, Ask, Failure, Message, RemoteKey, Screen, StageState, Transition, Ui};
 
@@ -200,6 +201,8 @@ pub fn start(
         visit: Rc::new(VecModel::default()),
         backdrop: Backdrop::default(),
         drives_keys,
+        typist: Typing::default(),
+        writing: None,
         greeted: HashSet::new(),
         advancing: false,
         started: Instant::now(),
@@ -368,6 +371,9 @@ pub struct App {
     backdrop: Backdrop,
     /// The remote is read from its input devices, not from the window.
     drives_keys: bool,
+    typist: Typing,
+    /// The page a real keyboard last typed in.
+    writing: Option<u64>,
     /// The addresses of the remotes already announced.
     greeted: HashSet<String>,
     /// The next step of the first start is being looked for.
@@ -949,6 +955,7 @@ impl App {
             _ if is(K::DownArrow) => Key::Down,
             _ if is(K::LeftArrow) => Key::Left,
             _ if is(K::RightArrow) => Key::Right,
+            _ if is(K::Return) && self.enter() => return,
             _ if is(K::Return) => Key::Ok,
             _ if is(K::Escape) => Key::Back,
             _ if is(K::Backspace) && typing => return self.edit(None),
@@ -987,6 +994,7 @@ impl App {
             return self.greet(device);
         }
         let input::Event::Button { device, code, key, action, headset } = event else { return };
+        self.typist.note(code, action);
         // A keyboard's Backspace deletes while typing.
         let back = key == Some(Key::Back) && !(code == 14 && self.typing());
         self.hold_back((device, code), back, action);
@@ -1005,15 +1013,46 @@ impl App {
                 return;
             }
         }
-        // Space and Backspace of a keyboard are characters while typing.
         let typing = self.typing();
-        let typed = typing && matches!(code, 14 | 57);
+        // A PC's window gives the characters itself; the box only has the codes.
+        if typing && self.drives_keys && action != Action::Release && self.keyboard_types(code, key, action) {
+            return;
+        }
         let keyboard = self.nav.top_mut().filter(|_| typing).and_then(|e| e.page.keyboard());
         let playing = self.playing.is_some() || self.cx.music.is_some();
         let acts = |key| action == Action::Press || action == Action::Repeat && repeats(key, keyboard.as_deref(), playing);
-        if let Some(key) = key.filter(|&key| self.drives_keys && !typed && acts(key)) {
+        if let Some(key) = key.filter(|&key| self.drives_keys && acts(key)) {
             self.key(key);
         }
+    }
+
+    /// Whether this key of a keyboard did its work in the text.
+    fn keyboard_types(&mut self, code: u16, key: Option<Key>, action: Action) -> bool {
+        match code {
+            14 => self.edit(None),
+            28 | 96 => return action == Action::Press && self.enter(),
+            // A button that does something, taught or known, stays one: only Space types too.
+            _ if key.is_some() && code != 57 => return false,
+            _ => {
+                let typed = self.typist.press(code, self.cx.prefs.french());
+                typed.chars().for_each(|c| self.char(c));
+                return !typed.is_empty() || code == 57;
+            }
+        }
+        true
+    }
+
+    /// Enter after typing sends the text; before, it presses the key that has the focus.
+    fn enter(&mut self) -> bool {
+        if self.writing != self.nav.top().map(|e| e.id) || !self.typing() {
+            return false;
+        }
+        let Some(entry) = self.nav.top_mut() else { return false };
+        let Some(event) = entry.page.keyboard().map(|k| k.enter()) else { return false };
+        self.cx.id = entry.id;
+        entry.page.text_event(event, &mut self.cx);
+        self.writing = None;
+        true
     }
 
     pub fn char(&mut self, c: char) {
@@ -1028,8 +1067,10 @@ impl App {
         if !self.typing() {
             return;
         }
+        self.used();
         let Some(entry) = self.nav.top_mut() else { return };
         let Some(keyboard) = entry.page.keyboard() else { return };
+        self.writing = Some(entry.id);
         let event = match c {
             Some(c) => keyboard.type_char(c),
             None => keyboard.delete(),
@@ -1039,6 +1080,10 @@ impl App {
     }
 
     pub fn key(&mut self, key: Key) {
+        // Moving on the keyboard of the screen: Enter is its OK again.
+        if matches!(key, Key::Up | Key::Down | Key::Left | Key::Right) {
+            self.writing = None;
+        }
         self.cx.running = self.pressed.elapsed() < HELD;
         self.pressed = Instant::now();
         if self.tv_app_key(key) {

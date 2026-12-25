@@ -114,6 +114,11 @@ impl Keyboard {
         Event::Changed
     }
 
+    /// Enter on a real keyboard, once something was typed on it: the text is done.
+    pub fn enter(&self) -> Event {
+        if self.submit { Event::Submit } else { Event::Leave }
+    }
+
     pub fn delete(&mut self) -> Event {
         if self.text.pop().is_some() { Event::Changed } else { Event::None }
     }
