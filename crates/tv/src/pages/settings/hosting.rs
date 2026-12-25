@@ -28,6 +28,8 @@ enum Asking {
     Nothing,
     Disk(Disk),
     Share(String),
+    /// A folder where another machine answers now.
+    Other(String),
     Delete,
     // These three wait for the password.
     Off,
@@ -175,8 +177,13 @@ impl Hosting {
                 cx.cmds.push(Cmd::Open(Box::new(ChoicePage::new(Title::Disk, rows))));
             }
             Item::Share(name) => {
-                self.asking = Asking::Share(name.clone());
-                cx.cmds.push(Cmd::Open(Box::new(ChoicePage::new(Title::NetworkFolder, vec![named(Title::ShareRemove)]))));
+                let mut rows = vec![named(Title::ShareRemove)];
+                let other = self.seen.shares.iter().any(|s| s.name == *name && s.problem == "other-device");
+                self.asking = if other { Asking::Other(name.clone()) } else { Asking::Share(name.clone()) };
+                if other {
+                    rows.insert(0, named(Title::ShareAccept));
+                }
+                cx.cmds.push(Cmd::Open(Box::new(ChoicePage::new(Title::NetworkFolder, rows))));
             }
             Item::AddShare => cx.cmds.push(Cmd::Open(Box::new(SharesPage::default()))),
             Item::Delete => {
@@ -213,6 +220,8 @@ impl Hosting {
             Asking::Disk(disk) if index == 0 => self.prove(Asking::Write(disk.name), cx),
             Asking::Disk(disk) => self.act(cx, Note::DiskEjected, move |sys| sys.eject(&disk.name)),
             Asking::Share(name) => self.act(cx, Note::None, move |sys| sys.remove_share(&name)),
+            Asking::Other(name) if index == 0 => self.act(cx, Note::None, move |sys| sys.accept_share(&name)),
+            Asking::Other(name) => self.act(cx, Note::None, move |sys| sys.remove_share(&name)),
             Asking::Delete => self.prove(Asking::Destroy, cx),
             _ => {}
         }
@@ -267,6 +276,7 @@ impl Hosting {
                     _ if share.mounted => Sub::Connected,
                     "denied" => Sub::Denied,
                     "not-found" => Sub::FolderGone,
+                    "other-device" => Sub::OtherDevice,
                     _ => Sub::Unreachable,
                 };
                 Row { icon: RowIcon::Ethernet, text: share.name.as_str().into(), sub, chevron: true, ..row() }

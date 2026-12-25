@@ -1689,6 +1689,12 @@ msgstr "Identifiant ou mot de passe incorrect"
 msgid "Folder not found"
 msgstr "Dossier introuvable"
 
+msgid "Use this device"
+msgstr "Utiliser cet appareil"
+
+msgid "Another device answers at this address"
+msgstr "Un autre appareil répond à cette adresse"
+
 msgid "Nothing answers at this address"
 msgstr "Rien ne répond à cette adresse"
 
