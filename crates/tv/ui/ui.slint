@@ -27,6 +27,8 @@ export global Ui {
     in property <int> volume;
     in property <bool> volume-muted;
     in property <bool> volume-shown;
+    // 0 the box's own level, else the button sent to the TV: 1 up, 2 down, 3 mute
+    in property <int> volume-sent;
     in property <bool> bar-shown;
     // The first one, empty, is home.
     in property <[string]> tabs;

@@ -100,7 +100,7 @@ export component VolumePopup inherits Rectangle {
     Rectangle {
         x: parent.width - self.width - Theme.page-margin;
         y: Ui.volume-shown ? 60px : 60px - Motion.shift;
-        width: 440px;
+        width: Ui.volume-sent == 0 ? 440px : Ui.volume-sent == 3 ? 112px : 160px;
         height: 88px;
         border-radius: self.height / 2;
         background: Theme.s1;
@@ -109,15 +109,21 @@ export component VolumePopup inherits Rectangle {
         animate y, opacity { duration: Motion.base; easing: Motion.enter; }
         Icon {
             x: 32px;
-            source: Ui.volume-muted ? @image-url("../icons/volume-x.svg") : @image-url("../icons/volume-2.svg");
+            source: (Ui.volume-sent == 0 ? Ui.volume-muted : Ui.volume-sent == 3) ? @image-url("../icons/volume-x.svg") : @image-url("../icons/volume-2.svg");
         }
-        Progress {
+        if Ui.volume-sent == 1 || Ui.volume-sent == 2: Label {
+            x: 96px;
+            height: parent.height;
+            font-size: Theme.subtitle;
+            text: Ui.volume-sent == 1 ? "+" : "−";
+        }
+        if Ui.volume-sent == 0: Progress {
             x: 96px;
             width: 232px;
             value: Ui.volume-muted ? 0 : Ui.volume / 100;
             animate value { duration: Motion.quick; easing: Motion.enter; }
         }
-        Label {
+        if Ui.volume-sent == 0: Label {
             x: 336px;
             width: 72px;
             height: parent.height;
