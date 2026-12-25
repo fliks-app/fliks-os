@@ -49,6 +49,8 @@ impl App {
             Action::Load(load) => {
                 self.bar = None;
                 self.dismiss();
+                // Another app's title leaves the list.
+                self.playing.iter_mut().for_each(|p| p.queue = None);
                 self.begin(id, Target { media: load.media, episode: load.episode }, load);
             }
             // Never over a player; the sender does not wait for an answer.

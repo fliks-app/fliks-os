@@ -75,6 +75,8 @@ enum More {
     Report,
 }
 
+/// A list stops at this many items in a row without a file.
+const MISSING_IN_A_ROW: u8 = 3;
 /// A lower quality offered and left alone goes after this.
 const OFFERED: Duration = Duration::from_secs(20);
 
@@ -178,6 +180,8 @@ pub struct Session {
     lowered: Option<String>,
     /// The playlist this plays from.
     pub queue: Option<Rc<Queue>>,
+    /// Items without a file passed to get here; `None` when this one was picked by hand.
+    passed: Option<u8>,
     /// The file the page under the player expects this to be.
     pub likely_file: Option<i64>,
     /// The server takes problem reports.
@@ -237,6 +241,7 @@ impl Session {
             offered: false,
             lowered: None,
             queue: None,
+            passed: None,
             likely_file: None,
             reportable: false,
             resumes: false,
@@ -248,6 +253,12 @@ impl Session {
     pub fn continues(&mut self, old: &Session) {
         (self.speed, self.zoom, self.watching, self.stats) = (old.speed, old.zoom, old.watching, old.stats);
         self.queue = old.queue.clone();
+        let listed = self.queue.as_ref().and_then(|q| q.after(old.target)).is_some_and(|q| q.target == self.target);
+        self.passed = if old.target == self.target {
+            old.passed
+        } else {
+            listed.then(|| old.passed.filter(|_| old.picture_since.is_none()).map_or(0, |n| n + 1))
+        };
         let same_title = old.target.media == self.target.media;
         self.reportable = same_title && old.reportable;
         if same_title || self.queue.is_some() {
@@ -336,10 +347,11 @@ impl Session {
         Some(Target { media: self.target.media, episode: Some(next.episode_id) })
     }
 
-    /// The item of a playlist to go on to when this one no longer exists.
+    /// What a list playing by itself goes on to when the item it reached no longer exists.
     fn skips(&self, error: &PlaybackError) -> Option<Target> {
         let gone = matches!(error, PlaybackError::FileMissing) && self.picture_since.is_none();
-        self.queue.as_ref().filter(|_| gone)?.after(self.target).map(|q| q.target)
+        let passes = gone && self.passed.is_some_and(|n| n + 1 < MISSING_IN_A_ROW);
+        self.queue.as_ref().filter(|q| passes && q.autoplay)?.after(self.target).map(|q| q.target)
     }
 
     /// Whether what follows is played by itself, were someone watching.
@@ -1231,28 +1243,43 @@ mod tests {
     #[test]
     fn a_playlist_goes_on_to_its_next_item_and_stops_after_the_last() {
         let item = |media| Queued { target: Target { media, episode: None }, name: String::new(), episode: None };
-        let queue = Rc::new(Queue { items: vec![item(1), item(2), item(3)], autoplay: true });
-        let at = |media| {
-            let mut session = Session::new(1, Target { media, episode: None });
-            session.queue = Some(queue.clone());
+        let list = |autoplay| Rc::new(Queue { items: (1..=5).map(item).collect(), autoplay });
+        let picked = |media, autoplay| {
+            let mut session = Session::new(1, item(media).target);
+            session.queue = Some(list(autoplay));
             session
         };
-        assert_eq!(at(1).next(), Some(item(2).target));
-        assert_eq!(at(3).next(), None);
-        assert_eq!(at(1).skips(&PlaybackError::FileMissing), Some(item(2).target), "gone");
-        assert_eq!(at(1).skips(&PlaybackError::Unplayable), None);
-        assert_eq!(at(3).skips(&PlaybackError::FileMissing), None, "nothing left");
-        let mut shown = at(1);
-        shown.picture_since = Some(Instant::now());
-        assert_eq!(shown.skips(&PlaybackError::FileMissing), None, "lost while playing");
-        // The list's own choice, whatever the setting says of episodes.
-        assert!(at(1).follows() && at(1).chains());
-        let mut held = at(1);
-        held.queue = Some(Rc::new(Queue { items: Vec::new(), autoplay: false }));
+        // What a "next" hands over, the phone's included: it comes with a command and no list.
+        let after = |old: &Session| {
+            let mut session = Session::new(2, old.next().expect("something follows"));
+            session.asked = Some(Asked { id: String::new(), turn: 0 });
+            session.continues(old);
+            session
+        };
+        assert_eq!(picked(1, true).next(), Some(item(2).target));
+        assert_eq!(picked(5, true).next(), None);
+        assert_eq!(picked(1, true).skips(&PlaybackError::FileMissing), None, "picked by hand");
+
+        let mut first = picked(1, true);
+        first.picture_since = Some(Instant::now());
+        let second = after(&first);
+        assert_eq!(second.next(), Some(item(3).target), "the list goes with it");
+        assert_eq!(second.skips(&PlaybackError::FileMissing), Some(item(3).target), "gone");
+        assert_eq!(second.skips(&PlaybackError::Unplayable), None);
+        let third = after(&second);
+        assert_eq!(third.skips(&PlaybackError::FileMissing), Some(item(4).target));
+        assert_eq!(after(&third).skips(&PlaybackError::FileMissing), None, "several in a row");
+
+        let mut held = picked(1, false);
+        held.picture_since = Some(Instant::now());
         held.habits.next_episode = true;
         assert!(!held.follows() && held.waits() == Some(1));
-        let mut after = Session::new(2, item(2).target);
-        after.continues(&at(1));
-        assert_eq!(after.next(), Some(item(3).target), "the list goes with it");
+        assert_eq!(after(&held).skips(&PlaybackError::FileMissing), None, "the list waits");
+
+        // The list's own choice, whatever the setting says of episodes.
+        assert!(first.follows() && first.chains());
+        let mut shown = after(&first);
+        shown.picture_since = Some(Instant::now());
+        assert_eq!(shown.skips(&PlaybackError::FileMissing), None, "lost while playing");
     }
 }
