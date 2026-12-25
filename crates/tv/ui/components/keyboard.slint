@@ -20,7 +20,8 @@ component KeyCap inherits Rectangle {
     height: 84px;
     border-radius: Theme.radius-key;
     background: focused ? Theme.tx : is-icon ? Theme.s1 : transparent;
-    transform-scale: !focused ? 1 : is-icon ? 1.1 : 1.32;
+    // On the fullest line a key enlarged as much would cover its neighbour's sign.
+    transform-scale: !focused ? 1 : is-icon || self.width < 50px ? 1.1 : 1.32;
     animate transform-scale { duration: Motion.quick; easing: Motion.enter; }
     animate background { duration: Motion.quick; easing: Motion.enter; }
     if is-icon: Icon {

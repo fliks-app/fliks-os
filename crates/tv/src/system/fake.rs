@@ -570,6 +570,7 @@ impl System for Fake {
                 navigates: true,
                 headset: false,
                 gamepad: false,
+                letters: false,
             })
             .collect()
     }

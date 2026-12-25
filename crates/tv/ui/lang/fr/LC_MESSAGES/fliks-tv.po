@@ -1967,3 +1967,18 @@ msgstr "Envoyer à {}"
 
 msgid "Remove this suggestion?"
 msgstr "Retirer cette proposition ?"
+
+msgid "Which library?"
+msgstr "Dans quelle bibliothèque ?"
+
+msgid "Which seasons?"
+msgstr "Quelles saisons ?"
+
+msgid "First season"
+msgstr "Première saison"
+
+msgid "All seasons ({})"
+msgstr "Toutes les saisons ({})"
+
+msgid "Added"
+msgstr "Ajouté"
