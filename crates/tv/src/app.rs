@@ -3,6 +3,7 @@
 
 mod bar;
 mod battery;
+mod card;
 mod current;
 mod first_run;
 pub mod music;
@@ -197,6 +198,7 @@ pub fn start(
         standby,
         tv_screen: Default::default(),
         battery: Default::default(),
+        card_asked: false,
         current: Default::default(),
         zone: String::new(),
         no_network: false,
@@ -369,6 +371,8 @@ pub struct App {
     standby: standby::Standby,
     tv_screen: tv_app::TvScreen,
     battery: battery::Battery,
+    /// Said once: a card that cannot be written.
+    card_asked: bool,
     current: current::Watch,
     /// The time zone last applied.
     zone: String,
@@ -550,7 +554,7 @@ impl App {
         let asked = match question.ask {
             Ask::SignOut => return self.sign_out(question.account),
             Ask::Reset | Ask::ResetServer | Ask::ResetAgain => return self.factory_reset(),
-            Ask::Restart => return self.restart(),
+            Ask::Restart | Ask::Card => return self.restart(),
             Ask::Replace => return,
             Ask::Update => {
                 if self.cx.sys.updates().install_now().is_ok() {

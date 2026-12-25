@@ -1001,6 +1001,18 @@ msgstr "Réinitialisation incomplète"
 msgid "Some data could not be erased"
 msgstr "Des données n’ont pas été effacées"
 
+msgid "Memory card problem"
+msgstr "Problème de carte mémoire"
+
+msgid "Nothing can be saved. A restart checks the card"
+msgstr "Plus rien n'est enregistré. Un redémarrage vérifie la carte"
+
+msgid "Memory card worn: plan a new one"
+msgstr "Carte mémoire usée : prévoyez-en une neuve"
+
+msgid "Memory card: nothing can be saved"
+msgstr "Carte mémoire : plus rien n'est enregistré"
+
 msgid "Restart the box?"
 msgstr "Redémarrer la box ?"
 

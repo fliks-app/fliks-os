@@ -45,6 +45,9 @@ A new device provides `configs/<name>_defconfig` and `board/<name>/` with its `/
 (`model=`, `name=`). One that is no Raspberry Pi also needs its own `pins.sh`, image script,
 `/usr/libexec/fliks-boot` and patches.
 
+The build stops when something a kernel fragment turns off (`=n`) ends up on: a recipe of Buildroot may turn it
+back on, as systemd's did with user namespaces.
+
 ## Flash
 
 Check the device name twice, then:
@@ -93,6 +96,11 @@ and it is formatted only when `/data/fliks/erase` is created. A partition that m
 written counts as damaged; `state=replace` means formatting failed too, or the partition could not be
 found. A file system error turns `/data` read-only until the next start repairs it. A system on trial
 never judges the card: it restarts on the old one, which asks if the card really is damaged.
+While it runs, the app asks to restart a box whose card turned read-only. Each start that finds an error the
+kernel met, or that the gentle check cannot repair, adds a line to `/data/card-faults`: from the second one the
+app says the card is worn (`fliks_system::health::card()`).
+
+The time is asked from two public servers of two operators, PTB and Netnod (`timesyncd.conf.d`).
 
 ## What the app gets
 

@@ -173,6 +173,7 @@ impl App {
     fn idle(&mut self, now: Instant) -> bool {
         self.watch_battery(now);
         self.watch_current(now);
+        self.watch_card();
         // A film left paused, or stopped on an error, does not keep the box busy.
         let film = self.playing.as_ref().is_some_and(|s| s.runs()) && !self.standby.asleep && !self.video.position().paused;
         let music = heard(self.cx.music.as_ref().map(|m| m.music.position()));

@@ -4,6 +4,8 @@ set -e
 fpart=${FLIKS_PART:-/usr/libexec/fliks-part}
 status=${FLIKS_RUN:-/run}/fliks-data.state
 boot=${FLIKS_BOOT:-/usr/libexec/fliks-boot}
+# One line for each start that found a fault: the app says "worn" from the second.
+faults=${FLIKS_FAULTS:-/data/card-faults}
 # A system on trial, or one that cannot tell (2), never judges the card: the confirmed one does.
 leave_trial() { trial=0; "$boot" on-trial || trial=$?; case $trial in 0 | 2) systemctl reboot; exit 1 ;; esac; }
 
@@ -40,16 +42,24 @@ setup() {
 state=replace
 if dev=$("$fpart" data); then
 	state=damaged
+	# Asked before the check clears it: the kernel met an error on this card. A power cut leaves none.
+	fault=
+	case $(tune2fs -l "$dev" 2>/dev/null) in *"with errors"*) fault=1 ;; esac
 	rc=0
 	e2fsck -p "$dev" || rc=$?
-	[ "$rc" -lt 4 ] || { leave_trial; e2fsck -y "$dev" || true; }
+	[ "$rc" -lt 4 ] || { leave_trial; fault=1; e2fsck -y "$dev" || true; }
 	# The last gigabyte is for root and the app's group: whatever the box's own server writes, an update still fits.
 	if mount -t ext4 -o "noatime,nosuid,nodev,errors=remount-ro,resgid=$(id -g fliks)" "$dev" /data; then
 		resize2fs "$dev" || true
-		# Counted in blocks, of 1 KiB on the first cards.
-		block=$(tune2fs -l "$dev" | sed -n 's/^Block size: *//p')
-		tune2fs -r $((1073741824 / ${block:-4096})) "$dev" || true
-		! setup || exit 0
+		# Counted in blocks, of 1 KiB on the first cards. Written only when it differs.
+		info=$(tune2fs -l "$dev") || info=
+		block=$(echo "$info" | sed -n 's/^Block size: *//p')
+		reserve=$((1073741824 / ${block:-4096}))
+		echo "$info" | grep -qx "Reserved block count: *$reserve" || tune2fs -r "$reserve" "$dev" || true
+		if setup; then
+			[ -z "$fault" ] || { echo fault >> "$faults"; } 2>/dev/null || true
+			exit 0
+		fi
 		for target in /etc/NetworkManager/system-connections /var/lib/NetworkManager /var/lib/bluetooth /var/lib/systemd/timesync; do
 			umount "$target" 2>/dev/null || true
 		done

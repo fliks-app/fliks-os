@@ -45,7 +45,7 @@ export enum Title {
     up-to-date, update-available, update-checking, update-ready, update-refused, update-no-source,
     update-install-failed, update-server-old, update-server-away, update-no-space, update-download-failed,
     update-damaged, update-installing, update-after-playback, update-back-app, update-back-storage,
-    update-back-network, update-back-source, update-back-server, app-version, about, licences, report, reset, system-version, temperature, weak-power,
+    update-back-network, update-back-source, update-back-server, app-version, about, licences, report, reset, system-version, temperature, weak-power, card-worn, card-read-only,
 }
 
 export struct Row {
@@ -243,6 +243,8 @@ export global TitleText {
             : title == Title.system-version ? @tr("System version")
             : title == Title.temperature ? @tr("Temperature")
             : title == Title.weak-power ? @tr("Power supply too weak")
+            : title == Title.card-worn ? @tr("Memory card worn: plan a new one")
+            : title == Title.card-read-only ? @tr("Memory card: nothing can be saved")
             : text;
     }
 }
