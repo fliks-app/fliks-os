@@ -32,8 +32,11 @@ const GIVE_POWER_STATUS: u8 = 0x8f;
 const POWER_STATUS: u8 = 0x90;
 const GIVE_AUDIO_STATUS: u8 = 0x71;
 const AUDIO_STATUS: u8 = 0x7a;
+const GIVE_SYSTEM_AUDIO_MODE_STATUS: u8 = 0x7d;
+const SYSTEM_AUDIO_MODE_STATUS: u8 = 0x7e;
 /// Said to the box and needing no answer; anything else directed at it is turned down.
-const TAKEN: [u8; 11] = [FEATURE_ABORT, STANDBY, KEY_PRESSED, KEY_RELEASED, 0x47, 0x72, AUDIO_STATUS, 0x7e, POWER_STATUS, 0x9e, 0x84];
+const TAKEN: [u8; 11] =
+    [FEATURE_ABORT, STANDBY, KEY_PRESSED, KEY_RELEASED, 0x47, 0x72, AUDIO_STATUS, SYSTEM_AUDIO_MODE_STATUS, POWER_STATUS, 0x9e, 0x84];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -57,8 +60,8 @@ pub trait Adapter: Send + Sync + 'static {
     fn address(&self) -> Option<(u8, u16)>;
     /// True when the destination acknowledged the message.
     fn transmit(&self, message: &[u8]) -> bool;
-    /// True when it also answered with `reply`, within a second.
-    fn ask(&self, message: &[u8], reply: u8) -> bool;
+    /// The first byte of the `reply` it answered with, within a second.
+    fn ask(&self, message: &[u8], reply: u8) -> Option<u8>;
     /// Waits about a second for a message.
     fn receive(&self) -> Option<Vec<u8>>;
 }
@@ -252,9 +255,8 @@ fn volume(bus: &dyn Adapter, takes: &mut Option<u8>, key: Key) -> bool {
         _ => return false,
     };
     let Some((own, _)) = bus.address() else { return false };
-    // Many TVs ignore the buttons without a word: only who reports its level gets them.
     if takes.is_none() {
-        *takes = [AUDIO, TV].into_iter().find(|to| bus.ask(&[own << 4 | to, GIVE_AUDIO_STATUS], AUDIO_STATUS));
+        *takes = taker(bus, own);
     }
     let Some(to) = *takes else { return false };
     let taken = bus.transmit(&[own << 4 | to, KEY_PRESSED, code]);
@@ -264,6 +266,18 @@ fn volume(bus: &dyn Adapter, takes: &mut Option<u8>, key: Key) -> bool {
         *takes = None;
     }
     taken
+}
+
+/// Who the volume buttons are for.
+fn taker(bus: &dyn Adapter, own: u8) -> Option<u8> {
+    // Many TVs ignore the buttons without a word: only who reports its level gets them.
+    let reports = |to: &u8| bus.ask(&[own << 4 | to, GIVE_AUDIO_STATUS], AUDIO_STATUS).is_some();
+    // Some soundbars never report theirs, but say that the sound comes out of them.
+    match bus.ask(&[own << 4 | AUDIO, GIVE_SYSTEM_AUDIO_MODE_STATUS], SYSTEM_AUDIO_MODE_STATUS) {
+        Some(1) => Some(AUDIO),
+        Some(_) => Some(TV).filter(reports),
+        None => [AUDIO, TV].into_iter().find(reports),
+    }
 }
 
 /// Whether the TV shows the box after this message; `None` when it says nothing about it.
@@ -413,8 +427,8 @@ impl Adapter for Device {
         self.send(message, 0).is_some_and(|msg| msg.tx_status & TX_OK != 0)
     }
 
-    fn ask(&self, message: &[u8], reply: u8) -> bool {
-        self.send(message, reply).is_some_and(|msg| msg.rx_status & (RX_OK | RX_FEATURE_ABORT) == RX_OK)
+    fn ask(&self, message: &[u8], reply: u8) -> Option<u8> {
+        self.send(message, reply).filter(|msg| msg.rx_status & (RX_OK | RX_FEATURE_ABORT) == RX_OK).map(|msg| msg.msg[2])
     }
 
     fn receive(&self) -> Option<Vec<u8>> {
@@ -444,6 +458,8 @@ mod tests {
     struct Bus {
         sent: Mutex<Vec<Vec<u8>>>,
         takes: Vec<u8>,
+        /// What the soundbar says of the sound; it then never reports its level.
+        plays: Option<u8>,
     }
 
     impl Adapter for Bus {
@@ -456,8 +472,10 @@ mod tests {
             self.takes.contains(&(message[0] & 0x0f))
         }
 
-        fn ask(&self, message: &[u8], _reply: u8) -> bool {
-            self.transmit(message)
+        fn ask(&self, message: &[u8], reply: u8) -> Option<u8> {
+            let taken = self.transmit(message);
+            let bar = message[0] & 0x0f == AUDIO;
+            if reply == SYSTEM_AUDIO_MODE_STATUS { self.plays } else { (taken && !(bar && self.plays.is_some())).then_some(30) }
         }
 
         fn receive(&self) -> Option<Vec<u8>> {
@@ -482,11 +500,22 @@ mod tests {
         assert!(volume(&tv, &mut takes, Key::VolumeUp));
         assert!(volume(&tv, &mut takes, Key::VolumeUp));
         let (press, release) = (vec![0x40, 0x44, 0x41], vec![0x40, 0x45]);
-        assert_eq!(*tv.sent.lock().unwrap(), [vec![0x45, 0x71], vec![0x40, 0x71], press.clone(), release.clone(), press, release]);
+        assert_eq!(
+            *tv.sent.lock().unwrap(),
+            [vec![0x45, 0x7d], vec![0x45, 0x71], vec![0x40, 0x71], press.clone(), release.clone(), press, release]
+        );
         let bar = Bus { takes: vec![AUDIO, TV], ..Bus::default() };
         assert!(volume(&bar, &mut None, Key::Mute));
-        assert_eq!(*bar.sent.lock().unwrap(), [vec![0x45, 0x71], vec![0x45, 0x44, 0x43], vec![0x45, 0x45]]);
+        assert_eq!(*bar.sent.lock().unwrap(), [vec![0x45, 0x7d], vec![0x45, 0x71], vec![0x45, 0x44, 0x43], vec![0x45, 0x45]]);
         assert!(!volume(&Bus::default(), &mut None, Key::VolumeDown));
+    }
+
+    #[test]
+    fn volume_goes_to_a_soundbar_that_plays_even_if_it_hides_its_level() {
+        let to = |plays, takes: &[u8]| taker(&Bus { plays: Some(plays), takes: takes.to_vec(), ..Bus::default() }, 4);
+        assert_eq!(to(1, &[AUDIO]), Some(AUDIO));
+        assert_eq!(to(0, &[AUDIO, TV]), Some(TV), "the TV plays through its own speakers");
+        assert_eq!(to(0, &[AUDIO]), None);
     }
 
     #[test]

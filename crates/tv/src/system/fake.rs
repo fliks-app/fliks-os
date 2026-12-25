@@ -73,8 +73,8 @@ impl cec::Adapter for Tv {
         Some((4, 0x1000))
     }
 
-    fn ask(&self, message: &[u8], _reply: u8) -> bool {
-        self.transmit(message)
+    fn ask(&self, message: &[u8], _reply: u8) -> Option<u8> {
+        self.transmit(message).then_some(0)
     }
 
     fn transmit(&self, message: &[u8]) -> bool {
