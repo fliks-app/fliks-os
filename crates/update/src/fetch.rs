@@ -553,7 +553,8 @@ fn fetch(b: &Device, m: &Manifest, part: &Path, app_failed: bool) -> Result<Opti
     let dir = part.parent().ok_or("download")?;
     let disk = rustix::fs::statvfs(dir).map_err(|_| "space")?;
     let wanted = (m.size - have()).saturating_add(m.size).saturating_add(UNPACK);
-    if disk.f_bavail.saturating_mul(disk.f_frsize) < wanted {
+    // The part kept from the box's own server is for this.
+    if disk.f_bfree.saturating_mul(disk.f_frsize) < wanted {
         return Err("space");
     }
     let mut preparing = None;

@@ -45,7 +45,11 @@ echo x >> "$t/box/looks"; "$t/bin/pass" 5
 [ ! -f "$t/box/then" ] || . "$t/box/then"
 EOF
 # The real one waits for every disk of the machine.
-printf '#!/bin/sh\n' > "$t/bin/sync"
+# What is on the card if the power goes then: the current file, once a trial is written.
+cat > "$t/bin/sync" <<EOF
+#!/bin/sh
+[ ! -s "$t/box/server/update/trial" ] || readlink "$t/box/server/current.squashfs" >> "$t/box/flushed"
+EOF
 printf '#!/bin/sh\n[ ! -e "%s/box/cannot-tell" ] || exit 2\n[ -e "%s/box/trial-system" ]\n' "$t" "$t" > "$t/bin/boot"
 chmod +x "$t/bin/"*
 up() { PATH="$t/bin:$PATH" FLIKS_ASK="$t/bin/ask" FLIKS_UPTIME="$t/box/uptime" "$os/board/common/rootfs/usr/bin/fliks-update" "$@" 2>&1; }
@@ -102,6 +106,8 @@ reset; make 7.1.0 main ok 1.0.0; out=$(give) || true
 ok "new version kept" '[ "$(at)" = 7.1.0 ] && [ "$(state)" = "result=ok version=7.1.0 tries=0 " ] && [ ! -e "$t/box/server/update/trial" ]'
 ok "stopped on the old, started on the new" '[ "$(cat "$t/box/calls")" = "stop run-hosting.mount [7.0.0.squashfs]
 start --no-block fliks-server.service [7.1.0.squashfs]" ]'
+ok "the trial is on the card before the change" '[ "$(head -1 "$t/box/flushed")" = images/7.0.0.squashfs ]'
+ok "after a minute of answers" '[ "$(wc -l < "$t/box/looks")" -ge 12 ]'
 ok "the previous one stays, older ones go" '[ "$(images)" = "7.0.0.squashfs 7.1.0.squashfs " ]'
 ok "no longer installing" '[ ! -e "$t/box/run/fliks-server.installing" ]'
 reset; make 7.1.0 spare slow; give >/dev/null
@@ -127,7 +133,7 @@ reset; make 7.1.0 main ok; touch "$t/box/watched"
 echo "[ \$(wc -l < \"$t/box/looks\") != 3 ] || { [ -s \"$t/box/calls\" ] || touch \"$t/box/waited\"; rm -f \"$t/box/watched\"; }" > "$t/box/then"
 give >/dev/null; ok "on another device: waited for" '[ -e "$t/box/waited" ] && [ "$(at)" = 7.1.0 ]'
 reset; touch "$t/box/watched"; FLIKS_DAY=20 give >/dev/null
-ok "a server that always says so: a day" '[ "$(at)" = 7.1.0 ] && [ "$(wc -l < "$t/box/looks")" = 21 ]'
+ok "a server that always says so: a day" '[ "$(at)" = 7.1.0 ] && [ "$(wc -l < "$t/box/looks")" = 32 ]'
 reset; rm "$t/box/run/fliks/idle"; echo "[ \$(wc -l < \"$t/box/looks\") != 3 ] || { [ -s \"$t/box/calls\" ] || touch \"$t/box/waited\"; touch \"$t/box/run/fliks/idle\"; }" > "$t/box/then"
 give >/dev/null; ok "on the TV: waited for" '[ -e "$t/box/waited" ] && [ "$(at)" = 7.1.0 ]'
 
@@ -145,6 +151,9 @@ for state in activating failed; do
 done
 reset; echo inactive > "$t/box/active"; touch "$t/box/unmountable"; give >/dev/null 2>&1 || true
 ok "in three minutes, files that cannot be mounted" '[ "$(at)" = 7.0.0 ] && [ "$(wc -l < "$t/box/looks")" -lt 40 ]'
+reset; make 7.1.0 main ok; echo "[ \$(wc -l < \"$t/box/looks\") != 3 ] || echo dead > \"$t/box/server/images/7.1.0.squashfs\"" > "$t/box/then"
+give >/dev/null 2>&1 || true
+ok "one that answers, then stops" '[ "$(at)" = 7.0.0 ] && state | grep -q result=returned'
 reset; make 7.1.0 main hung; give >/dev/null 2>&1 || true
 ok "an hour, whatever its answers take" '[ "$(at)" = 7.0.0 ] && [ "$(wc -l < "$t/box/looks")" -lt 250 ]'
 reset; make 7.1.0 main dead; mkdir "$t/box/private"; echo secret > "$t/box/private/a.dump"

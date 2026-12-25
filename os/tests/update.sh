@@ -318,10 +318,11 @@ target; touch "$t/target/usr/bin/dropbear"; FLIKS_SSH_KEY="$t/dev/update.pub"; e
 build x "$t/dev/update.pub" "$s" ""; stops "development build refuses the spare" "development key only"
 
 echo "--- damaged data partition"
-for c in e2fsck mke2fs resize2fs mount umount install chmod mkdir rm touch; do
+for c in e2fsck mke2fs resize2fs tune2fs mount umount install chmod mkdir rm touch; do
 	printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n[ ! -f "%s/broken" ] || case "%s $*" in e2fsck*) exit 8 ;; "mount -t ext4"*) exit 32 ;; esac\n' \
 		"$c" "$t" "$t" "$c" > "$t/data-$c"
 done
+printf '#!/bin/sh\necho 111\n' > "$t/data-id"
 mkdir "$t/databin"; for c in "$t"/data-*; do mv "$c" "$t/databin/${c##*data-}"; done
 cp "$t/bin/systemctl" "$t/databin/"; chmod +x "$t/databin/"*
 printf '#!/bin/sh\n[ "$1" != select ] || exec echo "%s/parts/select"\n[ ! -f "%s/unknown" ] && echo /dev/card-data\n' "$t" "$t" > "$t/databin/part"; chmod +x "$t/databin/part"
@@ -329,7 +330,11 @@ data() { : > "$t/calls"; PATH="$t/databin:$PATH" FLIKS_RUN="$t" FLIKS_PART="$t/d
 called() { grep -q "^$1" "$t/calls"; }
 data
 ok "sound partition: mounted, nothing said" 'called "mount -t ext4" && ! called mke2fs && [ ! -e "$t/fliks-data.state" ]'
-ok "a damaged file system turns read-only" 'called "mount -t ext4 -o [a-z,]*errors=remount-ro /dev/card-data"'
+ok "a damaged file system turns read-only" 'called "mount -t ext4 -o [a-z,]*errors=remount-ro,resgid=111 /dev/card-data"'
+ok "a gigabyte only root and the app can use" 'grep -q "^mount -t ext4 -o .*resgid=111" "$t/calls" && called "tune2fs -r 262144"'
+cp "$t/databin/tune2fs" "$t/databin/tune2fs.4k"; sed -i '2i [ "$1" != -l ] || echo "Block size:               1024"' "$t/databin/tune2fs"
+data; ok "on a card with small blocks too" 'called "tune2fs -r 1048576"'
+mv "$t/databin/tune2fs.4k" "$t/databin/tune2fs"
 data erase
 ok "sound partition: never erased" '! called mke2fs'
 touch "$t/broken"; data

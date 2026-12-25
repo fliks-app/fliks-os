@@ -242,6 +242,8 @@ install_server() {
 	# Read again after a power cut, until the new one has answered or the old one is back.
 	{ printf 'version=%s\nold=%s\ntries=%s\n' "$version" "$current" "$tries"; dumps | sed 's/^/before /'; } > "$work/trial.new"
 	mv "$work/trial.new" "$work/trial"
+	# On the card before the change it is there to undo.
+	sync
 	systemctl stop run-hosting.mount
 	point_to "$version"
 	systemctl start --no-block fliks-server.service
@@ -259,15 +261,20 @@ keep_server() {
 uptime_now() { cut -d. -f1 "${FLIKS_UPTIME:-/proc/uptime}"; }
 # An hour at most: it saves its database first, then changes it, on a slow card.
 server_works() {
-	silent=0 spent=0 now=$(uptime_now)
+	silent=0 spent=0 well=0 now=$(uptime_now)
 	while [ $spent -lt 3600 ]; do
 		sleep 5
 		last=$now now=$(uptime_now)
+		hold_dump
 		# Turned off meanwhile: the trial waits for it.
 		[ -e "$home/on" ] || continue
 		spent=$((spent + now - last))
-		hold_dump
-		! $ask ready || return 0
+		if $ask ready; then
+			# A minute in a row: some answer once, then stop.
+			[ $((well += 1)) -lt 12 ] || return 0
+			continue
+		fi
+		well=0
 		# It answers this one during that work. Three minutes of silence in all: it does not start.
 		case $(systemctl is-active fliks-server) in
 		# Its turn comes after the database's, and never when its files cannot be mounted.

@@ -8,6 +8,11 @@ call() { busctl --timeout=90 call media.fliks.Storage /media/fliks/Storage media
 up() { cut -d. -f1 /proc/uptime; }
 pid() { systemctl show -P MainPID "$1"; }
 server=http://127.0.0.1:4848/api
+# as <user> <command>, then what it made: an empty answer alone could be a command that never ran.
+as() { su -s /bin/sh "$1" -c "$2" 2>&1; }
+size() { ls -l "$1" 2>/dev/null | awk '{ print $5 }'; }
+# How many programs run as the server or its database: "ps" cuts their names.
+owned() { grep -lE '^Uid:.97[01]' /proc/[0-9]*/status 2>/dev/null | wc -l; }
 ready() { until_ok "$1" "wget -q -O /dev/null $server/auth/setup"; }
 logs() { journalctl -b --no-pager -o cat -u fliks-db -u fliks-server -u run-hosting.mount | tail -"$1" | cut -c1-220; tail -5 /data/server/db/log/* 2>/dev/null; }
 # The stand-in for the app, which needs a GPU.
@@ -62,11 +67,11 @@ shown() { call Server | grep -o '"code" s "[^"]*"' | cut -d'"' -f4; }
 code=$(cat /data/server/app/conf/.setup-code)
 want "its code is shown" "$code" "$(shown)"
 echo 999999 > /data/secret
-as() { su -s /bin/sh fliks-server -c "cd /data/server/app/conf && $1"; }
-as 'mv .setup-code kept && ln -s /data/secret .setup-code'; want "not through a link" "" "$(shown)"
-as 'rm .setup-code && mkfifo .setup-code'; want "nor a pipe" "" "$(shown)"
-as 'rm .setup-code && ln -s /dev/zero .setup-code'; want "nor a device" "" "$(shown)"
-as 'rm .setup-code && mv kept .setup-code'; want "its code again" "$code" "$(shown)"
+tamper() { as fliks-server "cd /data/server/app/conf && $1" || fail "not done: $1"; }
+tamper 'mv .setup-code kept && ln -s /data/secret .setup-code'; want "not through a link" "" "$(shown)"
+tamper 'rm .setup-code && mkfifo .setup-code'; want "nor a pipe" "" "$(shown)"
+tamper 'rm .setup-code && ln -s /dev/zero .setup-code'; want "nor a device" "" "$(shown)"
+tamper 'rm .setup-code && mv kept .setup-code'; want "its code again" "$code" "$(shown)"
 /usr/libexec/fliks-fetch ask ready && ! /usr/libexec/fliks-fetch ask watched && echo "ok   it answers the updater" || fail "it does not answer the updater"
 su -s /bin/sh fliks-db -c 'rm -f /data/server/db-password' 2>/dev/null; [ -s /data/server/db-password ] || fail "the database can delete its password file"
 inside=/proc/$d/root/data/.db-password
@@ -100,6 +105,12 @@ echo "limit $((max / 1048576)) MB of $((total / 1048576)), used $(($(cat /sys/fs
 want "no soft limit" max "$(cat /sys/fs/cgroup/hosting.slice/memory.high)"
 want "the server reads its limit" "$max" "$(cat "/proc/$s/root/sys/fs/cgroup/hosting.slice/memory.max")"
 want "falls before the app" "500 300" "$(cat "/proc/$s/oom_score_adj") $(cat "/proc/$d/oom_score_adj")"
+# Whatever the server writes, the app can still download an update.
+rest=$((($(df -kP /data | awk 'END { print $4 }') - 1024) * 1024))
+want "the server takes the rest" "0 $rest" "$(as fliks-server "fallocate -l $rest /data/server/app/fill"; echo "$? $(size /data/server/app/fill)")"
+case $(as fliks-server "dd if=/dev/zero of=/data/server/app/more bs=1M count=8") in *"No space"*) echo "ok   the card is full for the server" ;; *) fail "the server can write on" ;; esac
+want "room for an update" "0 838860800" "$(as fliks 'fallocate -l 838860800 /data/fliks/fill'; echo "$? $(size /data/fliks/fill)")"
+rm -f /data/server/app/fill /data/server/app/more /data/fliks/fill
 
 echo "=== killed"
 kill -9 "$s"; start=$(up); sleep 3; ready 120 && [ "$(pid fliks-server)" != "$s" ] && echo "ok   the server is back after $(($(up) - start)) s" || { fail "server killed"; logs 30; }
@@ -109,25 +120,40 @@ until_ok 180 "[ \"\$(systemctl is-active fliks-db)\" = active ]" && ready 120 &&
 echo "=== out of memory"
 slice=/sys/fs/cgroup/hosting.slice
 held() { awk '$1 == "anon" { print $2 }' $slice/memory.stat; }
-watching=$(pid fliks-server-watch)
+kills() { awk '$1 == "oom_kill" { print $2 }' $slice/memory.events; }
+silences() { journalctl -b --no-pager -o cat -u fliks-server-watch | grep -c "no longer answers"; }
 want "watched" active "$(systemctl is-active fliks-server-watch)"
-# A program the kernel may not kill takes all but 30 MB: the server stops or crawls, and nothing is killed.
-take=$((max - $(held) - 30 * 1048576)); s=$(pid fliks-server); start=$(up)
+# A program the kernel may not kill takes all but 30 MB: either the kernel kills some of the server,
+# or it only crawls until the watch ends it.
+take=$((max - $(held) - 30 * 1048576)); s=$(pid fliks-server) killed=$(kills) silent=$(silences) start=$(up)
 sh -c "echo \$\$ > $slice/fliks-server.service/cgroup.procs; echo -1000 > /proc/self/oom_score_adj; { head -c $take /dev/zero; sleep 3000; } | tail -c $take > /dev/null" &
-until_ok 900 '[ "$(pid fliks-server)" != "$s" ]' || { fail "nothing ends it"; logs 20; }
-echo "ended after $(($(up) - start)) s, $(($(held) / 1048576)) MB held, $(grep oom_kill\  $slice/memory.events)"
-want "by the watch" 1 "$(journalctl -b --no-pager -o cat -u fliks-server-watch | grep -c "no longer answers")"
+until_ok 900 '[ "$(pid fliks-server)" != "$s" ] || [ "$(kills)" != "$killed" ]' || { fail "nothing ends it"; logs 20; }
+echo "ended after $(($(up) - start)) s: $(($(kills) - killed)) killed by the kernel, $(($(silences) - silent)) ended by the watch"
+# With the memory each one held.
+journalctl -b -k --no-pager -o cat | grep -o 'Killed process.*' | tail -3 | cut -c1-160
+# Gone with the server, unless the kernel left its first program alive.
+for p in $(cat $slice/fliks-server.service/cgroup.procs 2>/dev/null); do [ "$(cat "/proc/$p/oom_score_adj" 2>/dev/null)" != -1000 ] || kill -9 "$p"; done
+ready 300 && echo "ok   it answers again after $(($(up) - start)) s" || { fail "it does not come back"; logs 30; }
+
+echo "=== hung"
+# The watch counts silences only once it has had an answer.
+sleep 30; s=$(pid fliks-server) watching=$(pid fliks-server-watch) silent=$(silences) start=$(up)
+kill -STOP "$s" || fail "not stopped: $s"
+until_ok 400 '[ "$(pid fliks-server)" != "$s" ]' || { fail "nothing ends it"; kill -CONT "$s"; logs 20; }
+echo "ended after $(($(up) - start)) s"
+want "by the watch, once" $((silent + 1)) "$(silences)"
 ready 300 && echo "ok   it answers again after $(($(up) - start)) s" || { fail "it does not come back"; logs 30; }
 want "watched again" yes "$(until_ok 30 "p=\$(pid fliks-server-watch); [ \$p != 0 ] && [ \$p != $watching ]" && echo yes)"
 
 echo "=== off and on"
+[ "$(owned)" -gt 2 ] || fail "its programs are not seen: $(owned)"
 want "turned off" "" "$(call SetServer b false)"
 until_ok 60 '! grep -q " /run/hosting " /proc/self/mountinfo' || { fail "its files are still held"; logs 20; }
 for u in fliks-server fliks-db fliks-announce fliks-server-watch run-hosting.mount; do want "$u" inactive "$(systemctl is-active $u)"; done
-want "no process left" "" "$(ps -o user,comm | grep -E '^(fliks-db|fliks-server|97[01]) ')"
+want "no process left" 0 "$(owned)"
 case $(tail -3 /data/server/db/log/*.log) in *"shut down"*) echo "ok   the database was closed properly" ;; *) fail "the database was cut"; tail -5 /data/server/db/log/*.log ;; esac
 systemctl start fliks-server; want "stays off at the next start of the box" inactive "$(systemctl is-active fliks-server fliks-db | sort -u)"
-su -s /bin/sh fliks -c 'mkdir -p /data/fliks/server && touch /data/fliks/server/now'
+as fliks 'mkdir -p /data/fliks/server && touch /data/fliks/server/now' || fail "no request"
 until_ok 60 '[ ! -e /data/fliks/server/now ]' && want "no update while off" "" "$(ls /data/fliks/server)" || fail "the request stays"
 start=$(up); want "turned on again" "" "$(call SetServer b true)"
 ready 300 && echo "later start: $(($(up) - start)) s" || { fail "not back"; logs 30; }
@@ -154,10 +180,17 @@ ends 900 '[ "$(at)" = 1.1.0 ] && grep -q result=ok /data/server/update/state'
 want "a newer one" "result=ok version=1.1.0 tries=0 " "$(state)"
 echo "update: $(($(up) - start)) s"
 case $(account) in *oken*) echo "ok   the account is still there" ;; *) fail "the account is gone" ;; esac
-# It changes the database, then does not start.
+# It changes the database, then does not start; at the return the database is late.
+mkdir -p /run/systemd/system/fliks-db.service.d
+printf '[Unit]\nConditionPathExists=!/run/late\n' > /run/systemd/system/fliks-db.service.d/late.conf
+systemctl daemon-reload
 start=$(up); give broken.tar
+until_ok 600 '[ -e /data/server/update/before.dump ]' || fail "no database kept"
+touch /run/late
 ends 1200 'grep -q result=returned /data/server/update/state'
 want "a broken one" "1.1.0 result=returned version=1.2.0 tries=1 " "$(at) $(state)"
+sleep 40; want "kept while the database is not there" /data/server/app/restore.dump "$(ls -d /data/server/app/restore*.dump)"
+rm /run/late; systemctl start fliks-db
 ready 600 || { fail "the old one does not start"; logs 40; }
 echo "return: $(($(up) - start)) s"
 case $(account) in *oken*) echo "ok   the account is back" ;; *) fail "the database was not put back"; logs 30 ;; esac
@@ -237,8 +270,14 @@ touch /data/fliks/server/manifest
 give broken.tar
 until_ok 300 '[ -e /data/server/update/trial ] && [ "$(at)" = 1.2.0 ]' || fail "no trial"
 want "off during a trial" "" "$(call SetServer b false)"
-until_ok 60 '[ "$(systemctl is-active run-hosting.mount)" = inactive ]' || fail "still on"
+# Stopped as it starts, the mount says "failed": nothing is held all the same.
+until_ok 60 'case $(systemctl is-active run-hosting.mount) in inactive | failed) ! grep -q " /run/hosting " /proc/self/mountinfo ;; *) false ;; esac' || fail "still on"
+systemctl reset-failed run-hosting.mount 2>/dev/null
 want "the trial waits" activating "$(systemctl is-active fliks-server-update)"
+# What a broken server could leave: a folder only its owner can empty, and more levels than files can be open.
+chain=/data/server/app/chain$(i=0; while [ $i -lt 1500 ]; do printf /d; i=$((i + 1)); done)
+want "traps" "0 drwx-----T deep" "$(as fliks-server 'cd /data/server/app && mkdir sticky chain && touch sticky/file && chmod 1700 sticky && i=0 && while [ $i -lt 1500 ]; do mkdir n && mv chain n/d && mv n chain && i=$((i + 1)) || exit 1; done'
+	echo "$? $(ls -ld /data/server/app/sticky | cut -c1-10) $([ -d "$chain" ] && echo deep)")"
 want "deleted" "" "$(call DeleteServer)"
 want "nothing left" "" "$(ls -d /data/server* /data/fliks/server 2>/dev/null)"
 for u in fliks-server fliks-db run-hosting.mount; do want "$u" inactive "$(systemctl is-active $u)"; done
