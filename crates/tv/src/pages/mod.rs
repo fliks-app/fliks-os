@@ -371,7 +371,7 @@ pub trait Page: Any {
     }
 
     /// What is on screen came from the card: the server has not answered yet.
-    fn from_card(&self) -> bool {
+    fn on_card_copy(&self) -> bool {
         false
     }
 
@@ -651,7 +651,7 @@ impl App {
                     _ => app::RETRY * 5,
                 };
                 // A copy from the card stays on screen, and the server is awaited as behind the logo.
-                let copy = entry.page.from_card();
+                let copy = entry.page.on_card_copy();
                 let shown = if copy { waited } else { shows };
                 let delay = next_try(delay, &mut entry.tries, shown);
                 // The network comes a few seconds after the app: the boot logo waits for it.

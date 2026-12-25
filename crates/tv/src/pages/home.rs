@@ -470,7 +470,7 @@ impl Page for HomePage {
         Some(Section::Home)
     }
 
-    fn from_card(&self) -> bool {
+    fn on_card_copy(&self) -> bool {
         self.from_card
     }
 
@@ -946,12 +946,12 @@ mod tests {
 
         let mut page = HomePage::new();
         page.load(&mut cx);
-        assert!(page.ready() && page.from_card());
+        assert!(page.ready() && page.on_card_copy());
         assert_eq!(page.rows.iter().map(|r| r.len()).collect::<Vec<_>>(), [1, 1, 20]);
         assert!(!crate::app::proves(Some(&page), false), "the server has not answered");
         assert!(crate::app::proves(Some(&page), true), "it had its time, as without a copy");
         page.read(&mut cx, read, answers);
-        assert!(!page.from_card() && crate::app::proves(Some(&page), false));
+        assert!(!page.on_card_copy() && crate::app::proves(Some(&page), false));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

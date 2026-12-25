@@ -89,7 +89,7 @@ fn mark_healthy(screen: Option<fliks_screen::Screen>) {
 
 /// A copy from the card proves nothing: the server has to answer, or to have had its time.
 pub(crate) fn proves(root: Option<&dyn Page>, waited: bool) -> bool {
-    waited || !root.is_some_and(Page::from_card)
+    waited || !root.is_some_and(Page::on_card_copy)
 }
 
 /// Releases what is playing before the process goes away.
@@ -767,7 +767,7 @@ impl App {
     /// Something says the server may be back: the page on screen forgets its long delay.
     pub(super) fn ask_again(&mut self, delay: Duration) {
         let failed = |e: &crate::nav::Entry<Box<dyn Page>>| matches!(e.failure, Failure::Unreachable | Failure::SignIn);
-        let top = self.nav.top_mut().filter(|e| failed(e) || e.page.from_card()).map(|e| {
+        let top = self.nav.top_mut().filter(|e| failed(e) || e.page.on_card_copy()).map(|e| {
             e.tries = 0;
             e.id
         });
