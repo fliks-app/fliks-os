@@ -994,9 +994,6 @@ impl App {
     /// A button of a remote or keyboard, read from its input device.
     pub fn input(&mut self, event: input::Event) {
         if let input::Event::Added(device) = event {
-            if device.letters {
-                self.typist.keyboard(device.id);
-            }
             return self.greet(device);
         }
         // The film goes on where it was, and not where a button nobody holds took the cursor.
@@ -1006,7 +1003,7 @@ impl App {
             session.forget_cursor();
         }
         let input::Event::Button { device, code, key, action, headset } = event else { return };
-        self.typist.note(code, action);
+        self.typist.note(device, code, action);
         // A keyboard's Backspace deletes while typing.
         let back = key == Some(Key::Back) && !(code == 14 && self.typing());
         self.hold_back((device, code), back, action);
@@ -1044,7 +1041,8 @@ impl App {
             14 => self.edit(None),
             28 | 96 => {
                 self.typist.forget_accent();
-                return action == Action::Press && self.enter();
+                // A remote's OK often comes as Enter: it stays the OK of the focused key.
+                return action == Action::Press && self.typist.is_keyboard(device) && self.enter();
             }
             // A button that does something, taught or known, stays one: only Space types too.
             _ if key.is_some() && code != 57 => return false,

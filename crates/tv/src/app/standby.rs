@@ -421,8 +421,8 @@ impl App {
         let asked = self.standby.saver && key == Some(Key::Ok) && self.confirm.is_none();
         let shown = opens(asked, self.standby.warned.is_some());
         let film = self.standby.on_screen.clone().filter(|_| shown);
-        // The second OK of a double press would press what was under the saver or its notice.
-        if key == Some(Key::Ok) && (self.standby.saver || self.standby.warned.is_some()) {
+        // The second OK of a double press would press what was under the saver, its notice or the dark screen.
+        if key == Some(Key::Ok) && (self.standby.saver || self.standby.warned.is_some() || self.standby.asleep) {
             let screen = (self.nav.top().map(|e| e.id), self.playing.is_some(), true);
             self.last_ok.doubles(Key::Ok, screen, Instant::now());
         }
