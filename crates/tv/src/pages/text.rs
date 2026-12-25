@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use fliks_core::api::Error;
+use fliks_core::boxes::fitted;
 use fliks_core::focus::Key;
 use fliks_core::redact;
 use fliks_system::health::Card;
@@ -36,16 +37,26 @@ pub struct TextPage {
     top: usize,
     /// The report's button: none, to send, or sent.
     send: Send,
+    /// The report as it will be sent, which is the text shown.
+    report: Option<String>,
     note: Note,
     shown: Rc<VecModel<SharedString>>,
 }
 
 /// The report as it leaves the box: what names the home or what is watched is taken out.
 fn leaving(sys: &dyn System, report: &[String]) -> String {
-    let nearby = sys.nearby().unwrap_or_default().into_iter().map(|n| String::from_utf8_lossy(&n.ssid).into_owned());
-    let shares = sys.shares().into_iter().flat_map(|s| [s.name, s.path]);
-    let names: Vec<String> = nearby.chain(shares).collect();
-    report.iter().map(|l| redact::line(l, &names)).collect::<Vec<_>>().join("\n")
+    // In range or saved.
+    let networks = sys.nearby().unwrap_or_default().into_iter().map(|n| String::from_utf8_lossy(&n.ssid).into_owned());
+    let shares = sys.shares().into_iter().flat_map(|s| [s.name, s.path, s.host]);
+    let devices = sys.bluetooth().map(|s| s.devices).unwrap_or_default().into_iter().map(|d| d.name);
+    let disks = sys.disks().into_iter().flat_map(|d| [d.name, d.label]);
+    let names: Vec<String> = networks.chain(shares).chain(devices).chain(disks).collect();
+    fitted(&report.iter().map(|l| redact::line(l, &names)).collect::<Vec<_>>().join("\n"))
+}
+
+/// The address of the server, as the button names it.
+fn named(server: &str) -> &str {
+    server.split_once("://").map_or(server, |(_, host)| host).trim_end_matches('/')
 }
 
 /// Cuts long lines, so that only what is on screen reaches the interface.
@@ -194,7 +205,7 @@ fn scrolled(top: usize, key: Key, lines: usize) -> usize {
 
 impl TextPage {
     fn new(title: Title) -> Self {
-        Self { title, lines: None, top: 0, send: Send::Not, note: Note::None, shown: Rc::default() }
+        Self { title, lines: None, top: 0, send: Send::Not, report: None, note: Note::None, shown: Rc::default() }
     }
 
     pub fn licences() -> Self {
@@ -212,10 +223,11 @@ impl TextPage {
 
 impl TextPage {
     fn send(&mut self, cx: &mut Cx) {
+        let Some(text) = self.report.clone() else { return };
         (self.send, self.note) = (Send::Sending, Note::PleaseWait);
-        let (french, sys, client) = (cx.prefs.french(), cx.sys.clone(), cx.client.clone());
+        let client = cx.client.clone();
         cx.run(
-            move || client.send_report(&leaving(sys.as_ref(), &report(french, sys.as_ref()))),
+            move || client.send_report(&text),
             |page: &mut Self, _, sent: Result<(), Error>| {
                 (page.send, page.note) = match sent {
                     Ok(()) => (Send::Sent, Note::None),
@@ -239,13 +251,25 @@ impl Page for TextPage {
         if title == Title::Report && cx.client.takes_reports() {
             self.send = Send::Offered;
         }
+        let offered = self.send == Send::Offered;
         cx.run(
-            move || match title {
-                Title::Licences => wrap(&std::fs::read_to_string(LICENCES).unwrap_or_default()),
-                Title::Leaves => wrap(leaves(french)),
-                _ => wrap(&report(french, sys.as_ref()).join("\n")),
+            move || {
+                let read = match title {
+                    Title::Licences => std::fs::read_to_string(LICENCES).unwrap_or_default(),
+                    Title::Leaves => leaves(french).into(),
+                    _ => {
+                        let report = report(french, sys.as_ref());
+                        if !offered {
+                            return (wrap(&report.join("\n")), None);
+                        }
+                        // What can be sent is shown as it leaves.
+                        let text = leaving(sys.as_ref(), &report);
+                        return (wrap(&text), Some(text));
+                    }
+                };
+                (wrap(&read), None)
             },
-            |page: &mut Self, _, lines| page.lines = Some(lines),
+            |page: &mut Self, _, (lines, report)| (page.lines, page.report) = (Some(lines), report),
         );
     }
 
@@ -257,8 +281,9 @@ impl Page for TextPage {
         }
     }
 
-    fn render(&mut self, window: &AppWindow, _cx: &mut Cx) {
+    fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let data = window.global::<TextData>();
+        data.set_server(named(&cx.client.server().unwrap_or_default()).into());
         let lines = self.lines.as_deref().unwrap_or_default();
         sync(&self.shown, lines.iter().skip(self.top).take(SHOWN).map(|l| l.as_str().into()).collect());
         data.set_title(self.title);

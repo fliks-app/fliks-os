@@ -71,7 +71,7 @@ pub use host::HostPage;
 pub use phone::PhonePage;
 pub use place::PlacePage;
 pub use playing::PlayingPage;
-pub use proof::ProofPage;
+pub use proof::{ProofPage, proof_for};
 pub use remote_search::known as known_remote;
 pub use search::SearchPage;
 pub use settings::SettingsPage;

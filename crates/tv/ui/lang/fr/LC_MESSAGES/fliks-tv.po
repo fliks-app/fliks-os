@@ -1899,14 +1899,11 @@ msgstr "Trop d'essais. Patientez"
 msgid "Add another Wi-Fi"
 msgstr "Ajouter un autre Wi-Fi"
 
-msgid "Your server sees the box's health, never what you watch"
-msgstr "Votre serveur voit l'état de la box, jamais ce que vous regardez"
+msgid "Your server also sees the box's health"
+msgstr "Votre serveur voit aussi l'état de la box"
 
 msgid "Sent"
 msgstr "Envoyé"
-
-msgid "Send to my server"
-msgstr "Envoyer à mon serveur"
 
 msgid "Request this film?"
 msgstr "Demander ce film ?"
@@ -1940,3 +1937,30 @@ msgstr "Contraste renforcé"
 
 msgid "Brighter text, thicker selection"
 msgstr "Textes plus clairs, sélection plus épaisse"
+
+msgid "Other account"
+msgstr "Autre compte"
+
+msgid "Ask for the password"
+msgstr "Demander le mot de passe"
+
+msgid "To delete, turn off, reset or write on a disk"
+msgstr "Pour supprimer, éteindre, réinitialiser ou écrire sur un disque"
+
+msgid "The server is not answering"
+msgstr "Le serveur ne répond pas"
+
+msgid "No account on the server yet"
+msgstr "Aucun compte sur le serveur"
+
+msgid "Updating"
+msgstr "Mise à jour"
+
+msgid "Already in use"
+msgstr "Déjà utilisé"
+
+msgid "Out of range"
+msgstr "Hors de portée"
+
+msgid "Send to {}"
+msgstr "Envoyer à {}"
