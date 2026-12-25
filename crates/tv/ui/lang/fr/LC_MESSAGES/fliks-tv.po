@@ -1868,3 +1868,6 @@ msgstr "Film suivant"
 
 msgid "Next film in {} s"
 msgstr "Film suivant dans {} s"
+
+msgid "Proposed by {}"
+msgstr "Proposé par {}"

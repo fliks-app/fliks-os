@@ -36,6 +36,7 @@ use fliks_system::storage::Storage;
 use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
 use volume::Volume;
 
+use crate::home_copy;
 use crate::images::{Images, Spec};
 use crate::nav::{LastOk, Nav};
 use crate::pages;
@@ -84,6 +85,11 @@ fn mark_healthy(screen: Option<fliks_screen::Screen>) {
     if let Err(e) = std::fs::write(dir.join("healthy"), "") {
         eprintln!("not marked healthy, {}: {e}", dir.display());
     }
+}
+
+/// A copy from the card proves nothing: the server has to answer, or to have had its time.
+pub(crate) fn proves(root: Option<&dyn Page>, waited: bool) -> bool {
+    waited || !root.is_some_and(Page::from_card)
 }
 
 /// Releases what is playing before the process goes away.
@@ -145,6 +151,7 @@ pub fn start(
         draft: None,
         running: false,
         libraries: Vec::new(),
+        home_copy: home_copy::dir(),
         cmds: Vec::new(),
         fetches: Default::default(),
         signing_in: false,
@@ -196,6 +203,7 @@ pub fn start(
         advancing: false,
         started: Instant::now(),
         booting: false,
+        proven: false,
         standby,
         tv_screen: Default::default(),
         battery: Default::default(),
@@ -366,6 +374,8 @@ pub struct App {
     started: Instant,
     /// The first real page is ready: the boot logo is on its way out.
     booting: bool,
+    /// This start has been, or is about to be, marked healthy.
+    proven: bool,
     standby: standby::Standby,
     tv_screen: tv_app::TvScreen,
     battery: battery::Battery,
@@ -422,6 +432,7 @@ impl App {
         self.dismiss();
         self.close_player();
         self.end_music();
+        self.drop_copies();
         self.nav.reset(page);
         self.load();
     }
@@ -685,6 +696,7 @@ impl App {
                     if failed {
                         a.show_toast(Message::Failed);
                     }
+                    a.drop_copies();
                     if a.cx.client.accounts().is_empty() { a.go_sign_in() } else { a.returned() }
                 });
             });
@@ -721,23 +733,41 @@ impl App {
             with(|a| {
                 let Some(window) = a.cx.window.upgrade() else { return };
                 window.global::<Ui>().set_booted(true);
-                if a.video.on_box() {
-                    // After the logo's fade: the page is then on screen.
-                    let screen = a.cx.screen.clone();
-                    Timer::single_shot(Duration::from_millis(600), move || mark_healthy(screen));
-                }
             });
         });
     }
 
     /// Whether what goes wrong is shown: a page has been on screen, or the boot has waited enough.
     pub fn shows_failures(&self) -> bool {
-        self.booting || self.started.elapsed() >= NETWORK_WAIT
+        self.booting || self.waited()
+    }
+
+    /// The network and the server had their time to answer since the start.
+    pub fn waited(&self) -> bool {
+        self.started.elapsed() >= NETWORK_WAIT
+    }
+
+    /// Tells the system image this version works, once its logo has faded and the page is on screen.
+    fn prove(&mut self) {
+        self.proven = true;
+        Timer::single_shot(Duration::from_millis(900), || {
+            with(|a| {
+                if a.video.on_box() {
+                    mark_healthy(a.cx.screen.clone());
+                }
+            });
+        });
+    }
+
+    /// Removes the home page copies of accounts signed out or removed.
+    fn drop_copies(&self) {
+        home_copy::keep(&self.cx.home_copy, &self.cx.client.accounts());
     }
 
     /// Something says the server may be back: the page on screen forgets its long delay.
     pub(super) fn ask_again(&mut self, delay: Duration) {
-        let top = self.nav.top_mut().filter(|e| matches!(e.failure, Failure::Unreachable | Failure::SignIn)).map(|e| {
+        let failed = |e: &crate::nav::Entry<Box<dyn Page>>| matches!(e.failure, Failure::Unreachable | Failure::SignIn);
+        let top = self.nav.top_mut().filter(|e| failed(e) || e.page.from_card()).map(|e| {
             e.tries = 0;
             e.id
         });
@@ -1170,6 +1200,9 @@ impl App {
         self.show_picture(&ui);
         if ready && !self.booting {
             self.boot();
+        }
+        if self.booting && !self.proven && proves(self.nav.root().map(|e| e.page.as_ref()), self.waited()) {
+            self.prove();
         }
     }
 
