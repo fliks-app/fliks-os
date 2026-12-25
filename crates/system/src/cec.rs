@@ -98,17 +98,23 @@ struct State {
 }
 
 impl State {
-    /// Once each: a TV repeats itself.
-    fn note(&self, line: String) {
-        if self.said.lock().unwrap_or_else(|e| e.into_inner()).insert(line.clone()) {
+    /// Once each: a TV repeats itself. True when the line is new.
+    fn note(&self, line: String) -> bool {
+        let new = self.said.lock().unwrap_or_else(|e| e.into_inner()).insert(line.clone());
+        if new {
             eprintln!("cec: {line}");
         }
+        new
     }
 
     fn introduced(&self, message: &[u8]) {
         match message {
-            [header, DEVICE_VENDOR_ID, a, b, c] => self.note(format!("device {}: brand {a:02x}{b:02x}{c:02x}", header >> 4)),
-            [header, SET_OSD_NAME, name @ ..] => self.note(format!("device {}: name {:?}", header >> 4, String::from_utf8_lossy(name))),
+            [header, DEVICE_VENDOR_ID, a, b, c] => {
+                self.note(format!("device {}: brand {a:02x}{b:02x}{c:02x}", header >> 4));
+            }
+            [header, SET_OSD_NAME, name @ ..] => {
+                self.note(format!("device {}: name {:?}", header >> 4, String::from_utf8_lossy(name)));
+            }
             _ => {}
         }
     }
@@ -626,6 +632,8 @@ mod tests {
         let mut said: Vec<_> = state.said.lock().unwrap().iter().cloned().collect();
         said.sort();
         assert_eq!(said, ["device 0: brand 0000f0", "device 0: name \"TV\"", "unknown message 0x99 from 0"]);
+        assert!(!state.note("unknown message 0x99 from 0".into()), "not written again");
+        assert!(state.note("another".into()));
     }
 
     #[test]

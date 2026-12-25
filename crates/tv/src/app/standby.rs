@@ -437,6 +437,13 @@ impl App {
     /// Takes the buttons that only wake the box.
     pub(super) fn stirs(&mut self, device: DeviceId, code: u16, key: Option<Key>, action: Action, headset: bool) -> bool {
         if self.standby.asleep && never_wakes(headset, code) {
+            // Music goes on under a sleeping box: its headset still pauses it.
+            if headset
+                && action == Action::Press
+                && let Some(key) = key
+            {
+                self.headset_asleep(key);
+            }
             return true;
         }
         // A headset's button is not spent on the saver or the notice: it also acts.

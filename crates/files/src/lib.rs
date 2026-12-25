@@ -1,11 +1,29 @@
-//! Small reads the box's services share: a file a broken service wrote, a neighbour's hardware address.
+//! Small reads the box's services share: a file a broken service wrote, what the network says of a neighbour.
 
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::net::Ipv4Addr;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::time::Duration;
 
 use rustix::fs::{Mode, OFlags, ResolveFlags, open, openat2};
+use serde_json::{Value, json};
+
+/// Asks `fliks-find`, which alone listens to what the network says.
+pub fn ask_find(question: &Value) -> io::Result<Value> {
+    let mut socket = UnixStream::connect("/run/fliks-find.sock")?;
+    socket.set_read_timeout(Some(Duration::from_secs(30)))?;
+    socket.write_all(format!("{question}\n").as_bytes())?;
+    let mut answer = String::new();
+    socket.take(256 * 1024).read_to_string(&mut answer)?;
+    Ok(serde_json::from_str(&answer)?)
+}
+
+/// A `.local` name, which only multicast knows.
+pub fn resolve_local(name: &str) -> Option<Ipv4Addr> {
+    ask_find(&json!({"resolve": {"name": name}})).ok()?["address"].as_str()?.parse().ok()
+}
 
 /// The start of a plain file under `folder`, through no link and without ever waiting.
 pub fn read_inside(folder: &Path, file: &str, most: u64) -> io::Result<String> {

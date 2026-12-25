@@ -487,6 +487,14 @@ impl System for Fake {
         Ok(())
     }
 
+    fn accept_share(&self, name: &str) -> Result<(), Problem> {
+        self.busy();
+        for share in self.lock().shares.iter_mut().filter(|s| s.name == name) {
+            (share.mounted, share.problem) = (true, String::new());
+        }
+        Ok(())
+    }
+
     fn remove_share(&self, name: &str) -> Result<(), Problem> {
         self.lock().shares.retain(|s| s.name != name);
         Ok(())

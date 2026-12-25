@@ -45,7 +45,7 @@ use crate::pages::{
     WhoPage, player, remote_key,
 };
 use crate::prefs::Prefs;
-use crate::system::System;
+use crate::system::{System, hear};
 use crate::video::Video;
 use crate::{AppWindow, Ask, Failure, Message, RemoteKey, Screen, StageState, Transition, Ui};
 
@@ -989,8 +989,7 @@ impl App {
         if self.stirs(device, code, key, action, headset) {
             return;
         }
-        if !self.cx.heard.contains(&device) {
-            self.cx.heard.push(device);
+        if hear(&mut self.cx.heard, device, headset) {
             self.note_tv_remote(device);
         }
         if action == Action::Press {

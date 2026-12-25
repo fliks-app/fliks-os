@@ -1219,7 +1219,7 @@ impl Machine {
     }
 
     fn server(&self) -> Result<String, PlaybackError> {
-        self.client.server().ok_or(PlaybackError::SignedOut)
+        self.client.player_server().ok_or(PlaybackError::SignedOut)
     }
 
     /// Built here with a fresh token, like every Fliks client; `playUrl` gives the path and `remux`.

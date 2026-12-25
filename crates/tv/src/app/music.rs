@@ -202,6 +202,17 @@ impl App {
         true
     }
 
+    /// A headset's button on a sleeping box: it acts on the music there, and wakes nothing.
+    pub fn headset_asleep(&mut self, key: Key) {
+        if self.cx.music.is_none() || self.separate_key(key) {
+            return;
+        }
+        match button(key, false, false, false) {
+            Some(act) => self.act(act),
+            None => drop(self.volume_key(key)),
+        }
+    }
+
     /// Acts on a playback button while music is there; false for any other, and on the page of the music.
     pub fn music_key(&mut self, key: Key) -> bool {
         let Some(paused) = self.cx.music.as_ref().map(|m| m.music.position().paused) else { return false };

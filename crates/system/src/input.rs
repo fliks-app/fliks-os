@@ -5,10 +5,10 @@ use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, RwLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fliks_core::focus::Key;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -106,7 +106,7 @@ pub fn watch_in(dev: PathBuf, sys: PathBuf, maps: Arc<RwLock<UserMaps>>) -> Resu
                         if tx.send(Event::Added(device.clone())).is_err() {
                             return;
                         }
-                        let ranges = if device.gamepad { ranges(&file) } else { RANGES };
+                        let (ranges, tx) = if device.gamepad { (ranges(&file), repeated(tx)) } else { (RANGES, tx) };
                         readers.insert(node, thread::spawn(move || read(file, device, ranges, &maps, &tx)));
                     }
                     Err(e) if e.kind() == ErrorKind::PermissionDenied => {
@@ -170,10 +170,57 @@ fn ranges(file: &File) -> [(i32, i32); 4] {
     })
 }
 
-/// -1 or 1 once past half the way from the middle, else 0.
-fn tilt(value: i32, (min, max): (i32, i32)) -> i32 {
+/// -1 or 1 once past half the way from the middle, kept until back under a third: no burst at the edge. `was`: the same before.
+fn tilt(value: i32, (min, max): (i32, i32), was: i32) -> i32 {
     let (twice, span) = (2 * i64::from(value) - i64::from(min) - i64::from(max), i64::from(max) - i64::from(min));
-    if 2 * twice.abs() > span { twice.signum() as i32 } else { 0 }
+    let way = twice.signum() as i32;
+    let times = if way == was { 3 } else { 2 };
+    if times * twice.abs() > span { way } else { 0 }
+}
+
+const HELD_FOR: Duration = Duration::from_millis(400);
+const AGAIN: Duration = Duration::from_millis(100);
+
+/// A gamepad has no repeat of its own: a direction held is sent again, here.
+fn repeated(out: Sender<Event>) -> Sender<Event> {
+    let (tx, events) = channel();
+    thread::spawn(move || {
+        let mut held: Option<(Event, Instant)> = None;
+        loop {
+            let next = match &held {
+                Some((_, at)) => events.recv_timeout(at.saturating_duration_since(Instant::now())),
+                None => events.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            let event = match next {
+                Ok(event) => {
+                    if let Event::Button { code: code @ 544..=547, action, .. } = &event {
+                        match action {
+                            Action::Press => held = Some((event.clone(), Instant::now() + HELD_FOR)),
+                            Action::Release => {
+                                held.take_if(|(e, _)| matches!(e, Event::Button { code: held, .. } if held == code));
+                            }
+                            Action::Repeat => {}
+                        }
+                    }
+                    event
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    let Some((event, at)) = &mut held else { continue };
+                    *at += AGAIN;
+                    let mut again = event.clone();
+                    if let Event::Button { action, .. } = &mut again {
+                        *action = Action::Repeat;
+                    }
+                    again
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
+            };
+            if out.send(event).is_err() {
+                return;
+            }
+        }
+    });
+    tx
 }
 
 /// Turns the records of one device into events until it goes away.
@@ -194,7 +241,8 @@ fn read(mut file: impl Read, device: Device, ranges: [(i32, i32); 4], maps: &RwL
             // Type 3 is an axis: a D-pad or a stick, told as buttons.
             (3, Some(n)) if device.gamepad => {
                 let (_, low, high) = STICKS[n];
-                let now = match tilt(value, ranges[n]) {
+                let was = tilted.get(&code).map_or(0, |&b| if b == low { -1 } else { 1 });
+                let now = match tilt(value, ranges[n], was) {
                     0 => None,
                     way => Some(if way < 0 { low } else { high }),
                 };
@@ -374,7 +422,10 @@ mod tests {
 
     #[test]
     fn a_stick_presses_the_arrows_once_past_half_way() {
-        assert_eq!([0, 100, 127, 200, 255].map(|v| tilt(v, (0, 255))), [-1, 0, 0, 1, 1]);
+        assert_eq!([0, 100, 127, 200, 255].map(|v| tilt(v, (0, 255), 0)), [-1, 0, 0, 1, 1]);
+        // Pressed past half, let go under a third.
+        assert_eq!([180, 190].map(|v| tilt(v, (0, 255), 0)), [0, 0]);
+        assert_eq!([180, 190, 160].map(|v| tilt(v, (0, 255), 1)), [1, 1, 0]);
         let pad = scanned(&[304, 305, 315], "0003", "", &[0, 1])[0].clone();
         let (tx, rx) = channel();
         let records: Vec<u8> = [(0, 20000), (0, 30000), (0, 0), (16, -1), (16, 0)].iter().flat_map(|&(a, v)| record(3, a, v)).collect();
@@ -389,6 +440,23 @@ mod tests {
             .collect();
         use Action::{Press, Release};
         assert_eq!(pressed, [(Some(Key::Right), Press), (Some(Key::Right), Release), (Some(Key::Left), Press), (Some(Key::Left), Release)]);
+    }
+
+    #[test]
+    fn a_held_direction_of_a_gamepad_repeats() {
+        let (out, events) = channel();
+        let tx = repeated(out);
+        let button =
+            |action| Event::Button { device: DeviceId { vendor: 1, product: 1 }, code: 547, key: Some(Key::Right), action, headset: false };
+        tx.send(button(Action::Press)).unwrap();
+        thread::sleep(Duration::from_millis(750));
+        tx.send(button(Action::Release)).unwrap();
+        thread::sleep(Duration::from_millis(250));
+        drop(tx);
+        let all: Vec<_> = events.iter().collect();
+        assert_eq!((all.first(), all.last()), (Some(&button(Action::Press)), Some(&button(Action::Release))));
+        let repeats = &all[1..all.len() - 1];
+        assert!((2..=5).contains(&repeats.len()) && repeats.iter().all(|e| *e == button(Action::Repeat)), "{repeats:?}");
     }
 
     fn fake(sys: &Path, event: &str, name: &str, codes: &[usize]) {
