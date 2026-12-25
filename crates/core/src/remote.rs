@@ -1,14 +1,20 @@
 //! Being driven from another Fliks app: this device registers as a target, then asks for its commands.
 
-use std::sync::RwLock;
-use std::time::Duration;
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::api::{Client, Error, encode};
 use crate::music::queue::Repeat;
 
+/// Between two requests to a server that does not hold them.
 const POLL: Duration = Duration::from_secs(2);
+/// Under the client's 20 s limit and the 30 s after which a device counts as gone.
+const HELD: &str = "&wait=15";
+/// How often a held request looks whether its account is still the one in use.
+const CHECK: Duration = Duration::from_millis(250);
 const ACTIONS: [&str; 13] =
     ["load", "browse", "play", "pause", "playpause", "stop", "seek", "volume", "mute", "next", "audio", "subtitle", "quality"];
 
@@ -162,37 +168,54 @@ pub fn acknowledge(client: &Client, answer: &Answer) {
 }
 
 /// Runs for as long as the app does. `name` is what the other apps show for this device.
-pub fn listen(client: &Client, name: &RwLock<String>, each: impl Fn(Event)) {
-    let (mut registered, mut lost) = (String::new(), false);
+pub fn listen(client: &Arc<Client>, name: &RwLock<String>, each: impl Fn(Event)) {
+    let (mut registered, mut lost) = Default::default();
     loop {
-        if client.signed_in() {
-            turn(client, name, &mut registered, &mut lost, &each);
+        let started = Instant::now();
+        if !client.signed_in() || !turn(client, name, &mut registered, &mut lost, &each) {
+            std::thread::sleep(POLL.saturating_sub(started.elapsed()));
         }
-        std::thread::sleep(POLL);
     }
 }
 
-fn turn(client: &Client, name: &RwLock<String>, registered: &mut String, lost: &mut bool, each: &impl Fn(Event)) {
-    let name = name.read().map(|n| n.clone()).unwrap_or_default();
-    if client.target().is_none() || *registered != name {
-        match register(client, &name) {
-            Ok(()) => *registered = name,
+/// Registers under its account and name, then asks once. `false` when the next request has to wait.
+fn turn(client: &Arc<Client>, name: &RwLock<String>, registered: &mut (u64, String), lost: &mut bool, each: &impl Fn(Event)) -> bool {
+    let account = client.turn();
+    let mine = (account, name.read().map(|n| n.clone()).unwrap_or_default());
+    if client.target().is_none() || *registered != mine {
+        match register(client, &mine.1) {
+            Ok(()) => *registered = mine,
             Err(_) => *lost = true,
         }
     }
-    let Some(target) = client.target() else { return };
-    let account = client.turn();
-    match client.get_as::<Vec<Value>>(account, &format!("/api/remote/commands?targetId={}", encode(&target))) {
+    let Some(target) = client.target() else { return false };
+    // Not held after an outage: the first answer says the server is back.
+    let held = if *lost { "" } else { HELD };
+    let path = format!("/api/remote/commands?targetId={}{held}", encode(&target));
+    let (asking, (out, answer)) = (client.clone(), channel());
+    std::thread::spawn(move || out.send(asking.get_as::<Vec<Value>>(account, &path)));
+    let answer = loop {
+        match answer.recv_timeout(CHECK) {
+            Ok(answer) => break answer,
+            Err(RecvTimeoutError::Timeout) if client.turn() == account && client.signed_in() => {}
+            // Another account or none: the request is left to end alone.
+            Err(RecvTimeoutError::Timeout) => return true,
+            Err(RecvTimeoutError::Disconnected) => return false,
+        }
+    };
+    match answer {
         Ok(events) => {
             if std::mem::take(lost) {
                 each(Event::Reachable);
             }
             events.iter().for_each(|event| read(client, account, event, each));
+            return !events.is_empty();
         }
         // The server restarted, or the account changed.
         Err(Error::Status(404)) => client.set_target(None),
         Err(_) => *lost = true,
     }
+    false
 }
 
 fn register(client: &Client, name: &str) -> crate::api::Result<()> {
@@ -266,8 +289,8 @@ mod tests {
             "POST /api/remote/register" => (201, r#"{"targetId":"box"}"#.into()),
             _ => (200, "[]".into()),
         });
-        let c = client("late-server", &base, Some(("a", "r")));
-        let (name, mut registered, mut lost) = (RwLock::new("Salon".to_string()), String::new(), false);
+        let c = Arc::new(client("late-server", &base, Some(("a", "r"))));
+        let (name, mut registered, mut lost) = (RwLock::new("Salon".to_string()), Default::default(), false);
         let events = Mutex::new(Vec::new());
         let each = |e| events.lock().unwrap().push(e);
         turn(&c, &name, &mut registered, &mut lost, &each);
@@ -288,8 +311,10 @@ mod tests {
             seen.lock().unwrap().push(format!("{target} {body}"));
             match target {
                 "POST /api/remote/register" => (201, r#"{"targetId":"box#native"}"#.into()),
-                "GET /api/remote/commands?targetId=box%23native" if std::mem::take(&mut *forget.lock().unwrap()) => (404, "{}".into()),
-                "GET /api/remote/commands?targetId=box%23native" => (
+                "GET /api/remote/commands?targetId=box%23native&wait=15" if std::mem::take(&mut *forget.lock().unwrap()) => {
+                    (404, "{}".into())
+                }
+                "GET /api/remote/commands?targetId=box%23native&wait=15" => (
                     200,
                     r#"[{"type":"remote.command","cmdId":"c1","action":"pause"},{"type":"new"},
                         {"type":"remote.command","cmdId":"c2","action":"karaoke"},
@@ -299,9 +324,9 @@ mod tests {
                 _ => (204, String::new()),
             }
         });
-        let c = client("remote", &base, Some(("a", "r")));
+        let c = Arc::new(client("remote", &base, Some(("a", "r"))));
         let count = |what: &str| log.lock().unwrap().iter().filter(|l| l.contains(what)).count();
-        let (name, mut registered) = (RwLock::new("Salon".to_string()), String::new());
+        let (name, mut registered) = (RwLock::new("Salon".to_string()), Default::default());
         let events = Mutex::new(Vec::new());
         let each = |e| events.lock().unwrap().push(e);
         turn(&c, &name, &mut registered, &mut false, &each);
@@ -321,6 +346,95 @@ mod tests {
         assert_eq!((count("/register"), c.target().as_deref()), (3, Some("box#native")));
         cleanup(&c);
     }
+
+    /// A server that holds `commands` for `hold`, then says what `then` holds; with what it was asked.
+    fn holding(hold: Duration, then: &'static str) -> (String, Arc<Mutex<Vec<String>>>, Arc<Mutex<u16>>) {
+        let (log, status) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(200)));
+        let (seen, answers) = (log.clone(), status.clone());
+        let base = serve(move |target, _, _| {
+            seen.lock().unwrap().push(target.to_string());
+            let status = *answers.lock().unwrap();
+            match target {
+                _ if status != 200 => (status, "{}".into()),
+                "POST /api/remote/register" => (201, r#"{"targetId":"box"}"#.into()),
+                t if t.starts_with("GET /api/remote/commands") => {
+                    std::thread::sleep(if t.ends_with("&wait=15") { hold } else { Duration::ZERO });
+                    (200, then.into())
+                }
+                _ => (204, String::new()),
+            }
+        });
+        (base, log, status)
+    }
+
+    #[test]
+    fn a_held_request_delivers_its_command_and_only_an_empty_one_waits() {
+        const LOAD: &str = r#"[{"type":"remote.command","cmdId":"c1","action":"load","mediaId":5}]"#;
+        let name = RwLock::new("Salon".to_string());
+        for (then, at_once) in [(LOAD, true), ("[]", false)] {
+            let (base, log, _) = holding(Duration::from_millis(600), then);
+            let c = Arc::new(client("held", &base, Some(("a", "r"))));
+            let events = Mutex::new(Vec::new());
+            let each = |e| events.lock().unwrap().push(e);
+            assert_eq!(turn(&c, &name, &mut Default::default(), &mut false, &each), at_once, "{then}");
+            assert_eq!(log.lock().unwrap()[1], "GET /api/remote/commands?targetId=box&wait=15");
+            assert_eq!(events.lock().unwrap().len(), usize::from(at_once), "a phone's command wakes through this");
+            cleanup(&c);
+        }
+    }
+
+    #[test]
+    fn another_account_or_none_ends_the_wait_and_the_box_registers_again() {
+        for sign_out in [false, true] {
+            let (base, log, _) = holding(Duration::from_secs(10), "[]");
+            let c = Arc::new(client("switched", &base, Some(("a", "r"))));
+            let (name, mut registered) = (RwLock::new("Salon".to_string()), Default::default());
+            let other = c.clone();
+            let change = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                match sign_out {
+                    true => other.sign_out(None).unwrap(),
+                    false => change_account(&other),
+                }
+            });
+            let started = Instant::now();
+            assert!(turn(&c, &name, &mut registered, &mut false, &|_| {}));
+            assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+            change.join().unwrap();
+            if !sign_out {
+                let again = c.clone();
+                std::thread::spawn(move || turn(&again, &RwLock::new("Salon".to_string()), &mut registered, &mut false, &|_| {}));
+                std::thread::sleep(Duration::from_millis(500));
+                let registers = log.lock().unwrap().iter().filter(|t| t.ends_with("/register")).count();
+                assert_eq!(registers, 2, "under the new account, before it asks");
+                change_account(&c);
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            cleanup(&c);
+        }
+    }
+
+    #[test]
+    fn after_an_outage_the_first_request_is_not_held() {
+        let (base, log, status) = holding(Duration::from_millis(300), "[]");
+        let c = Arc::new(client("cut", &base, Some(("a", "r"))));
+        let (name, mut registered, mut lost) = (RwLock::new("Salon".to_string()), Default::default(), false);
+        let events = Mutex::new(Vec::new());
+        let each = |e| events.lock().unwrap().push(e);
+        turn(&c, &name, &mut registered, &mut lost, &each);
+        *status.lock().unwrap() = 502;
+        assert!(!turn(&c, &name, &mut registered, &mut lost, &each), "no tight loop on a dead line");
+        assert!(events.lock().unwrap().is_empty() && lost, "nothing to show");
+        *status.lock().unwrap() = 200;
+        turn(&c, &name, &mut registered, &mut lost, &each);
+        assert_eq!(*events.lock().unwrap(), [Event::Reachable]);
+        turn(&c, &name, &mut registered, &mut lost, &each);
+        let log = log.lock().unwrap();
+        let held: Vec<_> = log.iter().filter(|t| t.starts_with("GET")).map(|t| t.ends_with("&wait=15")).collect();
+        assert_eq!(held, [true, true, false, true]);
+        cleanup(&c);
+    }
+
     #[test]
     fn a_command_is_answered_as_the_account_it_came_to_or_not_at_all() {
         let log = Arc::new(Mutex::new(Vec::new()));
