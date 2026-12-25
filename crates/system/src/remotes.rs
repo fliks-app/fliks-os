@@ -41,6 +41,14 @@ fn common(code: u16) -> Option<Key> {
         106 => Key::Right,
         // Enter, keypad Enter, OK, Select
         28 | 96 | 352 | 353 => Key::Ok,
+        // A gamepad's D-pad (also what its stick is told as), south, east and start buttons.
+        544 => Key::Up,
+        545 => Key::Down,
+        546 => Key::Left,
+        547 => Key::Right,
+        304 => Key::Ok,
+        305 => Key::Back,
+        315 => Key::PlayPause,
         // Back, Escape, Backspace, Exit
         158 | 1 | 14 | 174 => Key::Back,
         // Home page, Home, CEC root menu

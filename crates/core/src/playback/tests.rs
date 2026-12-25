@@ -704,7 +704,7 @@ fn what_another_app_asks_for_is_opened_and_reported() {
 
     let t = Instant::now();
     let answer = |id: &str, refused| Some(remote::Answer { id: remote::Asked { id: id.into(), turn: 0 }, refused });
-    m.handle(Command::Status(Status { volume: 40, muted: false, answer: answer("c1", None) }), t);
+    m.handle(Command::Status(Status { volume: 40, muted: false, volume_fixed: false, answer: answer("c1", None) }), t);
     m.tick(t);
     assert_eq!(server.beats(), 0, "the player is not ready");
     report(&mut m, 125.4, true, t);
@@ -714,7 +714,7 @@ fn what_another_app_asks_for_is_opened_and_reported() {
     assert_eq!(beat["qualities"][0]["id"], "auto");
 
     m.handle(Command::Subtitle(None), t);
-    m.handle(Command::Status(Status { volume: 40, muted: true, answer: answer("c2", Some("no_next")) }), t);
+    m.handle(Command::Status(Status { volume: 40, muted: true, volume_fixed: false, answer: answer("c2", Some("no_next")) }), t);
     m.tick(t);
     assert_eq!(server.beats(), 2, "both changes in one beat, at once");
     let beat = server.beat();

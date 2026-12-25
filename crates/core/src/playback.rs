@@ -365,6 +365,8 @@ pub struct Status {
     /// Percent.
     pub volume: u8,
     pub muted: bool,
+    /// The TV holds the level: another app is offered none.
+    pub volume_fixed: bool,
     /// The last remote command and what became of it.
     pub answer: Option<remote::Answer>,
 }
@@ -1376,7 +1378,7 @@ impl Machine {
     }
 
     fn beat_body(&self, sid: Option<&str>) -> Value {
-        let Status { volume, muted, answer } = &self.request.status;
+        let Status { volume, muted, volume_fixed, answer } = &self.request.status;
         let rung = |q: &Quality| json!({"id": q.id, "label": q.label, "lowBandwidth": q.low_bandwidth == Some(true)});
         let automatic = json!({"id": "auto", "label": "Auto"});
         let qualities: Vec<Value> = std::iter::once(automatic).chain(self.info.qualities.iter().map(rung)).collect();
@@ -1395,7 +1397,7 @@ impl Machine {
             "qualities": qualities,
             "hasNext": self.info.next.is_some() || queued,
             "playbackRate": self.rate,
-            "supportsVolume": true,
+            "supportsVolume": !volume_fixed,
             "volume": f64::from(*volume) / 100.0,
             "muted": muted,
             "lastCmdId": answer.as_ref().map(|a| &a.id.id),

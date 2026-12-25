@@ -70,6 +70,7 @@ impl App {
         if let Some(mix) = self.cx.sound.mix(&self.cx.prefs.settings.sound) {
             self.video.set_sound(mix);
         }
+        self.report();
     }
 }
 

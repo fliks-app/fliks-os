@@ -1,6 +1,7 @@
 //! HDMI-CEC through `/dev/cec*`: what the box tells the TV, and what it hears from it.
 //! The kernel claims the address (`cec-ctl --playback`, see `fliks-cec@.service`).
 
+use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,6 +16,11 @@ const TV: u8 = 0;
 /// A soundbar or an amplifier: it takes the volume when there is one.
 const AUDIO: u8 = 5;
 const BROADCAST: u8 = 15;
+
+const GIVE_OSD_NAME: u8 = 0x46;
+const SET_OSD_NAME: u8 = 0x47;
+const DEVICE_VENDOR_ID: u8 = 0x87;
+const GIVE_DEVICE_VENDOR_ID: u8 = 0x8c;
 
 const FEATURE_ABORT: u8 = 0x00;
 const IMAGE_VIEW_ON: u8 = 0x04;
@@ -87,9 +93,26 @@ struct State {
     volume: AtomicBool,
     /// When the box last took the screen, or the TV last showed a sign of life.
     claimed: Mutex<Option<Instant>>,
+    /// The log lines already written about the TV.
+    said: Mutex<HashSet<String>>,
 }
 
 impl State {
+    /// Once each: a TV repeats itself.
+    fn note(&self, line: String) {
+        if self.said.lock().unwrap_or_else(|e| e.into_inner()).insert(line.clone()) {
+            eprintln!("cec: {line}");
+        }
+    }
+
+    fn introduced(&self, message: &[u8]) {
+        match message {
+            [header, DEVICE_VENDOR_ID, a, b, c] => self.note(format!("device {}: brand {a:02x}{b:02x}{c:02x}", header >> 4)),
+            [header, SET_OSD_NAME, name @ ..] => self.note(format!("device {}: name {:?}", header >> 4, String::from_utf8_lossy(name))),
+            _ => {}
+        }
+    }
+
     fn claiming(&self) {
         *self.claimed.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
     }
@@ -172,6 +195,7 @@ pub fn start(adapter: Arc<dyn Adapter>) -> (Cec, Receiver<Event>) {
                     }
                     if anyway || shared.active.load(Ordering::SeqCst) {
                         claim(bus.as_ref());
+                        introduce(bus.as_ref());
                         shared.active.store(true, Ordering::SeqCst);
                     }
                 }
@@ -183,7 +207,10 @@ pub fn start(adapter: Arc<dyn Adapter>) -> (Cec, Receiver<Event>) {
                 Command::Wake => {
                     shared.claiming();
                     wait(bus.as_ref());
-                    wake(bus.as_ref());
+                    if !wake(bus.as_ref()) {
+                        shared.note("no answer to the wake".into());
+                    }
+                    introduce(bus.as_ref());
                     shared.claiming();
                     shared.active.store(true, Ordering::SeqCst);
                     takes = None;
@@ -191,6 +218,12 @@ pub fn start(adapter: Arc<dyn Adapter>) -> (Cec, Receiver<Event>) {
                 Command::Volume(key) => {
                     let taken = volume(bus.as_ref(), &mut takes, key);
                     shared.volume.store(false, Ordering::SeqCst);
+                    let to = match takes {
+                        Some(TV) => "the TV",
+                        Some(_) => "the amplifier",
+                        None => "nobody",
+                    };
+                    shared.note(format!("volume buttons go to {to}"));
                     let said = if taken { Event::Taken(key) } else { Event::Refused(key) };
                     if refused.send(said).is_err() {
                         return;
@@ -204,6 +237,7 @@ pub fn start(adapter: Arc<dyn Adapter>) -> (Cec, Receiver<Event>) {
         loop {
             let Some(message) = adapter.receive() else { continue };
             let Some((own, physical)) = adapter.address() else { continue };
+            shared.introduced(&message);
             if shared.heard(&message, own, physical) && events.send(Event::Left).is_err() {
                 return;
             }
@@ -230,10 +264,20 @@ fn wait(bus: &dyn Adapter) {
     }
 }
 
-fn wake(bus: &dyn Adapter) {
-    let Some((own, _)) = bus.address() else { return };
-    bus.transmit(&[own << 4 | TV, IMAGE_VIEW_ON]);
+/// False when no TV acknowledged.
+fn wake(bus: &dyn Adapter) -> bool {
+    let Some((own, _)) = bus.address() else { return false };
+    let answered = bus.transmit(&[own << 4 | TV, IMAGE_VIEW_ON]);
     claim(bus);
+    answered
+}
+
+/// The answers are logged as they come.
+fn introduce(bus: &dyn Adapter) {
+    let Some((own, _)) = bus.address() else { return };
+    for question in [GIVE_DEVICE_VENDOR_ID, GIVE_OSD_NAME] {
+        bus.transmit(&[own << 4 | TV, question]);
+    }
 }
 
 fn off(bus: &dyn Adapter) {
@@ -316,8 +360,11 @@ fn answer(message: &[u8], own: u8, physical: u16, state: &State) -> Option<Vec<u
         GIVE_POWER_STATUS => reply(&[POWER_STATUS, u8::from(asleep)]),
         MENU_REQUEST => reply(&[MENU_STATUS, 0]),
         opcode if TAKEN.contains(&opcode) => None,
-        // "Unrecognized opcode".
-        opcode => reply(&[FEATURE_ABORT, opcode, 0]),
+        opcode => {
+            state.note(format!("unknown message {opcode:#04x} from {from}"));
+            // "Unrecognized opcode".
+            reply(&[FEATURE_ABORT, opcode, 0])
+        }
     }
 }
 
@@ -566,6 +613,19 @@ mod tests {
         state.asleep.store(true, Ordering::SeqCst);
         assert_eq!(said(&[0x0f, 0x85]), None);
         assert_eq!(said(&[0x04, 0x8f]), Some(vec![0x40, 0x90, 1]));
+    }
+
+    #[test]
+    fn what_the_tv_says_is_logged_once() {
+        let state = State::default();
+        for _ in 0..2 {
+            answer(&[0x04, 0x99], 4, 0x2000, &state);
+            state.introduced(&[0x0f, 0x87, 0x00, 0x00, 0xf0]);
+            state.introduced(&[0x04, 0x47, b'T', b'V']);
+        }
+        let mut said: Vec<_> = state.said.lock().unwrap().iter().cloned().collect();
+        said.sort();
+        assert_eq!(said, ["device 0: brand 0000f0", "device 0: name \"TV\"", "unknown message 0x99 from 0"]);
     }
 
     #[test]
