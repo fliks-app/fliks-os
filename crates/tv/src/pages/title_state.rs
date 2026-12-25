@@ -99,6 +99,17 @@ impl TitleState {
         ];
         self.buttons.lay(first, later, col)
     }
+
+    /// A load before the title's answer; true for the first, which takes the parts with it.
+    fn first_ask(&mut self) -> bool {
+        self.asks += 1;
+        self.asks == 1
+    }
+
+    /// At the title's answer: parts asked with a title the server did not give may be lost too.
+    fn parts_lost(&self) -> bool {
+        !self.loaded && self.asks > 1
+    }
 }
 
 pub trait TitlePage: Page {
@@ -118,8 +129,7 @@ pub fn load<P: TitlePage>(page: &mut P, cx: &mut Cx) {
     let id = page.state().media.id;
     let media = move |c: &Client| c.get::<Media>(&format!("/api/media/{id}"));
     let done = |page: &mut P, cx: &mut Cx, media| {
-        // The parts asked with a title the server did not give may be lost too.
-        let again = !page.state().loaded && page.state().asks > 1;
+        let again = page.state().parts_lost();
         page.set_media(media, cx);
         if again {
             parts(page, cx);
@@ -129,9 +139,9 @@ pub fn load<P: TitlePage>(page: &mut P, cx: &mut Cx) {
         cx.extra(media, done);
         return parts(page, cx);
     }
-    page.state().asks += 1;
+    let first = page.state().first_ask();
     cx.fetch(media, done);
-    if page.state().asks == 1 {
+    if first {
         parts(page, cx);
     }
 }
@@ -156,8 +166,11 @@ fn parts<P: TitlePage>(page: &mut P, cx: &mut Cx) {
             },
         );
     }
-    // An older server, or a refusal: no button and no word.
+    // An older server, or a refusal: no button and no word. A server that is away says neither.
     cx.spawn(report::offered, |page: &mut P, _, found| {
+        if found.as_ref().is_err_and(|e| e.passes()) {
+            return;
+        }
         page.state().reportable = found.is_ok();
         page.lay();
     });
@@ -205,4 +218,18 @@ fn in_row(c: &Client, id: i64) -> Result<bool> {
 /// Takes the title out of "Continue watching", a show with all its episodes.
 pub fn unresume<P: Page>(cx: &Cx, id: i64, done: fn(&mut P, &mut Cx)) {
     cx.act("DELETE", format!("/api/playback/hide/{id}"), serde_json::Value::Null, done);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parts_are_asked_again_once_after_a_title_that_was_refused() {
+        let mut state = TitleState::new(Media::default(), &[]);
+        assert!(state.first_ask() && !state.parts_lost(), "answered at once");
+        assert!(!state.first_ask() && state.parts_lost(), "refused, then given");
+        state.loaded = true;
+        assert!(!state.parts_lost());
+    }
 }
