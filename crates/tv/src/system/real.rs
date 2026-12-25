@@ -212,8 +212,8 @@ impl System for Real {
         webos::find()
     }
 
-    fn pair_tv(&self, tv: &Tv) -> webos::Result<(Tv, Vec<TvApp>)> {
-        webos::pair(tv)
+    fn pair_tv(&self, tv: &Tv, wanted: &dyn Fn() -> bool) -> webos::Result<(Tv, Vec<TvApp>)> {
+        webos::pair(tv, wanted)
     }
 
     fn tv_apps(&self, tv: &Tv) -> webos::Result<(Tv, Vec<TvApp>)> {

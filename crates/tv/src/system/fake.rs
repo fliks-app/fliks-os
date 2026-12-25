@@ -495,7 +495,7 @@ impl System for Fake {
         vec![webos::Tv { id: "fake".into(), name: "LG OLED48".into(), address: "192.0.2.8".into(), key: String::new() }]
     }
 
-    fn pair_tv(&self, tv: &webos::Tv) -> webos::Result<(webos::Tv, Vec<webos::TvApp>)> {
+    fn pair_tv(&self, tv: &webos::Tv, _wanted: &dyn Fn() -> bool) -> webos::Result<(webos::Tv, Vec<webos::TvApp>)> {
         thread::sleep(self.delay);
         self.tv_apps(&webos::Tv { key: "fake".into(), ..tv.clone() })
     }

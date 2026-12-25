@@ -7,7 +7,7 @@ use super::{App, with};
 
 #[derive(Default)]
 pub struct TvScreen {
-    relay: Option<Relay>,
+    pub(super) relay: Option<Relay>,
     /// Numbers the openings: what comes late is for one that is over.
     number: u64,
     opening: bool,
@@ -16,15 +16,15 @@ pub struct TvScreen {
 impl App {
     /// The TV shows one of its apps, driven from here.
     pub(super) fn on_tv_app(&self) -> bool {
-        self.tv_screen.relay.is_some()
+        self.tv_screen.relay.as_ref().is_some_and(Relay::on_screen)
     }
 
     pub(super) fn open_tv_app(&mut self, id: String) {
-        let Some(tv) = self.cx.prefs.settings.tv_apps.tv.clone() else { return };
+        let Some(tv) = self.cx.prefs.settings.tv_apps.tv.clone() else { return self.show_toast(11) };
         if std::mem::replace(&mut self.tv_screen.opening, true) {
             return;
         }
-        self.tv_screen.number += 1;
+        self.drop_tv_app();
         let (number, sys) = (self.tv_screen.number, self.cx.sys.clone());
         std::thread::spawn(move || {
             let ended = move || drop(slint::invoke_from_event_loop(move || with(|a| a.tv_app_ended(number))));
@@ -46,45 +46,50 @@ impl App {
             }
             Err(problem) => {
                 eprintln!("TV app not opened: {problem:?}");
-                self.show_toast(if problem == Problem::Refused { 11 } else { 10 });
+                self.show_toast(match problem {
+                    Problem::Refused => 11,
+                    Problem::Unreachable => 10,
+                    Problem::Failed => 2,
+                });
             }
         }
     }
 
     fn tv_app_ended(&mut self, number: u64) {
         if number == self.tv_screen.number {
-            self.leave_tv_app();
-            // It may have ended before `tv_app_opened` heard of it.
-            self.tv_screen.number += 1;
+            self.used();
+            self.drop_tv_app();
         }
     }
 
-    /// The box is on screen again, or the TV is off.
-    pub(super) fn leave_tv_app(&mut self) {
-        if self.tv_screen.relay.take().is_some() {
-            self.used();
+    /// Lets go of the app on the TV, and of the one being opened.
+    pub(super) fn drop_tv_app(&mut self) {
+        self.tv_screen.number += 1;
+        self.tv_screen.relay = None;
+    }
+
+    /// Has the TV show the box again, when one of its apps is there.
+    pub(super) fn back_from_tv_app(&mut self) {
+        if let Some(relay) = self.tv_screen.relay.take() {
+            relay.back();
+            self.standby.cec.claim();
         }
     }
 
     /// Sends a button to the app on the TV; false when none is there.
     pub(super) fn tv_app_key(&mut self, key: Key) -> bool {
         // While the TV still shows the box, its buttons are for the box.
-        let Some(relay) = self.tv_screen.relay.take_if(|r| r.on_screen() || key == Key::Home) else { return false };
+        if !self.on_tv_app() {
+            return false;
+        }
         self.used();
         match key {
-            Key::Home => {
-                relay.back();
-                self.standby.cec.claim();
-                return true;
-            }
+            Key::Home => self.back_from_tv_app(),
             Key::Power => {
-                relay.turn_off();
+                let off = self.cx.prefs.settings.power.wake_tv;
+                self.tv_screen.relay.take().filter(|_| off).into_iter().for_each(Relay::turn_off);
                 self.sleep();
-                return true;
             }
-            _ => self.tv_screen.relay = Some(relay),
-        }
-        match key {
             Key::VolumeUp | Key::VolumeDown | Key::Mute if self.tv_volume(key) => {}
             _ => self.press_on_tv(key),
         }

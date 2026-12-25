@@ -37,6 +37,8 @@ impl App {
         self.used();
         if wakes(&action) {
             self.wake();
+            // What it asks for would play behind the app.
+            self.back_from_tv_app();
         }
         match action {
             // The account is changing.

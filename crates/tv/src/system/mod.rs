@@ -78,8 +78,8 @@ pub trait System: Send + Sync {
     fn find_tvs(&self) -> Vec<Tv> {
         Vec::new()
     }
-    /// Waits until someone accepts it on the TV, a minute at most. The others wait on the network.
-    fn pair_tv(&self, _tv: &Tv) -> webos::Result<(Tv, Vec<TvApp>)> {
+    /// Waits until someone accepts it on the TV, a minute at most and while `wanted`. The others wait on the network.
+    fn pair_tv(&self, _tv: &Tv, _wanted: &dyn Fn() -> bool) -> webos::Result<(Tv, Vec<TvApp>)> {
         Err(webos::Problem::Unreachable)
     }
     fn tv_apps(&self, _tv: &Tv) -> webos::Result<(Tv, Vec<TvApp>)> {
