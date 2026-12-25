@@ -1,4 +1,4 @@
-//! A long text shown a screenful at a time: the licences, the problem report.
+//! A long text shown a screenful at a time: the licences, the problem report, what leaves the home.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -144,6 +144,43 @@ fn report(french: bool, sys: &dyn System) -> Vec<String> {
     lines
 }
 
+/// Every address the box calls by itself: a new one is added here.
+fn leaves(french: bool) -> &'static str {
+    if french {
+        "L'heure : ptbtime1.ptb.de (Allemagne) et ntp.netnod.se (Suède).
+Nécessaire aux connexions sécurisées, sans réglage pour le couper.
+
+Les mises à jour : os.fliks.media, puis github.com pour les télécharger.
+Vérifiées toutes les 6 heures environ, même avec les mises à jour automatiques coupées.
+
+Les pages de connexion d'hôtel : nmcheck.gnome.org.
+À l'installation, et quand une page ne charge pas en Wi-Fi.
+
+Votre serveur Fliks : ce que vous lisez, pour le diffuser et le reprendre,
+l'état de la box, et un rapport de problème quand vous l'envoyez.
+Une box qui héberge le serveur va chercher affiches et résumés sur Internet.
+
+Chaque adresse appelée voit l'adresse Internet de chez vous.
+La box n'en appelle pas d'autre d'elle-même."
+    } else {
+        "The time: ptbtime1.ptb.de (Germany) and ntp.netnod.se (Sweden).
+Needed for secure connections, with no setting to turn it off.
+
+Updates: os.fliks.media, then github.com to download them.
+Asked about every 6 hours, even with automatic updates off.
+
+Hotel sign-in pages: nmcheck.gnome.org.
+During setup, and when a page does not load on Wi-Fi.
+
+Your Fliks server: what you play, to stream and resume it,
+the box's health, and a problem report when you send it.
+A box that hosts the server looks up posters and summaries on the Internet.
+
+Each address called sees your home's Internet address.
+The box calls no other one by itself."
+    }
+}
+
 fn scrolled(top: usize, key: Key, lines: usize) -> usize {
     let to = match key {
         Key::Up => top.saturating_sub(4),
@@ -166,6 +203,10 @@ impl TextPage {
 
     pub fn report() -> Self {
         Self::new(Title::Report)
+    }
+
+    pub fn leaves() -> Self {
+        Self::new(Title::Leaves)
     }
 }
 
@@ -194,14 +235,15 @@ impl Page for TextPage {
     }
 
     fn load(&mut self, cx: &mut Cx) {
-        let (licences, french, sys) = (self.title == Title::Licences, cx.prefs.french(), cx.sys.clone());
-        if !licences && cx.client.takes_reports() {
+        let (title, french, sys) = (self.title, cx.prefs.french(), cx.sys.clone());
+        if title == Title::Report && cx.client.takes_reports() {
             self.send = Send::Offered;
         }
         cx.run(
-            move || match licences {
-                true => wrap(&std::fs::read_to_string(LICENCES).unwrap_or_default()),
-                false => wrap(&report(french, sys.as_ref()).join("\n")),
+            move || match title {
+                Title::Licences => wrap(&std::fs::read_to_string(LICENCES).unwrap_or_default()),
+                Title::Leaves => wrap(leaves(french)),
+                _ => wrap(&report(french, sys.as_ref()).join("\n")),
             },
             |page: &mut Self, _, lines| page.lines = Some(lines),
         );
@@ -257,6 +299,18 @@ mod tests {
         );
         assert_eq!(header(false, "Fliks Box", &Update::default(), Card::Ok, None, None).len(), 2);
         assert_eq!(since(false, Duration::from_secs(3900)), "1 h 5 min");
+    }
+
+    #[test]
+    fn every_address_the_box_calls_is_on_the_page() {
+        let time = include_str!("../../../../os/board/common/rootfs/etc/systemd/timesyncd.conf.d/fliks.conf");
+        let time = time.lines().find_map(|l| l.strip_prefix("NTP=")).unwrap();
+        let portal = fliks_core::portal::CHECK.split('/').nth(2).unwrap();
+        for french in [true, false] {
+            let page = leaves(french);
+            assert!(time.split(' ').chain([portal, "os.fliks.media", "github.com"]).all(|host| page.contains(host)));
+            assert!(wrap(page).len() <= SHOWN, "read without scrolling");
+        }
     }
 
     #[test]

@@ -1,0 +1,14 @@
+Glyphs are placed to the quarter pixel: femtovg makes a glyph again for each tenth.
+
+--- a/itemrenderer.rs
++++ b/itemrenderer.rs
+@@ -1073,7 +1073,8 @@
+ 
+         let mut glyphs_it = glyphs_it
+             .map(|glyph| femtovg::PositionedGlyph {
+-                x: glyph.x + dx,
++                // To the quarter pixel: femtovg makes a glyph again for each tenth.
++                x: ((glyph.x + dx) * 4.).round() / 4.,
+                 y: glyph.y + y_offset.get() + dy,
+                 glyph_id: glyph.id as u16,
+             })

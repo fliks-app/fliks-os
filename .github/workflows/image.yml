@@ -79,6 +79,11 @@ jobs:
           restore-keys: |
             buildroot-${{ hashFiles('os/configs/**', 'os/board/**', '!os/board/*/rootfs/**', 'scripts/mpv-source.sh') }}-
             buildroot-
+      # The test kernel is named after its sources and options: a stale one is never booted.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/fliks-os/buildroot/qemu/Image-[0-9]*
+          key: qemu-${{ hashFiles('os/tests/qemu.sh', 'os/configs/**') }}
       - name: App
         run: scripts/build-pi.sh
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
@@ -124,10 +129,14 @@ jobs:
         run: os/tests/qemu.sh
       - name: Disks and network folders
         run: os/tests/qemu.sh pi4 storage
+      - name: A system on trial that cannot mount its data
+        run: os/tests/qemu.sh pi4 trial-data
       - name: Only the disk it started from
         run: os/tests/qemu.sh pi4 own-disk && os/tests/qemu.sh pi4 own-disk-first
       - name: Compress the card image
         run: xz -T0 -c "$BR/output-pi4-release/images/sdcard.img" > out/fliks-os-pi4-sdcard.img.xz
+      # server.yml starts a server file on this image before signing it.
+      - run: cp "$BR"/qemu/Image-[0-9]* out/fliks-os-pi4-test-kernel
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: images

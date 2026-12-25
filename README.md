@@ -1,8 +1,8 @@
 # fliks-os
 
 The system of Fliks devices: a small Linux image that starts straight into a native
-[Fliks](https://github.com/fliks-app/fliks) TV client. It runs the client only; it needs a Fliks
-server on the network.
+[Fliks](https://github.com/fliks-app/fliks) TV client. It plays from a Fliks server on the network,
+or hosts one itself on a USB disk or a network folder.
 
 Work in progress. The first device is the Fliks Box, prototyped on a Raspberry Pi 4.
 
@@ -14,12 +14,17 @@ Work in progress. The first device is the Fliks Box, prototyped on a Raspberry P
 | `crates/system` | network, Bluetooth and device identity |
 | `crates/storage` | USB disks and network folders, for a box that hosts its own server |
 | `crates/setup` | setup from the Fliks phone app over Bluetooth LE |
+| `crates/files` | small reads the box's services share |
+| `crates/find` | finds the home network's shared folders |
+| `crates/update` | `fliks-fetch`, which brings the next system and server to the box |
+| `vendor` | Slint's renderer, with our changes as patches beside it |
 | `os` | the image: Buildroot, signed A/B updates, see [`os/README.md`](os/README.md) |
 | `scripts` | cross builds of the app and of our mpv fork |
 
 ## Run on a PC
 
-Linux only. Needs Rust and the development packages of libmpv 2, libdrm and libgbm.
+Linux only. Needs Rust and the development packages of libmpv 2, libdrm, libgbm, libegl and
+fontconfig.
 
 ```sh
 cargo run --release -p fliks-tv

@@ -1,0 +1,54 @@
+A fade over half the screen or more is applied to each part: a layer for it costs the Pi 4 7 ms a frame.
+
+--- a/itemrenderer.rs
++++ b/itemrenderer.rs
+@@ -687,6 +687,27 @@
+     ) -> RenderingResult {
+         let opacity = opacity_item.opacity();
+         if Opacity::need_layer(item_rc, opacity) {
++            if self.fills_target(item_rc) {
++                // Each part fades by itself: a layer, or one fade over the screen, costs the Pi's GPU 7 ms.
++                self.apply_opacity(opacity);
++                self.layer_cache.release(item_rc);
++                // On whole pixels: at each fraction the glyphs would be made again.
++                let aligned = Self::pixel_align_origin(
++                    &mut self.canvas.borrow_mut(),
++                    PhysicalPoint::default(),
++                );
++                let window_adapter = self.window().window_adapter();
++                i_slint_core::item_rendering::render_item_children(
++                    self,
++                    item_rc.item_tree(),
++                    item_rc.index() as isize,
++                    &window_adapter,
++                );
++                if aligned {
++                    self.canvas.borrow_mut().restore();
++                }
++                return RenderingResult::ContinueRenderingWithoutChildren;
++            }
+             if opacity_item.wraps_backdrop_blur() {
+                 self.save_state();
+                 self.apply_opacity(opacity);
+@@ -1392,6 +1413,21 @@
+         );
+         // Errors leave the target untouched, so the backdrop just stays sharp.
+         let _ = self.canvas.borrow_mut().blur_path(&path, femtovg::FillRule::NonZero, sigma);
++    }
++
++    /// Whether the children, not scaled, take at least half of the target.
++    fn fills_target(&self, item_rc: &ItemRc) -> bool {
++        let area = |size: LogicalSize| size.width * size.height;
++        self.translation_origin().is_some()
++            && i_slint_core::properties::evaluate_no_tracking(|| {
++                let children = i_slint_core::item_rendering::item_children_bounding_rect(
++                    item_rc,
++                    &self.window().window_adapter(),
++                );
++                children
++                    .intersection(&self.get_current_clip())
++                    .is_some_and(|seen| 2. * area(seen.size) >= area(self.state[0].scissor.size))
++            })
+     }
+ 
+     fn render_and_blend_layer(&mut self, alpha_tint: f32, item_rc: &ItemRc) -> RenderingResult {
