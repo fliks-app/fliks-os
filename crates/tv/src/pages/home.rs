@@ -1,5 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
 
 use fliks_core::api::{Client, Error, MUSIC, Result, User, VIDEOS};
 use fliks_core::focus::{Focus, Key, Vertical};
@@ -7,6 +9,7 @@ use fliks_core::models::{ContinueItem, Kind, Library, List, Media};
 use fliks_core::spoiler;
 use fliks_screen::mpv::redact;
 use fliks_system::webos::TvApp;
+use serde::Deserialize;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::player::Target;
@@ -14,6 +17,7 @@ use super::title_state::unresume;
 use super::{Cmd, Cx, HostPage, Page, Section, title};
 use crate::covers::{CoverShelf, Thing};
 use crate::draw::{self, sync};
+use crate::home_copy::{self, Answers, Reader};
 use crate::images::Spec;
 use crate::shelf::{Follow, Shelf, Shown};
 use crate::{AppWindow, CoverKind, HomeData, HomeRow, Screen};
@@ -25,10 +29,28 @@ const HEAD: f32 = 60.0;
 const POSTERS: f32 = 300.0;
 const CAPTION: f32 = 104.0;
 const SPACE: f32 = 70.0;
+/// Left to the pictures on screen to arrive before the copy is written.
+const PICTURES_IN: Duration = Duration::from_secs(5);
+/// Cards of the first row whose picture goes into the copy.
+const SEEN: usize = 10;
 
 struct Item {
     media: Media,
     resume: Option<Resumed>,
+    /// Of whoever proposed it: their name, then what they wrote.
+    words: Option<String>,
+}
+
+impl Item {
+    fn new(media: Media) -> Self {
+        Self { media, resume: None, words: None }
+    }
+
+    /// What the title on top or the card's line lacks: the title's own answer is asked.
+    fn lacks_hero(&self) -> bool {
+        let none = self.media.overview.is_none() && self.media.logo_url.is_none() && self.media.rating.is_none();
+        self.words.is_some() || self.resume.is_some() && none
+    }
 }
 
 /// Where a "continue watching" title was left.
@@ -43,7 +65,7 @@ struct Resumed {
 
 struct Row {
     key: RowKey,
-    /// 0: continue watching, 1: recently added, 2: a library, 3: recently listened, 4: the albums of a library that has more, 5: `apps`.
+    /// 0: continue watching, 1: recently added, 2: a library, 3: recently listened, 4: the albums of a library that has more, 5: `apps`, 6: proposed by `name`.
     kind: i32,
     name: String,
     items: Vec<Item>,
@@ -77,6 +99,7 @@ type RowKey = (Source, i64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Source {
     Started,
+    Proposed,
     Recent,
     Played,
     Videos,
@@ -87,8 +110,25 @@ enum Source {
 /// What the page asks first; a row that could not be read is `None`.
 struct Head {
     started: Option<Vec<Item>>,
+    /// Who proposed, and what.
+    proposed: Option<(String, Vec<Item>)>,
     recent: Option<Vec<Item>>,
     libraries: Vec<Library>,
+}
+
+/// What is asked once the libraries are known.
+enum Part {
+    Played,
+    Library(Library),
+}
+
+impl Part {
+    fn rows(&self, from: &Reader) -> Result<Vec<Row>> {
+        match self {
+            Self::Played => played(from),
+            Self::Library(library) => library_rows(from, library),
+        }
+    }
 }
 
 const RECENT: &str = "/api/media/recently-added?mode=file&limit=20&excludeWatched=true";
@@ -104,6 +144,14 @@ pub struct HomePage {
     on_top: bool,
     button: usize,
     loaded: bool,
+    /// What is shown came from the card, the server not having answered.
+    from_card: bool,
+    /// The card was looked at.
+    restored: bool,
+    /// The answers of the last read, the parts still awaited, and whether all of it answered.
+    answers: Arc<Answers>,
+    asking: usize,
+    whole: bool,
     follow: Follow,
     /// The title asked about leaving "Continue watching".
     leaving: Option<i64>,
@@ -127,6 +175,11 @@ impl HomePage {
             on_top: true,
             button: 0,
             loaded: false,
+            from_card: false,
+            restored: false,
+            answers: Arc::default(),
+            asking: 0,
+            whole: false,
             follow: Follow::default(),
             leaving: None,
             unread: None,
@@ -138,23 +191,79 @@ impl HomePage {
         }
     }
 
-    fn set(&mut self, cx: &mut Cx, head: Head) {
-        let old = std::mem::take(&mut self.parts);
-        let kept = |key| old.iter().flatten().find(|r| r.key == key && !r.items.is_empty()).cloned();
-        if head.started.is_none() || head.recent.is_none() {
+    /// Shows the copy of this account's last home page while the server is asked.
+    fn restore(&mut self, cx: &mut Cx) {
+        let Some(account) = home_copy::current(&cx.client) else { return };
+        let Some((answers, pictures)) = home_copy::read(&cx.home_copy, &account) else { return };
+        let card = Reader::Card(&answers);
+        let Ok(head) = head(&card) else { return };
+        for (url, size, bytes) in pictures {
+            cx.images.seed(url, &size, bytes);
+        }
+        for (keys, part) in self.set(cx, head) {
+            if let Ok(rows) = part.rows(&card) {
+                self.answered(cx, &keys, Ok(rows));
+            }
+        }
+        // A row the copy lacks does not hide those under it.
+        for (part, &key) in self.parts.iter_mut().zip(&self.keys) {
+            part.get_or_insert_with(|| empty(key));
+        }
+        self.lay(cx);
+        // An empty copy shows nothing: the server says whether there is nothing.
+        self.loaded &= !self.rows.is_empty();
+        self.from_card = self.loaded;
+    }
+
+    /// The server's answer to `head`, and what is left to ask it.
+    fn read(&mut self, cx: &mut Cx, head: Head, answers: Arc<Answers>) {
+        self.from_card = false;
+        self.whole = head.started.is_some() && head.recent.is_some();
+        if !self.whole {
             cx.cmds.push(Cmd::Partial);
         }
+        self.answers = answers;
+        let asks = self.set(cx, head);
+        self.asking = asks.len();
+        for (keys, part) in asks {
+            let (noted, asked) = (self.answers.clone(), self.answers.clone());
+            cx.spawn(
+                move |c| part.rows(&Reader::Server(c, &noted)),
+                move |page: &mut Self, cx, answer| {
+                    // One of an older read says nothing of this one.
+                    if Arc::ptr_eq(&page.answers, &asked) {
+                        page.asking -= 1;
+                        page.whole &= answer.is_ok();
+                    }
+                    page.answered(cx, &keys, answer);
+                    page.keep(cx);
+                },
+            );
+        }
+        self.keep(cx);
+    }
+
+    /// Lays the places of the rows, fills those of `head`, and returns what to ask for the others.
+    fn set(&mut self, cx: &mut Cx, head: Head) -> Vec<(Vec<RowKey>, Part)> {
+        let old = std::mem::take(&mut self.parts);
+        let kept = |key| old.iter().flatten().find(|r| r.key == key && !r.items.is_empty()).cloned();
         self.unread = None;
-        let first = |key, kind, items: Option<Vec<Item>>| {
-            let new = items.map(|items| Rc::new(Row::new(key, kind, "", items)));
+        let first = |key, kind, items: Option<(String, Vec<Item>)>| {
+            let new = items.map(|(name, items)| Rc::new(Row::new(key, kind, &name, items)));
             (key, Some(new.or_else(|| kept(key)).unwrap_or_else(|| empty(key))))
         };
-        let mut parts = vec![first((Source::Started, 0), 0, head.started), first((Source::Recent, 0), 1, head.recent)];
+        let unnamed = |items: Option<Vec<Item>>| items.map(|items| (String::new(), items));
+        let mut parts = vec![
+            first((Source::Started, 0), 0, unnamed(head.started)),
+            first((Source::Proposed, 0), 6, head.proposed),
+            first((Source::Recent, 0), 1, unnamed(head.recent)),
+        ];
         // Read again, a new row does not hide those under it while it is awaited.
         let awaited = |key| (key, kept(key).or_else(|| self.loaded.then(|| empty(key))));
+        let mut asks = Vec::new();
         if head.libraries.iter().any(|l| has(l, &[Kind::Album])) {
             parts.push(awaited((Source::Played, 0)));
-            cx.spawn(played, |page: &mut Self, cx, answer| page.answered(cx, &[(Source::Played, 0)], answer));
+            asks.push((vec![(Source::Played, 0)], Part::Played));
         }
         for library in &head.libraries {
             let id = library.id;
@@ -164,12 +273,45 @@ impl HomePage {
                 .map(|(source, _)| (source, id))
                 .collect();
             parts.extend(keys.iter().map(|&key| awaited(key)));
-            let library = library.clone();
-            cx.spawn(move |c| library_rows(c, &library), move |page: &mut Self, cx, answer| page.answered(cx, &keys, answer));
+            asks.push((keys, Part::Library(library.clone())));
         }
         (self.keys, self.parts) = parts.into_iter().unzip();
         cx.libraries = head.libraries;
         self.lay(cx);
+        asks
+    }
+
+    /// The page goes to the card once all of it has answered.
+    fn keep(&self, cx: &Cx) {
+        if self.asking > 0 || !self.whole {
+            return;
+        }
+        let Some(account) = home_copy::current(&cx.client) else { return };
+        let Some(first) = self.rows.first() else { return };
+        let top = first.items.first().map(|item| self.media(item));
+        let pictures = top.into_iter().flat_map(|m| [m.fanart_url.clone(), m.logo_url.clone()]);
+        let pictures: Vec<String> = pictures.chain(first.items.iter().take(SEEN).map(|i| i.media.poster_url.clone())).flatten().collect();
+        let (answers, files, dir) = (self.answers.clone(), cx.images.downloaded(), cx.home_copy.clone());
+        let (client, turn) = (cx.client.clone(), cx.client.turn());
+        std::thread::spawn(move || {
+            std::thread::sleep(PICTURES_IN);
+            // Signed out or gone to another account meanwhile: nothing is written.
+            if client.turn() != turn {
+                return;
+            }
+            let before = home_copy::read(&dir, &account).map(|(_, pictures)| pictures).unwrap_or_default();
+            let mut kept = Vec::new();
+            for url in pictures {
+                let new = files.of(&url);
+                if new.is_empty() {
+                    kept.extend(before.iter().filter(|p| p.0 == url).cloned());
+                }
+                kept.extend(new.into_iter().map(|(size, bytes)| (url.clone(), size.to_string(), bytes)));
+            }
+            if let Err(e) = home_copy::write(&dir, &account, &answers, &kept) {
+                eprintln!("home copy not written: {e}");
+            }
+        });
     }
 
     /// The rows of one call, `keys` being those it was asked for.
@@ -239,7 +381,7 @@ impl HomePage {
     /// Focus has rested: asks for what is missing about the card and its neighbours.
     fn settle(&mut self, cx: &mut Cx) {
         self.follow.settle();
-        for id in around(self.at()).filter_map(|at| self.item(at)).filter(|i| i.resume.is_some()).map(|i| i.media.id).collect::<Vec<_>>() {
+        for id in around(self.at()).filter_map(|at| self.item(at)).filter(|i| i.lacks_hero()).map(|i| i.media.id).collect::<Vec<_>>() {
             if self.details.contains_key(&id) || !self.asked.insert(id) {
                 continue;
             }
@@ -327,9 +469,22 @@ impl Page for HomePage {
         Some(Section::Home)
     }
 
+    fn from_card(&self) -> bool {
+        self.from_card
+    }
+
     fn load(&mut self, cx: &mut Cx) {
-        let done = |page: &mut Self, cx: &mut Cx, data| page.set(cx, data);
-        if self.loaded { cx.extra(head, done) } else { cx.fetch(head, done) }
+        if !std::mem::replace(&mut self.restored, true) {
+            self.restore(cx);
+        }
+        let work = |c: &Client| {
+            let answers = Arc::new(Answers::default());
+            let head = head(&Reader::Server(c, &answers))?;
+            Ok((head, answers))
+        };
+        let done = |page: &mut Self, cx: &mut Cx, (head, answers)| page.read(cx, head, answers);
+        // The copy is asked for as a page not there yet: tried again until the server answers.
+        if self.loaded && !self.from_card { cx.extra(work, done) } else { cx.fetch(work, done) }
     }
 
     fn returned(&mut self, changed: bool, cx: &mut Cx) {
@@ -407,7 +562,11 @@ impl Page for HomePage {
 
         if let Some(item) = self.item((0, 0)) {
             let media = self.media(item);
-            data.set_meta(draw::meta(images, media, hidden.overview, media.watched));
+            let mut meta = draw::meta(images, media, hidden.overview, media.watched);
+            if let Some(words) = &item.words {
+                meta.overview = words.into();
+            }
+            data.set_meta(meta);
             data.set_playable(Self::playable(item));
             data.set_resume_seconds(item.resume.as_ref().map_or(0, |r| r.seconds as i32));
         }
@@ -439,6 +598,9 @@ impl Page for HomePage {
             let follow = (here && cx.focused).then_some(&self.follow);
             shelf.hides = hidden.overview;
             shelf.draw(images, items, self.focus.col_of(r), follow, near, size);
+            if let Some(words) = line.items.get(self.focus.col_of(r)).and_then(|item| item.words.as_ref()) {
+                shelf.caption.meta.overview = words.into();
+            }
         }
         let from = if self.on_top { LOW } else { cx.high() - tops.get(row).copied().unwrap_or(0.0) };
         let rows = self.rows.iter().zip(shelves.iter().zip(&self.covers)).enumerate().map(|(r, (line, (shelf, covers)))| HomeRow {
@@ -506,24 +668,24 @@ fn has(library: &Library, kinds: &[Kind]) -> bool {
 }
 
 fn plain(list: Vec<Media>) -> Vec<Item> {
-    list.into_iter().filter(|m| m.kind.supported()).map(|media| Item { media, resume: None }).collect()
+    list.into_iter().filter(|m| m.kind.supported()).map(Item::new).collect()
 }
 
-fn recent(c: &Client, kinds: &str, of: &str) -> Result<Vec<Item>> {
-    Ok(plain(c.get_of::<List<Media>>(kinds, &format!("{RECENT}{of}"))?.0))
+fn recent(from: &Reader, kinds: &str, of: &str) -> Result<Vec<Item>> {
+    Ok(plain(from.get::<List<Media>>(kinds, &format!("{RECENT}{of}"))?.0))
 }
 
-fn played(c: &Client) -> Result<Vec<Row>> {
-    let items = plain(c.get::<List<Media>>("/api/playback/recently-played?limit=20")?.0);
+fn played(from: &Reader) -> Result<Vec<Row>> {
+    let items = plain(from.get::<List<Media>>("", "/api/playback/recently-played?limit=20")?.0);
     Ok(vec![Row::new((Source::Played, 0), 3, "", items)])
 }
 
 /// Each kind asked apart: twenty new albums would leave no room for the films.
-fn library_rows(c: &Client, library: &Library) -> Result<Vec<Row>> {
+fn library_rows(from: &Reader, library: &Library) -> Result<Vec<Row>> {
     let of = format!("&libraryId={}", library.id);
     let row = |source, kind, items| Row::new((source, library.id), kind, &library.name, items);
-    let videos = if has(library, &[Kind::Movie, Kind::Series]) { recent(c, VIDEOS, &of)? } else { Vec::new() };
-    let albums = if has(library, &[Kind::Album]) { recent(c, MUSIC, &of)? } else { Vec::new() };
+    let videos = if has(library, &[Kind::Movie, Kind::Series]) { recent(from, VIDEOS, &of)? } else { Vec::new() };
+    let albums = if has(library, &[Kind::Album]) { recent(from, MUSIC, &of)? } else { Vec::new() };
     let kind = if videos.is_empty() { 2 } else { 4 };
     Ok(vec![row(Source::Videos, 2, videos), row(Source::Albums, kind, albums)])
 }
@@ -532,14 +694,34 @@ fn resume_label(label: &str, hide_title: bool) -> &str {
     if hide_title { spoiler::number_only(label) } else { label }
 }
 
-fn started(list: Vec<ContinueItem>) -> Vec<Item> {
-    let started = list.into_iter().filter(|i| i.media_type.supported()).map(|i| {
+/// An entry of "Continue watching"; a newer server says of the title what the page's top shows.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Entry {
+    #[serde(flatten)]
+    item: ContinueItem,
+    overview: Option<String>,
+    logo_url: Option<String>,
+    rating: Option<f32>,
+    release_date: Option<String>,
+}
+
+fn started(list: Vec<Entry>) -> Vec<Item> {
+    let started = list.into_iter().filter(|e| e.item.media_type.supported()).map(|e| {
+        let i = e.item;
+        // Of a film, its own date and length are the title's.
+        let film = i.media_type == Kind::Movie;
         let media = Media {
             id: i.media_id,
             title: i.media_title,
             kind: i.media_type,
             poster_url: i.poster_url,
             fanart_url: i.fanart_url,
+            overview: e.overview,
+            logo_url: e.logo_url,
+            rating: e.rating,
+            year: e.release_date.filter(|_| film).and_then(|date| date.get(..4)?.parse().ok()),
+            runtime: (film && i.duration_seconds > 0.0).then(|| draw::minutes(i.duration_seconds)),
             ..Media::default()
         };
         let resume = Resumed {
@@ -550,9 +732,55 @@ fn started(list: Vec<ContinueItem>) -> Vec<Item> {
             progress: if i.duration_seconds > 0.0 { (i.position_seconds / i.duration_seconds) as f32 } else { 0.0 },
             seconds: i.position_seconds,
         };
-        Item { media, resume: Some(resume) }
+        Item { media, resume: Some(resume), words: None }
     });
     started.collect()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Recommendation {
+    media_id: i64,
+    #[serde(default)]
+    media_type: Kind,
+    title: String,
+    poster_url: Option<String>,
+    fanart_url: Option<String>,
+    message: Option<String>,
+    sender: Sender,
+}
+
+#[derive(Deserialize)]
+struct Sender {
+    username: String,
+}
+
+/// What others proposed to this account, the last first, each title once; and who did.
+fn proposed(list: Vec<Recommendation>) -> (String, Vec<Item>) {
+    let (mut names, mut items) = (Vec::<String>::new(), Vec::<Item>::new());
+    for one in list.into_iter().filter(|r| r.media_type.supported()) {
+        if items.iter().any(|i| i.media.id == one.media_id) {
+            continue;
+        }
+        let name = one.sender.username;
+        let words = match one.message.filter(|m| !m.trim().is_empty()) {
+            Some(message) => format!("{name} · {}", message.trim()),
+            None => name.clone(),
+        };
+        if !names.contains(&name) {
+            names.push(name);
+        }
+        let media = Media {
+            id: one.media_id,
+            title: one.title,
+            kind: one.media_type,
+            poster_url: one.poster_url,
+            fanart_url: one.fanart_url,
+            ..Media::default()
+        };
+        items.push(Item { words: Some(words), ..Item::new(media) });
+    }
+    (names.join(", "), items)
 }
 
 /// One of the two rows may be missing, not both: the page would open on nothing.
@@ -563,17 +791,22 @@ fn first_rows<A, B>(started: Result<A>, recent: Result<B>) -> Result<(Option<A>,
     }
 }
 
-/// The three first calls, together: only the list of libraries is needed.
-fn head(c: &Client) -> Result<Head> {
+/// The first calls, together: only the list of libraries is needed.
+fn head(from: &Reader) -> Result<Head> {
     std::thread::scope(|s| {
         // Each time: the name in the top bar, and a choice about spoilers made elsewhere.
-        s.spawn(|| c.identify());
-        let resumed = s.spawn(|| c.get::<List<ContinueItem>>("/api/playback/continue-watching"));
-        let added = s.spawn(|| recent(c, VIDEOS, ""));
-        let mut libraries = c.get::<List<Library>>("/api/libraries/mine")?.0;
+        if let Reader::Server(c, _) = from {
+            s.spawn(|| c.identify());
+        }
+        let resumed = s.spawn(|| from.get::<List<Entry>>("", "/api/playback/continue-watching"));
+        // A server without it, or one that refuses it: no row and no word.
+        let others = s.spawn(|| from.get::<List<Recommendation>>("", "/api/social/recommendations/received"));
+        let added = s.spawn(|| recent(from, VIDEOS, ""));
+        let mut libraries = from.get::<List<Library>>("", "/api/libraries/mine")?.0;
         libraries.retain(|l| l.media_types.iter().any(|k| k.supported()));
         let (resumed, added) = first_rows(resumed.join().expect("row"), added.join().expect("row"))?;
-        Ok(Head { started: resumed.map(|l| started(l.0)), recent: added, libraries })
+        let proposed = others.join().expect("row").ok().map(|l| proposed(l.0));
+        Ok(Head { started: resumed.map(|l| started(l.0)), proposed, recent: added, libraries })
     })
 }
 
@@ -615,7 +848,7 @@ mod tests {
     fn only_a_started_card_in_the_rows_can_be_removed() {
         let resumed = Item {
             resume: Some(Resumed { episode: None, file: None, label: String::new(), minutes: 1, progress: 0.5, seconds: 1.0 }),
-            ..plain(vec![Media { id: 4, kind: Kind::Movie, ..Media::default() }]).remove(0)
+            ..Item::new(Media { id: 4, kind: Kind::Movie, ..Media::default() })
         };
         let mut page = HomePage::new();
         page.rows = vec![row(vec![resumed]), row(plain(vec![Media { id: 5, kind: Kind::Movie, ..Media::default() }]))];
@@ -691,14 +924,68 @@ mod tests {
     }
 
     #[test]
+    fn the_copy_shows_at_once_and_proves_nothing_until_the_server_answers() {
+        let dir = std::env::temp_dir().join(format!("fliks-tv-{}-card", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let session = serde_json::json!({"server": server(), "user": {"id": 1, "username": "a", "avatar": null},
+            "tokens": {"accessToken": "a", "refreshToken": "r"}});
+        std::fs::write(dir.join("session.json"), session.to_string()).unwrap();
+        let mut cx = Cx::test();
+        cx.client = Arc::new(Client::open(dir.join("session.json")).unwrap());
+        cx.home_copy = dir.join("home");
+        let answers = Arc::new(Answers::default());
+        let from = Reader::Server(&cx.client, &answers);
+        let read = head(&from).unwrap();
+        library_rows(&from, &read.libraries[0]).unwrap();
+        let account = home_copy::current(&cx.client).unwrap();
+        home_copy::write(&cx.home_copy, &account, &answers, &[]).unwrap();
+
+        let mut page = HomePage::new();
+        page.load(&mut cx);
+        assert!(page.ready() && page.from_card());
+        assert_eq!(page.rows.iter().map(|r| r.len()).collect::<Vec<_>>(), [1, 1, 20]);
+        assert!(!crate::app::proves(Some(&page), false), "the server has not answered");
+        assert!(crate::app::proves(Some(&page), true), "it had its time, as without a copy");
+        page.read(&mut cx, read, answers);
+        assert!(!page.from_card() && crate::app::proves(Some(&page), false));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_top_of_the_page_asks_no_more_of_a_server_that_says_it_all() {
+        let entry = |more: serde_json::Value| {
+            let mut entry = serde_json::json!({"mediaId": 1, "mediaTitle": "Film", "mediaType": "movie",
+                "positionSeconds": 60.0, "durationSeconds": 5400.0, "releaseDate": "2001-05-02"});
+            entry.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            started(vec![serde_json::from_value(entry).unwrap()]).remove(0)
+        };
+        assert!(entry(serde_json::json!({})).lacks_hero(), "an older server");
+        let item = entry(serde_json::json!({"overview": "Words", "logoUrl": null, "rating": 7.4}));
+        assert!(!item.lacks_hero());
+        assert_eq!((item.media.year, item.media.runtime, item.media.rating), (Some(2001), Some(90), Some(7.4)));
+    }
+
+    #[test]
+    fn a_proposed_title_comes_once_with_who_and_what_they_wrote() {
+        let one = |id: i64, name: &str, message: Option<&str>| serde_json::json!({"mediaId": id, "mediaType": "movie", "title": "Film", "message": message, "sender": {"username": name}});
+        let list = [one(1, "Ann", Some("For you")), one(2, "Bo", None), one(1, "Bo", Some("Again"))];
+        let (names, items) = proposed(list.into_iter().map(|v| serde_json::from_value(v).unwrap()).collect());
+        assert_eq!(names, "Ann, Bo");
+        let shown: Vec<_> = items.iter().map(|i| (i.media.id, i.words.as_deref().unwrap())).collect();
+        assert_eq!(shown, [(1, "Ann · For you"), (2, "Bo")]);
+    }
+
+    #[test]
     fn new_albums_do_not_hide_the_films() {
         let dir = std::env::temp_dir().join(format!("fliks-tv-{}-home", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let session = serde_json::json!({"server": server(), "tokens": {"accessToken": "a", "refreshToken": "r"}});
         std::fs::write(dir.join("session.json"), session.to_string()).unwrap();
         let client = Client::open(dir.join("session.json")).unwrap();
-        let head = head(&client).unwrap();
-        let rows = library_rows(&client, &head.libraries[0]).unwrap();
+        let answers = Answers::default();
+        let from = Reader::Server(&client, &answers);
+        let head = head(&from).unwrap();
+        let rows = library_rows(&from, &head.libraries[0]).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(head.recent.unwrap()[0].media.id, 1);
         let rows: Vec<_> = rows.iter().map(|r| (r.kind, r.items.len(), r.items[0].media.id)).collect();

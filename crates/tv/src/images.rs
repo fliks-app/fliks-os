@@ -60,6 +60,8 @@ impl Spec {
         match width {
             w if w <= thumb => "thumb",
             w if w <= 780 => "medium",
+            // 1280 wide; a server without it gives the original.
+            _ if matches!(self.fit, Fit::Backdrop | Fit::Faint) => "large",
             _ => "full",
         }
     }
@@ -105,6 +107,9 @@ impl<K: Eq + Hash + Clone, V: Clone> Cache<K, V> {
 
 type Queue = Arc<(Mutex<VecDeque<Spec>>, Condvar)>;
 
+/// Every size a picture is asked in.
+const SIZES: [&str; 4] = ["thumb", "medium", "large", "full"];
+
 /// Downloaded files by address and size.
 type Files = Arc<Mutex<Cache<(String, &'static str), Arc<Vec<u8>>>>>;
 
@@ -142,6 +147,16 @@ impl Failures {
     /// Every one may be asked for again now; one that fails again still waits longer.
     fn retry_now(&mut self, now: Instant) {
         self.0.values_mut().for_each(|(again, _)| *again = now);
+    }
+}
+
+pub struct Downloaded(Files);
+
+impl Downloaded {
+    /// Every size downloaded of `url`.
+    pub fn of(&self, url: &str) -> Vec<(&'static str, Arc<Vec<u8>>)> {
+        let mut files = lock(&self.0);
+        SIZES.into_iter().filter_map(|size| Some((size, files.get(&(url.to_string(), size))?))).collect()
     }
 }
 
@@ -252,6 +267,19 @@ impl Images {
     pub fn clear(&mut self) {
         self.cache = Cache::new(self.budget);
         self.failed = Failures::default();
+    }
+
+    /// The files downloaded, for the copy of the home page.
+    pub fn downloaded(&self) -> Downloaded {
+        Downloaded(self.files.clone())
+    }
+
+    /// Puts back a file read from the card.
+    pub fn seed(&mut self, url: String, size: &str, bytes: Arc<Vec<u8>>) {
+        if let Some(size) = SIZES.into_iter().find(|&s| s == size) {
+            let length = bytes.len();
+            lock(&self.files).put((url, size), bytes, length);
+        }
     }
 
     /// Another server's files can have the same addresses.
@@ -494,7 +522,7 @@ mod tests {
     #[test]
     fn a_small_board_never_asks_for_the_original() {
         let size = |width, height, fit, small| Spec::new("/a", width, height, fit).size(small);
-        assert_eq!(size(1920, 1080, Fit::Backdrop, false), "full");
+        assert_eq!(size(1920, 1080, Fit::Backdrop, false), "large");
         assert_eq!(size(960, 540, Fit::Backdrop, true), "medium");
         assert_eq!(size(960, 540, Fit::Faint, true), "medium");
         assert_eq!((size(200, 300, Fit::Cover(14), false), size(200, 300, Fit::Cover(14), true)), ("medium", "thumb"));
