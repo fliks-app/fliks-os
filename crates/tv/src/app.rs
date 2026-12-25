@@ -33,6 +33,8 @@ use fliks_system::storage::Storage;
 use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
 use volume::Volume;
 
+use fliks_system::hosting::Own;
+
 use crate::images::{Images, Spec};
 use crate::nav::{LastOk, Nav};
 use crate::pages;
@@ -43,7 +45,7 @@ use crate::pages::{
 use crate::prefs::Prefs;
 use crate::system::System;
 use crate::video::Video;
-use crate::{AppWindow, RemoteKey, Screen, StageState, Transition, Ui};
+use crate::{AppWindow, Ask, Failure, Message, RemoteKey, Screen, StageState, Transition, Ui};
 
 thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
 
@@ -172,7 +174,7 @@ pub fn start(
         pressed: Instant::now(),
         last_ok: Default::default(),
         confirm: None,
-        toast: (0, false),
+        toast: (Message::RemoteConnected, false),
         toast_timer: Timer::default(),
         back_held: Default::default(),
         volume,
@@ -281,27 +283,13 @@ fn factory_reset(client: &Client, storage: &Storage, restart: impl FnOnce() -> b
     restarted
 }
 
+fn reset_question(own: Option<&Own>) -> Ask {
+    if own.is_some_and(|own| own.installed) { Ask::ResetServer } else { Ask::Reset }
+}
+
 /// Whether a start asks who is watching: a box with one account opens home.
 fn asks_who(accounts: usize) -> bool {
     accounts > 1
-}
-
-/// What the dialog asks.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Ask {
-    SignOut,
-    Reset,
-    Erase,
-    /// Nothing to do but say it.
-    Replace,
-    /// The last reset did not finish.
-    ResetAgain,
-    Restart,
-    /// A title leaves "Continue watching".
-    Unresume,
-    /// The same for a series, which leaves whole.
-    UnresumeShow,
-    DeleteServer,
 }
 
 /// What the two backdrop layers hold.
@@ -346,7 +334,7 @@ pub struct App {
     last_ok: LastOk<(Option<u64>, bool)>,
     confirm: Option<Question>,
     /// Which message, and whether it is up.
-    pub toast: (i32, bool),
+    pub toast: (Message, bool),
     toast_timer: Timer,
     /// The Back being held, and its wait.
     back_held: (Option<recover::Button>, Timer),
@@ -416,7 +404,7 @@ impl App {
     /// Loads the top page again after a failure.
     fn try_again(&mut self) {
         if let Some(entry) = self.nav.top_mut() {
-            entry.failure = 0;
+            entry.failure = Failure::None;
         }
         self.cx.images.retry_failed();
         self.load();
@@ -540,7 +528,7 @@ impl App {
         );
         if made {
             self.load();
-        } else if self.nav.top().is_some_and(|e| e.failure != 0) {
+        } else if self.nav.top().is_some_and(|e| e.failure != Failure::None) {
             self.try_again();
         } else {
             self.returned();
@@ -559,7 +547,7 @@ impl App {
     fn answered(&mut self, question: Question) {
         let asked = match question.ask {
             Ask::SignOut => return self.sign_out(question.account),
-            Ask::Reset | Ask::ResetAgain => return self.factory_reset(),
+            Ask::Reset | Ask::ResetServer | Ask::ResetAgain => return self.factory_reset(),
             Ask::Restart => return self.restart(),
             Ask::Replace => return,
             Ask::Unresume | Ask::UnresumeShow | Ask::DeleteServer => return self.chosen(0),
@@ -567,15 +555,30 @@ impl App {
             Ask::Erase => self.cx.sys.storage().erase(),
         };
         if asked.is_err() {
-            self.show_toast(2);
+            self.show_toast(Message::Failed);
         }
+    }
+
+    /// A box that hosts a server loses it too: the question says so.
+    fn ask_reset(&mut self) {
+        let (sys, page) = (self.cx.sys.clone(), self.nav.top().map(|e| e.id));
+        std::thread::spawn(move || {
+            let ask = reset_question(sys.own_server().as_ref());
+            let _ = slint::invoke_from_event_loop(move || {
+                with(|a| {
+                    if a.confirm.is_none() && a.playing.is_none() && a.nav.top().map(|e| e.id) == page {
+                        a.confirm = Some(Question::new(ask));
+                    }
+                });
+            });
+        });
     }
 
     fn factory_reset(&mut self) {
         let (client, sys) = (self.cx.client.clone(), self.cx.sys.clone());
         std::thread::spawn(move || {
             if !factory_reset(&client, &sys.storage(), || sys.restart()) {
-                let _ = slint::invoke_from_event_loop(|| with(|a| a.show_toast(2)));
+                let _ = slint::invoke_from_event_loop(|| with(|a| a.show_toast(Message::Failed)));
             }
         });
     }
@@ -590,7 +593,7 @@ impl App {
             let _ = slint::invoke_from_event_loop(move || {
                 with(|a| {
                     if failed {
-                        a.show_toast(2);
+                        a.show_toast(Message::Failed);
                     }
                     if a.cx.client.signed_in() { a.go_home() } else { a.go_sign_in() }
                 });
@@ -621,7 +624,7 @@ impl App {
                 with(|a| {
                     a.cx.signing_in = false;
                     if failed {
-                        a.show_toast(2);
+                        a.show_toast(Message::Failed);
                     }
                 });
             });
@@ -629,7 +632,7 @@ impl App {
     }
 
     pub fn expired(&mut self) {
-        self.show_toast(3);
+        self.show_toast(Message::SessionExpired);
         self.go_sign_in();
     }
 
@@ -650,7 +653,7 @@ impl App {
             let _ = slint::invoke_from_event_loop(move || {
                 with(|a| {
                     if failed {
-                        a.show_toast(2);
+                        a.show_toast(Message::Failed);
                     }
                     if a.cx.client.accounts().is_empty() { a.go_sign_in() } else { a.returned() }
                 });
@@ -704,7 +707,7 @@ impl App {
 
     /// Something says the server may be back: the page on screen forgets its long delay.
     pub(super) fn ask_again(&mut self, delay: Duration) {
-        let top = self.nav.top_mut().filter(|e| matches!(e.failure, 1 | 3)).map(|e| {
+        let top = self.nav.top_mut().filter(|e| matches!(e.failure, Failure::Unreachable | Failure::SignIn)).map(|e| {
             e.tries = 0;
             e.id
         });
@@ -737,7 +740,7 @@ impl App {
             let _ = slint::invoke_from_event_loop(move || {
                 with(|a| {
                     a.no_network = none;
-                    if let Some(entry) = a.nav.get_mut(id).filter(|e| matches!(e.failure, 1 | 3)) {
+                    if let Some(entry) = a.nav.get_mut(id).filter(|e| matches!(e.failure, Failure::Unreachable | Failure::SignIn)) {
                         entry.failure = pages::notice(walled);
                     }
                 });
@@ -766,10 +769,10 @@ impl App {
         });
     }
 
-    fn show_toast(&mut self, toast: i32) {
+    fn show_toast(&mut self, toast: Message) {
         self.toast = (toast, true);
         // All but "Remote connected" ask the viewer to do something, which takes longer to read.
-        let shown = Duration::from_millis(if toast == 1 { 2500 } else { 6000 });
+        let shown = Duration::from_millis(if toast == Message::RemoteConnected { 2500 } else { 6000 });
         self.toast_timer.start(TimerMode::SingleShot, shown, || with(|a| a.toast.1 = false));
     }
 
@@ -794,8 +797,8 @@ impl App {
                     Cmd::Music(act) => self.act(act),
                     Cmd::Restart(target) => self.launch(target, None, Load { at: Some(0.0), ..Load::default() }),
                     Cmd::TvApp(id) => self.open_tv_app(id),
-                    Cmd::Unavailable => self.show_toast(4),
-                    Cmd::ActionFailed => self.show_toast(2),
+                    Cmd::Unavailable => self.show_toast(Message::Unavailable),
+                    Cmd::ActionFailed => self.show_toast(Message::Failed),
                     Cmd::Partial => {
                         if let Some(entry) = self.nav.get_mut(self.cx.id) {
                             entry.read = None;
@@ -830,7 +833,7 @@ impl App {
                         self.back();
                         self.chosen(index);
                     }
-                    Cmd::AskReset => self.confirm = Some(Question::new(Ask::Reset)),
+                    Cmd::AskReset => self.ask_reset(),
                     Cmd::AskDeleteServer => self.confirm = Some(Question::new(Ask::DeleteServer)),
                     Cmd::ServerDeleted if self.cx.client.accounts().is_empty() => {
                         self.reset(Box::new(Blank));
@@ -852,7 +855,9 @@ impl App {
     // ---- input ----
 
     fn typing(&mut self) -> bool {
-        self.bar.is_none() && self.confirm.is_none() && self.nav.top_mut().is_some_and(|e| e.failure == 0 && e.page.keyboard().is_some())
+        self.bar.is_none()
+            && self.confirm.is_none()
+            && self.nav.top_mut().is_some_and(|e| e.failure == Failure::None && e.page.keyboard().is_some())
     }
 
     /// A key of a real keyboard, as Slint names it.
@@ -893,7 +898,7 @@ impl App {
         std::thread::spawn(move || {
             let remote = |d: &bt::Device| d.kind == bt::Kind::Remote && d.address.eq_ignore_ascii_case(&device.address);
             if sys.bluetooth().is_ok_and(|state| state.devices.iter().any(remote)) {
-                let _ = slint::invoke_from_event_loop(|| with(|a| a.show_toast(1)));
+                let _ = slint::invoke_from_event_loop(|| with(|a| a.show_toast(Message::RemoteConnected)));
             }
         });
     }
@@ -1017,7 +1022,7 @@ impl App {
             return self.bar_key(at, key);
         }
         if key == Key::Menu && self.nav.top().is_some_and(|e| e.page.section().is_some()) {
-            let taken = self.nav.top_mut().filter(|e| e.failure == 0).is_some_and(|e| {
+            let taken = self.nav.top_mut().filter(|e| e.failure == Failure::None).is_some_and(|e| {
                 self.cx.id = e.id;
                 e.page.menu(&mut self.cx)
             });
@@ -1027,17 +1032,20 @@ impl App {
         }
         let Some(entry) = self.nav.top_mut() else { return };
         self.cx.id = entry.id;
-        if entry.failure == 0 {
+        if entry.failure == Failure::None {
             return entry.page.key(key, &mut self.cx);
         }
+        let gone = entry.failure == Failure::Gone;
+        let focus = entry.failure_focus(self.no_network);
         match key {
             // A title's page has no bar: the focus would be nowhere.
             Key::Up if entry.page.section().is_some() => self.open_bar(),
-            Key::Left => entry.failure_focus = entry.failure_focus.saturating_sub(1),
-            Key::Right => entry.failure_focus = (entry.failure_focus + 1).min(2),
+            Key::Left if !gone => entry.failure_focus = Some(focus.saturating_sub(1)),
+            Key::Right if !gone => entry.failure_focus = Some((focus + 1).min(2)),
             Key::Back => self.back(),
-            Key::Ok if entry.failure_focus == 0 => self.try_again(),
-            Key::Ok if entry.failure_focus == 1 => self.open(Box::new(NetworkStep::new(false)), Transition::Forward),
+            Key::Ok if gone => self.back(),
+            Key::Ok if focus == 0 => self.try_again(),
+            Key::Ok if focus == 1 => self.open(Box::new(NetworkStep::new(false)), Transition::Forward),
             Key::Ok => self.change_server(),
             _ => {}
         }
@@ -1065,7 +1073,7 @@ impl App {
         ui.set_confirm(self.confirm.as_ref().map_or(-1, |q| i32::from(q.yes)));
         // Kept while the question fades out.
         if let Some(question) = &self.confirm {
-            ui.set_ask(question.ask as i32);
+            ui.set_ask(question.ask);
             ui.set_confirm_remove(question.account.is_some());
             ui.set_confirm_name(question.name().into());
         }
@@ -1116,9 +1124,9 @@ impl App {
         entry.page.render(window, &mut self.cx);
         ui.set_screen(entry.page.screen());
         ui.set_failure(entry.failure);
-        ui.set_no_network(entry.failure == 1 && self.no_network);
-        ui.set_failure_focus(entry.failure_focus as i32);
-        let ready = entry.failure != 0 || entry.page.ready();
+        ui.set_no_network(entry.failure == Failure::Unreachable && self.no_network);
+        ui.set_failure_focus(entry.failure_focus(self.no_network) as i32);
+        let ready = entry.failure != Failure::None || entry.page.ready();
         self.show_bar(&ui);
         self.show_picture(&ui);
         if ready && !self.booting {
@@ -1135,7 +1143,7 @@ impl App {
     /// What goes behind the page: it changes as soon as another page is on its way.
     fn show_picture(&mut self, ui: &Ui) {
         let size = self.cx.size();
-        let want = self.nav.top().filter(|e| e.failure == 0).and_then(|e| e.page.picture(size));
+        let want = self.nav.top().filter(|e| e.failure == Failure::None).and_then(|e| e.page.picture(size));
         self.show_backdrop(ui, want);
     }
 
@@ -1219,8 +1227,8 @@ fn stale(read: Option<Instant>) -> bool {
     read.is_none_or(|at| at.elapsed() >= STALE)
 }
 
-fn due(busy: bool, idle: Duration, failure: i32, read: Option<Instant>) -> bool {
-    !busy && idle >= RESTING && failure == 0 && stale(read)
+fn due(busy: bool, idle: Duration, failure: Failure, read: Option<Instant>) -> bool {
+    !busy && idle >= RESTING && failure == Failure::None && stale(read)
 }
 
 /// Whether holding the button does it again: moving, deleting and the volume.
@@ -1249,9 +1257,9 @@ mod tests {
 
     #[test]
     fn a_redirect_with_no_portal_does_not_blame_the_wifi() {
-        assert_eq!(pages::notice(blames_wifi(true, || false)), 1);
-        assert_eq!(pages::notice(blames_wifi(true, || true)), 3);
-        assert_eq!(pages::notice(blames_wifi(false, || unreachable!("not asked"))), 1);
+        assert_eq!(pages::notice(blames_wifi(true, || false)), Failure::Unreachable);
+        assert_eq!(pages::notice(blames_wifi(true, || true)), Failure::SignIn);
+        assert_eq!(pages::notice(blames_wifi(false, || unreachable!("not asked"))), Failure::Unreachable);
     }
 
     #[test]
@@ -1317,9 +1325,16 @@ mod tests {
     #[test]
     fn a_page_is_read_again_only_while_the_remote_rests() {
         let old = Instant::now().checked_sub(STALE);
-        assert!(due(false, RESTING, 0, None) && (old.is_none() || due(false, RESTING, 0, old)));
-        assert!(!due(true, RESTING, 0, None) && !due(false, Duration::ZERO, 0, None));
-        assert!(!due(false, RESTING, 2, None) && !due(false, RESTING, 0, Some(Instant::now())));
+        assert!(due(false, RESTING, Failure::None, None) && (old.is_none() || due(false, RESTING, Failure::None, old)));
+        assert!(!due(true, RESTING, Failure::None, None) && !due(false, Duration::ZERO, Failure::None, None));
+        assert!(!due(false, RESTING, Failure::Other, None) && !due(false, RESTING, Failure::None, Some(Instant::now())));
+    }
+
+    #[test]
+    fn a_box_that_hosts_says_its_server_goes_with_a_reset() {
+        let own = |installed| Own { installed, ..Own::default() };
+        assert!(reset_question(Some(&own(true))) == Ask::ResetServer);
+        assert!(reset_question(Some(&own(false))) == Ask::Reset && reset_question(None) == Ask::Reset);
     }
 
     #[test]

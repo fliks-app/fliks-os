@@ -1,11 +1,14 @@
 import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
-import { Ui } from "../ui.slint";
+import { Ui, Ask, Message, Sent } from "../ui.slint";
 import { Icon, Label, Progress } from "basics.slint";
 import { Button, ButtonRow } from "button.slint";
 
 export component Dialog inherits Rectangle {
     private property <bool> open: Ui.confirm >= 0;
+    // A title leaves "Continue watching".
+    private property <bool> unresume: Ui.ask == Ask.unresume || Ui.ask == Ask.unresume-show;
+    private property <bool> wide: unresume || Ui.ask == Ask.delete-server || Ui.ask == Ask.reset-server;
     background: Theme.scrim;
     opacity: open ? 1 : 0;
     visible: self.opacity > 0;
@@ -13,37 +16,36 @@ export component Dialog inherits Rectangle {
     Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        // 6 and 7: a title leaves "Continue watching", a film or a whole series. 8: the box's server goes.
-        width: Ui.ask >= 6 ? 920px : 800px;
-        height: Ui.ask == 0 || Ui.ask == 5 || Ui.ask == 6 || Ui.ask == 8 ? 300px : 360px;
+        width: root.wide ? 920px : 800px;
+        height: Ui.ask == Ask.sign-out || Ui.ask == Ask.restart || Ui.ask == Ask.unresume || Ui.ask == Ask.delete-server ? 300px : 360px;
         border-radius: Theme.radius-field;
         background: Theme.s1;
         transform-scale: root.open ? 1 : 1 - Motion.depth;
         animate transform-scale { duration: Motion.base; easing: Motion.enter; }
         Label {
             x: 40px;
-            y: Ui.confirm-remove || Ui.ask >= 6 ? 44px : 60px;
+            y: Ui.confirm-remove || root.wide ? 44px : 60px;
             width: parent.width - 80px;
             height: 50px;
             horizontal-alignment: center;
             font-size: Theme.subtitle;
             font-weight: 700;
             overflow: elide;
-            text: Ui.ask == 1 ? @tr("Reset the box?") : Ui.ask == 2 ? @tr("Storage damaged") : Ui.ask == 3 ? @tr("Replace the card")
-                : Ui.ask == 4 ? @tr("Reset not finished") : Ui.ask == 5 ? @tr("Restart the box?") : Ui.ask == 8 ? @tr("Delete the server?") : Ui.ask >= 6 ? @tr("Remove from Continue watching?")
+            text: Ui.ask == Ask.reset || Ui.ask == Ask.reset-server ? @tr("Reset the box?") : Ui.ask == Ask.erase ? @tr("Storage damaged") : Ui.ask == Ask.replace ? @tr("Replace the card")
+                : Ui.ask == Ask.reset-again ? @tr("Reset not finished") : Ui.ask == Ask.restart ? @tr("Restart the box?") : Ui.ask == Ask.delete-server ? @tr("Delete the server?") : root.unresume ? @tr("Remove from Continue watching?")
                 : !Ui.confirm-remove ? @tr("Sign out?") : Ui.confirm-name != "" ? @tr("Remove {}?", Ui.confirm-name) : @tr("Remove this account?");
         }
-        if Ui.confirm-remove || (Ui.ask != 0 && Ui.ask < 5) || Ui.ask == 8: Label {
+        if Ui.confirm-remove || (Ui.ask != Ask.sign-out && Ui.ask != Ask.restart && !root.unresume): Label {
             x: 40px;
-            y: Ui.ask == 0 || Ui.ask == 8 ? 100px : 130px;
+            y: Ui.ask == Ask.sign-out || root.wide ? 100px : 130px;
             width: parent.width - 80px;
             height: 40px;
             horizontal-alignment: center;
             color: Theme.mu;
-            text: Ui.ask == 8 ? @tr("Its library goes too. Your films stay") : Ui.ask == 0 ? @tr("You will need to sign in again to come back.") : Ui.ask == 3 ? @tr("The memory card is damaged")
-                : Ui.ask == 4 ? @tr("Some data could not be erased") : @tr("Erases the account, Wi-Fi and remote");
+            text: Ui.ask == Ask.delete-server ? @tr("Its library goes too. Your films stay") : Ui.ask == Ask.sign-out ? @tr("You will need to sign in again to come back.") : Ui.ask == Ask.replace ? @tr("The memory card is damaged")
+                : Ui.ask == Ask.reset-again ? @tr("Some data could not be erased") : @tr("Erases the account, Wi-Fi and remote");
         }
-        if Ui.ask == 6 || Ui.ask == 7: Label {
+        if root.unresume: Label {
             x: 40px;
             y: 100px;
             width: parent.width - 80px;
@@ -53,7 +55,16 @@ export component Dialog inherits Rectangle {
             overflow: elide;
             text: Ui.confirm-name;
         }
-        if Ui.ask == 7: Label {
+        if Ui.ask == Ask.reset-server: Label {
+            x: 40px;
+            y: 148px;
+            width: parent.width - 80px;
+            height: 40px;
+            horizontal-alignment: center;
+            color: Theme.mu;
+            text: @tr("Also erases the server and its library. Your films stay");
+        }
+        if Ui.ask == Ask.unresume-show: Label {
             x: 40px;
             y: 148px;
             width: parent.width - 80px;
@@ -64,11 +75,11 @@ export component Dialog inherits Rectangle {
         }
         ButtonRow {
             x: (parent.width - self.width) / 2;
-            y: parent.height - (Ui.confirm-remove || Ui.ask >= 6 ? 122px : 130px);
+            y: parent.height - (Ui.confirm-remove || root.wide ? 122px : 130px);
             Button { text: @tr("Cancel"); focused: Ui.confirm == 0; }
             Button {
-                text: Ui.confirm-remove ? @tr("Remove") : Ui.ask == 0 ? @tr("Sign out") : Ui.ask == 1 ? @tr("Reset") : Ui.ask == 2 ? @tr("Erase")
-                    : Ui.ask == 3 ? @tr("OK") : Ui.ask == 4 ? @tr("Try again") : Ui.ask == 8 ? @tr("Delete") : Ui.ask >= 6 ? @tr("Remove") : @tr("Restart");
+                text: Ui.confirm-remove ? @tr("Remove") : Ui.ask == Ask.sign-out ? @tr("Sign out") : Ui.ask == Ask.reset || Ui.ask == Ask.reset-server ? @tr("Reset") : Ui.ask == Ask.erase ? @tr("Erase")
+                    : Ui.ask == Ask.replace ? @tr("OK") : Ui.ask == Ask.reset-again ? @tr("Try again") : Ui.ask == Ask.delete-server ? @tr("Delete") : root.unresume ? @tr("Remove") : @tr("Restart");
                 focused: Ui.confirm == 1;
             }
         }
@@ -91,7 +102,10 @@ export component Toast inherits Rectangle {
             height: parent.height;
             color: Theme.bg;
             font-weight: 600;
-            text: Ui.toast == 1 ? @tr("Remote connected") : Ui.toast == 3 ? @tr("Session expired") : Ui.toast == 4 ? @tr("Unavailable") : Ui.toast == 5 ? @tr("Remote battery low") : Ui.toast == 6 ? @tr("The amplifier sets the volume") : Ui.toast == 7 ? @tr("Not enough current: plug in the disk's power supply") : Ui.toast == 8 ? @tr("USB disks no longer answer") : Ui.toast == 9 ? @tr("Opening on the TV…") : Ui.toast == 10 ? @tr("The TV is not answering") : Ui.toast == 11 ? @tr("Connect the TV again in the settings") : @tr("It failed. Try again");
+            text: Ui.toast == Message.remote-connected ? @tr("Remote connected") : Ui.toast == Message.session-expired ? @tr("Session expired") : Ui.toast == Message.unavailable ? @tr("Unavailable")
+                : Ui.toast == Message.battery-low ? @tr("Remote battery low") : Ui.toast == Message.amplifier ? @tr("The amplifier sets the volume") : Ui.toast == Message.weak-power ? @tr("Not enough current: plug in the disk's power supply")
+                : Ui.toast == Message.disks-gone ? @tr("USB disks no longer answer") : Ui.toast == Message.tv-opening ? @tr("Opening on the TV…") : Ui.toast == Message.tv-silent ? @tr("The TV is not answering")
+                : Ui.toast == Message.tv-refused ? @tr("Connect the TV again in the settings") : @tr("It failed. Try again");
         }
     }
 }
@@ -100,7 +114,7 @@ export component VolumePopup inherits Rectangle {
     Rectangle {
         x: parent.width - self.width - Theme.page-margin;
         y: Ui.volume-shown ? 60px : 60px - Motion.shift;
-        width: Ui.volume-sent == 0 ? 440px : Ui.volume-sent == 3 ? 112px : 160px;
+        width: Ui.volume-sent == Sent.none ? 440px : Ui.volume-sent == Sent.mute ? 112px : 160px;
         height: 88px;
         border-radius: self.height / 2;
         background: Theme.s1;
@@ -109,21 +123,21 @@ export component VolumePopup inherits Rectangle {
         animate y, opacity { duration: Motion.base; easing: Motion.enter; }
         Icon {
             x: 32px;
-            source: (Ui.volume-sent == 0 ? Ui.volume-muted : Ui.volume-sent == 3) ? @image-url("../icons/volume-x.svg") : @image-url("../icons/volume-2.svg");
+            source: (Ui.volume-sent == Sent.none ? Ui.volume-muted : Ui.volume-sent == Sent.mute) ? @image-url("../icons/volume-x.svg") : @image-url("../icons/volume-2.svg");
         }
-        if Ui.volume-sent == 1 || Ui.volume-sent == 2: Label {
+        if Ui.volume-sent == Sent.up || Ui.volume-sent == Sent.down: Label {
             x: 96px;
             height: parent.height;
             font-size: Theme.subtitle;
-            text: Ui.volume-sent == 1 ? "+" : "−";
+            text: Ui.volume-sent == Sent.up ? "+" : "−";
         }
-        if Ui.volume-sent == 0: Progress {
+        if Ui.volume-sent == Sent.none: Progress {
             x: 96px;
             width: 232px;
             value: Ui.volume-muted ? 0 : Ui.volume / 100;
             animate value { duration: Motion.quick; easing: Motion.enter; }
         }
-        if Ui.volume-sent == 0: Label {
+        if Ui.volume-sent == Sent.none: Label {
             x: 336px;
             width: 72px;
             height: parent.height;

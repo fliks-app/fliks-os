@@ -40,14 +40,14 @@ export component HomePage inherits Rectangle {
             font-size: Theme.title;
             text: HomeData.hosted ? @tr("Add your films") : @tr("Nothing here yet");
         }
-        if HomeData.hosted: Label {
+        Label {
             x: 0;
             y: 494px;
             width: 1920px;
             height: 48px;
             horizontal-alignment: center;
             color: Theme.mu;
-            text: @tr("From your phone or your computer");
+            text: HomeData.hosted ? @tr("From your phone or your computer") : @tr("Ask the person who runs Fliks for access");
         }
         if HomeData.hosted: Button { x: (parent.width - self.width) / 2; y: 600px; text: @tr("Open on the web"); focused: HomeData.focused; }
     }

@@ -6,9 +6,9 @@ use fliks_core::focus::Key;
 use slint::{ComponentHandle, ModelRc, SharedString, TimerMode, VecModel};
 
 use super::{App, with};
-use crate::Ui;
 use crate::draw::clock;
 use crate::pages::Section;
+use crate::{Failure, Ui};
 
 /// The icons on the right, after the tabs.
 const TOOLS: [Section; 3] = [Section::Search, Section::Settings, Section::Account];
@@ -93,7 +93,7 @@ impl App {
     pub(super) fn show_bar(&self, ui: &Ui) {
         let place = self.place();
         let top = self.nav.top().filter(|e| place.is_some() && e.page.section().is_some());
-        ui.set_bar_shown(top.is_some_and(|e| self.bar.is_some() || e.failure != 0 || e.page.at_top()));
+        ui.set_bar_shown(top.is_some_and(|e| self.bar.is_some() || e.failure != Failure::None || e.page.at_top()));
         ui.set_account(self.cx.client.user().map(|u| u.name).unwrap_or_default().into());
         let names = std::iter::once("").chain(self.cx.libraries.iter().map(|l| l.name.as_str()));
         let tabs: Vec<SharedString> = names.map(SharedString::from).collect();

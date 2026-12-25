@@ -76,10 +76,16 @@ impl FilmPage {
         self.tags = ModelRc::new(VecModel::from(tags));
         self.media = media;
         self.loaded = true;
+        self.lay();
+    }
+
+    /// The list's data opens the page: only the title's own answer says there is no file.
+    fn playable(&self) -> bool {
+        !self.loaded || !self.media.files.is_empty()
     }
 
     fn resumes(&self) -> bool {
-        self.resume.as_ref().is_some_and(|r| r.position_seconds > 0.0)
+        self.playable() && self.resume.as_ref().is_some_and(|r| r.position_seconds > 0.0)
     }
 
     /// Play, like, watched, then what is known later: the cast comes last.
@@ -87,7 +93,11 @@ impl FilmPage {
         let later =
             [(TitleButton::Restart, self.resumes()), (TitleButton::Unresume, self.started), (TitleButton::Cast, !self.cast.is_empty())];
         let col = self.focus.col_of(0);
-        let col = self.buttons.lay(vec![TitleButton::Play, TitleButton::Like, TitleButton::Watched], later, col);
+        let mut first = vec![TitleButton::Like, TitleButton::Watched];
+        if self.playable() {
+            first.insert(0, TitleButton::Play);
+        }
+        let col = self.buttons.lay(first, later, col);
         self.focus.resize(&[self.buttons.len(), self.similar.len()]);
         let row = self.focus.row();
         self.focus.set(0, col);
@@ -210,7 +220,7 @@ impl Page for FilmPage {
     }
 
     fn plays(&self) -> bool {
-        true
+        self.playable()
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
@@ -218,7 +228,7 @@ impl Page for FilmPage {
         self.leaving = false;
         match key {
             Key::Back => cx.cmds.push(Cmd::Back),
-            Key::PlayPause => cx.cmds.push(Cmd::Play(Target { media: self.media.id, episode: None })),
+            Key::PlayPause if self.playable() => cx.cmds.push(Cmd::Play(Target { media: self.media.id, episode: None })),
             Key::Ok if self.focus.row() == 1 => {
                 if let Some(media) = self.similar.get(self.focus.col()) {
                     cx.cmds.push(Cmd::Open(title(media.clone())));
@@ -271,6 +281,7 @@ impl Page for FilmPage {
         data.set_watched(self.watched == Some(true));
         data.set_confirm(self.armed.is_some());
         data.set_resume_seconds(self.resume.as_ref().map_or(0.0, |r| r.position_seconds) as i32);
+        data.set_playable(self.playable());
     }
 }
 
@@ -281,6 +292,17 @@ fn names<'a>(credits: impl Iterator<Item = &'a Credit>, count: usize) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_film_with_no_file_has_no_play() {
+        let mut page = FilmPage::new(Media::default());
+        assert!(page.playable(), "not known before the title answers");
+        page.set_media(Media::default());
+        assert_eq!((page.buttons.at(TitleButton::Play), page.buttons.at(TitleButton::Like)), (-1, 0));
+        let mut cx = Cx::test();
+        page.key(Key::PlayPause, &mut cx);
+        assert!(cx.cmds.is_empty());
+    }
 
     #[test]
     fn play_takes_the_focus_of_a_button_that_goes() {
