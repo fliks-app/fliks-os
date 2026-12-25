@@ -1,9 +1,5 @@
 //! The box's own Fliks server, asked of `fliks-storage` (`Server` and `SetServer`).
 
-use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
-use std::time::Duration;
-
 use serde::Deserialize;
 use zbus::blocking::{Connection, Proxy};
 
@@ -209,14 +205,7 @@ enum Found {
 
 /// `fliks-find` reads what the network says, apart from the app.
 fn find(question: serde_json::Value) -> Result<Found, Problem> {
-    let ask = || -> std::io::Result<Found> {
-        let mut socket = UnixStream::connect("/run/fliks-find.sock")?;
-        socket.set_read_timeout(Some(Duration::from_secs(30)))?;
-        socket.write_all(format!("{question}\n").as_bytes())?;
-        let mut answer = String::new();
-        socket.take(256 * 1024).read_to_string(&mut answer)?;
-        Ok(serde_json::from_str(&answer)?)
-    };
+    let ask = || -> std::io::Result<Found> { Ok(serde_json::from_value(fliks_files::ask_find(&question)?)?) };
     match ask() {
         Ok(Found::Problem(problem)) => Err(match problem.as_str() {
             "denied" => Problem::Denied,

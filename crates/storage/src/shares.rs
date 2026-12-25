@@ -7,7 +7,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 use std::time::Duration;
 
-use fliks_files::mac_of;
+use fliks_files::{mac_of, resolve_local};
 use rustix::io::Errno;
 
 use crate::mount::attach;
@@ -99,7 +99,7 @@ impl Share {
         let found = (self.host.as_str(), port).to_socket_addrs().map(Iterator::collect::<Vec<_>>);
         let addresses = found.or_else(|e| {
             let local = self.host.to_ascii_lowercase().ends_with(".local");
-            let ip = local.then(|| find::resolve(&self.host)).flatten().ok_or_else(|| Error::Unreachable(e.to_string()))?;
+            let ip = local.then(|| resolve_local(&self.host)).flatten().ok_or_else(|| Error::Unreachable(e.to_string()))?;
             Ok::<_, Error>(vec![SocketAddr::new(ip.into(), port)])
         })?;
         addresses

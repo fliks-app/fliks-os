@@ -3,17 +3,20 @@
 
 use std::fs;
 use std::io::{self, Write};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ureq::ResponseExt;
+use ureq::config::Config;
 use ureq::http::{Request, Response, Uri};
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 
 const CLIENT: &str = concat!("fliks-tv/", env!("CARGO_PKG_VERSION"));
 const KINDS: &str = "movie,series,album";
@@ -195,8 +198,73 @@ impl Drop for Approval {
     }
 }
 
+/// `.local` names, which the system does not know: asked of `fliks-find`.
+#[derive(Debug)]
+struct Local {
+    ask: fn(&str) -> Option<Ipv4Addr>,
+    /// The last answer, kept a minute: a page opens many connections at once, which wait for one question.
+    kept: Mutex<Option<(String, Ipv4Addr, Instant)>>,
+}
+
+impl Local {
+    fn new(ask: fn(&str) -> Option<Ipv4Addr>) -> Arc<Self> {
+        Arc::new(Self { ask, kept: Mutex::default() })
+    }
+
+    fn address(&self, host: &str) -> Option<Ipv4Addr> {
+        if !host.to_ascii_lowercase().ends_with(".local") {
+            return None;
+        }
+        let mut kept = lock(&self.kept);
+        if let Some((name, address, at)) = kept.as_ref()
+            && name == host
+            && at.elapsed() < Duration::from_secs(60)
+        {
+            return Some(*address);
+        }
+        let address = (self.ask)(host)?;
+        *kept = Some((host.into(), address, Instant::now()));
+        Some(address)
+    }
+
+    /// The server as a program that looks names up itself can open it; `https` stays by name, as its certificate is.
+    fn numbered(&self, server: String) -> String {
+        let host = server.strip_prefix("http://").and_then(|rest| rest.split([':', '/']).next());
+        match host.and_then(|host| Some((host, self.address(host)?))) {
+            Some((host, address)) => server.replacen(host, &address.to_string(), 1),
+            None => server,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Names(Arc<Local>, DefaultResolver);
+
+impl Resolver for Names {
+    fn resolve(&self, uri: &Uri, config: &Config, timeout: NextTimeout) -> std::result::Result<ResolvedSocketAddrs, ureq::Error> {
+        let Some(address) = uri.host().and_then(|host| self.0.address(host)) else { return self.1.resolve(uri, config, timeout) };
+        let port = uri.port_u16().unwrap_or(if uri.scheme_str() == Some("https") { 443 } else { 80 });
+        let mut found = self.empty();
+        found.push(SocketAddr::new(address.into(), port));
+        Ok(found)
+    }
+}
+
+fn agent(local: Arc<Local>) -> ureq::Agent {
+    let config = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(5)))
+        .timeout_global(Some(Duration::from_secs(20)))
+        // Pictures and the home page's calls run at once; a closed idle connection is seen before use.
+        .max_idle_connections_per_host(8)
+        .max_idle_age(Duration::from_secs(60))
+        .http_status_as_error(false)
+        .build();
+    ureq::Agent::with_parts(config, DefaultConnector::default(), Names(local, DefaultResolver::default()))
+}
+
 pub struct Client {
     agent: ureq::Agent,
+    local: Arc<Local>,
     file: PathBuf,
     session: Mutex<Session>,
     refreshing: Mutex<()>,
@@ -237,17 +305,10 @@ impl Client {
                 eprintln!("<3>session not saved: {e}");
             }
         }
-        let agent = ureq::Agent::config_builder()
-            .timeout_connect(Some(Duration::from_secs(5)))
-            .timeout_global(Some(Duration::from_secs(20)))
-            // Pictures and the home page's calls run at once; a closed idle connection is seen before use.
-            .max_idle_connections_per_host(8)
-            .max_idle_age(Duration::from_secs(60))
-            .http_status_as_error(false)
-            .build()
-            .into();
+        let local = Local::new(fliks_files::resolve_local);
         let client = Self {
-            agent,
+            agent: agent(local.clone()),
+            local,
             file,
             session: Mutex::new(session),
             refreshing: Mutex::new(()),
@@ -259,6 +320,11 @@ impl Client {
             eprintln!("<3>sign-ins not saved: {e:?}");
         }
         Ok(client)
+    }
+
+    /// `server`, for the player, which looks names up itself.
+    pub fn player_server(&self) -> Option<String> {
+        self.server().map(|server| self.local.numbered(server))
     }
 
     pub fn server(&self) -> Option<String> {
@@ -857,6 +923,18 @@ pub(crate) mod tests {
     pub(crate) const BRANDING: &str = r#"{"seasonal":[]}"#;
 
     /// A tiny server: `answer(method and path, authorization, body)` gives the status and the JSON.
+    #[test]
+    fn a_local_name_is_asked_of_the_network() {
+        let local = Local::new(|name| (name == "server.local").then_some(Ipv4Addr::LOCALHOST));
+        let port = serve(|_, _, _| (200, "here".into())).rsplit(':').next().unwrap().to_string();
+        let mut answer = agent(local.clone()).get(format!("http://server.local:{port}/")).call().unwrap();
+        assert_eq!(answer.body_mut().read_to_string().unwrap(), "here");
+        assert_eq!(local.numbered(format!("http://server.local:{port}")), format!("http://127.0.0.1:{port}"));
+        for kept in ["https://server.local", "http://fliks.example.org/a.local", "http://other.local:4848"] {
+            assert_eq!(local.numbered(kept.into()), kept);
+        }
+    }
+
     pub(crate) fn serve(answer: impl Fn(&str, &str, &str) -> (u16, String) + Send + Sync + 'static) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
