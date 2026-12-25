@@ -53,6 +53,11 @@ impl Page for AboutPage {
         if health::weak_power() {
             sheet.card(Row { title: Title::WeakPower, ..row() }, None);
         }
+        match health::card() {
+            health::Card::Worn => sheet.card(Row { title: Title::CardWorn, ..row() }, None),
+            health::Card::ReadOnly => sheet.card(Row { title: Title::CardReadOnly, ..row() }, None),
+            health::Card::Ok => {}
+        }
         self.view.draw(window, Head { title: Title::About, ..Head::default() }, sheet);
     }
 }
