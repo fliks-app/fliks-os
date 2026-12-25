@@ -1907,3 +1907,36 @@ msgstr "Envoyé"
 
 msgid "Send to my server"
 msgstr "Envoyer à mon serveur"
+
+msgid "Request this film?"
+msgstr "Demander ce film ?"
+
+msgid "Request this show?"
+msgstr "Demander cette série ?"
+
+msgid "All seasons"
+msgstr "Toutes les saisons"
+
+msgid "Request"
+msgstr "Demander"
+
+msgid "Request sent"
+msgstr "Demande envoyée"
+
+msgid "Already requested"
+msgstr "Déjà demandé"
+
+msgid "Request limit reached"
+msgstr "Limite de demandes atteinte"
+
+msgid "Already in Fliks"
+msgstr "Déjà dans Fliks"
+
+msgid "Other titles"
+msgstr "Autres titres"
+
+msgid "High contrast"
+msgstr "Contraste renforcé"
+
+msgid "Brighter text, thicker selection"
+msgstr "Textes plus clairs, sélection plus épaisse"

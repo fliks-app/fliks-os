@@ -17,6 +17,7 @@ mod songs;
 mod system;
 mod tiles;
 mod told;
+mod typing;
 mod video;
 
 use std::os::unix::net::UnixDatagram;
