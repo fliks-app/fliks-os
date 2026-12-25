@@ -58,7 +58,7 @@ export component SearchPage inherits Rectangle {
                     opacity: strength;
                     text: row.found == Found.titles ? @tr("Movies and shows") : row.found == Found.people ? @tr("People")
                         : row.found == Found.artists ? @tr("Artists")
-                        : row.found == Found.albums ? @tr("Albums") : row.found == Found.elsewhere ? @tr("Not in your library yet") : @tr("Songs");
+                        : row.found == Found.albums ? @tr("Albums") : row.found == Found.elsewhere ? @tr("Other titles") : @tr("Songs");
                 }
                 if row.found == Found.titles: Shelf {
                     x: 0;

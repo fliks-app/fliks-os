@@ -1936,8 +1936,8 @@ msgstr "Limite de demandes atteinte"
 msgid "Already in Fliks"
 msgstr "Déjà dans Fliks"
 
-msgid "Not in your library yet"
-msgstr "Pas encore chez vous"
+msgid "Other titles"
+msgstr "Autres titres"
 
 msgid "High contrast"
 msgstr "Contraste renforcé"
