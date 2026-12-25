@@ -45,7 +45,7 @@ export enum Title {
     up-to-date, update-available, update-checking, update-ready, update-refused, update-no-source,
     update-install-failed, update-server-old, update-server-away, update-no-space, update-download-failed,
     update-damaged, update-installing, update-after-playback, update-back-app, update-back-storage,
-    update-back-network, update-back-source, update-back-server, app-version, about, licences, report, reset, system-version, temperature, weak-power, card-worn, card-read-only,
+    update-back-network, update-back-source, update-back-server, app-version, about, licences, leaves, report, reset, system-version, temperature, weak-power, card-worn, card-read-only,
 }
 
 export struct Row {
@@ -58,7 +58,7 @@ export struct Row {
     key: RemoteKey,
 }
 
-export enum Btn { none, connect, forget, rename, cancel, other-network, advanced, add-device, sign-out, learn, done, search-again, continue, apply, reset-buttons, undo, standby, restart, yes, no, disconnect-tv, add-network }
+export enum Btn { none, connect, forget, rename, cancel, other-network, advanced, add-device, sign-out, learn, done, search-again, continue, apply, reset-buttons, undo, standby, restart, yes, no, disconnect-tv, add-network, leaves }
 export struct SheetButton { label: Btn, focused: bool }
 
 // Static titles of rows and pages; `text` wins when it holds a name.
@@ -240,6 +240,7 @@ export global TitleText {
             : title == Title.app-version ? @tr("App version")
             : title == Title.about ? @tr("About")
             : title == Title.licences ? @tr("Licences")
+            : title == Title.leaves ? @tr("What leaves your home")
             : title == Title.report ? @tr("Troubleshooting details")
             : title == Title.reset ? @tr("Factory reset")
             : title == Title.system-version ? @tr("System version")
@@ -517,6 +518,7 @@ export component Sheet inherits Rectangle {
                 : button.label == Btn.disconnect-tv ? @tr("Disconnect the TV")
                 : button.label == Btn.rename ? @tr("Rename")
                 : button.label == Btn.cancel ? @tr("Cancel")
+                : button.label == Btn.leaves ? @tr("What leaves your home")
                 : button.label == Btn.other-network ? @tr("Hidden network")
                 : button.label == Btn.advanced ? @tr("Advanced")
                 : button.label == Btn.add-network ? @tr("Add another Wi-Fi")

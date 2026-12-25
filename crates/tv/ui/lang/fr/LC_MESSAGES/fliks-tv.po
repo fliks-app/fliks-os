@@ -1124,6 +1124,9 @@ msgstr "À propos"
 msgid "Licences"
 msgstr "Licences"
 
+msgid "What leaves your home"
+msgstr "Ce qui sort de chez vous"
+
 msgid "Factory reset"
 msgstr "Réinitialiser la box"
 

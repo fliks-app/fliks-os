@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 /// Answers 200 with a fixed line: anything else in its place is a sign-in page.
-const CHECK: &str = "http://nmcheck.gnome.org/check_network_status.txt";
+pub const CHECK: &str = "http://nmcheck.gnome.org/check_network_status.txt";
 
 /// Whether the network answers for the internet with its own page, as a hotel's or a guest's does.
 pub fn sign_in_page() -> bool {
