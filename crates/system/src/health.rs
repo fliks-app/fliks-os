@@ -14,12 +14,57 @@ use rustix::io::Errno;
 const KEPT: &str = "/data/fliks/config/fliks-tv/starts.log";
 /// What `fliks-update` saved before it went back.
 const WENT_BACK: &str = "/data/update/journal.log";
+/// One line from `fliks-data` for each start that found a fault on the card.
+const CARD_FAULTS: &str = "/data/card-faults";
+/// Created once, then only opened: a read-only card refuses that without a write.
+const CARD_PROBE: &str = "/data/fliks/config/fliks-tv/.card";
 const STARTS: usize = 3;
 const WIDE: usize = 240;
 /// Often enough to have them after a hang, seldom enough for the card.
 const KEEP_EVERY: Duration = Duration::from_secs(5 * 60);
 /// Set once the app is told to stop: nothing is written after that.
 static CLOSED: Mutex<bool> = Mutex::new(false);
+
+/// What the memory card is like. A card gives no wear figure: only faults met are told.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Card {
+    #[default]
+    Ok,
+    Worn,
+    ReadOnly,
+}
+
+impl Card {
+    /// The word of a box's state.
+    pub fn name(self) -> &'static str {
+        match self {
+            Card::Ok => "ok",
+            Card::Worn => "worn",
+            Card::ReadOnly => "readonly",
+        }
+    }
+}
+
+pub fn card() -> Card {
+    card_at(Path::new(CARD_FAULTS), Path::new(CARD_PROBE))
+}
+
+fn card_at(faults: &Path, probe: &Path) -> Card {
+    let opened = fs::OpenOptions::new().write(true).create(true).truncate(false).open(probe);
+    if opened.is_err_and(|e| unwritable(&e)) {
+        return Card::ReadOnly;
+    }
+    // One may be chance.
+    match fs::read_to_string(faults).is_ok_and(|f| f.lines().count() >= 2) {
+        true => Card::Worn,
+        false => Card::Ok,
+    }
+}
+
+/// `EROFS`, or `EIO` once ext4 has shut the file system down.
+fn unwritable(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::ReadOnlyFilesystem || e.raw_os_error() == Some(Errno::IO.raw_os_error())
+}
 
 /// How long the box has been on.
 pub fn uptime() -> Option<Duration> {
@@ -329,5 +374,20 @@ mod tests {
         fs::write(device.join("name"), "rpi_volt\n").unwrap();
         assert_eq!(alarm(&root), Some(device.join("in0_lcrit_alarm")));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_card_is_worn_from_the_second_fault_and_read_only_when_it_refuses() {
+        let dir = std::env::temp_dir().join(format!("fliks-card-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (faults, probe) = (dir.join("card-faults"), dir.join(".card"));
+        assert_eq!(card_at(&faults, &probe), Card::Ok, "nothing said of it");
+        fs::write(&faults, "fault\n").unwrap();
+        assert_eq!(card_at(&faults, &probe), Card::Ok);
+        fs::write(&faults, "fault\nfault\n").unwrap();
+        assert_eq!(card_at(&faults, &probe), Card::Worn);
+        assert!(unwritable(&Errno::ROFS.into()) && unwritable(&Errno::IO.into()));
+        assert!(!unwritable(&Errno::ACCESS.into()) && !unwritable(&Errno::NOSPC.into()));
+        fs::remove_dir_all(dir).unwrap();
     }
 }

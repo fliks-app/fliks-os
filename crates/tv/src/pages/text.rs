@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use fliks_core::focus::Key;
+use fliks_system::health::Card;
 use fliks_system::updates::{Outcome, Update, Why};
 use fliks_system::{device, health};
 use slint::{ComponentHandle, SharedString, VecModel};
@@ -74,7 +75,7 @@ fn outcome(french: bool, outcome: Outcome) -> String {
 }
 
 /// What the box is and what happened to it, ahead of its log.
-fn header(french: bool, device: &str, update: &Update, up: Option<Duration>, previous: Option<bool>) -> Vec<String> {
+fn header(french: bool, device: &str, update: &Update, card: Card, up: Option<Duration>, previous: Option<bool>) -> Vec<String> {
     let say = |en: &str, fr: &str| if french { fr.to_string() } else { en.to_string() };
     let colon = say(":", " :");
     let mut lines = vec![device.to_string()];
@@ -86,6 +87,12 @@ fn header(french: bool, device: &str, update: &Update, up: Option<Duration>, pre
         let label = say("Last update", "Dernière mise à jour");
         lines.push(format!("{label}{colon} {}, {}", tried.version, outcome(french, tried.outcome)));
     }
+    let state = match card {
+        Card::Ok => None,
+        Card::Worn => Some(say("worn", "usée")),
+        Card::ReadOnly => Some(say("read-only", "en lecture seule")),
+    };
+    lines.extend(state.map(|state| format!("{}{colon} {state}", say("Memory card", "Carte mémoire"))));
     lines
 }
 
@@ -95,7 +102,7 @@ fn report(french: bool, sys: &dyn System) -> Vec<String> {
     let device = device::model().map_or(product.clone(), |model| format!("{product} ({model})"));
     let update = sys.updates().read();
     let earlier = health::earlier_starts();
-    let mut lines = header(french, &device, &update, health::uptime(), earlier.last().map(|s| s.clean));
+    let mut lines = header(french, &device, &update, health::card(), health::uptime(), earlier.last().map(|s| s.clean));
     let mut section = |title: &str, of: &[String]| {
         if !of.is_empty() {
             lines.push(String::new());
@@ -184,7 +191,7 @@ mod tests {
         use fliks_system::updates::Tried;
         let tried = Some(Tried { version: "1.3.0".into(), outcome: Outcome::Returned(Some(Why::Network)) });
         let update = Update { installed: "1.2.0".into(), tried, ..Update::default() };
-        let lines = header(true, "Fliks Box (pi4)", &update, Some(Duration::from_secs(90_000)), Some(false));
+        let lines = header(true, "Fliks Box (pi4)", &update, Card::Worn, Some(Duration::from_secs(90_000)), Some(false));
         let app = env!("CARGO_PKG_VERSION");
         assert_eq!(
             lines,
@@ -194,9 +201,10 @@ mod tests {
                 "Allumée depuis 1 j 1 h".into(),
                 "Démarrage précédent : coupure ou blocage".into(),
                 "Dernière mise à jour : 1.3.0, annulée (pas de réseau)".into(),
+                "Carte mémoire : usée".into(),
             ]
         );
-        assert_eq!(header(false, "Fliks Box", &Update::default(), None, None).len(), 2);
+        assert_eq!(header(false, "Fliks Box", &Update::default(), Card::Ok, None, None).len(), 2);
         assert_eq!(since(false, Duration::from_secs(3900)), "1 h 5 min");
     }
 

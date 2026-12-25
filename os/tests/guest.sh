@@ -29,6 +29,7 @@ echo "=== app"; active fliks-app; ps -o user,group,args | grep -E "[s]leep|[f]li
 echo "=== services"; echo "no adapter here: bluetooth $(systemctl is-active bluetooth), bluealsa $(systemctl is-active bluealsa)"
 active NetworkManager dbus polkit systemd-timesyncd fliks-data fliks-confirm fliks-update.path fliks-erase.path fliks-trial.timer fliks-fetch.path fliks-fetch.timer fliks-storage.path media.mount
 want "the database's cut when the box turns off" enabled "$(systemctl is-enabled fliks-db-cut)"
+want "user namespaces" none "$([ -e /proc/self/ns/user ] && echo there || echo none)"
 want "storage helper on a box that hosts nothing" inactive "$(systemctl is-active fliks-storage)"
 echo "=== fetcher"
 systemctl start fliks-fetch.service
