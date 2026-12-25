@@ -3,6 +3,7 @@ mod covers;
 mod cursor;
 mod draw;
 mod first_start;
+mod home_copy;
 mod images;
 mod nav;
 mod notes;

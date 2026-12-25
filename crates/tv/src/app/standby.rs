@@ -351,6 +351,10 @@ impl App {
         self.standby.cec.set_asleep(false);
         self.switch_output(true);
         self.ask_again(super::RETRY);
+        // The page slept with the box: read again if it is old.
+        if self.playing.is_none() {
+            self.returned();
+        }
     }
 
     /// Takes the buttons that only wake the box.
