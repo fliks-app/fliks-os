@@ -19,6 +19,11 @@ fn names(tab: &str) -> Vec<String> {
     all
 }
 
+/// Set from the network since the box started: until then it is the last one kept on the card.
+pub fn synced() -> bool {
+    std::path::Path::new("/run/systemd/timesync/synchronized").exists()
+}
+
 /// Before anyone chose.
 // ponytail: from the language alone; ask the server or the phone once one of them says.
 pub fn guess(french: bool) -> &'static str {
