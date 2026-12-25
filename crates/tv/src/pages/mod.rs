@@ -612,7 +612,7 @@ impl App {
                     entry.tries = 0;
                     // Loaded again by itself.
                     if matches!(entry.failure, Failure::Unreachable | Failure::SignIn) {
-                        entry.failure = Failure::None;
+                        entry.set_failure(Failure::None);
                     }
                 }
                 self.on_page(id, |page, cx| done(page, cx, data));
@@ -633,7 +633,7 @@ impl App {
                     // Only a page above another: a root has nowhere to go back to.
                     let gone = matches!(e, Error::Status(404)) && self.nav.is_above_root(id);
                     if let Some(entry) = self.nav.get_mut(id) {
-                        entry.failure = if gone { Failure::Gone } else { Failure::Other };
+                        entry.set_failure(if gone { Failure::Gone } else { Failure::Other });
                     }
                     return;
                 }

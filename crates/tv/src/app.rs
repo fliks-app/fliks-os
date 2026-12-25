@@ -29,11 +29,10 @@ use fliks_core::playback::Player;
 use fliks_core::remote::{Answer, Load};
 use fliks_system::bluetooth as bt;
 use fliks_system::input::{self, Action};
+use fliks_system::network as net;
 use fliks_system::storage::Storage;
 use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
 use volume::Volume;
-
-use fliks_system::hosting::Own;
 
 use crate::images::{Images, Spec};
 use crate::nav::{LastOk, Nav};
@@ -285,10 +284,6 @@ fn factory_reset(client: &Client, storage: &Storage, restart: impl FnOnce() -> b
     restarted
 }
 
-fn reset_question(own: Option<&Own>) -> Ask {
-    if own.is_some_and(|own| own.installed) { Ask::ResetServer } else { Ask::Reset }
-}
-
 /// Whether a start asks who is watching: a box with one account opens home.
 fn asks_who(accounts: usize) -> bool {
     accounts > 1
@@ -406,7 +401,7 @@ impl App {
     /// Loads the top page again after a failure.
     fn try_again(&mut self) {
         if let Some(entry) = self.nav.top_mut() {
-            entry.failure = Failure::None;
+            entry.set_failure(Failure::None);
         }
         self.cx.images.retry_failed();
         self.load();
@@ -582,19 +577,10 @@ impl App {
         self.confirm = Some(Question::new(Ask::Update));
     }
 
-    /// A box that hosts a server loses it too: the question says so.
+    /// A box that holds a server loses it too: the question says so.
     fn ask_reset(&mut self) {
-        let (sys, page) = (self.cx.sys.clone(), self.nav.top().map(|e| e.id));
-        std::thread::spawn(move || {
-            let ask = reset_question(sys.own_server().as_ref());
-            let _ = slint::invoke_from_event_loop(move || {
-                with(|a| {
-                    if a.confirm.is_none() && a.playing.is_none() && a.nav.top().map(|e| e.id) == page {
-                        a.confirm = Some(Question::new(ask));
-                    }
-                });
-            });
-        });
+        let ask = if self.cx.sys.holds_server() { Ask::ResetServer } else { Ask::Reset };
+        self.confirm = Some(Question::new(ask));
     }
 
     fn factory_reset(&mut self) {
@@ -758,13 +744,15 @@ impl App {
     pub fn check_network(&mut self, id: u64, first: bool, page: bool) {
         let sys = self.cx.sys.clone();
         std::thread::spawn(move || {
-            let none = sys.network().is_ok_and(|n| n.active.is_none());
-            let walled = blames_wifi(page, || sys.sign_in_page());
+            let network = sys.network().ok();
+            let cabled = network.as_ref().is_some_and(on_cable);
+            let none = !cabled && network.is_some_and(|n| n.active.is_none());
+            let walled = !cabled && blames_wifi(page, || sys.sign_in_page());
             let _ = slint::invoke_from_event_loop(move || {
                 with(|a| {
                     a.no_network = none;
                     if let Some(entry) = a.nav.get_mut(id).filter(|e| matches!(e.failure, Failure::Unreachable | Failure::SignIn)) {
-                        entry.failure = pages::notice(walled);
+                        entry.set_failure(pages::notice(walled));
                     }
                 });
                 if none && first {
@@ -778,7 +766,7 @@ impl App {
     fn offer_wifi(&mut self, id: u64) {
         let sys = self.cx.sys.clone();
         std::thread::spawn(move || {
-            let offline = sys.network().is_ok_and(|n| n.active.is_none());
+            let offline = sys.network().is_ok_and(|n| n.active.is_none() && !on_cable(&n));
             if !offline || sys.nearby().is_ok_and(|all| all.iter().any(|n| n.known)) {
                 return;
             }
@@ -1060,15 +1048,20 @@ impl App {
         if entry.failure == Failure::None {
             return entry.page.key(key, &mut self.cx);
         }
-        let gone = entry.failure == Failure::Gone;
+        let failure = entry.failure;
         let focus = entry.failure_focus(self.no_network);
+        let last = match failure {
+            Failure::Gone => 0,
+            Failure::Other => 1,
+            _ => 2,
+        };
         match key {
             // A title's page has no bar: the focus would be nowhere.
             Key::Up if entry.page.section().is_some() => self.open_bar(),
-            Key::Left if !gone => entry.failure_focus = Some(focus.saturating_sub(1)),
-            Key::Right if !gone => entry.failure_focus = Some((focus + 1).min(2)),
+            Key::Left => entry.failure_focus = Some(focus.saturating_sub(1)),
+            Key::Right => entry.failure_focus = Some((focus + 1).min(last)),
             Key::Back => self.back(),
-            Key::Ok if gone => self.back(),
+            Key::Ok if failure == Failure::Gone || failure == Failure::Other && focus == 1 => self.back(),
             Key::Ok if focus == 0 => self.try_again(),
             Key::Ok if focus == 1 => self.open(Box::new(NetworkStep::new(false)), Transition::Forward),
             Key::Ok => self.change_server(),
@@ -1202,6 +1195,11 @@ impl App {
     }
 }
 
+/// A cable is in and no Wi-Fi carries the box: choosing a network would not help.
+fn on_cable(network: &net::State) -> bool {
+    network.ethernet.as_ref().is_some_and(|e| e.plugged) && network.active != Some(net::Link::Wifi)
+}
+
 /// A page or a redirect where an answer was due can be the server's: only the portal check blames the Wi-Fi.
 fn blames_wifi(page_in_the_way: bool, portal: impl FnOnce() -> bool) -> bool {
     page_in_the_way && portal()
@@ -1288,6 +1286,14 @@ mod tests {
     }
 
     #[test]
+    fn a_live_cable_is_not_told_to_choose_a_network() {
+        let ethernet = |plugged| Some(net::Ethernet { plugged, connected: plugged, ip: Default::default() });
+        let state = |plugged, active| net::State { ethernet: ethernet(plugged), wifi: None, active };
+        assert!(on_cable(&state(true, None)) && on_cable(&state(true, Some(net::Link::Ethernet))));
+        assert!(!on_cable(&state(false, None)) && !on_cable(&state(true, Some(net::Link::Wifi))));
+    }
+
+    #[test]
     fn a_question_names_nothing_left_from_another() {
         let film = Question { title: "Sintel".into(), ..Question::new(Ask::Unresume) };
         assert_eq!(film.name(), "Sintel");
@@ -1353,13 +1359,6 @@ mod tests {
         assert!(due(false, RESTING, Failure::None, None) && (old.is_none() || due(false, RESTING, Failure::None, old)));
         assert!(!due(true, RESTING, Failure::None, None) && !due(false, Duration::ZERO, Failure::None, None));
         assert!(!due(false, RESTING, Failure::Other, None) && !due(false, RESTING, Failure::None, Some(Instant::now())));
-    }
-
-    #[test]
-    fn a_box_that_hosts_says_its_server_goes_with_a_reset() {
-        let own = |installed| Own { installed, ..Own::default() };
-        assert!(reset_question(Some(&own(true))) == Ask::ResetServer);
-        assert!(reset_question(Some(&own(false))) == Ask::Reset && reset_question(None) == Ask::Reset);
     }
 
     #[test]
