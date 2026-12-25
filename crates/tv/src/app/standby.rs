@@ -386,10 +386,7 @@ impl App {
                 // Even after "Sleep now": the TV coming back then wakes the box.
                 self.standby.by_tv = self.standby.asleep;
             }
-            Event::Selected => {
-                self.tv_screen.relay = None;
-                self.wake();
-            }
+            Event::Selected => drop(self.wake()),
             Event::Left => {
                 if self.cx.prefs.settings.power.pause_with_tv && !self.standby.asleep {
                     self.pause_tv_music();

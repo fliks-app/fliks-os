@@ -27,6 +27,11 @@ const ANSWER: Duration = Duration::from_secs(8);
 /// How long the question stays on the TV.
 const ACCEPT: Duration = Duration::from_secs(60);
 const SEARCH: Duration = Duration::from_secs(3);
+const LG_HOME: &str = "com.webos.app.home";
+/// An app takes this long at most to close after the button that quits it.
+const QUITTING: Duration = Duration::from_secs(8);
+/// What stays on screen this long is there to stay.
+const SETTLED: Duration = Duration::from_secs(2);
 /// A connection that lasted this long is worth making again.
 const STEADY: Duration = Duration::from_secs(10);
 /// An app list, or a picture.
@@ -338,6 +343,14 @@ impl Session {
         self.request("system.launcher/launch", json!({ "id": app })).map(drop)
     }
 
+    /// `launch`, for who reads the answers itself.
+    fn show(&mut self, app: &str) {
+        if !app.is_empty() {
+            let _ =
+                self.send(&json!({ "type": "request", "id": "show", "uri": "ssap://system.launcher/launch", "payload": { "id": app } }));
+        }
+    }
+
     /// The remote's own connection.
     fn buttons(&mut self) -> Result<Self> {
         let said = self.request("com.webos.service.networkinput/getPointerInputSocket", json!({}))?;
@@ -394,10 +407,23 @@ pub struct Relay {
     /// As it now is, to keep.
     pub tv: Tv,
     orders: Sender<Order>,
-    /// The app is on screen: before and after, its buttons would come back through the HDMI cable.
-    away: Arc<AtomicBool>,
+    screen: Screen,
     watched: Arc<Watched>,
     paused: bool,
+}
+
+/// What the buttons and the one who watches the TV share.
+#[derive(Clone, Default)]
+struct Screen {
+    /// The app is on screen: before and after, its buttons would come back through the HDMI cable.
+    away: Arc<AtomicBool>,
+    pressed: Arc<Mutex<Option<Instant>>>,
+}
+
+impl Screen {
+    fn pressed_lately(&self) -> bool {
+        self.pressed.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| at.elapsed() < QUITTING)
+    }
 }
 
 impl Drop for Relay {
@@ -425,7 +451,7 @@ impl Watched {
     }
 }
 
-/// Opens an app; `ended` runs once the TV shows the box again, or is gone.
+/// Opens an app; `ended` runs once it is no longer driven.
 pub fn open(tv: &Tv, app: &str, ended: impl FnOnce() + Send + 'static) -> Result<Relay> {
     let mut tv = tv.clone();
     let mut session = Session::reach(&mut tv)?;
@@ -433,37 +459,67 @@ pub fn open(tv: &Tv, app: &str, ended: impl FnOnce() + Send + 'static) -> Result
     let home = before["appId"].as_str().filter(|id| id.starts_with(HDMI)).unwrap_or_default().to_string();
     let buttons = session.buttons()?;
     session.launch(app)?;
-    let away = Arc::new(AtomicBool::new(false));
     let watched = Arc::new(Watched(Mutex::new(Some(session.raw.try_clone().map_err(|_| Problem::Failed)?))));
     let (orders, todo) = channel();
-    let (shown, watching, known, back) = (away.clone(), watched.clone(), tv.clone(), home.clone());
+    let screen = Screen::default();
+    let (shown, watching, known, back) = (screen.clone(), watched.clone(), tv.clone(), home.clone());
     thread::spawn(move || {
         watch(session, known, &back, &shown, &watching);
-        shown.store(false, Ordering::SeqCst);
+        shown.away.store(false, Ordering::SeqCst);
         ended();
     });
-    let (known, shown) = (tv.clone(), away.clone());
+    let (known, shown) = (tv.clone(), screen.away.clone());
     thread::spawn(move || obey(buttons, known, &home, &shown, &todo));
-    Ok(Relay { tv, orders, away, watched, paused: false })
+    Ok(Relay { tv, orders, screen, watched, paused: false })
 }
 
 /// Returns once the TV shows the box again, or no longer answers.
-fn watch(mut session: Session, mut tv: Tv, home: &str, away: &AtomicBool, watched: &Watched) {
+fn watch(mut session: Session, mut tv: Tv, home: &str, screen: &Screen, watched: &Watched) {
+    let mut left = false;
+    // Set once the app is quit from here, until the box is back for good.
+    let mut quit: Option<Instant> = None;
+    let mut back = false;
     loop {
         let since = Instant::now();
-        let _ = session.raw.set_read_timeout(None);
-        let mut said = session.ask("subscribe", "com.webos.applicationManager/getForegroundAppInfo", json!({}));
+        let _ = session.raw.set_read_timeout(quit.map(|_| SETTLED));
+        let mut said = session.ask("subscribe", "com.webos.applicationManager/getForegroundAppInfo", json!({})).map(Some);
         while let Ok(now) = said {
-            match now["appId"].as_str() {
-                Some("") | None => {}
-                Some(id) if id == home || home.is_empty() && id.starts_with(HDMI) => {
-                    if away.load(Ordering::SeqCst) {
+            match now.as_ref().map(|now| now["appId"].as_str()) {
+                // Nothing moves any more.
+                None if back => return,
+                None if quit.is_some_and(|at| at.elapsed() < QUITTING) => session.show(home),
+                None => {
+                    // The TV's home page stayed after all: the remote drives that, rather than nothing in sight.
+                    quit = None;
+                    screen.away.store(true, Ordering::SeqCst);
+                    let _ = session.raw.set_read_timeout(None);
+                }
+                Some(None) => {}
+                Some(Some(id)) if id == home || home.is_empty() && id.starts_with(HDMI) => {
+                    if left && quit.is_none() {
                         return;
                     }
+                    back = true;
                 }
-                Some(_) => away.store(true, Ordering::SeqCst),
+                // Asked as soon as the app closes, the box comes before the TV's home page; asked later, they take turns.
+                // With no button from here just before, it is the TV's own remote: someone wants that page.
+                Some(Some("" | LG_HOME)) if quit.is_some() || left && screen.pressed_lately() => {
+                    back = false;
+                    if quit.is_none() {
+                        quit = Some(Instant::now());
+                        screen.away.store(false, Ordering::SeqCst);
+                        let _ = session.raw.set_read_timeout(Some(SETTLED));
+                        session.show(home);
+                    }
+                }
+                Some(Some("")) => {}
+                Some(Some(_)) => {
+                    (left, quit) = (true, None);
+                    screen.away.store(true, Ordering::SeqCst);
+                    let _ = session.raw.set_read_timeout(None);
+                }
             }
-            said = session.read().map(|said| said["payload"].clone());
+            said = session.next().map(|said| said.map(|said| said["payload"].clone()));
         }
         // Lost after a while: the network, maybe. At once: the TV wants none of it.
         if since.elapsed() < STEADY || !watched.renew(&session) {
@@ -504,7 +560,7 @@ fn obey(buttons: Session, mut tv: Tv, home: &str, away: &AtomicBool, todo: &Rece
 
 impl Relay {
     pub fn on_screen(&self) -> bool {
-        self.away.load(Ordering::SeqCst)
+        self.screen.away.load(Ordering::SeqCst)
     }
 
     pub fn press(&mut self, key: Key) {
@@ -518,6 +574,7 @@ impl Relay {
             Key::Play | Key::Ok => false,
             _ => self.paused,
         };
+        *self.screen.pressed.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
         let _ = button(key).map(|name| self.orders.send(Order::Press(name)));
     }
 
@@ -609,8 +666,8 @@ mod tests {
 
     #[test]
     fn it_ends_when_the_tv_is_back_on_the_box_and_not_before_it_left() {
-        let away = Arc::new(AtomicBool::new(false));
-        let seen = away.clone();
+        let screen = Screen::default();
+        let seen = screen.away.clone();
         let session = tv(move |mut s| {
             let id = heard(&mut s)["id"].clone();
             say(&mut s, json!({ "type": "response", "id": id, "payload": { "appId": "" } }));
@@ -626,17 +683,48 @@ mod tests {
             let _ = s.read();
         });
         let watched = Watched(Mutex::new(Some(session.raw.try_clone().unwrap())));
-        watch(session, Tv::default(), "com.webos.app.hdmi2", &away, &watched);
-        assert!(away.load(Ordering::SeqCst));
+        watch(session, Tv::default(), "com.webos.app.hdmi2", &screen, &watched);
+        assert!(screen.away.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn an_app_quit_from_here_leads_back_to_the_box() {
+        let quit = |pressed: bool, shows: &'static [&'static str]| {
+            let (tell, asked) = channel();
+            let session = tv(move |mut s| {
+                let id = heard(&mut s)["id"].clone();
+                for app in ["canalplus"].iter().chain(shows) {
+                    say(&mut s, json!({ "type": "response", "id": id, "payload": { "appId": app } }));
+                }
+                while let Ok(Message::Text(text)) = s.read() {
+                    let _ = tell.send(text.contains("launch"));
+                    say(&mut s, json!({ "type": "response", "id": "show", "payload": { "returnValue": true } }));
+                    if shows.last() == Some(&LG_HOME) {
+                        say(&mut s, json!({ "type": "response", "id": id, "payload": { "appId": "com.webos.app.hdmi2" } }));
+                    }
+                }
+            });
+            let watched = Watched(Mutex::new(Some(session.raw.try_clone().unwrap())));
+            let screen = Screen::default();
+            *screen.pressed.lock().unwrap() = pressed.then(Instant::now);
+            watch(session, Tv::default(), "com.webos.app.hdmi2", &screen, &watched);
+            drop(watched);
+            (asked.iter().filter(|&launch| launch).count(), screen.away.load(Ordering::SeqCst))
+        };
+        assert_eq!(quit(true, &["", "com.webos.app.hdmi2"]), (1, false));
+        assert_eq!(quit(true, &["", "com.webos.app.hdmi2", LG_HOME, "com.webos.app.hdmi2"]), (1, false), "they never take turns");
+        assert_eq!(quit(true, &[LG_HOME]), (1, false));
+        assert_eq!(quit(false, &["", LG_HOME, "com.webos.app.hdmi2"]).0, 0, "the TV's own Home button leads where it should");
     }
 
     #[test]
     fn no_button_goes_to_a_tv_that_still_shows_the_box() {
         let session = tv(|mut s| drop(s.read()));
         let (orders, sent) = channel();
-        let away = Arc::new(AtomicBool::new(false));
+        let screen = Screen::default();
+        let away = screen.away.clone();
         let watched = Arc::new(Watched(Mutex::new(Some(session.raw.try_clone().unwrap()))));
-        let mut relay = Relay { tv: Tv::default(), orders, away: away.clone(), watched, paused: false };
+        let mut relay = Relay { tv: Tv::default(), orders, screen, watched, paused: false };
         relay.press(Key::Down);
         assert!(sent.try_recv().is_err());
         away.store(true, Ordering::SeqCst);
