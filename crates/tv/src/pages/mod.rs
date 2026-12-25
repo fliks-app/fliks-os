@@ -174,6 +174,10 @@ pub enum Cmd {
     /// Opens this app on the TV.
     TvApp(String),
     AskRestart,
+    /// Asks before a proposed title leaves its row: the page on top is told with `chosen`.
+    AskDismiss {
+        name: String,
+    },
     /// Asks before a title is requested: the page on top is told with `chosen`.
     AskRequest {
         name: String,

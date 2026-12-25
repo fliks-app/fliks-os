@@ -584,7 +584,9 @@ impl App {
                 }
                 return self.show_toast(Message::Failed);
             }
-            Ask::Unresume | Ask::UnresumeShow | Ask::DeleteServer | Ask::RequestFilm | Ask::RequestShow => return self.chosen(0),
+            Ask::Unresume | Ask::UnresumeShow | Ask::DeleteServer | Ask::RequestFilm | Ask::RequestShow | Ask::Dismiss => {
+                return self.chosen(0);
+            }
             // The box erases and restarts by itself.
             Ask::Erase => self.cx.sys.storage().erase(),
         };
@@ -748,9 +750,9 @@ impl App {
         });
     }
 
-    /// Whether what goes wrong is shown: a page has been on screen, or the boot has waited enough.
+    /// Whether what goes wrong is shown: the server has answered once, or had its time to.
     pub fn shows_failures(&self) -> bool {
-        self.booting || self.waited()
+        self.proven || self.waited()
     }
 
     /// The network and the server had their time to answer since the start.
@@ -925,6 +927,7 @@ impl App {
                     Cmd::Sound => self.apply_sound(),
                     Cmd::Standby => self.sleep_by_choice(),
                     Cmd::AskRestart => self.confirm = Some(Question::new(Ask::Restart)),
+                    Cmd::AskDismiss { name } => self.confirm = Some(Question { title: name, ..Question::new(Ask::Dismiss) }),
                     Cmd::AskRequest { name, series } => {
                         let ask = if series { Ask::RequestShow } else { Ask::RequestFilm };
                         self.confirm = Some(Question { title: name, ..Question::new(ask) });
@@ -1247,7 +1250,7 @@ impl App {
         let Some(entry) = self.nav.top_mut() else { return };
         self.cx.id = entry.id;
         // The card asked about keeps its ring: it says which one.
-        let about_a_card = |q: &Question| matches!(q.ask, Ask::Unresume | Ask::UnresumeShow);
+        let about_a_card = |q: &Question| matches!(q.ask, Ask::Unresume | Ask::UnresumeShow | Ask::Dismiss);
         self.cx.focused = self.bar.is_none() && self.confirm.as_ref().is_none_or(about_a_card);
         self.cx.bar_open = self.bar.is_some();
         entry.page.render(window, &mut self.cx);
