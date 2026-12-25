@@ -226,6 +226,7 @@ mod tests {
             navigates: true,
             headset: false,
             gamepad: false,
+            letters: false,
         };
         let mut heard = Vec::new();
         assert!(!hear(&mut heard, id, true));
@@ -246,6 +247,7 @@ mod tests {
             navigates: true,
             headset: false,
             gamepad: false,
+            letters: false,
         };
         assert!(controls(&[], std::slice::from_ref(&cec), &[]).is_empty());
         assert_eq!(controls(&[], &[cec], &[id]), ["vc4"]);
@@ -263,6 +265,7 @@ mod tests {
             navigates: false,
             headset: true,
             gamepad: false,
+            letters: false,
         };
         assert!(controls(&[], &[headset], &[]).is_empty());
     }

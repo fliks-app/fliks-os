@@ -202,7 +202,6 @@ pub fn start(
         backdrop: Backdrop::default(),
         drives_keys,
         typist: Typing::default(),
-        writing: None,
         greeted: HashSet::new(),
         advancing: false,
         started: Instant::now(),
@@ -372,8 +371,6 @@ pub struct App {
     /// The remote is read from its input devices, not from the window.
     drives_keys: bool,
     typist: Typing,
-    /// The page a real keyboard last typed in.
-    writing: Option<u64>,
     /// The addresses of the remotes already announced.
     greeted: HashSet<String>,
     /// The next step of the first start is being looked for.
@@ -944,8 +941,7 @@ impl App {
     // ---- input ----
 
     fn typing(&mut self) -> bool {
-        self.bar.is_none()
-            && self.confirm.is_none()
+        !covered(self.bar.is_some(), self.confirm.is_some(), self.playing.is_some())
             && self.nav.top_mut().is_some_and(|e| e.failure == Failure::None && e.page.keyboard().is_some())
     }
 
@@ -996,6 +992,9 @@ impl App {
     /// A button of a remote or keyboard, read from its input device.
     pub fn input(&mut self, event: input::Event) {
         if let input::Event::Added(device) = event {
+            if device.letters {
+                self.typist.keyboard(device.id);
+            }
             return self.greet(device);
         }
         // The film goes on where it was, and not where a button nobody holds took the cursor.
@@ -1026,7 +1025,7 @@ impl App {
         }
         let typing = self.typing();
         // A PC's window gives the characters itself; the box only has the codes.
-        if typing && self.drives_keys && action != Action::Release && self.keyboard_types(code, key, action) {
+        if typing && self.drives_keys && action != Action::Release && self.keyboard_types(device, code, key, action) {
             return;
         }
         let keyboard = self.nav.top_mut().filter(|_| typing).and_then(|e| e.page.keyboard());
@@ -1038,14 +1037,18 @@ impl App {
     }
 
     /// Whether this key of a keyboard did its work in the text.
-    fn keyboard_types(&mut self, code: u16, key: Option<Key>, action: Action) -> bool {
+    fn keyboard_types(&mut self, device: fliks_system::remotes::DeviceId, code: u16, key: Option<Key>, action: Action) -> bool {
         match code {
             14 => self.edit(None),
-            28 | 96 => return action == Action::Press && self.enter(),
+            28 | 96 => {
+                self.typist.forget_accent();
+                return action == Action::Press && self.enter();
+            }
             // A button that does something, taught or known, stays one: only Space types too.
             _ if key.is_some() && code != 57 => return false,
             _ => {
-                let typed = self.typist.press(code, self.cx.prefs.french());
+                let page = self.nav.top().map_or(0, |e| e.id);
+                let typed = self.typist.press(device, code, self.cx.prefs.french(), page);
                 typed.chars().for_each(|c| self.char(c));
                 return !typed.is_empty() || code == 57;
             }
@@ -1055,14 +1058,13 @@ impl App {
 
     /// Enter after typing sends the text; before, it presses the key that has the focus.
     fn enter(&mut self) -> bool {
-        if self.writing != self.nav.top().map(|e| e.id) || !self.typing() {
+        if !self.nav.top().is_some_and(|e| self.typist.sends(e.id)) || !self.typing() {
             return false;
         }
         let Some(entry) = self.nav.top_mut() else { return false };
         let Some(event) = entry.page.keyboard().map(|k| k.enter()) else { return false };
         self.cx.id = entry.id;
         entry.page.text_event(event, &mut self.cx);
-        self.writing = None;
         true
     }
 
@@ -1081,7 +1083,10 @@ impl App {
         self.used();
         let Some(entry) = self.nav.top_mut() else { return };
         let Some(keyboard) = entry.page.keyboard() else { return };
-        self.writing = Some(entry.id);
+        self.typist.wrote(entry.id);
+        if c.is_none() {
+            self.typist.forget_accent();
+        }
         let event = match c {
             Some(c) => keyboard.type_char(c),
             None => keyboard.delete(),
@@ -1091,9 +1096,9 @@ impl App {
     }
 
     pub fn key(&mut self, key: Key) {
-        // Moving on the keyboard of the screen: Enter is its OK again.
+        self.typist.forget_accent();
         if matches!(key, Key::Up | Key::Down | Key::Left | Key::Right) {
-            self.writing = None;
+            self.typist.moved();
         }
         self.cx.running = self.pressed.elapsed() < HELD;
         self.pressed = Instant::now();
@@ -1389,12 +1394,22 @@ fn repeats(key: Key, keyboard: Option<&Keyboard>, playing: bool) -> bool {
     }
 }
 
+/// Something is over the page: a real keyboard does not type into it.
+fn covered(bar: bool, dialog: bool, player: bool) -> bool {
+    bar || dialog || player
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
     use super::*;
+
+    #[test]
+    fn nothing_is_typed_behind_the_player() {
+        assert!(covered(false, false, true) && !covered(false, false, false));
+    }
 
     #[test]
     fn only_two_accounts_or_more_are_asked_who_watches() {

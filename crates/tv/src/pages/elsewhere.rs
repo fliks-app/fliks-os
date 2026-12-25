@@ -19,6 +19,7 @@ pub struct Hit {
     external_id: String,
     pub media_type: Kind,
     pub title: String,
+    year: Option<i64>,
     pub poster_url: Option<String>,
     pub existing_media_id: Option<i64>,
     state: Option<String>,
@@ -41,6 +42,22 @@ impl Hit {
         }
     }
 
+    /// Tells apart two titles of one name.
+    pub fn named(&self) -> String {
+        match self.year {
+            Some(year) => format!("{} ({year})", self.title),
+            None => self.title.clone(),
+        }
+    }
+
+    fn kind(&self) -> &'static str {
+        if self.media_type == Kind::Series { "series" } else { "movie" }
+    }
+
+    fn tmdb(&self) -> Option<i64> {
+        self.external_id.parse().ok().filter(|_| self.provider == "tmdb")
+    }
+
     pub fn same(&self, other: &Hit) -> bool {
         (&self.provider, &self.external_id, self.media_type) == (&other.provider, &other.external_id, other.media_type)
     }
@@ -51,19 +68,36 @@ impl Hit {
     }
 }
 
-/// Films and shows in turn; nothing for who may not ask, or from a server that cannot.
-pub fn search(c: &Client, text: &str) -> Vec<Hit> {
+/// Films and shows in turn, and the person's libraries; nothing for who may not ask, or from a server that cannot.
+pub fn search(c: &Client, text: &str) -> (Vec<Hit>, Vec<Value>) {
     // The right to ask has no field of its own: this route is refused without it.
     if c.get::<Value>("/api/requests/title-state?tmdbId=1&mediaType=movie").is_err() {
-        return Vec::new();
+        return Default::default();
     }
+    let Ok(libraries) = c.get::<List<Value>>("/api/libraries/mine") else { return Default::default() };
     let q = encode(text);
     let ask = |kind: &str| c.get::<List<Hit>>(&format!("/api/metadata/search/{kind}?q={q}")).map(|l| l.0).unwrap_or_default();
     let (films, shows) = std::thread::scope(|s| {
         let shows = s.spawn(|| ask("tv"));
         (ask("movie"), shows.join().expect("shows"))
     });
-    in_turn(films, shows)
+    (in_turn(films, shows), libraries.0)
+}
+
+/// Those that take this kind of title.
+pub fn takes(libraries: &[Value], kind: Kind) -> Vec<Value> {
+    let kind = if kind == Kind::Series { "series" } else { "movie" };
+    let takes = |l: &&Value| l["mediaTypes"].as_array().is_some_and(|k| k.iter().any(|k| k == kind));
+    libraries.iter().filter(takes).cloned().collect()
+}
+
+/// The regular seasons of a show, in order: specials are not one.
+pub fn seasons(c: &Client, hit: &Hit) -> fliks_core::api::Result<Vec<i64>> {
+    let path = format!("/api/metadata/{}/tv/{}/season-stubs", encode(&hit.provider), encode(&hit.external_id));
+    let stubs = c.get::<List<Value>>(&path)?.0;
+    let mut numbers: Vec<i64> = stubs.iter().filter_map(|s| s["seasonNumber"].as_i64()).filter(|n| *n > 0).collect();
+    numbers.sort_unstable();
+    Ok(numbers)
 }
 
 fn in_turn(films: Vec<Hit>, shows: Vec<Hit>) -> Vec<Hit> {
@@ -72,20 +106,17 @@ fn in_turn(films: Vec<Hit>, shows: Vec<Hit>) -> Vec<Hit> {
     pairs.flat_map(|p| [p.0, p.1]).flatten().filter(|h| h.standing().is_some()).take(MOST).collect()
 }
 
-/// What the web sends with its form left alone: the whole title, into the first library that takes it.
-fn body(hit: &Hit, libraries: &[Value], first_profile: impl Fn(&str) -> Option<i64>) -> Value {
-    let series = hit.media_type == Kind::Series;
-    let kind = if series { "series" } else { "movie" };
-    let mut body = json!({"mediaType": kind, "title": hit.title});
-    match hit.external_id.parse::<i64>() {
-        Ok(id) if hit.provider == "tmdb" => body["tmdbId"] = json!(id),
-        _ => (body["provider"], body["externalId"]) = (json!(hit.provider), json!(hit.external_id)),
+/// `season` alone, or the whole title. No `monitorNewSeasons`: servers before 7.4.0 refuse it.
+fn body(hit: &Hit, library: Option<&Value>, season: Option<i64>, first_profile: impl Fn(&str) -> Option<i64>) -> Value {
+    let mut body = json!({"mediaType": hit.kind(), "title": hit.title});
+    match hit.tmdb() {
+        Some(id) => body["tmdbId"] = json!(id),
+        None => (body["provider"], body["externalId"]) = (json!(hit.provider), json!(hit.external_id)),
     }
-    if series {
-        body["monitorNewSeasons"] = json!(true);
+    if let Some(season) = season {
+        body["seasons"] = json!([season]);
     }
-    let takes = |l: &&Value| l["mediaTypes"].as_array().is_some_and(|k| k.iter().any(|k| k == kind));
-    if let Some(library) = libraries.iter().find(takes) {
+    if let Some(library) = library {
         body["libraryId"] = library["id"].clone();
         // Who picks profiles must send them; the server ignores them from the others.
         for (field, default, list) in [
@@ -100,16 +131,37 @@ fn body(hit: &Hit, libraries: &[Value], first_profile: impl Fn(&str) -> Option<i
     body
 }
 
-pub fn ask(c: &Client, hit: &Hit) -> report::Answer {
-    let libraries = c.get::<List<Value>>("/api/libraries/mine")?.0;
+/// Whether the server's state of a title lists what was asked.
+fn listed(state: &Value, season: Option<i64>) -> bool {
+    let among = |n| state["requestedSeasons"].as_array().is_some_and(|a| a.iter().any(|s| s.as_i64() == Some(n)));
+    state["requested"] == true || season.is_some_and(among)
+}
+
+pub fn ask(c: &Client, hit: &Hit, library: Option<&Value>, season: Option<i64>) -> report::Answer {
     let first = |path: &str| c.get::<List<Value>>(path).ok()?.0.first()?["id"].as_i64();
-    report::post(c, "/api/requests", &body(hit, &libraries, first))
+    let answer = report::post(c, "/api/requests", &body(hit, library, season, first));
+    // Adding can outlast the wait: the server says whether the request got there.
+    if matches!(answer, Err(Error::Offline(_))) {
+        let state = match hit.tmdb() {
+            Some(id) => format!("mediaType={}&tmdbId={id}", hit.kind()),
+            None => format!("mediaType={}&provider={}&externalId={}", hit.kind(), encode(&hit.provider), encode(&hit.external_id)),
+        };
+        if c.get::<Value>(&format!("/api/requests/title-state?{state}")).is_ok_and(|v| listed(&v, season)) {
+            return Ok((202, Vec::new()));
+        }
+    }
+    answer
 }
 
 /// What the answer says to the person, and whether the title now counts as asked for.
 pub fn outcome(answer: report::Answer) -> (Cmd, bool) {
-    let quota = |body: &[u8]| serde_json::from_slice::<Value>(body).is_ok_and(|v| v["key"] == "requests.quotaExceeded");
+    let says = |body: &[u8]| serde_json::from_slice::<Value>(body).unwrap_or_default();
+    let quota = |body: &[u8]| says(body)["key"] == "requests.quotaExceeded";
     match answer {
+        // Accepted with nobody looking: it is being added already.
+        Ok((200..300, body)) if matches!(says(&body)["status"].as_str(), Some("approved" | "processing" | "available")) => {
+            (Cmd::Toast(Message::Added), true)
+        }
         Ok((200..300, _)) => (Cmd::Toast(Message::Requested), true),
         Ok((409, _)) => (Cmd::Toast(Message::AlreadyRequested), true),
         Ok((403, body)) if quota(&body) => (Cmd::Toast(Message::RequestLimit), false),
@@ -142,19 +194,33 @@ mod tests {
     }
 
     #[test]
-    fn a_request_takes_the_first_library_and_its_profiles() {
+    fn a_request_names_its_library_its_profiles_and_at_most_one_season() {
         let libraries =
             [json!({"id": 1, "mediaTypes": ["album"]}), json!({"id": 2, "mediaTypes": ["movie", "series"], "defaultQualityProfileId": 4})];
-        let film = body(&hit(json!({})), &libraries, |_| Some(9));
+        let takes = takes(&libraries, Kind::Movie);
+        let film = body(&hit(json!({})), takes.first(), None, |_| Some(9));
         assert_eq!(
             film,
             json!({"mediaType": "movie", "title": "Sintel", "tmdbId": 7, "libraryId": 2, "qualityProfileId": 4, "languageProfileId": 9})
         );
-        let show = body(&hit(json!({"mediaType": "series", "provider": "tvdb"})), &[], |_| None);
-        assert_eq!(
-            show,
-            json!({"mediaType": "series", "title": "Sintel", "provider": "tvdb", "externalId": "7", "monitorNewSeasons": true})
-        );
+        let show = hit(json!({"mediaType": "series", "provider": "tvdb"}));
+        let whole = json!({"mediaType": "series", "title": "Sintel", "provider": "tvdb", "externalId": "7"});
+        assert_eq!(body(&show, None, None, |_| None), whole);
+        assert_eq!(body(&show, None, Some(1), |_| None)["seasons"], json!([1]));
+    }
+
+    #[test]
+    fn a_hit_is_named_with_its_year() {
+        assert_eq!(hit(json!({"year": 2010})).named(), "Sintel (2010)");
+        assert_eq!(hit(json!({})).named(), "Sintel");
+    }
+
+    #[test]
+    fn a_request_that_got_there_is_read_in_the_title_s_state() {
+        assert!(listed(&json!({"requested": true}), None));
+        assert!(listed(&json!({"requested": false, "requestedSeasons": [1]}), Some(1)));
+        assert!(!listed(&json!({"requested": false, "requestedSeasons": [2]}), Some(1)));
+        assert!(!listed(&json!({"requested": false, "requestedSeasons": [1]}), None));
     }
 
     #[test]
@@ -168,6 +234,8 @@ mod tests {
     fn only_a_refused_request_stays_askable() {
         let answered = |status, body: &str| outcome(Ok((status, body.as_bytes().to_vec()))).1;
         assert!(answered(201, "{}") && answered(409, "{}"));
+        let told = |body: &str| matches!(outcome(Ok((201, body.into()))).0, Cmd::Toast(Message::Added));
+        assert!(told(r#"{"status":"approved"}"#) && !told(r#"{"status":"pending"}"#) && !told(""));
         assert!(!answered(403, r#"{"key":"requests.quotaExceeded"}"#) && !answered(400, "{}"));
     }
 }
