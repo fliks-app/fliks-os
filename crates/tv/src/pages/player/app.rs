@@ -76,8 +76,8 @@ impl App {
         self.nav.set_kind(Transition::Player);
         self.describe(id, target.media);
         let start = move |a: &mut App| {
-            let (status, prefs, caps) = (a.status(), a.tracks(), a.caps());
             a.level_for_new_file();
+            let (status, prefs, caps) = (a.status(), a.tracks(), a.caps());
             if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
                 p.start(a.cx.client.clone(), caps, prefs, &a.cx.prefs.settings.playback, &a.memory, status, load);
             }
@@ -232,8 +232,8 @@ impl App {
             self.describe(id, target.media);
         }
         let start = move |a: &mut App| {
-            let (status, prefs, caps) = (a.status(), a.tracks(), a.caps());
             a.level_for_new_file();
+            let (status, prefs, caps) = (a.status(), a.tracks(), a.caps());
             if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
                 p.start(a.cx.client.clone(), caps, prefs, &a.cx.prefs.settings.playback, &a.memory, status, load);
             }

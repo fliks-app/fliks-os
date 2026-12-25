@@ -153,6 +153,11 @@ fn asks_sleep(asleep: bool, key: Option<Key>, code: u16) -> bool {
     !asleep && (key == Some(Key::Power) || code == SLEEP)
 }
 
+/// "Sleep", which a TV also sends as "power off", and a headset left connected.
+fn never_wakes(headset: bool, code: u16) -> bool {
+    headset || code == SLEEP
+}
+
 /// An asleep box sends no order: the TV may show something else by now.
 fn turns_tv_off(was_asleep: bool, wake_tv: bool) -> bool {
     wake_tv && !was_asleep
@@ -342,10 +347,14 @@ impl App {
     }
 
     /// Takes the buttons that only wake the box.
-    pub(super) fn stirs(&mut self, device: DeviceId, code: u16, key: Option<Key>, action: Action) -> bool {
-        // "Sleep", which a TV also sends as "power off", never wakes.
-        if code == SLEEP && self.standby.asleep {
+    pub(super) fn stirs(&mut self, device: DeviceId, code: u16, key: Option<Key>, action: Action, headset: bool) -> bool {
+        if self.standby.asleep && never_wakes(headset, code) {
             return true;
+        }
+        // A headset's button is not spent on the saver or the notice: it also acts.
+        if headset {
+            self.wake();
+            return false;
         }
         if self.standby.waking == Some((device, code)) {
             // Held or let go: still the press that woke the box.
@@ -571,5 +580,12 @@ mod tests {
         assert!(!file.exists());
         say_idle(&file, false);
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn a_headset_and_sleep_wake_nothing() {
+        assert!(never_wakes(true, 201), "pause on a headset");
+        assert!(never_wakes(false, SLEEP));
+        assert!(!never_wakes(false, 103));
     }
 }

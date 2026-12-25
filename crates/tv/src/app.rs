@@ -903,11 +903,11 @@ impl App {
         if let input::Event::Added(device) = event {
             return self.greet(device);
         }
-        let input::Event::Button { device, code, key, action } = event else { return };
+        let input::Event::Button { device, code, key, action, headset } = event else { return };
         // A keyboard's Backspace deletes while typing.
         let back = key == Some(Key::Back) && !(code == 14 && self.typing());
         self.hold_back((device, code), back, action);
-        if self.stirs(device, code, key, action) {
+        if self.stirs(device, code, key, action, headset) {
             return;
         }
         if !self.cx.heard.contains(&device) {

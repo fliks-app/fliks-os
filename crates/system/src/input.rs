@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, RwLock};
@@ -32,6 +32,9 @@ pub struct Device {
     pub cec: bool,
     /// Has arrows and OK: enough to get around.
     pub navigates: bool,
+    /// A Bluetooth headset: BlueZ gives it arrows and OK it does not have.
+    pub headset: bool,
+    pub gamepad: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +56,8 @@ pub enum Event {
         code: u16,
         key: Option<Key>,
         action: Action,
+        /// From a headset: neither a way to control the box nor a reason to wake it.
+        headset: bool,
     },
 }
 
@@ -101,7 +106,8 @@ pub fn watch_in(dev: PathBuf, sys: PathBuf, maps: Arc<RwLock<UserMaps>>) -> Resu
                         if tx.send(Event::Added(device.clone())).is_err() {
                             return;
                         }
-                        readers.insert(node, thread::spawn(move || read(file, device, &maps, &tx)));
+                        let ranges = if device.gamepad { ranges(&file) } else { RANGES };
+                        readers.insert(node, thread::spawn(move || read(file, device, ranges, &maps, &tx)));
                     }
                     Err(e) if e.kind() == ErrorKind::PermissionDenied => {
                         // udev opens the access just after the node appears.
@@ -148,37 +154,84 @@ impl Nodes {
     }
 }
 
+/// The axes of a gamepad that steer, with the D-pad button each end stands for.
+const STICKS: [(u16, u16, u16); 4] = [(0, 546, 547), (1, 544, 545), (16, 546, 547), (17, 544, 545)];
+/// Lowest and highest value of each, when the device does not say.
+const RANGES: [(i32, i32); 4] = [(-32768, 32767), (-32768, 32767), (-1, 1), (-1, 1)];
+
+fn ranges(file: &File) -> [(i32, i32); 4] {
+    std::array::from_fn(|n| {
+        // `struct input_absinfo`: value, minimum, maximum, fuzz, flat, resolution.
+        let mut info = [0i32; 6];
+        let request = 2u32 << 30 | 24 << 16 | (b'E' as u32) << 8 | (0x40 + u32::from(STICKS[n].0));
+        // SAFETY: the request writes those 24 bytes.
+        let read = unsafe { libc::ioctl(file.as_raw_fd(), request as libc::Ioctl, info.as_mut_ptr()) } == 0;
+        if read && info[2] > info[1] { (info[1], info[2]) } else { RANGES[n] }
+    })
+}
+
+/// -1 or 1 once past half the way from the middle, else 0.
+fn tilt(value: i32, (min, max): (i32, i32)) -> i32 {
+    let (twice, span) = (2 * i64::from(value) - i64::from(min) - i64::from(max), i64::from(max) - i64::from(min));
+    if 2 * twice.abs() > span { twice.signum() as i32 } else { 0 }
+}
+
 /// Turns the records of one device into events until it goes away.
-fn read(mut file: impl Read, device: Device, maps: &RwLock<UserMaps>, tx: &Sender<Event>) {
+fn read(mut file: impl Read, device: Device, ranges: [(i32, i32); 4], maps: &RwLock<UserMaps>, tx: &Sender<Event>) {
     let mut record = [0; RECORD];
     let mut held = HashMap::new();
+    let mut tilted = HashMap::new();
+    let mut unknown = HashSet::new();
     while file.read_exact(&mut record).is_ok() {
         let at = RECORD - 8;
         let kind = u16::from_ne_bytes([record[at], record[at + 1]]);
         let code = u16::from_ne_bytes([record[at + 2], record[at + 3]]);
         let value = i32::from_ne_bytes([record[at + 4], record[at + 5], record[at + 6], record[at + 7]]);
-        // Type 1 is a key.
-        if kind != 1 {
-            continue;
-        }
-        let action = match value {
-            0 => Action::Release,
-            1 => Action::Press,
-            2 => Action::Repeat,
+        let mut buttons = [None, None];
+        match (kind, STICKS.iter().position(|s| s.0 == code)) {
+            // Type 1 is a key.
+            (1, _) => buttons[0] = Some((code, value)),
+            // Type 3 is an axis: a D-pad or a stick, told as buttons.
+            (3, Some(n)) if device.gamepad => {
+                let (_, low, high) = STICKS[n];
+                let now = match tilt(value, ranges[n]) {
+                    0 => None,
+                    way => Some(if way < 0 { low } else { high }),
+                };
+                let was = match now {
+                    Some(button) => tilted.insert(code, button),
+                    None => tilted.remove(&code),
+                };
+                if was != now {
+                    buttons = [was.map(|b| (b, 0)), now.map(|b| (b, 1))];
+                }
+            }
             _ => continue,
-        };
-        let key = maps.read().unwrap_or_else(|e| e.into_inner()).key(device.id, code);
-        match action {
-            Action::Release => held.remove(&code),
-            _ => held.insert(code, key),
-        };
-        if tx.send(Event::Button { device: device.id, code, key, action }).is_err() {
-            return;
+        }
+        for (code, value) in buttons.into_iter().flatten() {
+            let action = match value {
+                0 => Action::Release,
+                1 => Action::Press,
+                2 => Action::Repeat,
+                _ => continue,
+            };
+            let key = maps.read().unwrap_or_else(|e| e.into_inner()).key(device.id, code);
+            match action {
+                Action::Release => held.remove(&code),
+                _ => held.insert(code, key),
+            };
+            if device.cec && key.is_none() && action == Action::Press && unknown.insert(code) {
+                eprintln!("cec: unknown button {code}");
+            }
+            let event = Event::Button { device: device.id, code, key, action, headset: device.headset };
+            if tx.send(event).is_err() {
+                return;
+            }
         }
     }
     // A device that vanishes never releases its buttons.
     for (code, key) in held {
-        let _ = tx.send(Event::Button { device: device.id, code, key, action: Action::Release });
+        let _ = tx.send(Event::Button { device: device.id, code, key, action: Action::Release, headset: device.headset });
     }
     let _ = tx.send(Event::Removed(device));
 }
@@ -187,13 +240,19 @@ fn scan(dev: &Path, sys: &Path) -> Vec<Device> {
     let mut found: Vec<_> = entries(sys)
         .filter_map(|(node, info)| {
             let keys = attribute(&info, "capabilities/key");
-            is_control(&keys).then(|| Device {
-                navigates: navigates(&keys),
+            let gamepad = is_gamepad(&keys, &attribute(&info, "capabilities/abs"));
+            let (bus, address) = (hex(&attribute(&info, "id/bustype")), attribute(&info, "uniq"));
+            // Only BlueZ's own AVRCP device is on Bluetooth without an address.
+            let headset = bus == 5 && address.is_empty();
+            (is_control(&keys) || gamepad).then(|| Device {
+                navigates: !headset && (gamepad || navigates(&keys)),
                 node: dev.join(node),
                 name: attribute(&info, "name"),
                 id: DeviceId { vendor: hex(&attribute(&info, "id/vendor")), product: hex(&attribute(&info, "id/product")) },
-                address: attribute(&info, "uniq"),
-                cec: hex(&attribute(&info, "id/bustype")) == 0x1e,
+                address,
+                cec: bus == 0x1e,
+                headset,
+                gamepad,
             })
         })
         .collect();
@@ -234,6 +293,12 @@ fn navigates(bitmap: &str) -> bool {
     [103, 108, 105, 106].into_iter().all(&has) && [28, 96, 352, 353].into_iter().any(has)
 }
 
+/// South button, and a D-pad or a stick to get around with.
+fn is_gamepad(keys: &str, axes: &str) -> bool {
+    let (key, axis) = (key_bits(keys), key_bits(axes));
+    key(304) && ((544..548).all(&key) || [0, 1].into_iter().all(&axis) || [16, 17].into_iter().all(&axis))
+}
+
 fn key_bits(bitmap: &str) -> impl Fn(usize) -> bool {
     // sysfs prints the bitmap as machine words, the highest first.
     let words: Vec<usize> = bitmap.split_whitespace().rev().map(|w| usize::from_str_radix(w, 16).unwrap_or(0)).collect();
@@ -272,7 +337,58 @@ mod tests {
         assert!(!is_control(&bitmap(&[272, 273, 274])), "mouse");
         assert!(!is_control("0"));
         assert!(navigates(&bitmap(&[103, 108, 105, 106, 96])));
-        assert!(!navigates(&bitmap(&[164, 163, 165])), "a headset's media keys");
+    }
+
+    /// What BlueZ declares for any headset, `profiles/audio/avctp.c`.
+    const AVRCP: [usize; 23] =
+        [353, 103, 108, 105, 106, 139, 362, 364, 174, 28, 402, 403, 115, 114, 113, 200, 166, 201, 163, 165, 168, 208, 398];
+
+    fn scanned(codes: &[usize], bus: &str, address: &str, axes: &[usize]) -> Vec<Device> {
+        let root = folder(&format!("scan-{bus}-{}-{}", address.len(), codes.len()));
+        let sys = root.join("sys");
+        fake(&sys, "event0", "device\n", codes);
+        let info = sys.join("event0/device");
+        fs::write(info.join("id/bustype"), bus).unwrap();
+        fs::write(info.join("uniq"), address).unwrap();
+        fs::write(info.join("capabilities/abs"), bitmap(axes)).unwrap();
+        let found = scan(&root.join("dev"), &sys);
+        fs::remove_dir_all(root).unwrap();
+        found
+    }
+
+    #[test]
+    fn a_headset_is_not_a_way_to_get_around() {
+        assert!(navigates(&bitmap(&AVRCP)), "BlueZ gives it arrows and OK");
+        let headset = &scanned(&AVRCP, "0005", "", &[])[0];
+        assert!(headset.headset && !headset.navigates);
+        let remote = &scanned(&AVRCP, "0005", "aa:bb:cc:dd:ee:ff", &[])[0];
+        assert!(!remote.headset && remote.navigates);
+    }
+
+    #[test]
+    fn a_gamepad_is_a_control_over_a_cable() {
+        let pad = &scanned(&[304, 305, 315], "0003", "", &[0, 1, 16, 17])[0];
+        assert!(pad.gamepad && pad.navigates);
+        assert!(scanned(&[304, 305], "0003", "", &[]).is_empty(), "nothing to get around with");
+    }
+
+    #[test]
+    fn a_stick_presses_the_arrows_once_past_half_way() {
+        assert_eq!([0, 100, 127, 200, 255].map(|v| tilt(v, (0, 255))), [-1, 0, 0, 1, 1]);
+        let pad = scanned(&[304, 305, 315], "0003", "", &[0, 1])[0].clone();
+        let (tx, rx) = channel();
+        let records: Vec<u8> = [(0, 20000), (0, 30000), (0, 0), (16, -1), (16, 0)].iter().flat_map(|&(a, v)| record(3, a, v)).collect();
+        read(records.as_slice(), pad, RANGES, &RwLock::default(), &tx);
+        drop(tx);
+        let pressed: Vec<_> = rx
+            .iter()
+            .filter_map(|e| match e {
+                Event::Button { key, action, .. } => Some((key, action)),
+                _ => None,
+            })
+            .collect();
+        use Action::{Press, Release};
+        assert_eq!(pressed, [(Some(Key::Right), Press), (Some(Key::Right), Release), (Some(Key::Left), Press), (Some(Key::Left), Release)]);
     }
 
     fn fake(sys: &Path, event: &str, name: &str, codes: &[usize]) {
@@ -344,7 +460,7 @@ mod tests {
         for (kind, code, value) in [(4, 4, 7), (1, 403, 1), (0, 0, 0), (1, 403, 2), (1, 403, 0), (1, 240, 1)] {
             pipe.write_all(&record(kind, code, value)).unwrap();
         }
-        let button = |code, key, action| Event::Button { device: id, code, key, action };
+        let button = |code, key, action| Event::Button { device: id, code, key, action, headset: false };
         assert_eq!(next(), button(403, Some(Key::Rewind), Action::Press));
         assert_eq!(next(), button(403, Some(Key::Rewind), Action::Repeat));
         assert_eq!(next(), button(403, Some(Key::Rewind), Action::Release));

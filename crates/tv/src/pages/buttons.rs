@@ -41,7 +41,7 @@ pub type Remote = (DeviceId, Option<String>);
 /// The name Bluetooth knows wins: it can be changed there.
 fn named(inputs: Vec<input::Device>, paired: &[bt::Device]) -> Vec<Remote> {
     let mut all: Vec<Remote> = Vec::new();
-    for d in inputs {
+    for d in inputs.into_iter().filter(|d| !d.headset) {
         if all.iter().any(|r| r.0 == d.id) {
             continue;
         }
@@ -207,6 +207,8 @@ mod tests {
             address: address.into(),
             cec: false,
             navigates: true,
+            headset: false,
+            gamepad: false,
         };
         let paired = bt::Device {
             address: "AA:BB".into(),
