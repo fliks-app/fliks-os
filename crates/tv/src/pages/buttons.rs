@@ -209,6 +209,7 @@ mod tests {
             navigates: true,
             headset: false,
             gamepad: false,
+            letters: false,
         };
         let paired = bt::Device {
             address: "AA:BB".into(),

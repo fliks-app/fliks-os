@@ -35,6 +35,8 @@ pub struct Device {
     /// A Bluetooth headset: BlueZ gives it arrows and OK it does not have.
     pub headset: bool,
     pub gamepad: bool,
+    /// Has letter keys: a keyboard, whose codes follow the box's layout.
+    pub letters: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -315,6 +317,7 @@ fn scan(dev: &Path, sys: &Path) -> Vec<Device> {
                 cec: bus == 0x1e,
                 headset,
                 gamepad,
+                letters: has_letters(&keys),
             })
         })
         .collect();
@@ -347,6 +350,11 @@ fn is_control(bitmap: &str) -> bool {
     let has = key_bits(bitmap);
     // Arrows; or play/pause, home page, back, play CD, OK.
     [103, 108, 105, 106].into_iter().all(&has) || [164, 172, 158, 200, 352].into_iter().any(has)
+}
+
+/// The keys of A and Z.
+fn has_letters(bitmap: &str) -> bool {
+    [30, 44].into_iter().all(key_bits(bitmap))
 }
 
 /// Arrows, and one of Enter, keypad Enter, OK, Select.
@@ -416,6 +424,12 @@ mod tests {
         let found = scan(&root.join("dev"), &sys);
         fs::remove_dir_all(root).unwrap();
         found
+    }
+
+    #[test]
+    fn only_a_keyboard_has_letter_keys() {
+        assert!(has_letters(&bitmap(&[28, 30, 44, 103])));
+        assert!(!has_letters(&bitmap(&[2, 3, 28, 103, 105, 106, 108])), "a remote with digits");
     }
 
     #[test]
