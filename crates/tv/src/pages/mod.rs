@@ -282,6 +282,8 @@ pub struct Cx {
     pub running: bool,
     /// The libraries the top bar shows, as the home page last read them.
     pub libraries: Vec<Library>,
+    /// Where the copies of the home page are kept.
+    pub home_copy: std::path::PathBuf,
     pub cmds: Vec<Cmd>,
     pub fetches: Fetches,
     /// A phone's sign-in is on its way.
@@ -366,6 +368,11 @@ pub trait Page: Any {
     /// False while the page only shows that it is loading.
     fn ready(&self) -> bool {
         true
+    }
+
+    /// What is on screen came from the card: the server has not answered yet.
+    fn from_card(&self) -> bool {
+        false
     }
 
     /// Set on the root pages: the top bar goes with them.
@@ -618,7 +625,7 @@ impl App {
                 self.on_page(id, |page, cx| done(page, cx, data));
             }
             Err(e) => {
-                let shown = self.shows_failures();
+                let (shows, waited) = (self.shows_failures(), self.waited());
                 let Some(entry) = self.nav.get_mut(id) else { return };
                 if matches!(e, Error::SignedOut) {
                     return self.cx.cmds.push(Cmd::SignIn);
@@ -643,13 +650,21 @@ impl App {
                     Error::Status(429) => app::RETRY * 30,
                     _ => app::RETRY * 5,
                 };
+                // A copy from the card stays on screen, and the server is awaited as behind the logo.
+                let copy = entry.page.from_card();
+                let shown = if copy { waited } else { shows };
                 let delay = next_try(delay, &mut entry.tries, shown);
                 // The network comes a few seconds after the app: the boot logo waits for it.
                 if shown {
                     let page = matches!(e, Error::SignInPage);
-                    // What the last check said stands until this one answers.
-                    let kind = notice(page && entry.failure == Failure::SignIn);
-                    let first = std::mem::replace(&mut entry.failure, kind) == Failure::None;
+                    let first = if copy {
+                        entry.tries == 1
+                    } else {
+                        // What the last check said stands until this one answers.
+                        let first = entry.failure == Failure::None;
+                        entry.set_failure(notice(page && entry.failure == Failure::SignIn));
+                        first
+                    };
                     self.check_network(id, first, page);
                 }
                 self.retry_later(id, delay);
@@ -693,6 +708,7 @@ impl Cx {
             draft: None,
             running: false,
             libraries: Vec::new(),
+            home_copy: dir.join("home"),
             cmds: Vec::new(),
             fetches: Default::default(),
             signing_in: false,
