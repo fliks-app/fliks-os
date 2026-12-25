@@ -27,7 +27,7 @@ export enum Title {
     web-page, disk, disk-writable, disk-eject, network-folder, share-add, share-type, share-accept, share-remove, share-host, share-path, share-user, share-password, server-delete, admin-name, server-sees,
     // One block per settings section: add under its own comment.
     // picture
-    resolution, automatic, match-rate, hdr, reduce-motion, keep-picture, manual,
+    resolution, automatic, match-rate, hdr, reduce-motion, contrast, keep-picture, manual,
     // sound
     tv-screen, speakers, sound-auto, stereo, surround, passthrough, night, voices, level, connect-headset,
     // playback
@@ -140,6 +140,7 @@ export global TitleText {
             : title == Title.match-rate ? @tr("Match the film's frame rate")
             : title == Title.hdr ? "HDR"
             : title == Title.reduce-motion ? @tr("Reduce motion")
+            : title == Title.contrast ? @tr("High contrast")
             : title == Title.keep-picture ? @tr("Does the picture look right?")
             : title == Title.manual ? @tr("Manual")
             // sound
@@ -258,6 +259,7 @@ export global RowHint {
         return title == Title.match-rate ? @tr("Smoother movement. The screen may go black for a moment at the start")
             : title == Title.hdr ? @tr("More light and contrast in HDR films")
             : title == Title.reduce-motion ? @tr("Fewer fades and zooms in the menus")
+            : title == Title.contrast ? @tr("Brighter text, thicker selection")
             : title == Title.speakers ? @tr("To match your speakers")
             : title == Title.passthrough ? @tr("Sent as they are to the TV or amplifier, which then sets the volume")
             : title == Title.night ? @tr("Less difference between voices and explosions")

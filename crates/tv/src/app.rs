@@ -170,7 +170,7 @@ pub fn start(
         sound: Default::default(),
         phone: None,
     };
-    cx.apply_motion();
+    cx.apply_look();
     let volume = Volume::new();
     let standby = standby::Standby::start(cx.sys.as_ref());
     let mut app = App {

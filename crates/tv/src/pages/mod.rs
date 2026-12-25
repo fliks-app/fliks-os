@@ -87,7 +87,7 @@ use crate::first_start::Step;
 use crate::images::{Images, Spec};
 use crate::prefs::Prefs;
 use crate::system::System;
-use crate::{AppWindow, Failure, Message, Motion, RemoteKey, Screen};
+use crate::{AppWindow, Failure, Message, Motion, RemoteKey, Screen, Theme};
 
 /// Where the top bar leads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -491,12 +491,13 @@ impl Cx {
         self.run(move || work(&client), done);
     }
 
-    pub fn apply_motion(&self) {
+    pub fn apply_look(&self) {
         let calm = self.sys.abilities().calm || self.prefs.settings.reduce_motion;
         let still = self.sys.abilities().calm;
         self.window.upgrade().iter().for_each(|w| {
             w.global::<Motion>().set_calm(calm);
             w.global::<Motion>().set_still(still);
+            w.global::<Theme>().set_contrast(self.prefs.settings.contrast);
         });
         self.screen.iter().for_each(|s| s.set_calm(calm));
     }

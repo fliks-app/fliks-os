@@ -46,6 +46,8 @@ pub struct Settings {
     pub hdr: Option<u64>,
     /// Movements off, for those they make sick; a weak board has them off anyway.
     pub reduce_motion: bool,
+    /// Brighter text and a thicker focus ring.
+    pub contrast: bool,
     /// What a newer version wrote, kept for when it comes back.
     #[serde(flatten)]
     pub other: serde_json::Map<String, Value>,

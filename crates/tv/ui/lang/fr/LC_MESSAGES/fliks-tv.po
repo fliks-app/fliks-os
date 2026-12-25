@@ -1938,3 +1938,9 @@ msgstr "Déjà dans Fliks"
 
 msgid "Not in your library yet"
 msgstr "Pas encore chez vous"
+
+msgid "High contrast"
+msgstr "Contraste renforcé"
+
+msgid "Brighter text, thicker selection"
+msgstr "Textes plus clairs, sélection plus épaisse"

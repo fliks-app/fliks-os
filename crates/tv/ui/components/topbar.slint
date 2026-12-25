@@ -11,7 +11,7 @@ component Choice {
     // One of its neighbours has the focus.
     in property <bool> passed-over;
     in property <float> seen: 1;
-    private property <float> strength: focused ? 1 : passed-over ? 0.4 : selected ? 0.85 : 0.5;
+    private property <float> strength: max(focused ? 1 : passed-over ? 0.4 : selected ? 0.85 : 0.5, Theme.floor);
     animate strength { duration: Motion.quick; easing: Motion.enter; }
     opacity: strength * seen;
     transform-scale: focused ? 1.18 : 1;

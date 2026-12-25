@@ -43,8 +43,8 @@ component SongRow inherits Rectangle {
     in property <Song> data;
     // Each song shows the cover of its album instead of its number.
     in property <bool> covers;
-    private property <color> ink: data.focused ? Theme.bg : data.now ? Theme.playing : data.missing ? Theme.track : Theme.tx;
-    private property <color> soft: data.focused ? Theme.s2 : data.missing ? Theme.track : Theme.mu;
+    private property <color> ink: data.focused ? Theme.bg : data.now ? Theme.playing : data.missing ? Theme.disabled : Theme.tx;
+    private property <color> soft: data.focused ? Theme.s2 : data.missing ? Theme.disabled : Theme.mu;
     private property <length> left: covers ? 104px : 92px;
     opacity: data.shown ? 1 : 0;
     visible: self.opacity > 0;
