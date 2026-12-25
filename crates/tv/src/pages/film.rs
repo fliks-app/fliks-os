@@ -169,6 +169,10 @@ impl Page for FilmPage {
         self.playable()
     }
 
+    fn likely_file(&self, target: Target) -> Option<i64> {
+        self.state.media.only_file(None).filter(|_| target.media == self.state.media.id)
+    }
+
     fn key(&mut self, key: Key, cx: &mut Cx) {
         let armed = self.armed.take();
         self.state.asked = None;

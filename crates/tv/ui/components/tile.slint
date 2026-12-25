@@ -6,6 +6,8 @@ import { Label, Progress, FocusRing } from "basics.slint";
 export struct Card {
     title: string, image: image, loaded: bool, wide: image, open: bool, logo: image,
     progress: float, watched: bool, x: length, row: int, shown: bool, focused: bool,
+    // Of one episode, in a playlist.
+    season: int, episode: int,
 }
 
 // A picture with its focus ring; the corners are already rounded in the pixels.

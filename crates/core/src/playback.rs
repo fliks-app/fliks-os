@@ -371,6 +371,10 @@ pub struct Request {
     pub status: Status,
     /// [`Info::kept`] of the session this one takes over.
     pub kept: Option<f64>,
+    /// The file the caller expects to play: its token is asked beside the title.
+    pub likely_file: Option<i64>,
+    /// Whether a playlist goes on after this; `None` leaves it to the show's episodes.
+    pub queued: Option<bool>,
 }
 
 /// What the heartbeat tells the apps that drive this device, besides the playback.
@@ -862,6 +866,18 @@ fn refusal(status: u16, body: &[u8]) -> PlaybackError {
     }
 }
 
+/// The token that reads `file`, as an address holds it.
+fn stream_token(client: &Client, turn: u64, file: i64) -> Result<String, PlaybackError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Token {
+        stream_token: String,
+    }
+    let body = json!({"mediaFileId": file});
+    let token: Token = request(client, turn, "POST", "/api/auth/stream-token", Some(&body))?;
+    Ok(encode(&token.stream_token))
+}
+
 fn request<T: DeserializeOwned>(client: &Client, turn: u64, method: &str, path: &str, body: Option<&Value>) -> Result<T, PlaybackError> {
     let (status, bytes) = client.exchange(turn, method, path, body)?;
     if !(200..300).contains(&status) {
@@ -902,6 +918,8 @@ struct Machine {
     load: u64,
     file_id: i64,
     token: String,
+    /// The file `token` was just asked for, ahead of its use.
+    authorized: Option<i64>,
     sid: Option<String>,
     info: Info,
     queue: Value,
@@ -950,6 +968,7 @@ impl Machine {
             load: 0,
             file_id: 0,
             token: String::new(),
+            authorized: None,
             sid: None,
             info: Info::default(),
             queue: Value::Null,
@@ -990,11 +1009,14 @@ impl Machine {
         let media = self.request.media_id;
         let resume = self.request.start_at.is_none().then(|| self.ask_resume_place());
         let (client, turn) = (self.client.clone(), self.turn);
-        let (title, rows) = std::thread::scope(|s| {
+        let likely = self.request.file_id.or(self.request.likely_file);
+        let (title, rows, token) = std::thread::scope(|s| {
             let path = format!("/api/media/{media}/subtitles");
             let client = &client;
             let rows = s.spawn(move || request::<List<SubtitleRow>>(client, turn, "GET", &path, None));
-            (request::<Title>(client, turn, "GET", &format!("/api/media/{media}"), None), rows.join())
+            let token = likely.map(|file| s.spawn(move || stream_token(client, turn, file)));
+            let title = request::<Title>(client, turn, "GET", &format!("/api/media/{media}"), None);
+            (title, rows.join(), token.and_then(|t| t.join().ok()))
         });
         let title = title?;
         let (place, watched) = resume.and_then(|r| r.recv_timeout(GRACE).ok()).unwrap_or_default();
@@ -1004,6 +1026,12 @@ impl Machine {
         let named = files.clone().find(|f| Some(f.id) == self.request.file_id.or(watched));
         let file = named.or_else(|| files.next()).ok_or(PlaybackError::FileMissing)?;
         self.file_id = file.id;
+        // A wrong guess or a refusal: the token is asked again in its turn, and says why.
+        if likely == Some(file.id)
+            && let Some(Ok(token)) = token
+        {
+            (self.token, self.authorized) = (token, likely);
+        }
         // A title still plays when its subtitle list cannot be read.
         let rows = rows.ok().and_then(|r| r.ok()).map(|l| l.0).unwrap_or_default();
         let no_streams = StreamInfo::default();
@@ -1079,14 +1107,7 @@ impl Machine {
     }
 
     fn authorize(&mut self) -> Result<(), PlaybackError> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Token {
-            stream_token: String,
-        }
-        let body = json!({"mediaFileId": self.file_id});
-        let token: Token = request(&self.client, self.turn, "POST", "/api/auth/stream-token", Some(&body))?;
-        self.token = encode(&token.stream_token);
+        self.token = stream_token(&self.client, self.turn, self.file_id)?;
         Ok(())
     }
 
@@ -1102,7 +1123,10 @@ impl Machine {
     }
 
     fn open_title(&mut self, start_at: Option<f64>) -> Result<Answer, PlaybackError> {
-        self.authorize()?;
+        // Reopenings ask a fresh one.
+        if self.authorized.take() != Some(self.file_id) {
+            self.authorize()?;
+        }
         let mut burn = self.subtitle().filter(|s| s.needs_burn_in(true)).map(|s| s.id);
         let answer = loop {
             let mut path = format!("/api/stream/{}/playback-info?token={}", self.file_id, self.token);
@@ -1412,7 +1436,7 @@ impl Machine {
             "audioTrackIndex": self.info.audio_index,
             "subtitleId": self.subtitle().map(Subtitle::key),
             "qualities": qualities,
-            "hasNext": self.info.next.is_some() || queued,
+            "hasNext": self.request.queued.unwrap_or(self.info.next.is_some() || queued),
             "playbackRate": self.rate,
             "supportsVolume": !volume_fixed,
             "volume": f64::from(*volume) / 100.0,

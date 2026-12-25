@@ -200,6 +200,9 @@ pub struct Playlist {
     pub item_count: usize,
     #[serde(default, deserialize_with = "lossy")]
     pub posters: Vec<String>,
+    /// Its films follow one another by themselves.
+    #[serde(default)]
+    pub auto_play: bool,
 }
 
 impl Playlist {

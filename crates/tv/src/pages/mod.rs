@@ -40,6 +40,7 @@ mod who;
 
 use std::any::Any;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
@@ -126,6 +127,8 @@ pub enum Cmd {
     Home,
     ChangeServer,
     Play(player::Target),
+    /// `Play` of the item at this place of a playlist.
+    PlayList(Rc<player::Queue>, usize),
     /// Starts music and shows it; `None` when there is nothing to play.
     Listen(Option<Queue>),
     /// `Listen`, for a press on a song rather than on Play or Shuffle.
@@ -374,6 +377,11 @@ pub trait Page: Any {
     fn load(&mut self, _cx: &mut Cx) {}
 
     fn key(&mut self, key: Key, cx: &mut Cx);
+
+    /// The file playing `target` would read, when the page holds it already.
+    fn likely_file(&self, _target: player::Target) -> Option<i64> {
+        None
+    }
 
     /// Whether the play button starts something here: it does so before it resumes a paused music.
     fn plays(&self) -> bool {

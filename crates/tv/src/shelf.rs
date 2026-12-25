@@ -124,6 +124,7 @@ impl Shelf {
                 row: 0,
                 shown: true,
                 focused,
+                ..Card::default()
             });
             x += PITCH + if open { OPEN - WIDTH } else { 0.0 };
         }
