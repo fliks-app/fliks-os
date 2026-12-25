@@ -185,6 +185,15 @@ pub fn open(boxed: bool) -> Arc<dyn System> {
     }
 }
 
+/// Notes a device that sent a button; true the first time. A headset may share its id with the TV's silent remote.
+pub fn hear(heard: &mut Vec<DeviceId>, device: DeviceId, headset: bool) -> bool {
+    let new = !headset && !heard.contains(&device);
+    if new {
+        heard.push(device);
+    }
+    new
+}
+
 /// The ways to control the box that work now: Bluetooth addresses, or the name of any other device.
 pub fn controls(devices: &[bt::Device], inputs: &[input::Device], heard: &[DeviceId]) -> Vec<String> {
     let mut all: Vec<String> = devices.iter().filter(|d| d.ready && d.kind.is_control()).map(|d| d.address.clone()).collect();
@@ -201,6 +210,26 @@ pub fn controls(devices: &[bt::Device], inputs: &[input::Device], heard: &[Devic
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_headset_press_does_not_speak_for_the_tv_remote() {
+        let id = DeviceId { vendor: 0, product: 0 };
+        let tv = input::Device {
+            node: "/dev/input/event0".into(),
+            name: "TV".into(),
+            id,
+            address: String::new(),
+            cec: true,
+            navigates: true,
+            headset: false,
+            gamepad: false,
+        };
+        let mut heard = Vec::new();
+        assert!(!hear(&mut heard, id, true));
+        assert!(controls(&[], std::slice::from_ref(&tv), &heard).is_empty());
+        assert!(hear(&mut heard, id, false) && !hear(&mut heard, id, false));
+        assert_eq!(controls(&[], &[tv], &heard), ["TV"]);
+    }
 
     #[test]
     fn a_silent_tv_remote_is_not_a_way_to_control() {
