@@ -354,8 +354,10 @@ mod tests {
         cleanup(&c);
     }
 
+    type Shared<T> = Arc<Mutex<T>>;
+
     /// A server that holds `commands` for `hold`, then says what `then` holds; with what it was asked.
-    fn holding(hold: Duration, then: &'static str) -> (String, Arc<Mutex<Vec<String>>>, Arc<Mutex<u16>>) {
+    fn holding(hold: Duration, then: &'static str) -> (String, Shared<Vec<String>>, Shared<u16>) {
         let (log, status) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(200)));
         let (seen, answers) = (log.clone(), status.clone());
         let base = serve(move |target, _, _| {
