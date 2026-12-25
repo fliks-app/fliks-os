@@ -99,14 +99,18 @@ pub struct SubtitleStyle {
     pub size: usize,
     pub color: usize,
     pub background: usize,
+    /// In the order of [`EDGES`].
+    pub edge: usize,
     /// Percent of the picture under the text.
     pub margin: u32,
+    /// Percent of the picture over text placed at the top.
+    pub top: u32,
 }
 
 impl Default for SubtitleStyle {
     /// The web client's on a TV.
     fn default() -> Self {
-        Self { size: 4, color: 0, background: 0, margin: 5 }
+        Self { size: 4, color: 0, background: 0, edge: 1, margin: 5, top: 5 }
     }
 }
 
@@ -114,6 +118,13 @@ pub const SIZES: [f32; 7] = [0.7, 0.85, 1.0, 1.15, 1.3, 1.6, 1.9];
 pub const COLORS: [&str; 4] = ["#FFFFFF", "#FFFF00", "#00FF00", "#00FFFF"];
 pub const BACKGROUNDS: [&str; 3] = ["", "#80000000", "#E6000000"];
 pub const MARGIN_MAX: u32 = 20;
+pub const TOP_MAX: u32 = 15;
+
+/// None, drop shadow, outline, raised: the desktop client's outline size, outline colour, shadow offset and blur.
+pub const EDGES: [(&str, &str, &str, &str); 4] =
+    [("0", "#AA000000", "0", "0"), ("0.5", "#AA000000", "0", "1"), ("3", "#FF000000", "0", "0"), ("1", "#FF000000", "1", "0")];
+/// The place of the raised edge, whose shadow is black.
+const RAISED: usize = 3;
 
 impl SubtitleStyle {
     /// The desktop client's mpv properties, sticky: every one is restated. `sub-scale` stays at 1, as it
@@ -121,16 +132,33 @@ impl SubtitleStyle {
     pub fn properties(&self) -> Vec<(&'static str, String)> {
         let boxed = BACKGROUNDS.get(self.background).filter(|b| !b.is_empty());
         let color = COLORS.get(self.color).unwrap_or(&COLORS[0]);
+        let (outline, outline_color, shadow, blur) = EDGES.get(self.edge).unwrap_or(&EDGES[1]);
+        // mpv has one colour for the box and the shadow (`sub-shadow-color` is its alias).
+        let back = boxed.map_or(if self.edge == RAISED { "#FF000000" } else { "#00000000" }, |b| b);
         vec![
             ("sub-font-size", (26.0 * SIZES.get(self.size).unwrap_or(&1.0)).round().to_string()),
             ("sub-color", (*color).into()),
             ("sub-border-style", if boxed.is_some() { "background-box" } else { "outline-and-shadow" }.into()),
-            ("sub-back-color", boxed.map_or("#00000000", |b| b).into()),
-            ("sub-outline-size", "0.5".into()),
-            ("sub-outline-color", "#AA000000".into()),
-            ("sub-shadow-offset", "0".into()),
-            ("sub-blur", "1".into()),
+            ("sub-back-color", back.into()),
+            ("sub-outline-size", (*outline).into()),
+            ("sub-outline-color", (*outline_color).into()),
+            ("sub-shadow-offset", (*shadow).into()),
+            ("sub-blur", (*blur).into()),
+            ("sub-margin-y", self.margin_y().to_string()),
         ]
+    }
+
+    /// mpv's inset of both edges, in 720p pixels: 34, its default, at the default 5 %.
+    fn margin_y(&self) -> u32 {
+        (self.top.min(TOP_MAX) * 36 / 5).saturating_sub(2)
+    }
+
+    /// mpv's `sub-pos`: 100 is where the subtitle's author put it. It takes back what the top adds under the text.
+    pub fn sub_pos(&self, plain: bool) -> u32 {
+        if !plain {
+            return 100;
+        }
+        (95 + self.top.min(TOP_MAX)).saturating_sub(self.margin.min(MARGIN_MAX))
     }
 }
 
@@ -271,10 +299,29 @@ mod tests {
         let settings: Settings = serde_json::from_str(r#"{"volume":50}"#).unwrap();
         assert_eq!(settings.playback.subtitles, SubtitleStyle::default());
         let style = SubtitleStyle { background: 1, margin: 10, ..Default::default() };
+        let older: SubtitleStyle = serde_json::from_str(r#"{"size":4,"color":0,"background":0,"margin":5}"#).unwrap();
+        assert_eq!(older, SubtitleStyle::default(), "the look of before the edge and the top");
         let props = style.properties();
         assert!(props.contains(&("sub-font-size", "34".into())));
         assert!(!props.iter().any(|p| p.0 == "sub-scale" || p.0 == "sub-pos"));
         assert!(props.contains(&("sub-border-style", "background-box".into())));
+    }
+
+    #[test]
+    fn the_edge_and_the_margins_say_what_mpv_is_told() {
+        let prop = |style: SubtitleStyle, name| style.properties().into_iter().find(|p| p.0 == name).map(|p| p.1);
+        let base = SubtitleStyle::default();
+        // What a file without these had: mpv's own margin, raised by the height.
+        assert_eq!((prop(base, "sub-margin-y").as_deref(), base.sub_pos(true)), (Some("34"), 95));
+        assert_eq!((base.sub_pos(false), SubtitleStyle { margin: 10, ..base }.sub_pos(true)), (100, 90));
+        // The top moves the other edge only: the text placed at the bottom stays.
+        let low = SubtitleStyle { top: 15, ..base };
+        assert_eq!((prop(low, "sub-margin-y").as_deref(), low.sub_pos(true)), (Some("106"), 105));
+        assert_eq!(prop(SubtitleStyle { top: 0, ..base }, "sub-margin-y").as_deref(), Some("0"));
+        let raised = SubtitleStyle { edge: 3, ..base };
+        assert_eq!(prop(raised, "sub-shadow-offset").as_deref(), Some("1"));
+        assert_eq!(prop(raised, "sub-back-color").as_deref(), Some("#FF000000"), "a black shadow");
+        assert_eq!(prop(SubtitleStyle { background: 1, ..raised }, "sub-back-color").as_deref(), Some("#80000000"), "the box");
     }
 
     #[test]

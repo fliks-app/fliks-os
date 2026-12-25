@@ -81,8 +81,8 @@ const CREDITS: f64 = 10.0;
 /// More than this after the credits is a scene, not the end of them.
 const SCENE: f64 = 30.0;
 
-pub const SPEEDS: [f64; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
-const NORMAL: usize = 3;
+pub const SPEEDS: [f64; 7] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+const NORMAL: usize = 2;
 
 /// How often the statistics are read.
 const STATS: Duration = Duration::from_secs(1);
@@ -895,9 +895,18 @@ fn picked(info: &Info, row: usize) -> Option<Option<usize>> {
     index.is_none_or(|i| i < info.subtitles.len()).then_some(index)
 }
 
-/// The first of the look rows (size, colour, background, height), for a track they apply to.
+/// The first of the look rows (size, colour, edge, background, height, top), for a track they apply to.
 fn look_row(info: &Info) -> Option<usize> {
     info.plain_subtitle().then(|| info.subtitles.len() + 2)
+}
+
+/// A margin after a press; OK goes round.
+fn stepped(margin: u32, max: u32, way: Option<i32>) -> u32 {
+    match way {
+        Some(way) => raised(margin, way, max),
+        None if margin >= max => 0,
+        None => raised(margin, 1, max),
+    }
 }
 
 /// What a key on a row of a setting asks of the app; `way` is Left or Right, `None` is OK.
@@ -913,14 +922,10 @@ fn comfort(info: &Info, style: SubtitleStyle, menu: Menu, row: usize, way: Optio
     match row.checked_sub(look_row(info).filter(|_| menu == Menu::Subtitles)?)? {
         0 => next.size = step(style.size, prefs::SIZES.len()),
         1 => next.color = step(style.color, prefs::COLORS.len()),
-        2 => next.background = step(style.background, prefs::BACKGROUNDS.len()),
-        3 => {
-            next.margin = match way {
-                Some(way) => raised(style.margin, way),
-                None if style.margin >= prefs::MARGIN_MAX => 0,
-                None => raised(style.margin, 1),
-            }
-        }
+        2 => next.edge = step(style.edge, prefs::EDGES.len()),
+        3 => next.background = step(style.background, prefs::BACKGROUNDS.len()),
+        4 => next.margin = stepped(style.margin, prefs::MARGIN_MAX, way),
+        5 => next.top = stepped(style.top, prefs::TOP_MAX, way),
         _ => return None,
     }
     (next != style).then_some(Leave::Subtitles(next))
@@ -965,10 +970,13 @@ mod tests {
         assert_eq!((size(4, Some(1)), size(4, Some(-1))), (Some(5), Some(3)));
         assert_eq!((size(6, Some(1)), size(6, None)), (None, Some(0)), "arrows stop, OK goes round");
         assert_eq!(pressed(&text, style, 1, Some(1)).map(|s| s.color), Some(1));
-        assert_eq!(pressed(&text, style, 2, None).map(|s| s.background), Some(1));
-        let height = |margin, way| pressed(&text, SubtitleStyle { margin, ..style }, 3, way).map(|s| s.margin);
+        assert_eq!(pressed(&text, style, 2, None).map(|s| s.edge), Some(2));
+        assert_eq!(pressed(&text, style, 3, None).map(|s| s.background), Some(1));
+        let height = |margin, way| pressed(&text, SubtitleStyle { margin, ..style }, 4, way).map(|s| s.margin);
         assert_eq!((height(5, Some(1)), height(0, Some(-1)), height(20, None)), (Some(10), None, Some(0)));
-        assert_eq!(pressed(&text, style, 4, None), None, "no such row");
+        let top = |at, way| pressed(&text, SubtitleStyle { top: at, ..style }, 5, way).map(|s| s.top);
+        assert_eq!((top(5, Some(1)), top(15, Some(1)), top(15, None)), (Some(10), None, Some(0)));
+        assert_eq!(pressed(&text, style, 6, None), None, "no such row");
         assert_eq!(look_row(&with(Subtitle { image: true, ..Subtitle::default() })), None, "a picture has its own look");
     }
 

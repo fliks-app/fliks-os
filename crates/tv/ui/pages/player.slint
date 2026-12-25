@@ -53,6 +53,8 @@ export global PlayerData {
     in property <[PlayerChoice]> settings;
     in property <int> menu-visible;
     in-out property <int> menu-first;
+    in property <int> settings-visible;
+    in-out property <int> settings-first;
     in property <int> menu-row;
     in property <bool> skip;
     in property <int> next-in: -1;
@@ -100,6 +102,7 @@ global Format {
             : c.kind == 9 ? TitleText.of(Title.night, "")
             : c.kind == 12 ? TitleText.of(Title.sub-color, "") : c.kind == 13 ? TitleText.of(Title.sub-background, "")
             : c.kind == 14 ? TitleText.of(Title.sub-height, "") : c.kind == 15 ? TitleText.of(Title.voices, "")
+            : c.kind == 16 ? TitleText.of(Title.sub-edge, "") : c.kind == 17 ? TitleText.of(Title.sub-top, "")
             : c.off ? @tr("Off") : c.automatic ? @tr("Automatic") : c.label != "" ? c.label + (c.eco ? " · " + @tr("Slow connection") : "")
             : Format.language(c.language) + Format.channels(c.channels) + Format.flags(c.flags);
     }
@@ -294,11 +297,11 @@ component ChoiceRow inherits RowView {
         check: choice.current,
         focused: PlayerData.menu-row == root.at,
         text: Format.choice(choice) + (choice.title != "" && choice.label == "" && !choice.off ? " · " + choice.title : ""),
-        stepper: choice.kind == 1 || choice.kind == 7 || choice.kind == 8 || (choice.kind >= 12 && choice.kind <= 14),
+        stepper: choice.kind == 1 || choice.kind == 7 || choice.kind == 8 || (choice.kind >= 12 && choice.kind <= 14) || choice.kind >= 16,
         value: choice.value,
         switch: choice.kind == 9 || choice.kind == 15,
         on: choice.flags == 1,
-        value-text: choice.kind == 1 ? Format.seconds(choice.channels) : choice.kind == 7 || choice.kind == 14 ? choice.label : "",
+        value-text: choice.kind == 1 ? Format.seconds(choice.channels) : choice.kind == 7 || choice.kind == 14 || choice.kind == 17 ? choice.label : "",
     };
 }
 
@@ -314,7 +317,8 @@ component Choices inherits Rectangle {
     // Closer rows, so that the panel ends above the subtitle being styled.
     in property <bool> tight;
     private property <length> pitch: root.tight ? 72px : 80px;
-    private property <length> settings-y: self.height - 120px - 72px - (PlayerData.settings.length - 1) * root.pitch;
+    private property <length> settings-height: 72px + (PlayerData.settings-visible - 1) * root.pitch;
+    private property <length> settings-y: self.height - 120px - settings-height;
     // Grouped, the list ends halfway down the next track, which shows there are more.
     private property <length> list-height: PlayerData.menu-visible * root.pitch + (root.grouped ? 36px : -8px);
     background: Theme.s1;
@@ -380,12 +384,32 @@ component Choices inherits Rectangle {
             width: parent.width - 60px;
             head: Head.adjustments;
         }
-        for row[i] in PlayerData.settings: ChoiceRow {
+        if PlayerData.settings-first + PlayerData.settings-visible < PlayerData.settings.length: Icon {
+            x: parent.width - 66px;
+            y: root.settings-y - 44px;
+            size: 34px;
+            colorize: Theme.mu;
+            source: @image-url("../icons/chevron-down.svg");
+        }
+        Rectangle {
             x: 0;
-            y: root.settings-y + i * root.pitch;
+            y: root.settings-y;
             width: parent.width;
-            choice: row;
-            at: PlayerData.rows.length + i;
+            height: root.settings-height;
+            clip: true;
+            Rectangle {
+                x: 0;
+                y: -PlayerData.settings-first * root.pitch;
+                height: 0;
+                animate y { duration: Motion.base; easing: Motion.enter; }
+                for row[i] in PlayerData.settings: ChoiceRow {
+                    x: 0;
+                    y: i * root.pitch;
+                    width: parent.width;
+                    choice: row;
+                    at: PlayerData.rows.length + i;
+                }
+            }
         }
     }
 }
