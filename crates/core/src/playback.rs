@@ -1007,7 +1007,8 @@ impl Machine {
             return Ok(());
         }
         let media = self.request.media_id;
-        let resume = self.request.start_at.is_none().then(|| self.ask_resume_place());
+        // Also from the beginning: the version last watched stays.
+        let resume = (self.request.start_at.is_none() || self.request.file_id.is_none()).then(|| self.ask_resume_place());
         let (client, turn) = (self.client.clone(), self.turn);
         let likely = self.request.file_id.or(self.request.likely_file);
         let (title, rows, token) = std::thread::scope(|s| {
@@ -1020,7 +1021,7 @@ impl Machine {
         });
         let title = title?;
         let (place, watched) = resume.and_then(|r| r.recv_timeout(GRACE).ok()).unwrap_or_default();
-        self.kept = place.or(self.kept);
+        self.kept = place.filter(|_| self.request.start_at.is_none()).or(self.kept);
         let mut files = title.files.0.iter().filter(|f| f.episode_id == self.request.episode_id);
         // A title reopens on the version last watched, unless another was asked for.
         let named = files.clone().find(|f| Some(f.id) == self.request.file_id.or(watched));
