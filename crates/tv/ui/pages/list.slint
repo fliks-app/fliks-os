@@ -40,7 +40,8 @@ export component ListPage inherits Rectangle {
         horizontal-alignment: center;
         color: Theme.mu;
         overflow: elide;
-        text: ListData.subtitle;
+        // The lists of a request say that a pick sends it.
+        text: ListData.title == Title.library || ListData.title == Title.seasons ? @tr("Request “{}”", ListData.subtitle) : ListData.subtitle;
     }
     Sheet {
         x: 368px;

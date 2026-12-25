@@ -37,6 +37,11 @@ impl ChoicePage {
         Self { subtitle, ..self }
     }
 
+    /// The row in focus.
+    pub fn current(&self) -> Option<usize> {
+        self.cursor.current().copied()
+    }
+
     /// A line under the list.
     pub fn with_note(self, note: Note) -> Self {
         Self { note, ..self }
@@ -62,6 +67,8 @@ impl Page for ChoicePage {
         let mut sheet = Sheet::new(ListView::WIDTH);
         let focus = self.cursor.current().copied().filter(|_| cx.focused);
         sheet.list(self.options.clone(), focus, 6, &mut self.offset);
-        self.view.draw(window, Head { title: self.title, subtitle: &self.subtitle, note: self.note, ..Head::default() }, sheet);
+        // A list still to fill: its note is in the middle.
+        let empty = self.options.is_empty();
+        self.view.draw(window, Head { title: self.title, subtitle: &self.subtitle, note: self.note, empty, ..Head::default() }, sheet);
     }
 }

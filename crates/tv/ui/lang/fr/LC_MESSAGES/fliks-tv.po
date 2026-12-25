@@ -58,8 +58,8 @@ msgstr "Film, série ou musique"
 msgid "No results"
 msgstr "Aucun résultat"
 
-msgid "Example: 192.168.1.10:3000"
-msgstr "Exemple : 192.168.1.10:3000"
+msgid "Example: 192.168.1.10:4848"
+msgstr "Exemple : 192.168.1.10:4848"
 
 msgid "Searching…"
 msgstr "Recherche…"
@@ -1926,8 +1926,11 @@ msgstr "Déjà demandé"
 msgid "Request limit reached"
 msgstr "Limite de demandes atteinte"
 
-msgid "Already in Fliks"
-msgstr "Déjà dans Fliks"
+msgid "In Fliks"
+msgstr "Dans Fliks"
+
+msgid "Requested"
+msgstr "Demandé"
 
 msgid "Other titles"
 msgstr "Autres titres"
@@ -1982,3 +1985,6 @@ msgstr "Toutes les saisons ({})"
 
 msgid "Added"
 msgstr "Ajouté"
+
+msgid "Request “{}”"
+msgstr "Demander « {} »"

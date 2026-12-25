@@ -1,12 +1,17 @@
 //! Titles the server knows outside the library, and asking for one.
 
+use std::time::{Duration, Instant};
+
 use fliks_core::api::{Client, Error, encode};
+use fliks_core::focus::Key;
 use fliks_core::models::{Kind, List};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Cmd, report};
-use crate::{Message, Standing};
+use super::choice::ChoicePage;
+use super::{Cmd, Cx, Page, report};
+use crate::sheet::row;
+use crate::{AppWindow, Message, Note, Row, Screen, Standing, Title};
 
 /// Under this many titles in the library, search also looks elsewhere.
 pub const FEW: usize = 4;
@@ -19,7 +24,7 @@ pub struct Hit {
     external_id: String,
     pub media_type: Kind,
     pub title: String,
-    year: Option<i64>,
+    pub year: Option<i64>,
     pub poster_url: Option<String>,
     pub existing_media_id: Option<i64>,
     state: Option<String>,
@@ -104,6 +109,75 @@ fn in_turn(films: Vec<Hit>, shows: Vec<Hit>) -> Vec<Hit> {
     let (mut films, mut shows) = (films.into_iter(), shows.into_iter());
     let pairs = std::iter::from_fn(|| Some((films.next(), shows.next())).filter(|p| p.0.is_some() || p.1.is_some()));
     pairs.flat_map(|p| [p.0, p.1]).flatten().filter(|h| h.standing().is_some()).take(MOST).collect()
+}
+
+/// What `SeasonsPage` answers with, besides the number of the first season.
+pub const ALL: usize = 0;
+pub const NO_CHOICE: usize = usize::MAX;
+/// An OK this soon after the list filled was aimed at the empty one.
+const SETTLE: Duration = Duration::from_millis(500);
+
+/// The first season or all of them, open before the seasons are known: the press shows at once.
+pub struct SeasonsPage {
+    hit: Hit,
+    list: ChoicePage,
+    /// The first season's number, and when the list filled.
+    filled: Option<(i64, Instant)>,
+}
+
+impl SeasonsPage {
+    pub fn new(hit: Hit) -> Self {
+        let list = ChoicePage::new(Title::Seasons, Vec::new()).with_subtitle(hit.named()).with_note(Note::PleaseWait);
+        Self { hit, list, filled: None }
+    }
+
+    /// `false` when there is nothing to pick.
+    fn fill(&mut self, numbers: &[i64], now: Instant) -> bool {
+        let [first, _, ..] = *numbers else { return false };
+        let all = Row { title: Title::AllSeasons, text: numbers.len().to_string().into(), ..row() };
+        let rows = vec![Row { title: Title::FirstSeason, ..row() }, all];
+        self.list = ChoicePage::new(Title::Seasons, rows).with_subtitle(self.hit.named());
+        self.filled = Some((first, now));
+        true
+    }
+
+    /// What OK picks: nothing before the list is there to be read.
+    fn pick(&self, now: Instant) -> Option<usize> {
+        let (first, _) = self.filled.filter(|f| now.saturating_duration_since(f.1) >= SETTLE)?;
+        Some(if self.list.current()? == 0 { usize::try_from(first).ok()? } else { ALL })
+    }
+}
+
+impl Page for SeasonsPage {
+    fn screen(&self) -> Screen {
+        Screen::List
+    }
+
+    fn load(&mut self, cx: &mut Cx) {
+        if self.filled.is_some() {
+            return;
+        }
+        let hit = self.hit.clone();
+        cx.fetch(
+            move |c| seasons(c, &hit),
+            |page: &mut Self, cx, numbers| {
+                if !page.fill(&numbers, Instant::now()) && cx.id == cx.top {
+                    cx.cmds.push(Cmd::Chosen(NO_CHOICE));
+                }
+            },
+        );
+    }
+
+    fn key(&mut self, key: Key, cx: &mut Cx) {
+        match key {
+            Key::Ok => cx.cmds.extend(self.pick(Instant::now()).map(Cmd::Chosen)),
+            _ => self.list.key(key, cx),
+        }
+    }
+
+    fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
+        self.list.render(window, cx);
+    }
 }
 
 /// `season` alone, or the whole title. No `monitorNewSeasons`: servers before 7.4.0 refuse it.
@@ -228,6 +302,20 @@ mod tests {
         let titled = |t: &str| hit(json!({"title": t}));
         let all = in_turn(vec![titled("a"), titled("c"), titled("d")], vec![titled("b")]);
         assert_eq!(all.iter().map(|h| h.title.as_str()).collect::<Vec<_>>(), ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn ok_on_the_seasons_waits_for_them_to_be_read() {
+        let mut cx = Cx::test();
+        let mut page = SeasonsPage::new(hit(json!({"mediaType": "series"})));
+        let shown = Instant::now();
+        assert_eq!(page.pick(shown + SETTLE), None, "not there yet");
+        assert!(!page.fill(&[1], shown), "one season: nothing to pick");
+        assert!(page.fill(&[2, 3], shown));
+        assert_eq!(page.pick(shown + SETTLE / 2), None);
+        assert_eq!(page.pick(shown + SETTLE), Some(2), "the first season there is");
+        page.key(Key::Down, &mut cx);
+        assert_eq!(page.pick(shown + SETTLE), Some(ALL));
     }
 
     #[test]
