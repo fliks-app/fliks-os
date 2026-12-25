@@ -39,11 +39,13 @@ struct Item {
     resume: Option<Resumed>,
     /// Of whoever proposed it: their name, then what they wrote.
     words: Option<String>,
+    /// Those proposals' ids, for "Remove".
+    proposals: Vec<i64>,
 }
 
 impl Item {
     fn new(media: Media) -> Self {
-        Self { media, resume: None, words: None }
+        Self { media, resume: None, words: None, proposals: Vec::new() }
     }
 
     /// What the title on top or the card's line lacks: the title's own answer is asked.
@@ -134,6 +136,14 @@ impl Part {
 
 const RECENT: &str = "/api/media/recently-added?mode=file&limit=20&excludeWatched=true";
 
+/// A title that can be taken off its row.
+#[derive(Debug, PartialEq)]
+enum Leaving {
+    Started(i64),
+    /// The proposals that put it there.
+    Proposed(Vec<i64>),
+}
+
 pub struct HomePage {
     /// The rows in their places, and what each holds once the server has answered for it.
     keys: Vec<RowKey>,
@@ -153,9 +163,11 @@ pub struct HomePage {
     answers: Arc<Answers>,
     asking: usize,
     whole: bool,
+    /// The account in use when the read was asked for.
+    turn: u64,
     follow: Follow,
-    /// The title asked about leaving "Continue watching".
-    leaving: Option<i64>,
+    /// What the dialog asks to take off its row.
+    leaving: Option<Leaving>,
     /// Why a row of this read is missing.
     unread: Option<Error>,
     /// Full records of "continue watching" titles, and those being asked for.
@@ -180,6 +192,7 @@ impl HomePage {
             restored: false,
             answers: Arc::default(),
             asking: 0,
+            turn: 0,
             whole: false,
             follow: Follow::default(),
             leaving: None,
@@ -284,7 +297,8 @@ impl HomePage {
 
     /// The page goes to the card once all of it has answered.
     fn keep(&self, cx: &Cx) {
-        if self.asking > 0 || !self.whole {
+        // Another account came while the answers did: they are not this one's.
+        if self.asking > 0 || !self.whole || cx.client.turn() != self.turn {
             return;
         }
         let Some(account) = home_copy::current(&cx.client) else { return };
@@ -293,13 +307,9 @@ impl HomePage {
         let pictures = top.into_iter().flat_map(|m| [m.fanart_url.clone(), m.logo_url.clone()]);
         let pictures: Vec<String> = pictures.chain(first.items.iter().take(SEEN).map(|i| i.media.poster_url.clone())).flatten().collect();
         let (answers, files, dir) = (self.answers.clone(), cx.images.downloaded(), cx.home_copy.clone());
-        let (client, turn) = (cx.client.clone(), cx.client.turn());
+        let (client, turn) = (cx.client.clone(), self.turn);
         std::thread::spawn(move || {
             std::thread::sleep(PICTURES_IN);
-            // Signed out or gone to another account meanwhile: nothing is written.
-            if client.turn() != turn {
-                return;
-            }
             let before = home_copy::read(&dir, &account).map(|(_, pictures)| pictures).unwrap_or_default();
             let mut kept = Vec::new();
             for url in pictures {
@@ -309,7 +319,8 @@ impl HomePage {
                 }
                 kept.extend(new.into_iter().map(|(size, bytes)| (url.clone(), size.to_string(), bytes)));
             }
-            if let Err(e) = home_copy::write(&dir, &account, &answers, &kept) {
+            let still = || home_copy::still(&client, turn, &account);
+            if let Err(e) = home_copy::write(&dir, &account, &answers, &kept, still) {
                 eprintln!("home copy not written: {e}");
             }
         });
@@ -417,8 +428,12 @@ impl HomePage {
     }
 
     /// The focused card of "Continue watching", which can leave that row.
-    fn removable(&self) -> Option<i64> {
-        self.item(self.at()).filter(|i| !self.on_top && i.resume.is_some()).map(|i| i.media.id)
+    fn removable(&self) -> Option<Leaving> {
+        let item = self.item(self.at()).filter(|_| !self.on_top)?;
+        if !item.proposals.is_empty() {
+            return Some(Leaving::Proposed(item.proposals.clone()));
+        }
+        item.resume.as_ref().map(|_| Leaving::Started(item.media.id))
     }
 
     /// The title on top is the first card.
@@ -483,7 +498,11 @@ impl Page for HomePage {
             let head = head(&Reader::Server(c, &answers))?;
             Ok((head, answers))
         };
-        let done = |page: &mut Self, cx: &mut Cx, (head, answers)| page.read(cx, head, answers);
+        let turn = cx.client.turn();
+        let done = move |page: &mut Self, cx: &mut Cx, (head, answers)| {
+            page.turn = turn;
+            page.read(cx, head, answers);
+        };
         // The copy is asked for as a page not there yet: tried again until the server answers.
         if self.loaded && !self.from_card { cx.extra(work, done) } else { cx.fetch(work, done) }
     }
@@ -509,14 +528,23 @@ impl Page for HomePage {
 
     fn menu(&mut self, cx: &mut Cx) -> bool {
         self.leaving = self.removable();
-        let asked = self.leaving.and(self.item(self.at()));
-        cx.cmds.extend(asked.map(|i| Cmd::AskUnresume { name: i.media.title.clone(), series: i.media.kind == Kind::Series }));
+        let asked = self.leaving.as_ref().zip(self.item(self.at()));
+        cx.cmds.extend(asked.map(|(leaving, i)| match leaving {
+            Leaving::Started(_) => Cmd::AskUnresume { name: i.media.title.clone(), series: i.media.kind == Kind::Series },
+            Leaving::Proposed(_) => Cmd::AskDismiss { name: i.media.title.clone() },
+        }));
         self.leaving.is_some()
     }
 
     fn chosen(&mut self, _index: usize, cx: &mut Cx) {
-        if let Some(id) = self.leaving.take() {
-            unresume(cx, id, |page: &mut Self, cx| page.load(cx));
+        match self.leaving.take() {
+            Some(Leaving::Started(id)) => unresume(cx, id, |page: &mut Self, cx| page.load(cx)),
+            // Proposed by several people: each proposal goes.
+            Some(Leaving::Proposed(ids)) => ids.into_iter().for_each(|id| {
+                let path = format!("/api/social/recommendations/{id}/dismiss");
+                cx.act("POST", path, serde_json::Value::Null, |page: &mut Self, cx| page.load(cx));
+            }),
+            None => {}
         }
     }
 
@@ -736,7 +764,7 @@ fn started(list: Vec<Entry>) -> Vec<Item> {
             seconds: i.position_seconds,
             told,
         };
-        Item { media, resume: Some(resume), words: None }
+        Item { resume: Some(resume), ..Item::new(media) }
     });
     started.collect()
 }
@@ -744,6 +772,8 @@ fn started(list: Vec<Entry>) -> Vec<Item> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Recommendation {
+    #[serde(default)]
+    id: i64,
     media_id: i64,
     #[serde(default)]
     media_type: Kind,
@@ -763,7 +793,8 @@ struct Sender {
 fn proposed(list: Vec<Recommendation>) -> (String, Vec<Item>) {
     let (mut names, mut items) = (Vec::<String>::new(), Vec::<Item>::new());
     for one in list.into_iter().filter(|r| r.media_type.supported()) {
-        if items.iter().any(|i| i.media.id == one.media_id) {
+        if let Some(item) = items.iter_mut().find(|i| i.media.id == one.media_id) {
+            item.proposals.push(one.id);
             continue;
         }
         let name = one.sender.username;
@@ -782,7 +813,7 @@ fn proposed(list: Vec<Recommendation>) -> (String, Vec<Item>) {
             fanart_url: one.fanart_url,
             ..Media::default()
         };
-        items.push(Item { words: Some(words), ..Item::new(media) });
+        items.push(Item { words: Some(words), proposals: vec![one.id], ..Item::new(media) });
     }
     (names.join(", "), items)
 }
@@ -859,7 +890,7 @@ mod tests {
         page.focus = Focus::new(&[1, 1], Vertical::Remember);
         assert_eq!(page.removable(), None, "the title on top keeps Menu for the bar");
         page.on_top = false;
-        assert_eq!(page.removable(), Some(4));
+        assert_eq!(page.removable(), Some(Leaving::Started(4)));
         page.focus.set(1, 0);
         assert_eq!(page.removable(), None);
     }
@@ -942,7 +973,7 @@ mod tests {
         let read = head(&from).unwrap();
         library_rows(&from, &read.libraries[0]).unwrap();
         let account = home_copy::current(&cx.client).unwrap();
-        home_copy::write(&cx.home_copy, &account, &answers, &[]).unwrap();
+        home_copy::write(&cx.home_copy, &account, &answers, &[], || true).unwrap();
 
         let mut page = HomePage::new();
         page.load(&mut cx);
@@ -969,6 +1000,19 @@ mod tests {
         let item = entry(serde_json::json!({"genres": [], "year": 2001, "runtime": 90, "rating": 7.4}));
         assert!(!item.lacks_hero(), "no genre is still an answer");
         assert_eq!((item.media.year, item.media.runtime, item.media.rating), (Some(2001), Some(90), Some(7.4)));
+    }
+
+    #[test]
+    fn menu_takes_a_proposed_title_off_with_every_proposal_of_it() {
+        let one = |id: i64, media: i64| serde_json::json!({"id": id, "mediaId": media, "mediaType": "movie", "title": "Film", "sender": {"username": "Ann"}});
+        let (_, items) = proposed([one(7, 1), one(8, 1)].into_iter().map(|v| serde_json::from_value(v).unwrap()).collect());
+        let mut page = HomePage::new();
+        page.rows = vec![row(items)];
+        page.focus = Focus::new(&[1], Vertical::Remember);
+        page.on_top = false;
+        assert_eq!(page.removable(), Some(Leaving::Proposed(vec![7, 8])));
+        page.rows = vec![row(plain(vec![Media::default()]))];
+        assert_eq!(page.removable(), None);
     }
 
     #[test]

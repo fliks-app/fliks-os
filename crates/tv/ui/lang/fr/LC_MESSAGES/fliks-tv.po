@@ -1964,3 +1964,6 @@ msgstr "Hors de portée"
 
 msgid "Send to {}"
 msgstr "Envoyer à {}"
+
+msgid "Remove this suggestion?"
+msgstr "Retirer cette proposition ?"
