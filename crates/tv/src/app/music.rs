@@ -204,7 +204,8 @@ impl App {
 
     /// A headset's button on a sleeping box: it acts on the music there, and wakes nothing.
     pub fn headset_asleep(&mut self, key: Key) {
-        if self.cx.music.is_none() || self.separate_key(key) {
+        // Nobody would hear it on a TV that is off, and its volume may be another's.
+        if self.cx.music.is_none() || self.heard_on_tv() || self.separate_key(key) {
             return;
         }
         match button(key, false, false, false) {

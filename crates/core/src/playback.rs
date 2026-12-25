@@ -45,6 +45,8 @@ const REPORT: Duration = Duration::from_millis(250);
 #[derive(Clone)]
 pub struct Load {
     pub url: String,
+    /// Sent as `Host` when `url` holds an address in place of the server's name.
+    pub host: Option<String>,
     pub start: f64,
     pub paused: bool,
     /// mpv's `alang`.
@@ -1202,6 +1204,7 @@ impl Machine {
 
         let load = Load {
             url: self.play_url(&answer.play_url, asked.unwrap_or(start))?,
+            host: self.client.player_host(),
             start,
             paused: self.wanted_paused.unwrap_or(self.position.paused),
             audio_language: self.info.audio_index.and_then(|i| tracks::language(self.info.audio[i].language.as_deref())),

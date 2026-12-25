@@ -634,6 +634,11 @@ fn options(load: &Load) -> String {
     // A file made to look like a playlist opens nothing; the server's own playlists are followed.
     // Always written: a subtitle of the file before turned it off.
     options += if load.direct { ",access-references=no" } else { ",access-references=yes" };
+    // For the subtitles added later too; its length first, so that nothing in it splits the list.
+    if let Some(host) = &load.host {
+        let header = format!("Host: {host}");
+        options += &format!(",http-header-fields=%{}%{header}", header.len());
+    }
     // Even to 0 it is a seek, which drops the end of the track a chained one follows.
     if load.start > 0.0 {
         // No demuxer offset: it asks for a segment before the transcode's start, where opening stalls.
@@ -898,14 +903,15 @@ mod tests {
         let (log, host) = (seen.clone(), at.clone());
         std::thread::spawn(move || {
             for mut stream in server.incoming().flatten() {
-                let mut line = String::new();
-                let _ = BufReader::new(&stream).read_line(&mut line);
-                let path = line.split(' ').nth(1).unwrap_or_default().to_string();
+                let head: Vec<_> = BufReader::new(&stream).lines().map_while(Result::ok).take_while(|l| !l.is_empty()).collect();
+                let path = head.first().and_then(|l| l.split(' ').nth(1)).unwrap_or_default().to_string();
+                // Asked by another name than its address: logged with it.
+                let named = head.iter().find_map(|l| l.strip_prefix("Host: ").filter(|h| *h != host));
                 let body = match path.as_str() {
                     "/film" | "/sub.m3u8" => body.replace("HOST", &host),
                     _ => String::new(),
                 };
-                log.lock().unwrap().push(path);
+                log.lock().unwrap().push(named.map_or_else(|| path.clone(), |h| format!("{path} {h}")));
                 let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
             }
         });
@@ -914,11 +920,16 @@ mod tests {
 
     /// Opens `url` as the app does.
     fn open(url: String, direct: bool) -> Mpv {
+        open_as(url, direct, None)
+    }
+
+    fn open_as(url: String, direct: bool, host: Option<&str>) -> Mpv {
         let net = net_options();
         let options_of_mpv = [("config", "no"), ("load-scripts", "no"), ("ytdl", "no"), ("vo", "null"), ("ao", "null")];
         let lavf = [("demuxer-lavf-o", net.as_str()), ("stream-lavf-o", net.as_str())];
         let mpv = Mpv::new(&[options_of_mpv.as_slice(), &lavf].concat()).unwrap();
-        let load = Load { url, start: 0.0, paused: false, audio_language: None, music: None, direct, crop: None };
+        let load =
+            Load { url, host: host.map(Into::into), start: 0.0, paused: false, audio_language: None, music: None, direct, crop: None };
         // CI's libmpv predates the index argument of the box's.
         let old = mpv.ask("mpv-version").is_some_and(|v| v.split('.').nth(1).is_some_and(|minor| minor < "38"));
         let options = options(&load);
@@ -983,6 +994,24 @@ mod tests {
             assert!(!asked(true, file).iter().any(|p| p == named), "{named} followed");
             assert!(asked(false, file).iter().any(|p| p == named), "{named} not followed");
         }
+    }
+
+    #[test]
+    fn a_server_reached_by_its_address_is_asked_by_its_name() {
+        let (at, seen) = server("#EXTM3U\n");
+        run(&open_as(format!("http://{at}/film"), false, Some("fliks.local:4848")));
+        // A subtitle added to a film that plays gets it too.
+        let film = std::env::temp_dir().join(format!("fliks-named-{}.wav", std::process::id()));
+        std::fs::write(&film, silence()).unwrap();
+        let mpv = open_as(film.to_string_lossy().into_owned(), false, Some("fliks.local:4848"));
+        run(&mpv);
+        add_subtitle(&mpv, &format!("http://{at}/sub.m3u8"), "sub");
+        run(&mpv);
+        let seen = seen.lock().unwrap();
+        for asked in ["/film fliks.local:4848", "/sub.m3u8 fliks.local:4848"] {
+            assert!(seen.iter().any(|p| p == asked), "{asked} missing from {seen:?}");
+        }
+        std::fs::remove_file(film).unwrap();
     }
 
     #[test]

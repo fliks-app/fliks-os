@@ -180,12 +180,19 @@ fn tilt(value: i32, (min, max): (i32, i32), was: i32) -> i32 {
 
 const HELD_FOR: Duration = Duration::from_millis(400);
 const AGAIN: Duration = Duration::from_millis(100);
+/// A release can be lost, with a pad whose battery dies: nothing new for this long ends the repeat.
+const STUCK: Duration = Duration::from_secs(10);
 
 /// A gamepad has no repeat of its own: a direction held is sent again, here.
 fn repeated(out: Sender<Event>) -> Sender<Event> {
+    repeated_until(out, STUCK)
+}
+
+fn repeated_until(out: Sender<Event>, stuck: Duration) -> Sender<Event> {
     let (tx, events) = channel();
     thread::spawn(move || {
         let mut held: Option<(Event, Instant)> = None;
+        let mut heard = Instant::now();
         loop {
             let next = match &held {
                 Some((_, at)) => events.recv_timeout(at.saturating_duration_since(Instant::now())),
@@ -193,6 +200,7 @@ fn repeated(out: Sender<Event>) -> Sender<Event> {
             };
             let event = match next {
                 Ok(event) => {
+                    heard = Instant::now();
                     if let Event::Button { code: code @ 544..=547, action, .. } = &event {
                         match action {
                             Action::Press => held = Some((event.clone(), Instant::now() + HELD_FOR)),
@@ -205,6 +213,7 @@ fn repeated(out: Sender<Event>) -> Sender<Event> {
                     event
                 }
                 Err(RecvTimeoutError::Timeout) => {
+                    held.take_if(|_| heard.elapsed() >= stuck);
                     let Some((event, at)) = &mut held else { continue };
                     *at += AGAIN;
                     let mut again = event.clone();
@@ -457,6 +466,18 @@ mod tests {
         assert_eq!((all.first(), all.last()), (Some(&button(Action::Press)), Some(&button(Action::Release))));
         let repeats = &all[1..all.len() - 1];
         assert!((2..=5).contains(&repeats.len()) && repeats.iter().all(|e| *e == button(Action::Repeat)), "{repeats:?}");
+    }
+
+    #[test]
+    fn a_direction_whose_release_is_lost_stops_repeating() {
+        let (out, events) = channel();
+        let tx = repeated_until(out, Duration::from_millis(600));
+        let device = DeviceId { vendor: 1, product: 1 };
+        tx.send(Event::Button { device, code: 547, key: Some(Key::Right), action: Action::Press, headset: false }).unwrap();
+        thread::sleep(Duration::from_millis(900));
+        assert!(events.try_iter().count() > 1);
+        thread::sleep(Duration::from_millis(400));
+        assert_eq!(events.try_iter().count(), 0);
     }
 
     fn fake(sys: &Path, event: &str, name: &str, codes: &[usize]) {
