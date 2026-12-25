@@ -7,7 +7,7 @@ use super::{App, with};
 
 #[derive(Default)]
 pub struct TvScreen {
-    pub(super) relay: Option<Relay>,
+    relay: Option<Relay>,
     /// Numbers the openings: what comes late is for one that is over.
     number: u64,
     opening: bool,
