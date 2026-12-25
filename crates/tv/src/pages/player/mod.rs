@@ -639,6 +639,11 @@ impl Session {
         self.ended
     }
 
+    /// Drops where the arrows had taken the seek cursor, without going there.
+    pub fn forget_cursor(&mut self) {
+        self.controls.cursor = None;
+    }
+
     pub fn key(&mut self, key: Key, client: &Client, memory: &mut Memory, video: &mut Video) -> Option<Leave> {
         if self.answers(key) {
             return self.answer(key, self.next());

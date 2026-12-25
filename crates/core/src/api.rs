@@ -198,12 +198,15 @@ impl Drop for Approval {
     }
 }
 
+/// A name, what it answered, and when; no time once that answer is doubted.
+type Answer = (String, Option<Ipv4Addr>, Option<Instant>);
+
 /// `.local` names, which the system does not know: asked of `fliks-find`.
 #[derive(Debug)]
 struct Local {
     ask: fn(&str) -> Option<Ipv4Addr>,
-    /// The last answer and when it came: a page opens many connections at once, which wait for one question.
-    kept: Mutex<Option<(String, Option<Ipv4Addr>, Option<Instant>)>>,
+    /// The last answer: a page opens many connections at once, which wait for one question.
+    kept: Mutex<Option<Answer>>,
 }
 
 impl Local {

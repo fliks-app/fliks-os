@@ -13,8 +13,8 @@ use super::{Cmd, Cx, Page};
 use crate::system::System;
 use crate::{AppWindow, HostData, HostView, Screen, Title};
 
-/// The first start creates the database: minutes on a slow card.
-const START: Duration = Duration::from_secs(20 * 60);
+/// The first start creates the database, and a power cut has it repaired: minutes on a slow card.
+pub(super) const START: Duration = Duration::from_secs(20 * 60);
 
 /// One look at the box.
 struct Seen {

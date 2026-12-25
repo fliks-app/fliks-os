@@ -10,6 +10,7 @@ use fliks_system::hosting::{self, Own};
 use fliks_system::updates::State;
 use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
 
+use super::host::START;
 use super::list::{Head, ListView};
 use super::secret::Secret;
 use super::{Cmd, Cx, Page};
@@ -19,8 +20,6 @@ use crate::system::System;
 use crate::{AppWindow, EntryData, Note, Row, Screen, Title, draw};
 
 const AGAIN: Duration = Duration::from_secs(3);
-/// A server that is on and silent this long is broken: it must still be removable.
-const BROKEN: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
@@ -81,9 +80,9 @@ fn admins(accounts: Vec<Account>) -> Vec<String> {
     own.into_iter().filter_map(|a| a.user).filter(|u| u.admin).map(|u| u.name).collect()
 }
 
-/// Notes the first silence, and says whether it has lasted too long.
+/// Notes the first failure, and says whether it has lasted longer than a start may: a broken server must be removable.
 fn broken(since: &mut Option<Instant>) -> bool {
-    since.get_or_insert_with(Instant::now).elapsed() >= BROKEN
+    since.get_or_insert_with(Instant::now).elapsed() >= START
 }
 
 /// `then`, after an administrator's password unless its question was turned off.
@@ -101,10 +100,12 @@ pub struct ProofPage {
     name: String,
     keyboard: Keyboard,
     secret: Secret,
-    /// Focus is on "Other account".
+    /// Focus is on the button beside: "Other account", or "Continue" on a broken server.
     on_other: bool,
     /// Since when the server that is on has not answered.
     silent: Option<Instant>,
+    /// Since the first password it could not check.
+    failing: Option<Instant>,
     retry: Timer,
     note: Note,
     chars: Rc<VecModel<SharedString>>,
@@ -136,6 +137,7 @@ impl ProofPage {
             secret: Secret::new(false),
             on_other: false,
             silent: None,
+            failing: None,
             retry: Timer::default(),
             note: Note::None,
             chars: Rc::default(),
@@ -174,17 +176,39 @@ impl ProofPage {
                 self.again(cx);
             }
             Server::Silent => {
-                self.unanswered();
+                let broken = broken(&mut self.silent);
+                self.wait(broken);
                 // It may still come back: then it is asked, broken or not.
                 self.again(cx);
             }
-            Server::Answers => self.ask(admins),
+            Server::Answers => {
+                self.answered(admins);
+                if self.step == Step::Broken {
+                    self.again(cx);
+                }
+            }
         }
     }
 
-    fn unanswered(&mut self) {
-        (self.step, self.note) =
-            if broken(&mut self.silent) { (Step::Broken, Note::NotAnswering) } else { (Step::Waiting, Note::Starting) };
+    fn wait(&mut self, broken: bool) {
+        // The focus is on "Cancel" when "Continue" appears, and then stays where it was put.
+        if self.step != Step::Broken {
+            self.on_other = false;
+        }
+        (self.step, self.note) = if broken { (Step::Broken, Note::NotAnswering) } else { (Step::Waiting, Note::Starting) };
+    }
+
+    fn unchecked(&mut self) {
+        let broken = broken(&mut self.failing);
+        self.wait(broken);
+    }
+
+    fn answered(&mut self, admins: Vec<String>) {
+        // One that answers all along and still cannot check stays broken: it has to be removable.
+        if self.step != Step::Broken || self.silent.is_some() {
+            self.silent = None;
+            self.ask(admins);
+        }
     }
 
     fn ask(&mut self, admins: Vec<String>) {
@@ -198,7 +222,7 @@ impl ProofPage {
             }
             _ => self.pick(),
         }
-        self.note = if self.silent.is_some() { Note::NotAnswering } else { Note::None };
+        self.note = if self.failing.is_some() { Note::NotAnswering } else { Note::None };
     }
 
     fn pick(&mut self) {
@@ -225,7 +249,7 @@ impl ProofPage {
     }
 
     fn ask_password(&mut self) {
-        self.step = Step::Password;
+        (self.step, self.on_other) = (Step::Password, false);
         self.keyboard = Keyboard::new("", 0, true);
     }
 
@@ -246,16 +270,14 @@ impl ProofPage {
             |page: &mut Self, cx, answer: Result<bool, Error>| match refusal(&answer) {
                 Some(Note::None) => page.pass(cx),
                 Some(note) => {
-                    page.silent = None;
+                    page.failing = None;
                     page.ask_password();
                     page.note = note;
                 }
                 // It had answered: a failure never lets through by itself.
                 None => {
-                    page.unanswered();
-                    if page.step == Step::Waiting {
-                        page.again(cx);
-                    }
+                    page.unchecked();
+                    page.again(cx);
                 }
             },
         );
@@ -283,10 +305,12 @@ impl Page for ProofPage {
             (Step::Pick, _) => {
                 self.cursor.press(key);
             }
-            // "Continue", on a broken server.
-            (Step::Broken, Key::Ok) if !self.strict => self.pass(cx),
+            // "Cancel", with "Continue" beside it.
+            (Step::Broken, Key::Left | Key::Right) if !self.strict => self.on_other = key == Key::Right,
+            (Step::Broken, Key::Ok) if !self.strict && self.on_other => self.pass(cx),
+            (Step::Broken, Key::Ok) if !self.strict => cx.cmds.push(Cmd::Back),
             (Step::Broken | Step::Unknown, Key::Ok) => {
-                (self.step, self.note, self.silent) = (Step::Looking, Note::Connecting, None);
+                (self.step, self.note, self.silent, self.failing) = (Step::Looking, Note::Connecting, None, None);
                 self.look(cx);
             }
             // The only button left is "Cancel".
@@ -351,6 +375,9 @@ impl Page for ProofPage {
         let data = window.global::<EntryData>();
         data.set_other(self.offers_other());
         data.set_other_focused(self.on_other);
+        let anyway = self.step == Step::Broken && !self.strict;
+        data.set_anyway(anyway);
+        data.set_anyway_focused(anyway && self.on_other);
         data.set_title(match self.step {
             Step::Name => Title::AdminName,
             Step::Password => Title::PasswordOf,
@@ -360,7 +387,7 @@ impl Page for ProofPage {
         data.set_typing(typing);
         data.set_submit(match self.step {
             Step::Name | Step::Password => 0,
-            Step::Broken if !self.strict => 0,
+            Step::Broken if !self.strict => 3,
             Step::Broken | Step::Unknown => 4,
             _ => 3,
         });
@@ -412,8 +439,26 @@ mod tests {
     fn only_minutes_of_silence_make_a_server_broken() {
         let mut since = None;
         assert!(!broken(&mut since) && !broken(&mut since));
-        since = Instant::now().checked_sub(BROKEN);
+        since = Instant::now().checked_sub(START);
         assert!(broken(&mut since), "a broken server is still removable");
+    }
+
+    #[test]
+    fn an_answer_ends_the_wait_and_only_lasting_failures_break_it() {
+        let mut page = ProofPage::new(Cmd::Reset);
+        let known = || vec!["Zoe".into()];
+        (page.step, page.silent) = (Step::Broken, Instant::now().checked_sub(START));
+        page.answered(known());
+        assert!(page.step == Step::Password && page.silent.is_none());
+        page.unchecked();
+        assert_eq!(page.step, Step::Waiting, "one failed check offers no \"Continue\"");
+        page.answered(known());
+        assert_eq!(page.step, Step::Password);
+        // It answers all along and cannot check for that long.
+        page.failing = Instant::now().checked_sub(START);
+        page.unchecked();
+        page.answered(known());
+        assert_eq!(page.step, Step::Broken);
     }
 
     #[test]

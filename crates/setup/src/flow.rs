@@ -200,7 +200,7 @@ impl Flow {
         if let Ok(nearby) = self.network.nearby() {
             self.state.nets = nearby
                 .into_iter()
-                .filter(|n| n.security != Security::Unsupported)
+                .filter(|n| !n.away && n.security != Security::Unsupported)
                 .filter_map(|n| Some(Net { ssid: String::from_utf8(n.ssid).ok()?, signal: n.signal, secure: n.security != Security::Open }))
                 .collect();
         }
