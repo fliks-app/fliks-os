@@ -18,8 +18,9 @@ empty "$data/nm/connections"
 empty "$data/nm/state"
 empty "$data/bluetooth"
 # The library and the passwords of the network folders. The disks are not mounted yet: films stay.
-empty "$data/server"
-rmdir "$data/server" 2>/dev/null
+# By the helper that deletes a server: a broken one may leave what `rm` cannot end.
+[ ! -e "$data/server" ] && [ ! -e "$data/server.deleted" ] ||
+	${FLIKS_STORAGE:-/usr/libexec/fliks-storage} reset "$data/server" || failed=1
 # What a disk check recovered, and a dev image's logs.
 empty "$data/lost+found"
 rm -f "$data/boot.log" "$data/boot.1.log"

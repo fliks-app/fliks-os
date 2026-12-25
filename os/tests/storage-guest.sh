@@ -18,6 +18,8 @@ until_ok 60 systemctl is-active fliks-storage.path NetworkManager
 echo "=== a box that hosts nothing"
 want "helper" inactive "$(systemctl is-active fliks-storage)"
 want "nothing mounted" 0 "$(count)"
+mkdir -p /data/server.deleted/app
+until_ok 30 '[ ! -e /data/server.deleted ]' && echo "ok   a deletion cut short is ended" || fail "a deletion cut short stays"
 case $(call AddShare ssssssb nas smb 10.0.2.2 films me right false) in *"no server here"*) echo "ok   no share without a server" ;; *) fail "a share without a server" ;; esac
 
 echo "=== disks"

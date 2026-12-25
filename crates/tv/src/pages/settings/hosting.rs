@@ -72,6 +72,11 @@ pub struct Hosting {
     pub note: Note,
 }
 
+/// Even when something of it is left: the box clears that at its next start.
+fn gone(own: Option<&Own>) -> bool {
+    own.is_some_and(|own| !own.installed)
+}
+
 fn gigabytes(bytes: u64) -> String {
     format!("{}", bytes / 1_000_000_000)
 }
@@ -151,7 +156,7 @@ impl Hosting {
         let used = client.server().as_deref() == Some(hosting::URL);
         run(
             cx,
-            move || sys.delete_server() && client.leave(hosting::URL).is_ok(),
+            move || (sys.delete_server() || gone(sys.own_server().as_ref())) && client.leave(hosting::URL).is_ok(),
             move |pane: &mut Server, cx, done| {
                 pane.hosting.doing = false;
                 pane.hosting.note = if done { Note::None } else { Note::Failed };
@@ -300,6 +305,13 @@ mod tests {
         let disk = Item::Disk("Films-1".into());
         assert_eq!(hosting(true, false, None).items(true, true), [Item::On, Item::Delete, disk.clone(), Item::AddShare]);
         assert_eq!(hosting(true, true, Some(false)).items(true, true), [Item::On, Item::Web, Item::Delete, disk, Item::AddShare]);
+    }
+
+    #[test]
+    fn a_server_that_leaves_files_behind_is_gone() {
+        let installed = Own { installed: true, ..Own::default() };
+        assert!(gone(Some(&Own::default())));
+        assert!(!gone(Some(&installed)) && !gone(None));
     }
 
     #[test]

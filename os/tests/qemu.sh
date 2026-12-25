@@ -89,10 +89,15 @@ if [ "${suite%-first}" = own-disk ]; then
 			size=64M, type=ec3c1b3d-4593-4fdb-ba48-4f7bea50d2fb, name=data
 		TABLE
 	fi
+	blocks=4096
 	start() { sfdisk -d "$q/disk.img" | sed -n "s/.*start= *\([0-9]*\),.*name=\"$1\".*/\1/p"; }
 	if [ "$suite" = own-disk-first ]; then
-		for p in select:select.vfat bootA:boot-a.vfat bootB:boot-b.vfat rootA:rootfs.squashfs data:data.ext4; do
-			dd if="$images/${p#*:}" of="$q/disk.img" bs=512 seek="$(start "${p%:*}")" conv=notrunc 2>/dev/null
+		blocks=1024
+		rm -f "$q/data-first.ext4"
+		docker run --rm --user "$(id -u):$(id -g)" -v "$q:/q" fliks-os-qemu:trixie \
+			/sbin/mke2fs -q -t ext4 -L data -b $blocks -E root_owner=0:0 /q/data-first.ext4 64M
+		for p in select:"$images/select.vfat" bootA:"$images/boot-a.vfat" bootB:"$images/boot-b.vfat" rootA:"$images/rootfs.squashfs" data:"$q/data-first.ext4"; do
+			dd if="${p#*:}" of="$q/disk.img" bs=512 seek="$(start "${p%:*}")" conv=notrunc 2>/dev/null
 		done
 	else
 		cp "$images/sdcard.img" "$q/disk.img"
@@ -108,11 +113,11 @@ if [ "${suite%-first}" = own-disk ]; then
 		-drive if=none,file=/q/guest.sh,format=raw,id=d1,readonly=on -device virtio-blk-device,drive=d1 \
 		-device qemu-xhci -drive if=none,file=/q/twin.img,format=raw,id=t -device usb-storage,drive=t
 	for phase in 1 2 3; do
-		guest_disk "phase=$phase"
+		guest_disk "phase=$phase" "blocks=$blocks"
 		if [ $phase = 3 ]; then
-			# Both superblocks e2fsck can find: the first, and the copy 128 MB further.
+			# The superblocks e2fsck can find: the first, and its copy 128 MB further, 8 with small blocks.
 			at=$(($(start data) / 2048))
-			for mb in $at $((at + 128)); do dd if=/dev/zero of="$q/disk.img" bs=1M seek=$mb count=1 conv=notrunc 2>/dev/null; done
+			for mb in $at $((at + 8)) $((at + 128)); do dd if=/dev/zero of="$q/disk.img" bs=1M seek=$mb count=1 conv=notrunc 2>/dev/null; done
 		fi
 		docker run --rm --name fliks-os-qemu --user "$(id -u):$(id -g)" -v "$q:/q" fliks-os-qemu:trixie \
 			timeout 1500 qemu-system-aarch64 "$@" -nographic -no-reboot -append "$cmd" | tee "$q/boot-$suite-$phase.log"

@@ -1,12 +1,17 @@
 # The box's own server: cuts the file out of a published Fliks release, signs it and points the beta channel at it.
-# Started from a system release: gh workflow run server.yml --ref vX.Y.Z -f version=7.9.0
+# Started from a system release: gh workflow run server.yml --ref vX.Y.Z -f version=7.9.0 -f digest=sha256:...
 name: Server
+# Read by whoever lets the signature go: a tag can be moved, a digest cannot.
+run-name: Server ${{ inputs.version }} from ${{ inputs.digest }}
 
 on:
   workflow_dispatch:
     inputs:
       version:
         description: 'Fliks release, e.g. 7.9.0'
+        required: true
+      digest:
+        description: 'Digest of its image, sha256:...'
         required: true
 
 concurrency:
@@ -18,6 +23,7 @@ permissions:
 
 env:
   VERSION: ${{ inputs.version }}
+  DIGEST: ${{ inputs.digest }}
 
 jobs:
   # The `release` environment only signs for a system tag.
@@ -37,6 +43,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - run: echo "$VERSION" | grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' || { echo "::error::not x.y.z"; exit 1; }
+      - run: echo "$DIGEST" | grep -qxE 'sha256:[0-9a-f]{64}' || { echo "::error::not a digest"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: fliks-app/fliks
@@ -48,7 +55,7 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends squashfs-tools binutils
       - run: |
           mkdir file
-          box/build.sh "ghcr.io/fliks-app/fliks:$VERSION" file/server.squashfs
+          box/build.sh "ghcr.io/fliks-app/fliks@$DIGEST" file/server.squashfs
           # The oldest system that can run it, once the recipe needs one.
           [ ! -f box/min-os ] || cp box/min-os file/
       - name: Every tool starts

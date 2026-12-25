@@ -131,7 +131,8 @@ impl Storage {
         let groups = fs::read_to_string("/etc/group")?;
         let gid = groups.lines().find_map(|line| line.strip_prefix("fliks-media:")?.split(':').nth(1)).ok_or(io::ErrorKind::NotFound)?;
         let server = PathBuf::from("/data/server");
-        server::clear(&server)?;
+        // Tried again at the next start: the disks must not wait for it.
+        let _ = server::clear(&server).inspect_err(|error| eprintln!("deleted server: {error}"));
         Ok(Self { server, usb: Place::new("/media/usb", gid)?, net: Place::new("/media/net", gid)?, gid: gid.into() })
     }
 
@@ -298,14 +299,19 @@ impl Storage {
 impl Storage {
     /// Nothing stays mounted for nobody.
     fn delete_server(&self) -> Result<(), Error> {
-        server::delete(&self.server)?;
+        let deleted = server::delete(&self.server);
+        // Out of the way, even when something of it is left on the card.
+        if self.server.is_dir() {
+            return deleted;
+        }
         let _work = lock(&self.net.work);
         for share in mount::under(&self.net.folder) {
             let _ = mount::detach(&share.target, true);
         }
         lock(&self.net.problems).clear();
         // Wakes the main loop, which lets go of the disks.
-        fs::write(Path::new(EVENTS).join("server"), "").map_err(failed)
+        fs::write(Path::new(EVENTS).join("server"), "").map_err(failed)?;
+        deleted
     }
 }
 
@@ -387,6 +393,11 @@ impl Bus {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if let [_, word, server] = &std::env::args().collect::<Vec<_>>()[..]
+        && word == "reset"
+    {
+        return Ok(server::reset(Path::new(server))?);
+    }
     let storage = Arc::new(Storage::new()?);
     let bus = zbus::blocking::connection::Builder::system()?.name(NAME)?.serve_at(PATH, Bus(storage.clone()))?.build()?;
     let events = inotify::init(inotify::CreateFlags::CLOEXEC | inotify::CreateFlags::NONBLOCK)?;
