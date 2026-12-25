@@ -79,7 +79,7 @@ impl Default for Config {
             damaged: "/run/fliks-data.state".into(),
             installing: "/run/fliks-update.installing".into(),
             synced: "/run/systemd/timesync/synchronized".into(),
-            url: "https://os.fliks.media".into(),
+            url: fliks_core::UPDATE_SITE.into(),
             own: OWN.into(),
         }
     }

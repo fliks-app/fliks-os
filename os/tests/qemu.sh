@@ -180,5 +180,5 @@ elif [ "$board" != pi3 ]; then
 	set -- "$@" -nic none
 fi
 docker run --rm --name "$name" --user "$(id -u):$(id -g)" -v "$q:/q" ${file:+-v "$file:/server.squashfs:ro"} fliks-os-qemu:trixie \
-	timeout 3000 qemu-system-aarch64 "$@" -nographic -no-reboot -append "$cmd" | tee "$log"
+	timeout "${QEMU_TIMEOUT:-3000}" qemu-system-aarch64 "$@" -nographic -no-reboot -append "$cmd" | tee "$log"
 grep -q "=== end: 0 failures" "$log"
