@@ -998,6 +998,12 @@ impl App {
         if let input::Event::Added(device) = event {
             return self.greet(device);
         }
+        // The film goes on where it was, and not where a button nobody holds took the cursor.
+        if event == input::Event::Lost
+            && let Some(session) = &mut self.playing
+        {
+            session.forget_cursor();
+        }
         let input::Event::Button { device, code, key, action, headset } = event else { return };
         self.typist.note(code, action);
         // A keyboard's Backspace deletes while typing.

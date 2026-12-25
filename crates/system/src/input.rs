@@ -59,6 +59,8 @@ pub enum Event {
         /// From a headset: neither a way to control the box nor a reason to wake it.
         headset: bool,
     },
+    /// A direction was held for too long: its release is taken for lost, and what it was doing for unwanted.
+    Lost,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,14 +215,17 @@ fn repeated_until(out: Sender<Event>, stuck: Duration) -> Sender<Event> {
                     event
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    held.take_if(|_| heard.elapsed() >= stuck);
-                    let Some((event, at)) = &mut held else { continue };
-                    *at += AGAIN;
-                    let mut again = event.clone();
-                    if let Event::Button { action, .. } = &mut again {
-                        *action = Action::Repeat;
+                    if held.take_if(|_| heard.elapsed() >= stuck).is_some() {
+                        Event::Lost
+                    } else {
+                        let Some((event, at)) = &mut held else { continue };
+                        *at += AGAIN;
+                        let mut again = event.clone();
+                        if let Event::Button { action, .. } = &mut again {
+                            *action = Action::Repeat;
+                        }
+                        again
                     }
-                    again
                 }
                 Err(RecvTimeoutError::Disconnected) => return,
             };
@@ -475,7 +480,7 @@ mod tests {
         let device = DeviceId { vendor: 1, product: 1 };
         tx.send(Event::Button { device, code: 547, key: Some(Key::Right), action: Action::Press, headset: false }).unwrap();
         thread::sleep(Duration::from_millis(900));
-        assert!(events.try_iter().count() > 1);
+        assert_eq!(events.try_iter().last(), Some(Event::Lost), "the app is told");
         thread::sleep(Duration::from_millis(400));
         assert_eq!(events.try_iter().count(), 0);
     }
