@@ -1,5 +1,5 @@
 use fliks_core::focus::Key;
-use fliks_system::updates::{Reason, State, Update};
+use fliks_system::updates::{Reason, State, Update, Why};
 use fliks_system::{clock, health};
 
 use super::Pane;
@@ -56,12 +56,25 @@ fn items(update: &Update) -> Vec<Item> {
     all
 }
 
+/// The words for a version that was gone back from.
+fn undone(why: Option<Why>) -> Title {
+    match why {
+        Some(Why::App) => Title::UpdateBackApp,
+        Some(Why::Storage) => Title::UpdateBackStorage,
+        Some(Why::Network) => Title::UpdateBackNetwork,
+        Some(Why::Source) => Title::UpdateBackSource,
+        Some(Why::Server) => Title::UpdateBackServer,
+        None => Title::UpdateInstallFailed,
+    }
+}
+
 /// The state of the updates, as the words on the right of "Check now".
 fn said(update: &Update, plays: bool) -> (Title, String) {
     let title = match update.state {
-        State::Unknown if update.returned => Title::UpdateInstallFailed,
+        State::Unknown | State::Current | State::Failed(Reason::Install) if update.went_back().is_some() => {
+            undone(update.went_back().flatten())
+        }
         State::Unknown => Title::None,
-        State::Current if update.returned => Title::UpdateInstallFailed,
         State::Current => Title::UpToDate,
         State::Available => Title::UpdateAvailable,
         State::Checking => Title::UpdateChecking,
@@ -242,6 +255,19 @@ impl Pane for System {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_update_that_went_back_says_why() {
+        use fliks_system::updates::{Outcome, Tried};
+        let tried = Some(Tried { version: "1.2.0".into(), outcome: Outcome::Returned(Some(Why::Network)) });
+        for state in [State::Unknown, State::Current, State::Failed(Reason::Install)] {
+            let update = Update { state, tried: tried.clone(), ..Update::default() };
+            assert!(said(&update, false).0 == Title::UpdateBackNetwork);
+        }
+        // What is being done now comes first.
+        let ready = Update { state: State::Ready, tried, ..Update::default() };
+        assert!(said(&ready, false).0 == Title::UpdateReady);
+    }
 
     #[test]
     fn an_update_held_by_what_plays_says_so() {

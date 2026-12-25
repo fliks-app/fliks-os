@@ -25,14 +25,16 @@ show*) cat "$t/pid" ;;
 esac
 EOF2
 printf '#!/bin/sh\ncat "%s/route" 2>/dev/null\nexit 0\n' "$t" > "$t/bin/ip"
-# Each sleep is a minute; after the fifth the trial timer is over.
+# Each sleep is a minute; after the fifth the trial timer is over. A second is real.
 cat > "$t/bin/sleep" <<EOF2
 #!/bin/sh
+[ "\$1" != 1 ] || exec /bin/sleep 0.05
 echo x >> "$t/minutes"
 [ ! -f "$t/then" ] || . "$t/then"
 [ "\$(wc -l < "$t/minutes")" -lt 5 ] || kill \$PPID
 EOF2
 printf '#!/bin/sh\n[ -f "%s/source" ]\n' "$t" > "$t/probe"
+printf '#!/bin/sh\n[ ! -f "%s/stuck" ] || exec /bin/sleep 60\necho "a line of the log"\n' "$t" > "$t/bin/journalctl"
 printf '#!/bin/sh\n[ "$1" = ready ] && [ -f "%s/ready" ]\n' "$t" > "$t/ask"
 chmod +x "$t/bin/"* "$t/probe" "$t/ask"
 
@@ -52,7 +54,7 @@ reset() { # a box freshly written with 1.0.0, running slot A
 	  printf '[all]\ntryboot_a_b=1\nboot_partition=2\n[tryboot]\nboot_partition=3\n'
 	  head -c 4096 /dev/zero; } > "$t/parts/select"
 	dt partition 2; dt tryboot 0; dt boot-mode 1
-	rm -rf "$t/work" "$t/then" "$t/minutes" "$t/source" "$t/ready" "$t/mounted" "$t/status" "$t/server" "$t/fliks-data.state" "$t/fliks-update.installing" "$t/fliks-server.installing"
+	rm -rf "$t/work" "$t/then" "$t/minutes" "$t/stuck" "$t/fliks-trial.why" "$t/source" "$t/ready" "$t/mounted" "$t/status" "$t/server" "$t/fliks-data.state" "$t/fliks-update.installing" "$t/fliks-server.installing"
 	echo 100 > "$t/pid"; echo default > "$t/route"
 	mkdir -p "$t/fliks"; : > "$t/fliks/idle"
 	image 1.0.0; keys
@@ -182,7 +184,7 @@ reset; echo x > "$t/source"; trial
 ok "on trial: what worked before is noted" '[ "$(state)" = "version=1.1.0 tries=1 net=1 source=1 server=0 " ]'
 ok "trial not confirmed in time: goes back" '[ "$(up check-trial)" = REBOOT ]'
 bundle 1.2.0 main; out=$(install) || true
-ok "trial: no install over the fallback, the bundle waits" '[ -e "$t/drop.tar" ] && blank bootA && blank rootA && [ "$(state)" = "version=1.1.0 tries=1 net=1 source=1 server=0 " ]'
+ok "trial: no install over the fallback, the bundle waits" '[ -e "$t/drop.tar" ] && blank bootA && blank rootA && [ "$(state)" = "version=1.1.0 tries=1 net=1 source=1 server=0 why=app " ]'
 rm -f "$t/minutes"
 size=$(stat -c %s "$t/parts/select")
 up confirm >/dev/null
@@ -236,8 +238,8 @@ ok "idle said later: confirmed" '[ "$(default)" = 3 ]'
 echo "--- cannot tell, on trial"
 unsure() { # name, the change that hides the answer
 	reset; trial; eval "$2"
-	size=$(cat "$t/work/state")
 	ok "$1: the 5-minute check restarts" '[ "$(up check-trial | tail -n 1)" = REBOOT ]'
+	size=$(cat "$t/work/state")
 	out=$(up confirm) && code=0 || code=$?
 	ok "$1: confirm leaves the state alone" '[ $code != 0 ] && [ "$(cat "$t/work/state")" = "$size" ]'
 }
@@ -278,10 +280,63 @@ dt tryboot 0
 ok "select unreadable on a normal start: no restart" '! up check-trial | grep -q REBOOT'
 mv "$t/select.gone" "$t/parts/select"
 
+echo "--- why it went back"
+why() { grep '^why=' "$t/work/state" | cut -d= -f2; }
+# trial, what breaks it, then the trial timer: the old system comes back and says why.
+returns() { # name, expected reason, the change
+	reset; echo x > "$t/source"; hosting; trial; eval "$3"
+	up confirm >/dev/null || true
+	want=$2
+	ok "$1: said" '[ "$(up check-trial | tail -n 1)" = REBOOT ] && [ "$(why)" = "$want" ]'
+}
+returns "no network" net 'rm "$t/route"'
+ok "no network: the log lines are kept" 'grep -q "a line of the log" "$t/work/journal.log"'
+back; up check-trial >/dev/null
+ok "no network: still said on the old system" '[ "$(state)" = "result=returned version=1.1.0 tries=1 why=net " ]'
+returns "no update source" source 'rm "$t/source"'
+returns "box server not started" server 'echo 226 > "$t/status"'
+returns "app restarting" app 'echo "echo \$\$ > \"$t/pid\"" > "$t/then"'
+returns "data damaged" data 'echo state=damaged > "$t/fliks-data.state"'
+reset; trial
+ok "never confirmed: the app" '[ "$(up check-trial | tail -n 1)" = REBOOT ] && [ "$(why)" = app ]'
+reset; trial; : > "$t/stuck"
+ok "a log that never ends does not hold the return" '[ "$(up check-trial | tail -n 1)" = REBOOT ] && [ "$(why)" = app ]'
+reset; trial; : > "$t/fliks-trial.why"
+ok "a failure with no name: no reason" '[ "$(up check-trial | tail -n 1)" = REBOOT ] && [ -z "$(why)" ]'
+reset; trial; chmod 500 "$t/work"
+ok "a state that cannot be written still goes back" '[ "$(up check-trial | tail -n 1)" = REBOOT ]'
+chmod 700 "$t/work"
+reset; trial; up confirm >/dev/null
+ok "kept: no log left" '[ ! -e "$t/work/journal.log" ]'
+
 echo "--- crash loop after confirmation"
 reset; echo 0 > "$t/pid"; bundle 1.1.0 main; out=$(install) || true
 ok "app stopped: the fix still installs" 'echo "$out" | grep -q REBOOT'
 ok "update units do not depend on the app" '! grep -q fliks-app "$os"/board/common/rootfs/etc/systemd/system/fliks-update.*'
+
+echo "--- an app that no longer starts"
+printf '#!/bin/sh\nwhile [ "$1" != /bin/sh ]; do shift; done\nexec "$@"\n' > "$t/bin/systemd-run"
+chmod +x "$t/bin/systemd-run"
+cfg=$t/data/fliks/config/fliks-tv
+rm -rf "$t/data" "$t/fliks-failed.rounds"; mkdir -p "$cfg"
+for f in session settings remotes choices; do echo "$f" > "$cfg/$f.json"; done
+failed() { # uptime
+	echo "$1.00 1.00" > "$t/uptime"
+	PATH="$t/bin:$PATH" FLIKS_UPTIME="$t/uptime" FLIKS_DATA="$t/data" FLIKS_TTY="$t/tty" FLIKS_RUN="$t" \
+		sh "$os/board/common/rootfs/usr/libexec/fliks-failed"
+}
+failed 100; failed 800
+ok "the first rounds: settings stay" '[ -e "$cfg/settings.json" ] && grep -q "Repairing" "$t/tty"'
+failed 1500
+ok "after a few: settings set aside, sign-in kept" '[ ! -e "$cfg/settings.json" ] && [ -e "$cfg/settings.json.aside" ] && [ -e "$cfg/remotes.json.aside" ] && [ -e "$cfg/choices.json.aside" ] && [ -e "$cfg/session.json" ]'
+echo new > "$cfg/settings.json"; rm "$t/fliks-failed.rounds"
+failed 200; failed 900; failed 1600
+ok "once only: nothing set aside again, nothing erased" '[ "$(cat "$cfg/settings.json")" = new ] && [ "$(cat "$cfg/settings.json.aside")" = settings ]'
+now=1600; while [ $now -lt 90000 ]; do now=$((now + 700)); failed $now; done
+ok "after a day: says what to do" 'grep -q "has to be written again" "$t/tty"'
+failed $((now + 4000))
+ok "after a long quiet it starts counting anew" 'grep -q "Repairing" "$t/tty"'
+ok "the unit runs it" 'grep -qx "ExecStart=/usr/libexec/fliks-failed" "$os/board/common/rootfs/etc/systemd/system/fliks-failed.service"'
 
 echo "--- make-update and keys"
 reset

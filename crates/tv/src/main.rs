@@ -80,6 +80,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         fit(&window);
     }
     app::start(&window, screen, client, sys, prefs)?;
+    if boxed {
+        fliks_system::health::keep();
+    }
     #[cfg(feature = "dev")]
     script::start(&window);
     // From the event loop, never another thread: a frozen app goes silent and systemd restarts it.
@@ -90,6 +93,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     window.run()?;
+    // A stop asked for, as at a restart: what a cut or a hang never reaches.
+    if boxed {
+        fliks_system::health::closed();
+    }
     app::shutdown();
     Ok(())
 }

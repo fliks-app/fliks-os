@@ -4,8 +4,11 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
+/// A version that has waited this long is offered on screen.
+const OFFERED_AFTER: u64 = 3 * 86400;
+
 pub struct Updates {
-    /// The flags: `check`, `now`, `retry`, `off`, `channel`.
+    /// The flags: `check`, `now`, `retry`, `off`, `channel`; `manifest`, `seen` and `asked` for the offer.
     pub flags: PathBuf,
     pub status: PathBuf,
     /// The last version `fliks-update` tried.
@@ -69,18 +72,73 @@ pub enum Reason {
     Damaged,
 }
 
+/// What `fliks-update` missed on trial when it went back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    App,
+    Storage,
+    Network,
+    Source,
+    Server,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Installed,
+    Failed,
+    /// `None`: a hang or a power cut left no reason.
+    Returned(Option<Why>),
+}
+
+/// The last version `fliks-update` tried.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tried {
+    pub version: String,
+    pub outcome: Outcome,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Update {
     pub installed: String,
     pub state: State,
-    /// The last update was gone back from.
-    pub returned: bool,
+    pub tried: Option<Tried>,
     pub automatic: bool,
     pub beta: bool,
 }
 
 fn value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     text.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
+}
+
+/// `None` while a version is on trial.
+fn tried(result: &str) -> Option<Tried> {
+    let why = || {
+        value(result, "why").and_then(|w| match w {
+            "app" => Some(Why::App),
+            "data" => Some(Why::Storage),
+            "net" => Some(Why::Network),
+            "source" => Some(Why::Source),
+            "server" => Some(Why::Server),
+            _ => None,
+        })
+    };
+    let outcome = match value(result, "result")? {
+        "ok" => Outcome::Installed,
+        "failed" => Outcome::Failed,
+        "returned" => Outcome::Returned(why()),
+        _ => return None,
+    };
+    Some(Tried { version: value(result, "version")?.into(), outcome })
+}
+
+impl Update {
+    /// The reason, if the last update was gone back from.
+    pub fn went_back(&self) -> Option<Option<Why>> {
+        match self.tried.as_ref()?.outcome {
+            Outcome::Returned(why) => Some(why),
+            _ => None,
+        }
+    }
 }
 
 fn state(status: &str) -> State {
@@ -121,10 +179,30 @@ impl Updates {
                     state => state,
                 }
             },
-            returned: value(&read(&self.result), "result") == Some("returned"),
+            tried: tried(&read(&self.result)),
             automatic: !self.flags.join("off").exists(),
             beta: read(&self.flags.join("channel")).trim() == "beta",
         }
+    }
+
+    /// The version to ask about at `now`, in seconds: found three days ago or more, and not asked about today.
+    /// Kept from the last start: the fetcher has not looked yet at power-on.
+    pub fn due_offer(&self, now: u64) -> Option<String> {
+        let read = |name| fs::read_to_string(self.flags.join(name)).unwrap_or_default();
+        let seen = read("seen");
+        let (version, since) = seen.split_once(' ')?;
+        let waiting = now.saturating_sub(since.trim().parse().ok()?) >= OFFERED_AFTER
+            && self.flags.join("manifest").exists()
+            && !self.flags.join("bundle.tar").exists()
+            && !self.installing.exists()
+            && value(&fs::read_to_string(&self.release).unwrap_or_default(), "VERSION") != Some(version)
+            && read("asked") != format!("{version} {}", now / 86400);
+        waiting.then(|| version.into())
+    }
+
+    /// Asked today: not again before tomorrow.
+    pub fn offered(&self, version: &str, now: u64) -> io::Result<()> {
+        self.flag("asked", &format!("{version} {}", now / 86400))
     }
 
     fn flag(&self, name: &str, text: &str) -> io::Result<()> {
@@ -173,6 +251,49 @@ mod tests {
         assert_eq!(state("state=idle\nversion=1.2.0\nreason=failed\n"), State::Failed(Reason::Install));
         assert_eq!(state("state=error\nreason=corrupted\n"), State::Failed(Reason::Damaged));
         assert_eq!(state("state=downloading\nversion=1.2.0\npercent=45\n"), State::Downloading(45));
+    }
+
+    #[test]
+    fn the_last_try_is_read() {
+        let back = "result=returned\nversion=1.2.0\ntries=1\nwhy=net\n";
+        let update = Update { tried: tried(back), ..Update::default() };
+        assert_eq!(update.tried.as_ref().map(|t| t.version.as_str()), Some("1.2.0"));
+        assert_eq!(update.went_back(), Some(Some(Why::Network)));
+        // A hang leaves no reason, and a newer updater may name one this app does not know.
+        for text in ["result=returned\nversion=1.2.0\n", "result=returned\nversion=1.2.0\nwhy=moon\n"] {
+            assert_eq!(Update { tried: tried(text), ..Update::default() }.went_back(), Some(None), "{text}");
+        }
+        assert_eq!(tried("version=1.2.0\ntries=1\n"), None);
+        assert_eq!(Update { tried: tried("result=ok\nversion=1.2.0\n"), ..Update::default() }.went_back(), None);
+    }
+
+    #[test]
+    fn an_update_is_offered_after_three_days_and_once_a_day() {
+        let root = std::env::temp_dir().join(format!("fliks-offer-{}", std::process::id()));
+        let updates = Updates {
+            flags: root.join("update"),
+            status: root.join("status"),
+            result: root.join("state"),
+            installing: root.join("installing"),
+            release: root.join("release"),
+        };
+        fs::create_dir_all(&updates.flags).unwrap();
+        fs::write(&updates.release, "VERSION=1.0.0\n").unwrap();
+        fs::write(updates.flags.join("seen"), "1.1.0 0").unwrap();
+        let day = |d: u64| d * 86400 + 60;
+        assert_eq!(updates.due_offer(day(3)), None, "nothing on offer any more");
+        fs::write(updates.flags.join("manifest"), "").unwrap();
+        assert_eq!(updates.due_offer(day(2)), None);
+        assert_eq!(updates.due_offer(day(3)).as_deref(), Some("1.1.0"));
+        updates.offered("1.1.0", day(3)).unwrap();
+        assert_eq!(updates.due_offer(day(3)), None);
+        assert_eq!(updates.due_offer(day(4)).as_deref(), Some("1.1.0"));
+        fs::write(&updates.installing, "").unwrap();
+        assert_eq!(updates.due_offer(day(5)), None);
+        fs::remove_file(&updates.installing).unwrap();
+        fs::write(&updates.release, "VERSION=1.1.0\n").unwrap();
+        assert_eq!(updates.due_offer(day(5)), None, "installed");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
