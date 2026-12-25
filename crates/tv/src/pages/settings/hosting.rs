@@ -141,7 +141,10 @@ impl Hosting {
         );
     }
 
-    fn delete(&mut self, cx: &Cx) {
+    fn delete(&mut self, cx: &mut Cx) {
+        // The next server is guarded again: before the deletion, whose answer is lost with the page.
+        cx.prefs.settings.without_password = false;
+        cx.save_prefs();
         self.doing = true;
         self.note = Note::PleaseWait;
         let (sys, client) = (cx.sys.clone(), cx.client.clone());
@@ -150,11 +153,6 @@ impl Hosting {
             cx,
             move || (sys.delete_server() || gone(sys.own_server().as_ref())) && client.leave(hosting::URL).is_ok(),
             move |pane: &mut Server, cx, done| {
-                if done {
-                    // The next server is guarded again.
-                    cx.prefs.settings.without_password = false;
-                    cx.save_prefs();
-                }
                 pane.hosting.doing = false;
                 pane.hosting.note = if done { Note::None } else { Note::Failed };
                 pane.hosting.refresh(cx);

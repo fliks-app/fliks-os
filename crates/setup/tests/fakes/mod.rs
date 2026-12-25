@@ -496,12 +496,20 @@ impl Nm {
 #[interface(name = "org.freedesktop.NetworkManager.Settings")]
 impl Store {
     fn list_connections(&self) -> Vec<OwnedObjectPath> {
-        vec![]
+        vec![path(&format!("{ROOT}/Settings/0"))]
     }
 }
 
 #[interface(name = "org.freedesktop.NetworkManager.Settings.Connection")]
 impl Profile {
+    /// A network saved somewhere else: never offered to the phone.
+    fn get_settings(&self) -> HashMap<String, Props> {
+        HashMap::from([
+            ("connection".into(), props([("type", v("802-11-wireless"))])),
+            ("802-11-wireless".into(), props([("ssid", v(b"chalet".to_vec()))])),
+        ])
+    }
+
     fn update2(&self, _settings: HashMap<String, Props>, _flags: u32, _args: Props) -> Props {
         Props::new()
     }
