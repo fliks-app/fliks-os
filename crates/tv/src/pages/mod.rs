@@ -56,6 +56,7 @@ use fliks_system::remotes::{DeviceId, UserMaps};
 use slint::{ComponentHandle, Timer, TimerMode, Weak};
 
 pub use about::AboutPage;
+pub use add::AddPage;
 pub use address::AddressPage;
 pub use choice::{ChoicePage, choice};
 pub use code::CodePage;

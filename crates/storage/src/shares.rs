@@ -2,15 +2,16 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::net::{IpAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 use std::time::Duration;
 
+use fliks_files::mac_of;
 use rustix::io::Errno;
 
-use crate::Error;
 use crate::mount::attach;
+use crate::{Error, find};
 
 /// No `Debug`: a password never reaches a log.
 #[derive(Clone, Default, PartialEq)]
@@ -24,9 +25,23 @@ pub struct Share {
     pub user: String,
     pub password: String,
     pub writable: bool,
+    /// The hardware address of the machine it was last mounted from, empty when unknown.
+    pub mac: String,
 }
 
 impl Share {
+    /// The same folder of the same machine, whatever its name here.
+    pub fn same_folder(&self, other: &Self) -> bool {
+        self.host.eq_ignore_ascii_case(&other.host) && self.path.trim_matches('/') == other.path.trim_matches('/')
+    }
+
+    /// `name`, or the first of `name 2`, `name 3`… that none of `taken` has.
+    pub fn free_name(name: &str, taken: &[Self]) -> String {
+        let used = |name: &str| taken.iter().any(|s| s.name == name);
+        let numbered = (2..).map(|n| format!("{name} {n}"));
+        std::iter::once(name.to_string()).chain(numbered).find(|n| !used(n)).unwrap_or_default()
+    }
+
     /// What was typed, made regular, or refused.
     pub fn checked(mut self) -> Result<Self, Error> {
         self.host = self.host.trim().to_string();
@@ -51,19 +66,33 @@ impl Share {
     /// The address that answers, and ours as it sees it. Quick, where the kernel would wait much longer.
     fn reach(&self) -> Result<(IpAddr, IpAddr), Error> {
         let port = if self.kind == "nfs" { 2049 } else { 445 };
-        let addresses = (self.host.as_str(), port).to_socket_addrs().map_err(|e| Error::Unreachable(e.to_string()))?;
+        let found = (self.host.as_str(), port).to_socket_addrs().map(Iterator::collect::<Vec<_>>);
+        let addresses = found.or_else(|e| {
+            let local = self.host.to_ascii_lowercase().ends_with(".local");
+            let ip = local.then(|| find::resolve(&self.host)).flatten().ok_or_else(|| Error::Unreachable(e.to_string()))?;
+            Ok::<_, Error>(vec![SocketAddr::new(ip.into(), port)])
+        })?;
         addresses
+            .into_iter()
             .filter_map(|address| TcpStream::connect_timeout(&address, Duration::from_secs(3)).ok())
             .find_map(|stream| Some((stream.peer_addr().ok()?.ip(), stream.local_addr().ok()?.ip())))
             .ok_or_else(|| Error::Unreachable("no answer".into()))
     }
 
-    pub fn mount(&self, folder: &Path, gid: &str) -> Result<(), Error> {
+    /// Gives back the machine's hardware address. The password never goes to another machine than the one kept.
+    pub fn mount(&self, folder: &Path, gid: &str) -> Result<String, Error> {
         let target = &folder.join(&self.name);
         let (there, here) = self.reach()?;
+        let mac = match there {
+            IpAddr::V4(ip) => mac_of(ip).unwrap_or_default(),
+            IpAddr::V6(_) => String::new(),
+        };
+        if !self.may_answer(&mac) {
+            return Err(Error::Unreachable("another machine at this address".into()));
+        }
         let (there, here) = (there.to_string(), here.to_string());
         if self.kind == "nfs" {
-            return self.nfs(&there, &here, target);
+            return self.nfs(&there, &here, target).map(|()| mac);
         }
         let source = format!("//{}/{}", self.host, self.path);
         let (domain, user) = self.user.split_once('\\').unwrap_or(("", &self.user));
@@ -86,7 +115,11 @@ impl Share {
         if !domain.is_empty() {
             options.push(("domain", domain));
         }
-        attach("cifs", &options, self.writable, target).map_err(reason)
+        attach("cifs", &options, self.writable, target).map_err(reason).map(|()| mac)
+    }
+
+    fn may_answer(&self, mac: &str) -> bool {
+        self.mac.is_empty() || self.mac == mac
     }
 
     fn nfs(&self, there: &str, here: &str, target: &Path) -> Result<(), Error> {
@@ -115,8 +148,8 @@ impl Share {
     }
 
     fn to_text(&self) -> String {
-        let Self { kind, host, path, user, password, writable, .. } = self;
-        format!("kind={kind}\nhost={host}\npath={path}\nuser={user}\npassword={password}\nwritable={writable}\n")
+        let Self { kind, host, path, user, password, writable, mac, .. } = self;
+        format!("kind={kind}\nhost={host}\npath={path}\nuser={user}\npassword={password}\nwritable={writable}\nmac={mac}\n")
     }
 
     fn from_text(name: &str, text: &str) -> Self {
@@ -129,6 +162,7 @@ impl Share {
             user: get("user"),
             password: get("password"),
             writable: get("writable") == "true",
+            mac: get("mac"),
         }
     }
 
@@ -208,7 +242,8 @@ mod tests {
     fn keeps_shares_for_root_only() {
         use std::os::unix::fs::PermissionsExt;
         let folder = std::env::temp_dir().join(format!("fliks-shares-{}", std::process::id()));
-        let saved = Share { user: "HOME\\me".into(), password: "a=b, c".into(), writable: true, ..share("smb", "nas", "films") };
+        let kept = Share { mac: "aa:bb:cc:00:11:22".into(), ..share("smb", "nas", "films") };
+        let saved = Share { user: "HOME\\me".into(), password: "a=b, c".into(), writable: true, ..kept };
         saved.save(&folder).unwrap();
         fs::write(folder.join(".new"), "kind=smb").unwrap();
         let (read, mode) = (all(&folder), fs::metadata(folder.join("Films")).unwrap().permissions().mode());
@@ -222,5 +257,22 @@ mod tests {
         assert!(matches!(reason(Errno::ACCESS), Error::Denied(_)));
         assert!(matches!(reason(Errno::NOENT), Error::NotFound(_)));
         assert!(matches!(reason(Errno::HOSTDOWN), Error::Unreachable(_)));
+    }
+
+    #[test]
+    fn two_folders_of_one_name_both_fit() {
+        let films = share("smb", "192.0.2.5", "volume1/Films");
+        assert!(films.same_folder(&share("smb", "192.0.2.5", "volume1/Films")));
+        assert!(!films.same_folder(&share("smb", "192.0.2.6", "volume1/Films")));
+        let taken = [films, Share { name: "Films 2".into(), ..share("smb", "192.0.2.6", "Films") }];
+        assert_eq!(Share::free_name("Films", &taken), "Films 3");
+        assert_eq!(Share::free_name("Photos", &taken), "Photos");
+    }
+
+    #[test]
+    fn the_password_goes_to_the_kept_machine_only() {
+        let known = Share { mac: "aa".into(), ..share("smb", "nas", "films") };
+        assert!(known.may_answer("aa") && !known.may_answer("bb") && !known.may_answer(""));
+        assert!(share("smb", "nas", "films").may_answer("bb"), "nothing known yet");
     }
 }

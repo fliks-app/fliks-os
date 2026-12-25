@@ -48,6 +48,8 @@ pub struct AddPage {
     pairing: bool,
     /// Opened on a known device: nothing to search.
     connect_only: bool,
+    /// Opened from the sound settings: says how a headset is made findable.
+    headset: bool,
     attempt: u32,
     note: Note,
     /// Why the search could not start: it stays until the next one.
@@ -64,6 +66,12 @@ impl AddPage {
     pub fn new() -> Self {
         let mut page = Self::default();
         page.note = Note::Searching;
+        page
+    }
+
+    pub fn headset() -> Self {
+        let mut page = Self::new();
+        page.headset = true;
         page
     }
 
@@ -262,7 +270,8 @@ impl Page for AddPage {
             Some(d) if self.connect_only => (Title::None, d.name.as_str()),
             _ => (Title::AddDevice, ""),
         };
-        self.view.draw(window, Head { title, name, note: self.note, code: &self.code, waiting, ..Head::default() }, sheet);
+        let note = if self.headset && self.note == Note::Searching { Note::PairHeadset } else { self.note };
+        self.view.draw(window, Head { title, name, note, code: &self.code, waiting, ..Head::default() }, sheet);
     }
 }
 

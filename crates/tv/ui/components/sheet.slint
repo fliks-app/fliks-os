@@ -13,6 +13,7 @@ export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
     reachable, unreachable, auto, fixed, going-back, replay, hides-spoilers, set-on, asks-then-sleeps, asks-then-stops,
     ready, starting, updating, free, unreadable, denied, nas, computer, already-added, no-folder,
+    encrypted, damaged, bad-format, folder-gone,
 }
 export enum Title {
     none, server, account, network, device-name, language, version, wired, wifi, address, gateway, dns, mode,
@@ -27,7 +28,7 @@ export enum Title {
     // picture
     resolution, automatic, match-rate, hdr, reduce-motion, keep-picture, manual,
     // sound
-    tv-screen, speakers, sound-auto, stereo, surround, passthrough, night, voices, level,
+    tv-screen, speakers, sound-auto, stereo, surround, passthrough, night, voices, level, connect-headset,
     // playback
     quality, quality-eco, audio-language, subtitle-mode, subtitle-language, hearing, sub-size, sub-color, sub-background, sub-height,
     language-code, audio-default, audio-original, first-track, not-chosen,
@@ -138,6 +139,7 @@ export global TitleText {
             : title == Title.passthrough ? @tr("Original Dolby and DTS")
             : title == Title.night ? @tr("Reduce loud sounds")
             : title == Title.voices ? @tr("Clearer voices")
+            : title == Title.connect-headset ? @tr("Connect a headset")
             : title == Title.level ? @tr("Even volume")
             // playback
             : title == Title.quality ? @tr("Quality")
@@ -289,6 +291,10 @@ export component RowView inherits Rectangle {
         : data.sub == Sub.computer ? @tr("Computer")
         : data.sub == Sub.already-added ? @tr("Already added")
         : data.sub == Sub.no-folder ? @tr("No shared folder")
+        : data.sub == Sub.encrypted ? @tr("Encrypted disk")
+        : data.sub == Sub.damaged ? @tr("Damaged disk")
+        : data.sub == Sub.bad-format ? @tr("Format not supported")
+        : data.sub == Sub.folder-gone ? @tr("Folder not found")
         : data.sub == Sub.going-back ? @tr("Going back in {} s", data.text)
         : data.sub == Sub.replay ? @tr("Even when off, shown after going back up to 30 s")
         : data.sub == Sub.hides-spoilers ? @tr("For films and episodes not watched yet, on all your devices")

@@ -71,6 +71,8 @@ pub struct Disk {
     pub free: u64,
     pub mounted: bool,
     pub writable: bool,
+    /// Empty, `format`, `encrypted` or `damaged`.
+    pub problem: String,
 }
 
 /// A folder of a NAS or a computer.
@@ -78,6 +80,8 @@ pub struct Disk {
 pub struct Share {
     pub name: String,
     pub host: String,
+    /// Where it is on that machine.
+    pub path: String,
     pub mounted: bool,
     /// Why it is not there: `denied`, `not-found`, `unreachable`, `unsupported` or `failed`.
     pub problem: String,
@@ -139,6 +143,7 @@ pub fn disks() -> Vec<Disk> {
         free: prop(&d, "free").unwrap_or(0),
         mounted: prop(&d, "mounted").unwrap_or(false),
         writable: prop(&d, "writable").unwrap_or(false),
+        problem: prop(&d, "problem").unwrap_or_default(),
     };
     call::<_, Vec<Props>>("Disks", &()).unwrap_or_default().into_iter().map(disk).collect()
 }
@@ -147,6 +152,7 @@ pub fn shares() -> Vec<Share> {
     let share = |s: Props| Share {
         name: prop(&s, "name").unwrap_or_default(),
         host: prop(&s, "host").unwrap_or_default(),
+        path: prop(&s, "path").unwrap_or_default(),
         mounted: prop(&s, "mounted").unwrap_or(false),
         problem: prop(&s, "problem").unwrap_or_default(),
     };

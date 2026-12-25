@@ -1765,3 +1765,18 @@ msgstr "Demandez un accès à la personne qui gère Fliks"
 
 msgid "Not available yet"
 msgstr "Pas encore disponible"
+
+msgid "Encrypted disk"
+msgstr "Disque chiffré"
+
+msgid "Damaged disk"
+msgstr "Disque abîmé"
+
+msgid "Format not supported"
+msgstr "Format non pris en charge"
+
+msgid "Connect a headset"
+msgstr "Connecter un casque"
+
+msgid "Put the headset in pairing mode"
+msgstr "Mettez le casque en mode association"
