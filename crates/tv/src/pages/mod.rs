@@ -33,6 +33,7 @@ mod shares;
 mod steps;
 mod text;
 mod title_buttons;
+mod tv_apps;
 mod welcome;
 mod who;
 
@@ -70,6 +71,7 @@ pub use settings::SettingsPage;
 pub use shares::SharesPage;
 pub use steps::{LanguagePage, NetworkStep};
 pub use text::TextPage;
+pub use tv_apps::TvAppsPage;
 pub use welcome::WelcomePage;
 pub use who::WhoPage;
 
@@ -155,6 +157,8 @@ pub enum Cmd {
     /// The server in use is no more.
     ServerDeleted,
     Standby,
+    /// Opens this app on the TV.
+    TvApp(String),
     AskRestart,
     /// Asks before a title leaves "Continue watching": the page on top is told with `chosen`.
     AskUnresume {

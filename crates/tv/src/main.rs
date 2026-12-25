@@ -14,6 +14,7 @@ mod sheet;
 mod shelf;
 mod songs;
 mod system;
+mod tiles;
 mod video;
 
 use std::os::unix::net::UnixDatagram;

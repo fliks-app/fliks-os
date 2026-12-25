@@ -5,12 +5,13 @@ use std::rc::Rc;
 use fliks_core::models::{Media, Person};
 use fliks_core::music::queue::Song;
 use fliks_core::music::{Artist, Entry, Playlist, by};
+use fliks_system::webos::TvApp;
 use slint::VecModel;
 
 use crate::draw::{self, sync};
 use crate::images::Images;
 use crate::pages::MARGIN;
-use crate::{Cover, CoverKind};
+use crate::{Cover, CoverKind, tiles};
 
 /// What a picture says of its album, artist, playlist or song.
 #[derive(Default)]
@@ -27,6 +28,12 @@ impl From<&Media> for Thing {
     fn from(m: &Media) -> Self {
         let sub = m.album.as_ref().map(|a| by(&a.artists)).unwrap_or_default();
         Self { title: m.title.clone(), sub, picture: m.cover().cloned(), ..Self::default() }
+    }
+}
+
+impl From<&TvApp> for Thing {
+    fn from(a: &TvApp) -> Self {
+        Self { title: a.title.clone(), picture: Some(tiles::url(a)), ..Self::default() }
     }
 }
 

@@ -2,7 +2,7 @@ use fliks_core::focus::Key;
 
 use super::Pane;
 use crate::cursor::Cursor;
-use crate::pages::{ChoicePage, Cmd, Cx, choice};
+use crate::pages::{ChoicePage, Cmd, Cx, TvAppsPage, choice};
 use crate::sheet::{Sheet, row};
 use crate::{Btn, Head, Note, Row, RowKind, Title};
 
@@ -17,11 +17,12 @@ enum Item {
     PauseWithTv,
     WakeTv,
     TvVolume,
+    TvApps,
     Standby,
     Restart,
 }
 
-const LIST: [Item; 5] = [Item::Saver, Item::Idle, Item::PauseWithTv, Item::WakeTv, Item::TvVolume];
+const LIST: [Item; 6] = [Item::Saver, Item::Idle, Item::PauseWithTv, Item::WakeTv, Item::TvVolume, Item::TvApps];
 
 pub struct Power {
     cursor: Cursor<Item>,
@@ -77,6 +78,10 @@ impl Pane for Power {
                 cx.cmds.push(Cmd::Open(Box::new(ChoicePage::new(title(item), options(item, cx)))));
                 return true;
             }
+            Item::TvApps => {
+                cx.cmds.push(Cmd::Open(Box::<TvAppsPage>::default()));
+                return true;
+            }
             Item::Standby => cx.cmds.push(Cmd::Standby),
             Item::Restart => cx.cmds.push(Cmd::AskRestart),
             Item::PauseWithTv => power.pause_with_tv = !power.pause_with_tv,
@@ -111,6 +116,7 @@ impl Pane for Power {
             on(Title::PauseWithTv, power.pause_with_tv),
             on(Title::WakeTv, power.wake_tv),
             on(Title::TvVolume, power.tv_volume),
+            Row { title: Title::TvApps, chevron: true, ..row() },
         ];
         rows.insert(2, Row { kind: RowKind::Header, head: Head::Tv, ..row() });
         let focus = LIST.iter().position(|&i| current == Some(i)).map(|i| if i < 2 { i } else { i + 1 });

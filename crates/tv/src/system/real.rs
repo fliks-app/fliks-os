@@ -12,6 +12,7 @@ use fliks_system::power;
 use fliks_system::remotes::UserMaps;
 use fliks_system::storage::Storage;
 use fliks_system::updates::Updates;
+use fliks_system::webos::{self, Relay, Tv, TvApp};
 use fliks_system::{cec, clock, device, health, hosting};
 
 use super::{Abilities, System};
@@ -205,6 +206,26 @@ impl System for Real {
 
     fn cec(&self) -> Arc<dyn cec::Adapter> {
         Arc::new(cec::Device::default())
+    }
+
+    fn find_tvs(&self) -> Vec<Tv> {
+        webos::find()
+    }
+
+    fn pair_tv(&self, tv: &Tv) -> webos::Result<(Tv, Vec<TvApp>)> {
+        webos::pair(tv)
+    }
+
+    fn tv_apps(&self, tv: &Tv) -> webos::Result<(Tv, Vec<TvApp>)> {
+        webos::apps(tv)
+    }
+
+    fn tv_icon(&self, tv: &Tv, app: &TvApp) -> Option<Vec<u8>> {
+        webos::icon(tv, app)
+    }
+
+    fn open_tv_app(&self, tv: &Tv, app: &str, ended: Box<dyn FnOnce() + Send>) -> webos::Result<Relay> {
+        webos::open(tv, app, ended)
     }
 
     fn powered_on(&self) -> bool {

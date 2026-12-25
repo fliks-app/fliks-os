@@ -14,3 +14,4 @@ pub mod power;
 pub mod remotes;
 pub mod storage;
 pub mod updates;
+pub mod webos;
