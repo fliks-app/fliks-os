@@ -12,6 +12,7 @@ mod cast;
 mod choice;
 mod code;
 mod disc;
+mod elsewhere;
 mod entry;
 mod film;
 mod grid;
@@ -86,7 +87,7 @@ use crate::first_start::Step;
 use crate::images::{Images, Spec};
 use crate::prefs::Prefs;
 use crate::system::System;
-use crate::{AppWindow, Failure, Message, Motion, RemoteKey, Screen};
+use crate::{AppWindow, Failure, Message, Motion, RemoteKey, Screen, Theme};
 
 /// Where the top bar leads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,6 +174,11 @@ pub enum Cmd {
     /// Opens this app on the TV.
     TvApp(String),
     AskRestart,
+    /// Asks before a title is requested: the page on top is told with `chosen`.
+    AskRequest {
+        name: String,
+        series: bool,
+    },
     /// Asks before a title leaves "Continue watching": the page on top is told with `chosen`.
     AskUnresume {
         name: String,
@@ -485,12 +491,13 @@ impl Cx {
         self.run(move || work(&client), done);
     }
 
-    pub fn apply_motion(&self) {
+    pub fn apply_look(&self) {
         let calm = self.sys.abilities().calm || self.prefs.settings.reduce_motion;
         let still = self.sys.abilities().calm;
         self.window.upgrade().iter().for_each(|w| {
             w.global::<Motion>().set_calm(calm);
             w.global::<Motion>().set_still(still);
+            w.global::<Theme>().set_contrast(self.prefs.settings.contrast);
         });
         self.screen.iter().for_each(|s| s.set_calm(calm));
     }

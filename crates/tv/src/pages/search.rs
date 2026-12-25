@@ -10,12 +10,13 @@ use fliks_core::music::{self, Artist, Track};
 use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
 
 use super::artist::ArtistPage;
+use super::elsewhere::{self, Hit};
 use super::grid::{GridPage, Set};
 use super::{Cmd, Cx, Page, Section, title};
 use crate::covers::{CoverShelf, Thing};
 use crate::draw::{self, sync};
 use crate::shelf::{Follow, Shelf, Shown};
-use crate::{AppWindow, CoverKind, Found, Screen, SearchData, SearchRow};
+use crate::{AppWindow, CoverKind, Found, Screen, SearchData, SearchRow, Standing};
 
 /// Where the first row of results is, and where the others go when they have focus.
 const RESULTS: f32 = 548.0;
@@ -31,6 +32,7 @@ struct Results {
     artists: Vec<Artist>,
     albums: Vec<Media>,
     songs: Vec<Song>,
+    elsewhere: Vec<Hit>,
 }
 
 impl Results {
@@ -42,6 +44,7 @@ impl Results {
             (Found::Artists, self.artists.len()),
             (Found::Albums, self.albums.len()),
             (Found::Songs, self.songs.len()),
+            (Found::Elsewhere, self.elsewhere.len()),
         ];
         all.into_iter().filter(|(_, count)| *count > 0).collect()
     }
@@ -88,6 +91,7 @@ fn find(c: &Client, text: &str, with_music: bool) -> Result<Results> {
         artists: found.artists,
         albums: found.albums,
         songs: found.tracks.iter().filter_map(Track::song).collect(),
+        elsewhere: Vec::new(),
     })
 }
 
@@ -101,9 +105,13 @@ pub struct SearchPage {
     late: Option<(String, Vec<Person>)>,
     /// The query whose people are in the results.
     peopled: String,
+    /// The titles elsewhere are still on their way.
+    looking: bool,
+    /// The one the dialog asks about.
+    asking: Option<Hit>,
     shelf: Shelf,
-    /// For the people, the artists, the albums and the songs.
-    covers: [CoverShelf; 4],
+    /// For the people, the artists, the albums, the songs and the titles elsewhere.
+    covers: [CoverShelf; 5],
     rows: Rc<VecModel<SearchRow>>,
     /// The query the results answer.
     answered: String,
@@ -121,6 +129,8 @@ impl SearchPage {
             follow: Follow::default(),
             late: None,
             peopled: String::new(),
+            looking: false,
+            asking: None,
             shelf: Shelf::default(),
             covers: Default::default(),
             rows: Rc::default(),
@@ -137,6 +147,11 @@ impl SearchPage {
         } else {
             self.peopled.clear();
         }
+        // Kept while it is asked again, so that coming back finds the row where it was.
+        if self.answered == answered && results.titles.len() < elsewhere::FEW {
+            results.elsewhere = std::mem::take(&mut self.results.elsewhere);
+        }
+        self.looking = false;
         self.results = results;
         self.answered = answered;
         self.count_rows();
@@ -147,6 +162,35 @@ impl SearchPage {
         let counts: Vec<usize> = self.results.rows().iter().map(|r| r.1).collect();
         self.in_results &= !counts.is_empty();
         self.focus = Focus::new(if counts.is_empty() { &[0] } else { &counts }, Vertical::Remember);
+    }
+
+    /// Its row is the last: it takes no one's place.
+    fn set_elsewhere(&mut self, hits: Vec<Hit>) {
+        let (row, col) = (self.focus.row(), self.focus.col());
+        (self.results.elsewhere, self.looking) = (hits, false);
+        let was = self.in_results;
+        self.count_rows();
+        if was && self.in_results {
+            self.focus.set(row, col);
+        }
+    }
+
+    /// The library has little or nothing: what the server knows outside it.
+    fn look_elsewhere(&mut self, cx: &mut Cx) {
+        let asked = self.answered.clone();
+        let text = asked.trim().to_owned();
+        if self.results.titles.len() >= elsewhere::FEW || text.chars().count() < 2 {
+            return;
+        }
+        self.looking = true;
+        cx.spawn(
+            move |c| Ok(elsewhere::search(c, &text)),
+            move |page: &mut Self, _, hits| {
+                if page.keyboard.text == asked {
+                    page.set_elsewhere(hits.unwrap_or_default());
+                }
+            },
+        );
     }
 
     /// Puts the people in once their films are there, and never above the focused row.
@@ -186,10 +230,11 @@ impl SearchPage {
         );
         cx.fetch(
             move |c| find(c, &text, with_music),
-            move |page: &mut Self, _, found| {
+            move |page: &mut Self, cx, found| {
                 // An answer to an older text is stale.
                 if page.keyboard.text == query {
                     page.set(found, query);
+                    page.look_elsewhere(cx);
                 }
             },
         );
@@ -205,7 +250,7 @@ impl SearchPage {
         left
     }
 
-    fn open(&self, cx: &mut Cx) {
+    fn open(&mut self, cx: &mut Cx) {
         let (rows, col, found) = (self.results.rows(), self.focus.col(), &self.results);
         let Some(&(row, _)) = rows.get(self.focus.row()) else { return };
         cx.cmds.push(match row {
@@ -217,7 +262,25 @@ impl SearchPage {
             Found::Artists => Cmd::Open(Box::new(ArtistPage::new(found.artists[col].clone()))),
             Found::Albums => Cmd::Open(title(found.albums[col].clone())),
             Found::Songs => Cmd::Song(Queue::new(found.songs.clone(), col)),
+            Found::Elsewhere => {
+                let hit = &found.elsewhere[col];
+                match (hit.standing(), hit.existing_media_id) {
+                    (Some(Standing::Askable), _) => {
+                        self.asking = Some(hit.clone());
+                        Cmd::AskRequest { name: hit.title.clone(), series: hit.media_type == Kind::Series }
+                    }
+                    (Some(Standing::Held), Some(id)) => {
+                        let media = Media { id, title: hit.title.clone(), kind: hit.media_type, ..Media::default() };
+                        Cmd::Open(title(media))
+                    }
+                    _ => return,
+                }
+            }
         });
+    }
+
+    fn mark(&mut self, hit: &Hit, asked: bool) {
+        self.results.elsewhere.iter_mut().filter(|h| h.same(hit)).for_each(|h| h.mark(asked));
     }
 }
 
@@ -232,6 +295,21 @@ impl Page for SearchPage {
 
     fn load(&mut self, cx: &mut Cx) {
         self.search(cx);
+    }
+
+    /// The dialog's yes.
+    fn chosen(&mut self, _: usize, cx: &mut Cx) {
+        let Some(hit) = self.asking.take() else { return };
+        self.mark(&hit, true);
+        let sent = hit.clone();
+        cx.spawn(
+            move |c| Ok(elsewhere::ask(c, &sent)),
+            move |page: &mut Self, cx, answer| {
+                let (told, asked) = elsewhere::outcome(answer.and_then(|a| a));
+                page.mark(&hit, asked);
+                cx.cmds.push(told);
+            },
+        );
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
@@ -283,7 +361,7 @@ impl Page for SearchPage {
             if here && r > 0 {
                 raised = y - high;
             }
-            let [people, artists, albums, songs] = &mut self.covers;
+            let [people, artists, albums, songs, elsewhere] = &mut self.covers;
             let (shelf, height) = match found {
                 Found::Titles => {
                     let items = self.results.titles.iter().map(|media| Shown { media, resume: None });
@@ -313,13 +391,23 @@ impl Page for SearchPage {
                     songs.draw(images, CoverKind::Song, things, at, focused, size.0);
                     (songs, 104.0)
                 }
+                Found::Elsewhere => {
+                    let things = self.results.elsewhere.iter().map(|hit| Thing {
+                        title: hit.title.clone(),
+                        picture: hit.poster_url.clone(),
+                        standing: hit.standing().unwrap_or_default(),
+                        ..Thing::default()
+                    });
+                    elsewhere.draw(images, CoverKind::Poster, things, at, focused, size.0);
+                    (elsewhere, 10.0 + 330.0 + 76.0)
+                }
             };
             row.covers = shelf.covers.clone().into();
             row.scroll = shelf.scroll;
             rows.push(row);
             y += HEAD + height + SPACE;
         }
-        let heard = self.answered == self.keyboard.text && self.peopled == self.answered;
+        let heard = self.answered == self.keyboard.text && self.peopled == self.answered && !self.looking;
         data.set_none(rows.is_empty() && !self.answered.is_empty() && heard);
         sync(&self.rows, rows);
         data.set_rows(self.rows.clone().into());
@@ -393,6 +481,19 @@ mod tests {
         page.focus.set(0, 2);
         page.place_people();
         assert_eq!((page.results.people.len(), page.focus.row(), page.focus.col()), (1, 0, 2));
+    }
+
+    #[test]
+    fn the_titles_elsewhere_never_move_the_focus() {
+        let mut page = SearchPage::new();
+        page.set(Results { titles: vec![Media::default(); 3], ..Results::default() }, "a".into());
+        page.in_results = true;
+        page.focus.set(0, 2);
+        page.set_elsewhere(vec![Hit::default()]);
+        assert_eq!((page.focus.row(), page.focus.col()), (0, 2));
+        assert_eq!(page.results.rows().last().map(|r| r.0), Some(Found::Elsewhere));
+        page.set(Results { titles: vec![Media::default(); elsewhere::FEW], ..Results::default() }, "a".into());
+        assert!(page.results.elsewhere.is_empty(), "the library has enough now");
     }
 
     #[test]

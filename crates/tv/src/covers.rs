@@ -9,9 +9,9 @@ use fliks_system::webos::TvApp;
 use slint::VecModel;
 
 use crate::draw::{self, sync};
-use crate::images::Images;
+use crate::images::{Fit, Images, Spec};
 use crate::pages::MARGIN;
-use crate::{Cover, CoverKind, tiles};
+use crate::{Cover, CoverKind, Standing, tiles};
 
 /// What a picture says of its album, artist, playlist or song.
 #[derive(Default)]
@@ -22,6 +22,7 @@ pub struct Thing {
     pub count: Option<usize>,
     pub picture: Option<String>,
     pub now: bool,
+    pub standing: Standing,
 }
 
 impl From<&Media> for Thing {
@@ -72,7 +73,11 @@ impl From<&Song> for Thing {
 pub fn cover(images: &mut Images, thing: Thing, kind: CoverKind, width: f32) -> Cover {
     let width = width.round() as u32;
     let radius = if kind == CoverKind::Round { width / 2 } else { 14 };
-    let (image, loaded) = draw::ready(images, thing.picture.as_deref().map(|url| draw::cover(url, width, radius)));
+    let spec = |url| match kind {
+        CoverKind::Poster => Spec::new(url, width, width * 3 / 2, Fit::Cover(radius)),
+        _ => draw::cover(url, width, radius),
+    };
+    let (image, loaded) = draw::ready(images, thing.picture.as_deref().map(spec));
     Cover {
         title: thing.title.into(),
         sub: thing.sub.into(),
@@ -80,6 +85,7 @@ pub fn cover(images: &mut Images, thing: Thing, kind: CoverKind, width: f32) -> 
         image,
         loaded,
         now: thing.now,
+        standing: thing.standing,
         shown: true,
         ..Cover::default()
     }
@@ -94,7 +100,7 @@ pub struct CoverShelf {
 /// The picture, and from one item to the next.
 fn widths(kind: CoverKind) -> (f32, f32) {
     match kind {
-        CoverKind::Cover => (220.0, 248.0),
+        CoverKind::Cover | CoverKind::Poster => (220.0, 248.0),
         CoverKind::Round => (200.0, 228.0),
         CoverKind::Song => (104.0, 482.0),
     }

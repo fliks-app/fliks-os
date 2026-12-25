@@ -18,6 +18,7 @@ enum Item {
     Rate,
     Hdr,
     Motion,
+    Contrast,
 }
 
 enum Tried {
@@ -101,7 +102,13 @@ impl Pane for Picture {
         }
         if self.cursor.current() == Some(&Item::Motion) {
             cx.prefs.settings.reduce_motion ^= true;
-            cx.apply_motion();
+            cx.apply_look();
+            cx.save_prefs();
+            return true;
+        }
+        if self.cursor.current() == Some(&Item::Contrast) {
+            cx.prefs.settings.contrast ^= true;
+            cx.apply_look();
             cx.save_prefs();
             return true;
         }
@@ -130,7 +137,7 @@ impl Pane for Picture {
                     self.trial = Some(Trial { tried: Tried::Hdr(tv), keep: false });
                 }
             }
-            Some(Item::Motion) | None => {}
+            Some(Item::Motion | Item::Contrast) | None => {}
         }
         true
     }
@@ -175,6 +182,8 @@ impl Pane for Picture {
             items.push(Item::Motion);
             rows.push(Row { title: Title::ReduceMotion, switch: true, on: cx.prefs.settings.reduce_motion, ..row() });
         }
+        items.push(Item::Contrast);
+        rows.push(Row { title: Title::Contrast, switch: true, on: cx.prefs.settings.contrast, ..row() });
         let focus = self.cursor.current().filter(|_| focused && self.trial.is_none()).cloned();
         let focus = focus.and_then(|i| items.iter().position(|item| *item == i));
         let count = items.len();
