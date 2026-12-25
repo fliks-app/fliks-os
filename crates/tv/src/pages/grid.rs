@@ -839,6 +839,12 @@ impl Page for GridPage {
         }
         match key {
             Key::Ok => self.open(cx),
+            // A list's row plays: Menu opens its title, the show's for an episode.
+            Key::Menu => {
+                if let Some(Item::Listed(media, ..)) = self.items.get(self.at()) {
+                    cx.cmds.push(Cmd::Open(title((**media).clone())));
+                }
+            }
             Key::Back if self.focus.row() > 0 => self.focus.set(0, 0),
             Key::Back => cx.cmds.push(Cmd::Back),
             Key::Up if self.focus.row() == 0 => self.zone = self.controls().first().copied().unwrap_or(Zone::Items),
