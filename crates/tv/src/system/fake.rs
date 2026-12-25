@@ -181,7 +181,7 @@ impl Fake {
         use input::Action;
         let actions = [Action::Press].into_iter().chain(std::iter::repeat_n(Action::Repeat, repeats)).chain([Action::Release]);
         for action in actions {
-            let _ = tx.send(input::Event::Button { device: FIRE_TV, code, key, action });
+            let _ = tx.send(input::Event::Button { device: FIRE_TV, code, key, action, headset: false });
         }
     }
 }
@@ -536,6 +536,8 @@ impl System for Fake {
                 address: d.address.clone(),
                 cec: false,
                 navigates: true,
+                headset: false,
+                gamepad: false,
             })
             .collect()
     }

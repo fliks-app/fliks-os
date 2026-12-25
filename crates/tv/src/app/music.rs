@@ -97,6 +97,7 @@ impl App {
         }
         // Whatever played has stopped, and the new file is not loaded yet.
         self.level_for_new_file();
+        self.report();
         self.show_playing();
     }
 

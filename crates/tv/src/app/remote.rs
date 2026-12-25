@@ -17,7 +17,7 @@ impl App {
     pub fn status(&self) -> Status {
         let Level { value, muted } = self.volume.level();
         let answer = self.answer.clone().filter(|a| a.id.turn == self.cx.client.turn());
-        Status { volume: value, muted, answer }
+        Status { volume: value, muted, volume_fixed: self.tv_holds_volume(), answer }
     }
 
     pub fn remote(&mut self, event: Event) {

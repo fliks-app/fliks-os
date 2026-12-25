@@ -17,7 +17,7 @@ pub struct Battery {
 }
 
 fn low(devices: &[bt::Device]) -> bool {
-    devices.iter().any(|d| d.kind == bt::Kind::Remote && d.connected && d.battery.is_some_and(|b| b <= LOW))
+    devices.iter().any(|d| matches!(d.kind, bt::Kind::Remote | bt::Kind::Keyboard) && d.connected && d.battery.is_some_and(|b| b <= LOW))
 }
 
 impl App {
@@ -61,6 +61,7 @@ mod tests {
             near: false,
         };
         assert!(low(&[device(bt::Kind::Remote, true, Some(8))]));
+        assert!(low(&[device(bt::Kind::Keyboard, true, Some(8))]), "a remote that says it is a keyboard");
         assert!(!low(&[device(bt::Kind::Remote, false, Some(8))]));
         assert!(!low(&[device(bt::Kind::Remote, true, Some(60)), device(bt::Kind::Headphones, true, Some(5))]));
         assert!(!low(&[device(bt::Kind::Remote, true, None)]));

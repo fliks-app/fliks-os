@@ -91,7 +91,7 @@ enum Ask {
 }
 
 fn unknown(event: &Event) -> bool {
-    matches!(event, Event::Button { key: None, action: Action::Press, code, .. } if *code != POWER_ON)
+    matches!(event, Event::Button { key: None, action: Action::Press, code, headset: false, .. } if *code != POWER_ON)
 }
 
 /// A button nobody knows, during the first setup: teaching the buttons gives this remote its OK.
@@ -360,7 +360,7 @@ mod tests {
 
     #[test]
     fn only_a_press_nobody_knows_opens_it() {
-        let press = |code, key, action| Event::Button { device: REMOTE, code, key, action };
+        let press = |code, key, action| Event::Button { device: REMOTE, code, key, action, headset: false };
         assert!(unknown(&press(400, None, Action::Press)));
         assert!(!unknown(&press(POWER_ON, None, Action::Press)), "a TV coming on");
         assert!(!unknown(&press(103, Some(Key::Up), Action::Press)) && !unknown(&press(400, None, Action::Release)));
