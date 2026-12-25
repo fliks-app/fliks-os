@@ -241,8 +241,7 @@ impl App {
         self.video.set_subtitle_delay(0.0);
         session.title = old.title.take().filter(|_| known);
         session.continues(old);
-        // Another app's title leaves the list.
-        if queue.is_some() || session.asked.is_some() {
+        if queue.is_some() {
             session.queue = queue;
         }
         if session.asked.is_some() {
