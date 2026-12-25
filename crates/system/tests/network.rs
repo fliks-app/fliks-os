@@ -236,8 +236,10 @@ impl Profile {
         // Like NetworkManager, never hand the secrets out.
         Ok(settings
             .iter()
-            .filter(|(name, _)| *name != "802-11-wireless-security")
-            .map(|(name, p)| (name.clone(), p.iter().map(|(k, v)| (k.clone(), v.try_clone().unwrap())).collect()))
+            .map(|(name, p)| {
+                let shown = p.iter().filter(|(k, _)| *k != "psk");
+                (name.clone(), shown.map(|(k, v)| (k.clone(), v.try_clone().unwrap())).collect())
+            })
             .collect())
     }
 

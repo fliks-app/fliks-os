@@ -135,15 +135,13 @@ fn addresses(line: &str) -> String {
         match c {
             Some(c) if part(c) => run.push(c),
             _ => {
-                // The colon that ends a label stays.
-                let tail = run.len() - run.trim_end_matches([':', '.']).len();
-                let (body, tail) = run.split_at(run.len() - if run.ends_with("::") { 0 } else { tail });
-                if address(body) {
-                    out.push_str(GONE);
-                } else {
-                    out.push_str(body);
-                }
-                out.push_str(tail);
+                // The colon of a label stays, before or after it.
+                let end = if run.ends_with("::") { run.len() } else { run.trim_end_matches([':', '.']).len() };
+                let start = usize::from(run.starts_with(':') && !run.starts_with("::")).min(end);
+                let body = &run[start..end];
+                out.push_str(&run[..start]);
+                out.push_str(if address(body) { GONE } else { body });
+                out.push_str(&run[end..]);
                 run.clear();
                 out.extend(c);
             }
