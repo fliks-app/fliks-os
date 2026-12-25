@@ -236,6 +236,9 @@ impl Client {
         let agent = ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(5)))
             .timeout_global(Some(Duration::from_secs(20)))
+            // Pictures and the home page's calls run at once; a closed idle connection is seen before use.
+            .max_idle_connections_per_host(8)
+            .max_idle_age(Duration::from_secs(60))
             .http_status_as_error(false)
             .build()
             .into();
