@@ -210,8 +210,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Client {
     pub fn open(file: PathBuf) -> io::Result<Self> {
+        let mut damaged = false;
         let mut session: Session = match fs::read(&file) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+                damaged = true;
                 eprintln!("<3>sign-ins not read whole, a copy kept: {e}");
                 if let Err(e) = copy_aside(&file, &bytes) {
                     eprintln!("<3>no copy of the sign-ins: {e}");
@@ -242,7 +244,12 @@ impl Client {
             .http_status_as_error(false)
             .build()
             .into();
-        Ok(Self { agent, file, session: Mutex::new(session), refreshing: Mutex::new(()), target: Mutex::new(None) })
+        let client = Self { agent, file, session: Mutex::new(session), refreshing: Mutex::new(()), target: Mutex::new(None) };
+        // Written whole at once: the next reader finds a sound file and takes no new copy.
+        if damaged && let Err(e) = client.update(|_| {}) {
+            eprintln!("<3>sign-ins not saved: {e:?}");
+        }
+        Ok(client)
     }
 
     pub fn server(&self) -> Option<String> {
@@ -401,7 +408,6 @@ impl Client {
 
     /// Ends the session of `account`, by default the one in use.
     pub fn sign_out(&self, account: Option<&Account>) -> Result<()> {
-        self.forget_copy();
         let mut gone = None;
         let saved = self.update(|s| {
             gone = match account.filter(|a| !a.current) {
@@ -412,6 +418,7 @@ impl Client {
                 }
             };
         });
+        self.forget_copy();
         if let Some((server, tokens)) = gone {
             log_out(&self.agent, server, tokens);
         }
@@ -430,12 +437,12 @@ impl Client {
 
     /// Ends every session on this device, waiting for the server at most `limit`.
     pub fn sign_out_all(&self, limit: Duration) {
-        self.forget_copy();
         let mut gone = Vec::new();
         let _ = self.update(|s| {
             s.park();
             gone = std::mem::take(&mut s.others);
         });
+        self.forget_copy();
         let (done, wait) = std::sync::mpsc::channel::<()>();
         for Other { server, tokens, .. } in gone {
             let (agent, done) = (self.agent.clone(), done.clone());
@@ -496,12 +503,13 @@ impl Client {
     /// Puts the approved account in use; who was signed in stays on the device.
     pub fn sign_in(&self, mut approval: Approval) -> Result<()> {
         let Some((server, tokens)) = approval.session.take() else { return Ok(()) };
-        self.forget_copy();
-        self.update(|s| {
+        let saved = self.update(|s| {
             s.park();
             s.server = Some(server);
             s.tokens = Some(tokens);
-        })?;
+        });
+        self.forget_copy();
+        saved?;
         // Asked again later if it fails.
         let _ = self.identify();
         Ok(())
@@ -1287,6 +1295,10 @@ pub(crate) mod tests {
         assert_eq!(servers, [("http://a".into(), true), ("http://b".into(), false)]);
         assert_eq!(fs::read_to_string(&copy).unwrap(), text);
         assert_eq!(fs::metadata(&copy).unwrap().permissions().mode() & 0o777, 0o600);
+        fs::write(&copy, "first").unwrap();
+        let c = Client::open(c.file.clone()).unwrap();
+        assert!(c.signed_in() && c.accounts().len() == 2);
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "first", "read whole the second time");
         c.sign_out(None).unwrap();
         assert!(!copy.exists(), "the tokens of the copy are gone");
         assert!(fs::read_to_string(&c.file).unwrap().contains(r#""later":[1]"#));
