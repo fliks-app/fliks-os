@@ -28,6 +28,8 @@ os/build.sh pi4 release
 - `keygen.sh` asks for a passphrase (`FLIKS_KEY_PASS` gives it; empty means none). Copy each key
   to two places. Either public key in the image accepts a bundle, so a lost key can be replaced.
 - The image is `~/.cache/fliks-os/buildroot/output-pi4-release/images/sdcard.img`.
+- The Licences page is the file `FLIKS_LICENSES` names, made by `.github/scripts/licenses.py`
+  from `os/build.sh pi4 release legal-info`. Without it `os/tests/release.sh` refuses the image.
 - Extra arguments are make targets (`linux-menuconfig`, `mpv-dirclean all`, ...).
 - mpv is our fork, pinned in `scripts/mpv-source.sh`; a new pin needs its tarball hash in
   `os/board/common/pins.sh`.

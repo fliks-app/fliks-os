@@ -73,9 +73,42 @@ jobs:
           compression-level: 0
           path: file/
 
+  # The file really starts, on the image of the system release this runs from, with test data.
+  start:
+    needs: file
+    runs-on: ubuntu-24.04
+    # The box is emulated: the whole test takes long.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: os
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: file
+          path: file
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends squashfs-tools
+      - name: The card image and test kernel of this system
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" -D images -p fliks-os-pi4-sdcard.img.xz -p fliks-os-pi4-test-kernel
+          xz -d images/fliks-os-pi4-sdcard.img.xz
+          mv images/fliks-os-pi4-sdcard.img images/sdcard.img
+          read -r start size < <(sfdisk -d images/sdcard.img | sed -n 's/.*start= *\([0-9]*\), size= *\([0-9]*\),.*name="rootA".*/\1 \2/p')
+          dd if=images/sdcard.img of=images/rootfs.squashfs bs=512 skip="$start" count="$size"
+      - name: It serves a box
+        run: |
+          FLIKS_SERVER_FILE=file/server.squashfs IMAGES=$PWD/images QEMU_KERNEL=images/fliks-os-pi4-test-kernel \
+            BR_CACHE=$RUNNER_TEMP/br os/tests/qemu.sh pi4 hosting
+
   # The only job that sees the key. It runs the packaging script and nothing from the file it signs.
   sign:
-    needs: file
+    needs: [file, start]
     runs-on: ubuntu-24.04
     environment: release
     steps:
