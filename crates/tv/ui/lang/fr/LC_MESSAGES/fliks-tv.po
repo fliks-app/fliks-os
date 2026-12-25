@@ -1940,3 +1940,21 @@ msgstr "Contraste renforcé"
 
 msgid "Brighter text, thicker selection"
 msgstr "Textes plus clairs, sélection plus épaisse"
+
+msgid "Other account"
+msgstr "Autre compte"
+
+msgid "Ask for the password"
+msgstr "Demander le mot de passe"
+
+msgid "To delete, turn off, reset or write on a disk"
+msgstr "Pour supprimer, éteindre, réinitialiser ou écrire sur un disque"
+
+msgid "The server is not answering"
+msgstr "Le serveur ne répond pas"
+
+msgid "No account on the server yet"
+msgstr "Aucun compte sur le serveur"
+
+msgid "Updating"
+msgstr "Mise à jour"

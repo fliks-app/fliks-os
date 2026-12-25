@@ -41,8 +41,8 @@ use crate::images::{Images, Spec};
 use crate::nav::{LastOk, Nav};
 use crate::pages;
 use crate::pages::{
-    Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, PhonePage, ProofPage, SearchPage, Section, SettingsPage, Sought,
-    WhoPage, player, remote_key,
+    Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, PhonePage, SearchPage, Section, SettingsPage, Sought, WhoPage, player,
+    proof_for, remote_key,
 };
 use crate::prefs::Prefs;
 use crate::system::{System, hear};
@@ -573,7 +573,9 @@ impl App {
             Ask::SignOut => return self.sign_out(question.account),
             Ask::Reset => return self.factory_reset(),
             // A box that hosts a server asks its administrator's password first.
-            Ask::ResetServer | Ask::ResetAgain => return self.cx.cmds.push(Cmd::Open(Box::new(ProofPage::new(Cmd::Reset)))),
+            Ask::ResetServer | Ask::ResetAgain => {
+                return self.cx.cmds.push(proof_for(self.cx.prefs.settings.without_password, Cmd::Reset));
+            }
             Ask::Restart | Ask::Card => return self.restart(),
             Ask::Replace => return,
             Ask::Update => {

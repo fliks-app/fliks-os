@@ -1,45 +1,116 @@
 //! An administrator's password, before what destroys the home's library.
 
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use fliks_core::api::Error;
+use fliks_core::api::{Account, Client, Error};
 use fliks_core::focus::Key;
 use fliks_core::keyboard::{Event, Keyboard};
-use fliks_system::hosting;
-use slint::{ComponentHandle, SharedString, TimerMode, VecModel};
+use fliks_system::hosting::{self, Own};
+use fliks_system::updates::State;
+use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
 
+use super::list::{Head, ListView};
 use super::secret::Secret;
 use super::{Cmd, Cx, Page};
-use crate::{AppWindow, EntryData, Note, Screen, Title, draw};
+use crate::cursor::Cursor;
+use crate::sheet::{Sheet, row};
+use crate::system::System;
+use crate::{AppWindow, EntryData, Note, Row, Screen, Title, draw};
 
-#[derive(Clone, Copy, PartialEq)]
+const AGAIN: Duration = Duration::from_secs(3);
+/// A server that is on and silent this long is broken: it must still be removable.
+const BROKEN: Duration = Duration::from_secs(300);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
     Looking,
+    /// A server that is on does not answer yet.
+    Waiting,
+    Broken,
+    /// The box cannot tell what it holds.
+    Unknown,
     /// Installed but off: nothing can check a password.
     Off,
+    NoAccount,
+    /// Which of the administrators it knows.
+    Pick,
     Name,
     Password,
     Checking,
 }
 
-enum Found {
-    /// No server, no account yet, or one that does not answer: nothing to prove.
-    Open,
+#[derive(Debug, PartialEq)]
+enum Server {
+    /// No server, or no account yet: there is no password.
+    Nothing,
     Off,
-    /// With an administrator the box already knows.
-    Ask(String),
+    Unknown,
+    Silent,
+    Updating,
+    Answers,
+}
+
+/// What the box's own server can be asked now.
+fn server(own: Option<&Own>, holds: bool, installing: bool, awaits: impl FnOnce() -> Result<bool, Error>) -> Server {
+    match own {
+        None if holds => Server::Unknown,
+        None => Server::Nothing,
+        Some(own) if !own.installed => Server::Nothing,
+        Some(own) if !own.on => Server::Off,
+        Some(_) => match awaits() {
+            Ok(true) => Server::Nothing,
+            Ok(false) => Server::Answers,
+            Err(_) if installing => Server::Updating,
+            Err(_) => Server::Silent,
+        },
+    }
+}
+
+fn probe(sys: &dyn System, client: &Client) -> (Server, Vec<String>) {
+    let installing = sys.server_updates().read().state == State::Installing;
+    let own = sys.own_server();
+    let found = server(own.as_ref(), sys.holds_server(), installing, || client.awaits_admin(hosting::URL));
+    (found, admins(client.accounts()))
+}
+
+/// The administrators of the box's own server it already knows, the one signed in first. The server is never asked.
+fn admins(accounts: Vec<Account>) -> Vec<String> {
+    let mut own: Vec<_> = accounts.into_iter().filter(|a| a.server == hosting::URL).collect();
+    own.sort_by_key(|a| !a.current);
+    own.into_iter().filter_map(|a| a.user).filter(|u| u.admin).map(|u| u.name).collect()
+}
+
+/// Notes the first silence, and says whether it has lasted too long.
+fn broken(since: &mut Option<Instant>) -> bool {
+    since.get_or_insert_with(Instant::now).elapsed() >= BROKEN
+}
+
+/// `then`, after an administrator's password unless its question was turned off.
+pub fn proof_for(without_password: bool, then: Cmd) -> Cmd {
+    if without_password { then } else { Cmd::Open(Box::new(ProofPage::new(then))) }
 }
 
 pub struct ProofPage {
     /// What the password allows, done once the page is gone.
     then: Option<Cmd>,
+    /// Only a password the server checked passes: nothing is let through for a server that cannot answer.
+    strict: bool,
     step: Step,
+    admins: Vec<String>,
     name: String,
     keyboard: Keyboard,
     secret: Secret,
+    /// Focus is on "Other account".
+    on_other: bool,
+    /// Since when the server that is on has not answered.
+    silent: Option<Instant>,
+    retry: Timer,
     note: Note,
     chars: Rc<VecModel<SharedString>>,
+    cursor: Cursor<usize>,
+    offset: f32,
+    view: ListView,
 }
 
 /// The note for a password the server refused; `None` when it did not answer at all.
@@ -57,18 +128,99 @@ impl ProofPage {
     pub fn new(then: Cmd) -> Self {
         Self {
             then: Some(then),
+            strict: false,
             step: Step::Looking,
+            admins: Vec::new(),
             name: String::new(),
             keyboard: Keyboard::new("", 0, true),
             secret: Secret::new(false),
+            on_other: false,
+            silent: None,
+            retry: Timer::default(),
             note: Note::None,
             chars: Rc::default(),
+            cursor: Cursor::default(),
+            offset: 0.0,
+            view: ListView::default(),
         }
+    }
+
+    pub fn strict(self) -> Self {
+        Self { strict: true, ..self }
+    }
+
+    fn look(&mut self, cx: &mut Cx) {
+        let (sys, client) = (cx.sys.clone(), cx.client.clone());
+        cx.run(move || probe(sys.as_ref(), &client), |page: &mut Self, cx, (found, admins)| page.found(found, admins, cx));
+    }
+
+    fn again(&mut self, cx: &mut Cx) {
+        cx.after(&self.retry, TimerMode::SingleShot, AGAIN, |page: &mut Self, cx| page.look(cx));
+    }
+
+    fn found(&mut self, found: Server, admins: Vec<String>, cx: &mut Cx) {
+        if !matches!(self.step, Step::Looking | Step::Waiting | Step::Broken) {
+            return;
+        }
+        match found {
+            Server::Nothing if !self.strict => self.pass(cx),
+            Server::Nothing => (self.step, self.note) = (Step::NoAccount, Note::NoAccount),
+            Server::Off => (self.step, self.note) = (Step::Off, Note::ServerOff),
+            Server::Unknown => (self.step, self.note) = (Step::Unknown, Note::Failed),
+            // An update says it is at work: not broken, however long.
+            Server::Updating => {
+                self.silent = None;
+                (self.step, self.note) = (Step::Waiting, Note::Updating);
+                self.again(cx);
+            }
+            Server::Silent => {
+                self.unanswered();
+                // It may still come back: then it is asked, broken or not.
+                self.again(cx);
+            }
+            Server::Answers => self.ask(admins),
+        }
+    }
+
+    fn unanswered(&mut self) {
+        (self.step, self.note) =
+            if broken(&mut self.silent) { (Step::Broken, Note::NotAnswering) } else { (Step::Waiting, Note::Starting) };
+    }
+
+    fn ask(&mut self, admins: Vec<String>) {
+        self.admins = admins;
+        match self.admins.as_slice() {
+            _ if !self.name.is_empty() => self.ask_password(),
+            [] => self.ask_name(),
+            [one] => {
+                self.name = one.clone();
+                self.ask_password();
+            }
+            _ => self.pick(),
+        }
+        self.note = if self.silent.is_some() { Note::NotAnswering } else { Note::None };
+    }
+
+    fn pick(&mut self) {
+        (self.step, self.note) = (Step::Pick, Note::None);
+        // The last one is "Other account".
+        self.cursor.set((0..=self.admins.len()).collect(), Vec::new());
+        self.cursor.focus(&self.admins.iter().position(|n| *n == self.name).unwrap_or(0));
+    }
+
+    fn picked(&mut self, index: usize) {
+        self.name = self.admins.get(index).cloned().unwrap_or_default();
+        if self.name.is_empty() { self.ask_name() } else { self.ask_password() }
+    }
+
+    /// With one administrator known, the way to another is on its password page.
+    fn offers_other(&self) -> bool {
+        self.step == Step::Password && self.admins.len() == 1 && self.admins[0] == self.name
     }
 
     fn ask_name(&mut self) {
         self.step = Step::Name;
-        self.secret.on_reveal = false;
+        (self.secret.on_reveal, self.on_other) = (false, false);
         self.keyboard = Keyboard::new(&self.name, 0, true);
     }
 
@@ -92,10 +244,18 @@ impl ProofPage {
         cx.run(
             move || client.proves_admin(hosting::URL, &name, &password),
             |page: &mut Self, cx, answer: Result<bool, Error>| match refusal(&answer) {
-                Some(Note::None) | None => page.pass(cx),
+                Some(Note::None) => page.pass(cx),
                 Some(note) => {
+                    page.silent = None;
                     page.ask_password();
                     page.note = note;
+                }
+                // It had answered: a failure never lets through by itself.
+                None => {
+                    page.unanswered();
+                    if page.step == Step::Waiting {
+                        page.again(cx);
+                    }
                 }
             },
         );
@@ -104,39 +264,46 @@ impl ProofPage {
 
 impl Page for ProofPage {
     fn screen(&self) -> Screen {
-        Screen::Entry
+        if self.step == Step::Pick { Screen::List } else { Screen::Entry }
     }
 
     fn load(&mut self, cx: &mut Cx) {
-        let (sys, client) = (cx.sys.clone(), cx.client.clone());
-        cx.run(
-            move || match sys.own_server() {
-                Some(own) if own.installed && !own.on => Found::Off,
-                Some(own) if own.installed && client.awaits_admin(hosting::URL).is_ok_and(|awaits| !awaits) => {
-                    let known = client.accounts().into_iter().filter(|a| a.server == hosting::URL).filter_map(|a| a.user);
-                    Found::Ask(known.into_iter().find(|u| u.admin).map(|u| u.name).unwrap_or_default())
-                }
-                _ => Found::Open,
-            },
-            |page: &mut Self, cx, found| match found {
-                Found::Open => page.pass(cx),
-                Found::Off => (page.step, page.note) = (Step::Off, Note::ServerOff),
-                Found::Ask(name) if name.is_empty() => page.ask_name(),
-                Found::Ask(name) => {
-                    page.name = name;
-                    page.ask_password();
-                }
-            },
-        );
+        self.look(cx);
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
         match (self.step, key) {
+            (Step::Password | Step::Name, Key::Back) if self.admins.len() > 1 => self.pick(),
             (Step::Password, Key::Back) => self.ask_name(),
             (_, Key::Back) => cx.cmds.push(Cmd::Back),
+            (Step::Pick, Key::Ok) => {
+                let index = self.cursor.current().copied().unwrap_or_default();
+                self.picked(index);
+            }
+            (Step::Pick, _) => {
+                self.cursor.press(key);
+            }
+            // "Continue", on a broken server.
+            (Step::Broken, Key::Ok) if !self.strict => self.pass(cx),
+            (Step::Broken | Step::Unknown, Key::Ok) => {
+                (self.step, self.note, self.silent) = (Step::Looking, Note::Connecting, None);
+                self.look(cx);
+            }
             // The only button left is "Cancel".
-            (Step::Looking | Step::Off | Step::Checking, Key::Ok) => cx.cmds.push(Cmd::Back),
-            (Step::Looking | Step::Off | Step::Checking, _) => {}
+            (Step::Looking | Step::Waiting | Step::Off | Step::NoAccount | Step::Checking, Key::Ok) => cx.cmds.push(Cmd::Back),
+            (Step::Looking | Step::Waiting | Step::Broken | Step::Unknown, _) => {}
+            (Step::Off | Step::NoAccount | Step::Checking, _) => {}
+            (Step::Password, Key::Left) if self.secret.on_reveal && self.offers_other() => {
+                (self.secret.on_reveal, self.on_other) = (false, true);
+            }
+            (Step::Password, Key::Right | Key::Down) if self.on_other => {
+                (self.secret.on_reveal, self.on_other) = (key == Key::Right, false);
+            }
+            (Step::Password, Key::Ok) if self.on_other => {
+                self.name.clear();
+                self.ask_name();
+            }
+            (Step::Password, _) if self.on_other => {}
             (Step::Password, _) if self.secret.key(key, self.keyboard.row() == 0) => {}
             _ => {
                 let event = self.keyboard.press(key);
@@ -146,7 +313,8 @@ impl Page for ProofPage {
     }
 
     fn keyboard(&mut self) -> Option<&mut Keyboard> {
-        (matches!(self.step, Step::Name | Step::Password) && !self.secret.on_reveal).then_some(&mut self.keyboard)
+        let typing = matches!(self.step, Step::Name | Step::Password);
+        (typing && !self.secret.on_reveal && !self.on_other).then_some(&mut self.keyboard)
     }
 
     fn text_event(&mut self, event: Event, cx: &mut Cx) {
@@ -167,10 +335,22 @@ impl Page for ProofPage {
     }
 
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
+        if self.step == Step::Pick {
+            let named = |name: &String| Row { text: name.as_str().into(), ..row() };
+            let other = Row { title: Title::OtherAccount, ..row() };
+            let rows = self.admins.iter().map(named).chain([other]).collect();
+            let mut sheet = Sheet::new(ListView::WIDTH);
+            let focus = self.cursor.current().copied().filter(|_| cx.focused);
+            sheet.list(rows, focus, 6, &mut self.offset);
+            return self.view.draw(window, Head { title: Title::AdminName, ..Head::default() }, sheet);
+        }
         let typing = matches!(self.step, Step::Name | Step::Password);
-        draw::keyboard(window, &self.chars, &self.keyboard, cx.focused && !self.secret.on_reveal);
+        let on_field = cx.focused && !self.secret.on_reveal && !self.on_other;
+        draw::keyboard(window, &self.chars, &self.keyboard, on_field);
         self.secret.draw(window, &self.keyboard.text, self.step == Step::Password);
         let data = window.global::<EntryData>();
+        data.set_other(self.offers_other());
+        data.set_other_focused(self.on_other);
         data.set_title(match self.step {
             Step::Name => Title::AdminName,
             Step::Password => Title::PasswordOf,
@@ -178,13 +358,20 @@ impl Page for ProofPage {
         });
         data.set_name(self.name.as_str().into());
         data.set_typing(typing);
-        data.set_submit(if typing { 0 } else { 3 });
+        data.set_submit(match self.step {
+            Step::Name | Step::Password => 0,
+            Step::Broken if !self.strict => 0,
+            Step::Broken | Step::Unknown => 4,
+            _ => 3,
+        });
         data.set_note(self.note);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use fliks_core::api::User;
+
     use super::*;
 
     #[test]
@@ -195,5 +382,53 @@ mod tests {
         assert_eq!(refusal(&Err(Error::Status(429))), Some(Note::TooMany));
         assert_eq!(refusal(&Err(Error::Status(502))), None);
         assert_eq!(refusal(&Err(Error::Offline("refused".into()))), None);
+    }
+
+    #[test]
+    fn a_password_turned_off_is_not_asked_before_the_four_actions() {
+        for then in [Cmd::Proven, Cmd::Reset] {
+            assert!(!matches!(proof_for(true, then), Cmd::Open(_)));
+        }
+        assert!(matches!(proof_for(false, Cmd::Reset), Cmd::Open(_)));
+    }
+
+    #[test]
+    fn a_server_that_is_on_and_silent_is_waited_for() {
+        let own = |installed, on| Own { installed, on, ..Own::default() };
+        let silent = || Err(Error::Offline("refused".into()));
+        let found = |own: Own, installing, awaits| server(Some(&own), true, installing, || awaits);
+        assert_eq!(found(own(true, true), false, silent()), Server::Silent);
+        assert_eq!(found(own(true, true), false, Err(Error::Status(503))), Server::Silent);
+        assert_eq!(found(own(true, true), true, silent()), Server::Updating);
+        assert_eq!(found(own(true, true), false, Ok(false)), Server::Answers, "then the password is asked");
+        assert_eq!(found(own(true, true), false, Ok(true)), Server::Nothing, "no account yet");
+        assert_eq!(found(own(true, false), false, Ok(false)), Server::Off);
+        assert_eq!(found(own(false, false), false, silent()), Server::Nothing);
+        assert_eq!(server(None, true, false, silent), Server::Unknown, "the storage service does not answer");
+        assert_eq!(server(None, false, false, silent), Server::Nothing);
+    }
+
+    #[test]
+    fn only_minutes_of_silence_make_a_server_broken() {
+        let mut since = None;
+        assert!(!broken(&mut since) && !broken(&mut since));
+        since = Instant::now().checked_sub(BROKEN);
+        assert!(broken(&mut since), "a broken server is still removable");
+    }
+
+    #[test]
+    fn the_administrators_known_here_are_offered_the_one_signed_in_first() {
+        let account = |server: &str, name: &str, admin, current| Account {
+            server: server.into(),
+            user: Some(User { name: name.into(), admin, ..User::default() }),
+            current,
+        };
+        let known = vec![
+            account(hosting::URL, "Anne", true, false),
+            account(hosting::URL, "Bob", false, false),
+            account("http://elsewhere", "Cleo", true, false),
+            account(hosting::URL, "Zoe", true, true),
+        ];
+        assert_eq!(admins(known), ["Zoe", "Anne"]);
     }
 }

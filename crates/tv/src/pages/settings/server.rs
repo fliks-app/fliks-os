@@ -82,7 +82,7 @@ impl Pane for Server {
                 }
                 ServerItem::Own(item) => {
                     rows.extend(self.hosting.head(item));
-                    self.hosting.row(item)
+                    self.hosting.row(item, !cx.prefs.settings.without_password)
                 }
                 ServerItem::SignOut => continue,
             };

@@ -8,7 +8,7 @@ export enum Note {
     searching, pairing, passkey, trusting, linking, waiting-input, ready, no-input, connect-failed, pairing-refused,
     busy, last-control, no-device, bluetooth-missing, saved, reset-again, cable, sign-in-page, black-screen, no-press,
     please-wait, share-denied, share-not-found, share-unreachable, share-unsupported, share-taken, disk-busy, disk-ejected, no-machine,
-    accept-on-tv, refused-on-tv, tv-away, no-tv, pair-headset, server-off, not-admin, too-many,
+    accept-on-tv, refused-on-tv, tv-away, no-tv, pair-headset, server-off, not-admin, too-many, starting, updating, not-answering, no-account,
 }
 
 export component StatusLine inherits Label {
@@ -19,13 +19,17 @@ export component StatusLine inherits Label {
         && note != Note.ready && note != Note.saved && note != Note.cancelled && note != Note.no-device && note != Note.reset-again && note != Note.cable
         && note != Note.black-screen && note != Note.no-press
         && note != Note.please-wait && note != Note.disk-ejected && note != Note.no-machine
-        && note != Note.accept-on-tv && note != Note.no-tv && note != Note.pair-headset;
+        && note != Note.accept-on-tv && note != Note.no-tv && note != Note.pair-headset && note != Note.starting && note != Note.updating;
     height: 40px;
     color: bad ? Theme.error : Theme.mu;
     overflow: elide;
     text: note == Note.connecting ? @tr("Connecting…")
         : note == Note.wrong-password ? @tr("Wrong password")
         : note == Note.server-off ? @tr("Turn the server on first")
+        : note == Note.starting ? @tr("Starting…")
+        : note == Note.updating ? @tr("Updating")
+        : note == Note.not-answering ? @tr("The server is not answering")
+        : note == Note.no-account ? @tr("No account on the server yet")
         : note == Note.not-admin ? @tr("Not an administrator")
         : note == Note.too-many ? @tr("Too many tries. Wait a moment")
         : note == Note.not-found ? @tr("Network not found")
