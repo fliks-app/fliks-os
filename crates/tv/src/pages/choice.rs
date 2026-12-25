@@ -21,6 +21,7 @@ pub struct ChoicePage {
     cursor: Cursor<usize>,
     offset: f32,
     note: Note,
+    subtitle: String,
     view: ListView,
 }
 
@@ -29,7 +30,11 @@ impl ChoicePage {
         let mut cursor = Cursor::default();
         cursor.set((0..options.len()).collect(), Vec::new());
         cursor.focus(&options.iter().position(|o| o.check).unwrap_or(0));
-        Self { title, options, cursor, offset: 0.0, note: Note::None, view: ListView::default() }
+        Self { title, options, cursor, offset: 0.0, note: Note::None, subtitle: String::new(), view: ListView::default() }
+    }
+
+    pub fn with_subtitle(self, subtitle: String) -> Self {
+        Self { subtitle, ..self }
     }
 
     /// A line under the list.
@@ -57,6 +62,6 @@ impl Page for ChoicePage {
         let mut sheet = Sheet::new(ListView::WIDTH);
         let focus = self.cursor.current().copied().filter(|_| cx.focused);
         sheet.list(self.options.clone(), focus, 6, &mut self.offset);
-        self.view.draw(window, Head { title: self.title, note: self.note, ..Head::default() }, sheet);
+        self.view.draw(window, Head { title: self.title, subtitle: &self.subtitle, note: self.note, ..Head::default() }, sheet);
     }
 }

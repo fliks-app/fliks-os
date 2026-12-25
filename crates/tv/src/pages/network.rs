@@ -56,6 +56,8 @@ pub struct NetworkPane {
     pub sign_in_page: bool,
     /// Whether the Fliks server answers, once known.
     pub server: Option<bool>,
+    /// The person pressed a key: the focus is where they put it.
+    moved: bool,
 }
 
 /// The networks already listed keep their place; new ones come last, the gone ones leave.
@@ -77,8 +79,13 @@ fn signal(strength: u8) -> (RowIcon, Sub) {
 
 impl NetworkPane {
     pub fn update(&mut self, snapshot: Snapshot, buttons: &[Item]) {
+        // The first networks take the focus from the button that was alone on the page.
+        let arrived = self.nearby.is_empty() && !self.moved;
         self.nearby = merge(&self.nearby, snapshot.nearby.clone());
         self.cursor.set(self.nearby.iter().map(|n| Item::Network(n.ssid.clone())).collect(), buttons.to_vec());
+        if arrived && let Some(first) = self.nearby.first() {
+            self.cursor.focus(&Item::Network(first.ssid.clone()));
+        }
         self.snapshot = Some(snapshot);
     }
 
@@ -93,6 +100,7 @@ impl NetworkPane {
 
     /// False when the key leads nowhere.
     pub fn key(&mut self, key: Key, cx: &mut Cx) -> bool {
+        self.moved = true;
         if key != Key::Ok {
             let moved = self.cursor.press(key);
             self.note = if moved { Note::None } else { self.note };
@@ -193,6 +201,22 @@ mod tests {
 
     fn network(name: &str, signal: u8) -> Nearby {
         Nearby { ssid: name.into(), signal, security: Security::Open, known: false, connected: false }
+    }
+
+    #[test]
+    fn the_first_networks_take_the_focus_until_the_person_moved() {
+        let found = |moved: bool| {
+            let mut pane = NetworkPane::default();
+            let update = |pane: &mut NetworkPane, nearby| {
+                pane.update(Snapshot { state: Err(net::Error::Unavailable), nearby }, &[Item::Other]);
+            };
+            update(&mut pane, vec![]);
+            pane.moved = moved;
+            update(&mut pane, vec![network("a", 90), network("b", 80)]);
+            pane.cursor.current().cloned()
+        };
+        assert!(found(false) == Some(Item::Network(b"a".to_vec())));
+        assert!(found(true) == Some(Item::Other));
     }
 
     #[test]

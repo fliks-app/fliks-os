@@ -1805,3 +1805,18 @@ msgstr "Connecter un casque"
 
 msgid "Put the headset in pairing mode"
 msgstr "Mettez le casque en mode association"
+
+msgid "Report a problem"
+msgstr "Signaler un problème"
+
+msgid "It does not play"
+msgstr "La lecture ne marche pas"
+
+msgid "Something else"
+msgstr "Autre chose"
+
+msgid "Report sent"
+msgstr "Signalement envoyé"
+
+msgid "Already reported"
+msgstr "Déjà signalé"
