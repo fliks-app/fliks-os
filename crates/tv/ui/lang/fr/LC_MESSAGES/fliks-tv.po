@@ -1878,33 +1878,26 @@ msgstr "Proposé par {}"
 msgid "Too many open reports"
 msgstr "Trop de signalements en cours"
 
-msgctxt "TitleText"
 msgid "Server administrator"
 msgstr "Administrateur du serveur"
 
-msgctxt "StatusLine"
 msgid "Turn the server on first"
 msgstr "Allumez d'abord le serveur"
 
-msgctxt "StatusLine"
 msgid "Not an administrator"
 msgstr "Ce compte n'est pas administrateur"
 
-msgctxt "StatusLine"
 msgid "Too many tries. Wait a moment"
 msgstr "Trop d'essais. Patientez"
 
 msgid "Add another Wi-Fi"
 msgstr "Ajouter un autre Wi-Fi"
 
-msgctxt "TitleText"
 msgid "Your server sees the box's health, never what you watch"
 msgstr "Votre serveur voit l'état de la box, jamais ce que vous regardez"
 
-msgctxt "TextPage"
 msgid "Sent"
 msgstr "Envoyé"
 
-msgctxt "TextPage"
 msgid "Send to my server"
 msgstr "Envoyer à mon serveur"
