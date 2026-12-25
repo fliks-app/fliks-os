@@ -26,13 +26,14 @@ mod place;
 pub mod player;
 mod playing;
 mod remote_search;
+mod report;
 mod search;
 mod series;
 mod settings;
 mod shares;
 mod steps;
 mod text;
-mod title_buttons;
+mod title_state;
 mod tv_apps;
 mod welcome;
 mod who;
@@ -81,7 +82,7 @@ use crate::first_start::Step;
 use crate::images::{Images, Spec};
 use crate::prefs::Prefs;
 use crate::system::System;
-use crate::{AppWindow, Failure, Motion, RemoteKey, Screen};
+use crate::{AppWindow, Failure, Message, Motion, RemoteKey, Screen};
 
 /// Where the top bar leads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,6 +135,7 @@ pub enum Cmd {
     Restart(player::Target),
     Unavailable,
     ActionFailed,
+    Toast(Message),
     /// Part of the page could not be read: it is due again.
     Partial,
     /// The first start's next step.

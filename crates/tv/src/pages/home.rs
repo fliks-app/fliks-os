@@ -10,7 +10,7 @@ use fliks_system::webos::TvApp;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::player::Target;
-use super::title_buttons::unresume;
+use super::title_state::unresume;
 use super::{Cmd, Cx, HostPage, Page, Section, title};
 use crate::covers::{CoverShelf, Thing};
 use crate::draw::{self, sync};

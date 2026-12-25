@@ -799,6 +799,7 @@ impl App {
                     Cmd::TvApp(id) => self.open_tv_app(id),
                     Cmd::Unavailable => self.show_toast(Message::Unavailable),
                     Cmd::ActionFailed => self.show_toast(Message::Failed),
+                    Cmd::Toast(message) => self.show_toast(message),
                     Cmd::Partial => {
                         if let Some(entry) = self.nav.get_mut(self.cx.id) {
                             entry.read = None;
