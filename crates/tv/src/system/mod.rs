@@ -103,6 +103,10 @@ pub trait System: Send + Sync {
     fn own_server(&self) -> Option<Own> {
         None
     }
+    /// A server's folder is on the box: a reset erases it, whatever is left in it.
+    fn holds_server(&self) -> bool {
+        false
+    }
     /// Turns it on or off; false when that failed.
     fn host(&self, _on: bool) -> bool {
         false
