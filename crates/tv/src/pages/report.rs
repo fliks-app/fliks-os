@@ -8,7 +8,7 @@ use crate::sheet::row;
 use crate::{Message, Row, Title};
 
 /// The server's kinds, in the order of the rows.
-const REASONS: [(&str, Title); 5] = [
+pub const REASONS: [(&str, Title); 5] = [
     ("video", Title::ProblemPicture),
     ("audio", Title::ProblemSound),
     ("subtitles", Title::ProblemSubtitles),
@@ -38,7 +38,7 @@ pub fn open(cx: &mut Cx, name: String) {
 
 impl Report {
     /// The request for the reason on row `index`.
-    fn request(&self, index: usize) -> Option<(String, Value)> {
+    pub fn request(&self, index: usize) -> Option<(String, Value)> {
         let mut body = json!({"kind": REASONS.get(index)?.0});
         if let Some(item) = self.item {
             body["itemId"] = item.into();
@@ -51,7 +51,7 @@ impl Report {
 }
 
 /// What the answer says to the person.
-fn outcome(answer: Result<()>) -> Cmd {
+pub fn outcome(answer: Result<()>) -> Cmd {
     match answer {
         Ok(()) => Cmd::Toast(Message::Reported),
         Err(Error::Status(409)) => Cmd::Toast(Message::AlreadyReported),
