@@ -403,6 +403,10 @@ impl System for Fake {
         Some(self.lock().own.clone())
     }
 
+    fn holds_server(&self) -> bool {
+        self.lock().own.installed
+    }
+
     fn host(&self, on: bool) -> bool {
         self.lock().own.on = on;
         true

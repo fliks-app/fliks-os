@@ -16,8 +16,9 @@ export struct HomeRow { kind: int, name: string, cards: [Card], covers: [Cover],
 export global HomeData {
     in property <bool> loaded;
     in property <[HomeRow]> rows;
-    // The server has nothing to show; `hosted`: it is on this box.
+    // The server has nothing to show. `admin`: this account adds films; `hosted`: on this box's server.
     in property <bool> empty;
+    in property <bool> admin;
     in property <bool> hosted;
     in property <bool> focused;
     // The title on top, in its picture, and its button with focus.
@@ -38,7 +39,7 @@ export component HomePage inherits Rectangle {
             height: 78px;
             horizontal-alignment: center;
             font-size: Theme.title;
-            text: HomeData.hosted ? @tr("Add your films") : @tr("Nothing here yet");
+            text: HomeData.admin ? @tr("Add your films") : @tr("Nothing here yet");
         }
         Label {
             x: 0;
@@ -47,7 +48,7 @@ export component HomePage inherits Rectangle {
             height: 48px;
             horizontal-alignment: center;
             color: Theme.mu;
-            text: HomeData.hosted ? @tr("From your phone or your computer") : @tr("Ask the person who runs Fliks for access");
+            text: HomeData.admin ? @tr("From your phone or your computer") : @tr("Ask the person who runs Fliks for access");
         }
         if HomeData.hosted: Button { x: (parent.width - self.width) / 2; y: 600px; text: @tr("Open on the web"); focused: HomeData.focused; }
     }

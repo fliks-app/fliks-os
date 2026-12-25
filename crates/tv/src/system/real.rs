@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -149,6 +150,10 @@ impl System for Real {
         hosting::state().inspect_err(|e| eprintln!("own server: {}", fliks_system::bus::error_name(e))).ok()
     }
 
+    fn holds_server(&self) -> bool {
+        holds(Path::new("/data/server"))
+    }
+
     fn host(&self, on: bool) -> bool {
         hosting::turn(on).inspect_err(|e| eprintln!("own server not set: {}", fliks_system::bus::error_name(e))).is_ok()
     }
@@ -243,5 +248,24 @@ impl System for Real {
 
     fn input(&self, maps: Arc<RwLock<UserMaps>>) -> (Receiver<input::Event>, bool) {
         super::watch_input(maps)
+    }
+}
+
+/// What cannot be told counts as there: the reset's question must not leave it out.
+fn holds(folder: &Path) -> bool {
+    folder.try_exists().unwrap_or(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_server_folder_counts_with_nothing_in_it() {
+        let folder = std::env::temp_dir().join(format!("fliks-held-{}", std::process::id()));
+        assert!(!holds(&folder));
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(holds(&folder));
+        std::fs::remove_dir(folder).unwrap();
     }
 }

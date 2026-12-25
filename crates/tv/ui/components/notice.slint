@@ -30,8 +30,8 @@ export component Notice inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: 540px;
         if Ui.failure != Failure.gone: Button { text: @tr("Try again"); focused: Ui.failure-focus == 0 && parent.lit; }
-        if Ui.failure != Failure.gone: Button { text: @tr("Choose Wi-Fi"); focused: Ui.failure-focus == 1 && parent.lit; }
-        if Ui.failure != Failure.gone: Button { text: @tr("Change address"); focused: Ui.failure-focus == 2 && parent.lit; }
-        if Ui.failure == Failure.gone: Button { text: @tr("Back"); focused: parent.lit; }
+        if Ui.failure == Failure.unreachable || Ui.failure == Failure.sign-in: Button { text: @tr("Choose Wi-Fi"); focused: Ui.failure-focus == 1 && parent.lit; }
+        if Ui.failure == Failure.unreachable || Ui.failure == Failure.sign-in: Button { text: @tr("Change address"); focused: Ui.failure-focus == 2 && parent.lit; }
+        if Ui.failure == Failure.gone || Ui.failure == Failure.other: Button { text: @tr("Back"); focused: (Ui.failure == Failure.gone || Ui.failure-focus == 1) && parent.lit; }
     }
 }
