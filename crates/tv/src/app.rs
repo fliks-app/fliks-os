@@ -576,7 +576,7 @@ impl App {
                 }
                 return self.show_toast(Message::Failed);
             }
-            Ask::Unresume | Ask::UnresumeShow | Ask::DeleteServer => return self.chosen(0),
+            Ask::Unresume | Ask::UnresumeShow | Ask::DeleteServer | Ask::RequestFilm | Ask::RequestShow => return self.chosen(0),
             // The box erases and restarts by itself.
             Ask::Erase => self.cx.sys.storage().erase(),
         };
@@ -917,6 +917,10 @@ impl App {
                     Cmd::Sound => self.apply_sound(),
                     Cmd::Standby => self.sleep_by_choice(),
                     Cmd::AskRestart => self.confirm = Some(Question::new(Ask::Restart)),
+                    Cmd::AskRequest { name, series } => {
+                        let ask = if series { Ask::RequestShow } else { Ask::RequestFilm };
+                        self.confirm = Some(Question { title: name, ..Question::new(ask) });
+                    }
                     Cmd::AskUnresume { name, series } => {
                         let ask = if series { Ask::UnresumeShow } else { Ask::Unresume };
                         self.confirm = Some(Question { title: name, ..Question::new(ask) });

@@ -12,6 +12,7 @@ mod cast;
 mod choice;
 mod code;
 mod disc;
+mod elsewhere;
 mod entry;
 mod film;
 mod grid;
@@ -173,6 +174,11 @@ pub enum Cmd {
     /// Opens this app on the TV.
     TvApp(String),
     AskRestart,
+    /// Asks before a title is requested: the page on top is told with `chosen`.
+    AskRequest {
+        name: String,
+        series: bool,
+    },
     /// Asks before a title leaves "Continue watching": the page on top is told with `chosen`.
     AskUnresume {
         name: String,
