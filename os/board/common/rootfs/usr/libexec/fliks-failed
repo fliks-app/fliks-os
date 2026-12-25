@@ -1,0 +1,27 @@
+#!/bin/sh
+# The app crashes in a loop, a round every 10 minutes: after a few, its settings are set aside; after a day, words
+# that say what to do.
+set -eu
+run=${FLIKS_RUN:-/run}
+data=${FLIKS_DATA:-/data}
+tty=${FLIKS_TTY:-/dev/tty1}
+now=$(cut -d. -f1 "${FLIKS_UPTIME:-/proc/uptime}")
+count=0 first=$now last=$now
+[ ! -f "$run/fliks-failed.rounds" ] || read -r count first last < "$run/fliks-failed.rounds"
+# A long silence: the app had started again.
+[ $((now - last)) -lt 1800 ] || count=0 first=$now
+count=$((count + 1))
+echo "$count $first $now" > "$run/fliks-failed.rounds"
+
+# Once, and never erased: sign-ins and Wi-Fi stay. As the app, whose folder it is.
+if [ $count = 3 ]; then
+	systemd-run --quiet --wait --uid=fliks /bin/sh -c 'cd "$1" && for f in settings remotes choices; do
+		[ -e $f.json.aside ] || [ ! -e $f.json ] || mv $f.json $f.json.aside
+	done' sh "$data/fliks/config/fliks-tv" || true
+fi
+
+if [ $((now - first)) -lt 86400 ]; then
+	printf '\033c\n\n\n   Un problème est survenu.\n   Something went wrong.\n\n   Réparation en cours, laissez la box branchée.\n   Repairing, leave the box plugged in.\n' > "$tty"
+else
+	printf '\033c\n\n\n   La box ne peut plus démarrer.\n   The box can no longer start.\n\n   Sa carte mémoire est à réécrire : demandez à la personne qui vous a donné la box.\n   Its memory card has to be written again: ask whoever gave you the box.\n' > "$tty"
+fi

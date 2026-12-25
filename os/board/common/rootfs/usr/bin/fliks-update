@@ -16,11 +16,14 @@ home=${FLIKS_SERVER:-/data/server}
 # Asks the box's own server: `watched`, `ready` or `liveness`. Never read here what it writes, it may be broken into.
 ask=${FLIKS_ASK:-/usr/libexec/fliks-fetch ask}
 
-die() { echo "fliks-update: $*" >&2; exit 1; }
+die() { echo "<3>fliks-update: $*" >&2; exit 1; }
 # The value of KEY in a key=value file.
 val() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1; }
 running=$(val "$etc/fliks/release" VERSION)
 
+# What the trial lacks, for the check that sends the system back.
+trial_why=${FLIKS_RUN:-/run}/fliks-trial.why
+lacks() { echo "$1" > "$trial_why"; }
 # The state file, read by the app. Without a result, a version is on trial.
 state() { # [result=R] version=V tries=N ...
 	mkdir -p "$work"
@@ -35,8 +38,27 @@ settle() {
 	if [ "$version" = "$running" ]; then
 		state result=ok "version=$version" tries=0
 	else
-		state result=returned "version=$version" "tries=$(val "$work/state" tries)"
+		why=$(val "$work/state" why)
+		state result=returned "version=$version" "tries=$(val "$work/state" tries)" ${why:+"why=$why"}
 	fi
+}
+# Why, and the last lines of the log, before the restart loses them. Nothing here may hold or stop the return.
+keep_why() {
+	(
+		[ -n "$(val "$work/state" version)" ] && [ -z "$(val "$work/state" result)" ] || exit 0
+		# Never confirmed at all: the app did not start.
+		why=$(cat "$trial_why" 2>/dev/null) || why=app
+		if [ -n "$why" ]; then
+			{ grep -v '^why=' "$work/state"; echo "why=$why"; } > "$work/state.new" && mv "$work/state.new" "$work/state"
+		fi
+		journalctl -b -n 200 --no-pager > "$work/journal.log"
+		sync
+	) >/dev/null 2>&1 &
+	job=$!
+	i=0
+	# The image has no `timeout`, and a dying card must not hold the return.
+	while kill -0 $job 2>/dev/null && [ $((i += 1)) -le 20 ]; do sleep 1; done
+	kill $job 2>/dev/null || true
 }
 # The system's part for the box's server: its files mounted and systemd able to run it (200 and up: not).
 # Its health is never asked: slow or crashing, it does not send a system back.
@@ -51,6 +73,7 @@ app_pid() { systemctl show -P MainPID fliks-app; }
 # The app stays up a minute, and what worked before the update works again. The trial timer bounds it.
 wait_working() {
 	said_idle=
+	lacks app
 	while :; do
 		pid=$(app_pid)
 		# Absent while something plays: seen once is enough.
@@ -58,16 +81,22 @@ wait_working() {
 		sleep 60
 		[ ! -e "$idle" ] || said_idle=1
 		# An app that never writes it would never be updated again: the fetcher waits for it.
-		[ -n "$said_idle" ] || continue
-		[ "$pid" != 0 ] && [ "$(app_pid)" = "$pid" ] || continue
+		lacks app
+		[ -n "$said_idle" ] && [ "$pid" != 0 ] && [ "$(app_pid)" = "$pid" ] || continue
 		# Without /data nothing shows what worked before: the trial timer takes the old system back.
+		lacks data
 		[ ! -e "$damaged" ] || continue
 		# A /data turned read-only cannot keep the result: a new file there, or no confirmation.
 		new=$(mktemp "$work/writable.XXXXXX" 2>/dev/null) && rm -f "$new" || continue
+		lacks net
 		[ "$(val "$work/state" net)" != 1 ] || network || continue
+		lacks source
 		[ "$(val "$work/state" source)" != 1 ] || "$probe" || continue
 		# Turned off since, the box's server is not asked for.
+		lacks server
 		[ "$(val "$work/state" server)" != 1 ] || [ ! -e "$home/on" ] || server_runs || continue
+		# A failure past this point has no name.
+		lacks ""
 		return 0
 	done
 }
@@ -325,6 +354,7 @@ confirm)
 		wait_working
 		"$boot" set-default "$("$boot" booted)"
 		state result=ok "version=$running" tries=0
+		rm -f "$work/journal.log"
 		# Tells the card what the update wrote and deleted is free again.
 		fstrim "$work" 2>/dev/null || true
 		echo "fliks-update: confirmed"
@@ -336,6 +366,6 @@ confirm)
 check-trial)
 	# In doubt, the default system.
 	trial=0; "$boot" on-trial || trial=$?
-	if [ $trial = 1 ]; then settle; else $reboot; fi ;;
+	if [ $trial = 1 ]; then settle; else keep_why; $reboot; fi ;;
 *) die "usage: fliks-update install BUNDLE | confirm | check-trial | server [BUNDLE]" ;;
 esac

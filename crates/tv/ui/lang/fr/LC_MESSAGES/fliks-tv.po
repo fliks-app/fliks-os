@@ -1004,6 +1004,21 @@ msgstr "Des données n’ont pas été effacées"
 msgid "Restart the box?"
 msgstr "Redémarrer la box ?"
 
+msgid "Update the box?"
+msgstr "Mettre à jour la box ?"
+
+msgid "A new version is available. The box restarts"
+msgstr "Une nouvelle version est disponible. La box redémarre"
+
+msgid "Later"
+msgstr "Plus tard"
+
+msgid "Update"
+msgstr "Mettre à jour"
+
+msgid "The box restarts when it is ready"
+msgstr "La box redémarrera quand ce sera prêt"
+
 msgid "App version"
 msgstr "Version de l’application"
 
@@ -1063,6 +1078,21 @@ msgstr "Aucune mise à jour trouvée"
 
 msgid "The update did not work"
 msgstr "La mise à jour a échoué"
+
+msgid "Undone: the app did not start"
+msgstr "Annulée : l'app n'a pas démarré"
+
+msgid "Undone: memory card fault"
+msgstr "Annulée : carte mémoire en défaut"
+
+msgid "Undone: no network"
+msgstr "Annulée : pas de réseau"
+
+msgid "Undone: update site out of reach"
+msgstr "Annulée : site de mise à jour injoignable"
+
+msgid "Undone: the box's server did not start"
+msgstr "Annulée : le serveur de la box n'a pas démarré"
 
 msgid "Update your Fliks server first"
 msgstr "Mettez d’abord à jour le serveur Fliks"

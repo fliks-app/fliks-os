@@ -18,7 +18,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use fliks_core::api::{self, Account, Approval, Client};
 use fliks_core::focus::Key;
@@ -252,7 +252,9 @@ pub fn start(
     } else if app.cx.sys.storage().take_reset_failure() {
         app.confirm = Some(Question::new(Ask::ResetAgain));
     }
-    app.take_input();
+    if app.take_input() {
+        app.offer_update();
+    }
     if app.cx.client.server().is_some() && !app.cx.prefs.settings.tv_remote {
         app.watch_remote();
     }
@@ -550,6 +552,12 @@ impl App {
             Ask::Reset | Ask::ResetServer | Ask::ResetAgain => return self.factory_reset(),
             Ask::Restart => return self.restart(),
             Ask::Replace => return,
+            Ask::Update => {
+                if self.cx.sys.updates().install_now().is_ok() {
+                    return self.show_toast(Message::Updating);
+                }
+                return self.show_toast(Message::Failed);
+            }
             Ask::Unresume | Ask::UnresumeShow | Ask::DeleteServer => return self.chosen(0),
             // The box erases and restarts by itself.
             Ask::Erase => self.cx.sys.storage().erase(),
@@ -557,6 +565,21 @@ impl App {
         if asked.is_err() {
             self.show_toast(Message::Failed);
         }
+    }
+
+    /// The version that has waited some days, asked once a day, at power-on or after a film.
+    pub(crate) fn offer_update(&mut self) {
+        // "Who is watching" has an account too.
+        if self.confirm.is_some() || self.playing.is_some() || self.standby.asleep || !self.cx.client.signed_in() {
+            return;
+        }
+        let (updates, now) = (self.cx.sys.updates(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()));
+        let Some(version) = updates.due_offer(now) else { return };
+        if let Err(e) = updates.offered(&version, now) {
+            eprintln!("update not offered: {e}");
+            return;
+        }
+        self.confirm = Some(Question::new(Ask::Update));
     }
 
     /// A box that hosts a server loses it too: the question says so.

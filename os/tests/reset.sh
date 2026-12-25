@@ -8,7 +8,7 @@ mkdir -p "$t/fliks/config/fliks-tv" "$t/nm/connections" "$t/bluetooth/AA" "$t/se
 touch "$t/fliks/config/fliks-tv/session.json" "$t/nm/connections/home" "$t/update/state"
 touch "$t/server/shares/nas" "$t/server.deleted/shares/nas" "$t/fliks/.asoundrc" "$t/fliks/config/.hidden"
 # What a disk check recovered, and the dev image's logs: names and addresses.
-touch "$t/lost+found/#12" "$t/boot.log" "$t/boot.1.log"
+touch "$t/lost+found/#12" "$t/boot.log" "$t/boot.1.log" "$t/update/journal.log"
 # The image's BusyBox has no `find -delete`.
 mkdir "$t/bin"
 printf '#!/bin/sh\nfor a in "$@"; do [ "$a" != -delete ] || exit 1; done\nexec %s "$@"\n' "$(command -v find)" > "$t/bin/find"
@@ -27,7 +27,7 @@ reset
 [ ! -e "$t/server" ] && [ ! -e "$t/server.deleted" ] || { echo "FAIL: the server is left"; exit 1; }
 [ -e "$t/update/state" ] && [ ! -e "$t/fliks/reset" ] || { echo "FAIL: update state or flag"; exit 1; }
 [ ! -e "$t/fliks/reset-failed" ] || { echo "FAIL: said it failed"; exit 1; }
-[ ! -e "$t/boot.log" ] && [ ! -e "$t/boot.1.log" ] || { echo "FAIL: logs left"; exit 1; }
+[ ! -e "$t/boot.log" ] && [ ! -e "$t/boot.1.log" ] && [ ! -e "$t/update/journal.log" ] || { echo "FAIL: logs left"; exit 1; }
 [ "$(cat "$t/trimmed")" = "$t" ] || { echo "FAIL: freed blocks not given back to the card"; exit 1; }
 
 # A stuck trim is given up (a second is shortened here) and the reset ends.
