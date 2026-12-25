@@ -19,7 +19,8 @@ KillSignal=SIGINT
 KillMode=mixed
 # The first start creates it, the one after a power cut repairs it: minutes on a slow card.
 TimeoutStartSec=15min
-TimeoutStopSec=60
+# It writes out each table it changed; `fliks-db-cut.service` is for when the box itself turns off.
+TimeoutStopSec=10min
 Restart=on-failure
 RestartSec=10
 OOMScoreAdjust=300

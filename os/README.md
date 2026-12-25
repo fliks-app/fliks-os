@@ -134,7 +134,7 @@ Only root and `fliks` may call it, on the system bus: `media.fliks.Storage`, obj
 | Method | |
 |---|---|
 | `Disks()`, `Shares()` | what is there: `mounted`, `writable`, `problem`. The signal `Changed` says to ask again |
-| `Eject(name)` | the whole disk; `Error.Busy` while it is read |
+| `Eject(name)` | the whole disk; `Error.Busy` while a film plays from it, or while it is used and may be written to |
 | `SetWritable(name, bool)` | |
 | `AddShare(name, kind, host, path, user, password, writable)` | `kind` is `smb` or `nfs`; kept only if it works, else `Error.Denied`, `NotFound`, `Unreachable`, `Unsupported` |
 | `RemoveShare(name)` | |
@@ -156,6 +156,7 @@ is in the image, and nothing runs while `/data/server/on` is absent.
 |---|---|
 | `run-hosting.mount` | the file, read-only, on `/run/hosting`; stopping it stops the two others |
 | `fliks-db.service` | runs `/box/db` as `fliks-db`; its `/data` is `/data/server/db` |
+| `fliks-db-cut.service` | when the box turns off, cuts a database that needs more than 20 s to close once the server has stopped: nothing is lost |
 | `fliks-server.service` | runs `/box/server` as `fliks-server`; its `/data` is `/data/server/app`, and it sees `/media` |
 | `fliks-server-watch.service` | starts it again after three minutes without an answer: out of memory, it only waits |
 | `hosting.slice` | half of the memory at most, and the processor after the app |
@@ -182,10 +183,12 @@ It has its own updates, signed with the same keys: `make-update.sh` on a folder 
 - `/run/fliks-server.installing` exists while one is put in place.
 
 Nothing is installed over a server that is turned off: it could not be tried. It waits until nobody watches,
-on the TV or elsewhere, a day at most if only the server says so, stops the old server, and keeps the new one when
+on the TV or elsewhere, and nothing records, a day at most if only the server says so, stops the old server, and keeps the new one when
 `/api/auth/setup` has answered for a minute: up to an hour, since it saves its database before it changes it. A server that
 stays silent for three minutes is replaced by the old one, which finds that save in `/data/restore.dump`,
 kept as `restore.failed.dump` if it cannot be put back.
+
+The server counts films, live TV and recordings. Subsonic and Audiobookshelf apps are not seen: they read their files without a session.
 
 The `Server` workflow makes one from a Fliks release: `server-vX.Y.Z`, on `beta`. `Stable` moves it on.
 It signs, so it starts from a system release that holds this workflow, never from `main`:

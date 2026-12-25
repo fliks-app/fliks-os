@@ -1,0 +1,14 @@
+[Unit]
+Description=Cut the database short when the box turns off
+DefaultDependencies=no
+Before=shutdown.target
+# Once the server has stopped: it writes to its database until then.
+After=fliks-server.service
+
+[Service]
+Type=oneshot
+# Minutes on a slow card. SIGQUIT is as safe as a power cut: the next start reads its log again.
+ExecStart=/bin/sh -c 'for i in $$(seq 20); do case $$(systemctl is-active fliks-db) in inactive|failed) exit 0;; esac; sleep 1; done; systemctl kill --kill-whom=main -s QUIT fliks-db'
+
+[Install]
+WantedBy=shutdown.target

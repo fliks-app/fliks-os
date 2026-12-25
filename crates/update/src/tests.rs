@@ -588,6 +588,50 @@ fn hosts(b: &Bench, version: &str) {
 }
 
 #[test]
+fn a_server_that_does_not_answer_is_not_said_unwatched() {
+    let b = server_bench("server-silent");
+    assert_eq!(super::fetch::ask(&b.cfg.server, "watched"), None);
+}
+
+#[test]
+fn films_live_tv_and_recordings_all_count_as_watched() {
+    let b = server_bench("server-watched");
+    fs::create_dir_all(b.cfg.server.join("app/conf")).unwrap();
+    fs::write(b.cfg.server.join("app/conf/.engine-token"), "t\n").unwrap();
+    let (engine, site) = serve();
+    // Sessions, live, recordings: `-` is a 503, an empty text a 404.
+    let said = |lists: [&str; 3]| {
+        let mut site = site.lock().unwrap();
+        site.routes.clear();
+        for (path, list) in ["/v1/sessions", "/v1/live", "/v1/live/recordings"].into_iter().zip(lists) {
+            match list {
+                "" => continue,
+                "-" => site.routes.insert(path.into(), Answer::Busy(1)),
+                list => site.routes.insert(path.into(), Answer::Body(list.into())),
+            };
+        }
+        drop(site);
+        super::fetch::watched(&b.cfg.server, &engine)
+    };
+    let one = r#"[{"sessionId":"a"}]"#;
+    let recording = |state: &str| format!(r#"[{{"recordingId":"a","state":"ended"}},{{"recordingId":"b","state":"{state}"}}]"#);
+    assert_eq!(said(["[]", "[]", "[]"]), Some(false));
+    for lists in [[one, "[]", "[]"], ["[]", one, "[]"], ["[]", "[]", &recording("recording")], ["[]", "[]", &recording("retrying")]] {
+        assert_eq!(said(lists), Some(true), "{lists:?}");
+    }
+    assert_eq!(said(["[]", "[]", &recording("ended")]), Some(false));
+    // A server from before live TV holds nothing back.
+    assert_eq!(said(["[]", "", ""]), Some(false));
+    // One that is silent hides no yes, and is no "no".
+    for lists in [["-", one, "[]"], ["-", "[]", &recording("recording")], [one, "-", "-"]] {
+        assert_eq!(said(lists), Some(true), "{lists:?}");
+    }
+    for lists in [["-", "[]", "[]"], ["[]", "-", "[]"], ["[]", "[]", "-"], ["", "", ""], ["{}", "[]", "[]"]] {
+        assert_eq!(said(lists), None, "{lists:?}");
+    }
+}
+
+#[test]
 fn a_server_is_brought_only_where_it_is_wanted() {
     let mut b = server_bench("server-first");
     let bundle = b.publish(&SERVER);

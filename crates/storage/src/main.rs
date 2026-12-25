@@ -11,6 +11,7 @@ use std::fs::{self, Permissions};
 use std::io;
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -244,10 +245,27 @@ impl Storage {
         let _work = lock(&self.usb.work);
         let disk = self.disk(name)?;
         let whole = disk.whole();
-        for part in disks::all().iter().filter(|part| part.whole() == whole) {
-            if let Some(mount) = self.usb.mount(&part.name) {
-                mount::detach(&mount.target, false).map_err(busy)?;
+        let parts: Vec<_> = disks::all()
+            .into_iter()
+            .filter(|part| part.whole() == whole)
+            .filter_map(|part| self.usb.mount(&part.name).map(|mount| (part, mount)))
+            .collect();
+        let written = || parts.iter().filter(|(_, mount)| mount.writable);
+        // The kernel writes out what is left, and refuses while a file is open for writing.
+        let done = written().try_for_each(|(part, mount)| part.set_writable(&mount.target, &self.gid, false)).and_then(|()| {
+            let read: Vec<_> = parts.iter().filter(|(_, mount)| mount::detach(&mount.target, false).is_err()).collect();
+            // Analysing its films takes hours; nothing is lost on a disk that is only read.
+            if !read.is_empty() && !unwatched() {
+                return Err(Errno::BUSY);
             }
+            read.iter().try_for_each(|(_, mount)| mount::detach(&mount.target, true))
+        });
+        if let Err(error) = done {
+            // Those already let go are not there: the next scan mounts them as they were.
+            for (part, mount) in written() {
+                let _ = part.set_writable(&mount.target, &self.gid, true);
+            }
+            return Err(busy(error));
         }
         disk.power_off();
         Ok(())
@@ -323,6 +341,11 @@ fn problem(error: &Error) -> &'static str {
         Error::Unsupported(_) => "unsupported",
         _ => "failed",
     }
+}
+
+/// Nobody plays anything from the box's own server, and it said so.
+fn unwatched() -> bool {
+    Command::new("/usr/libexec/fliks-fetch").args(["ask", "watched"]).status().is_ok_and(|done| done.code() == Some(1))
 }
 
 fn busy(error: Errno) -> Error {
