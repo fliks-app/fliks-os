@@ -6,7 +6,8 @@
 # own-disk: tests/own-disk-guest.sh, the card as an SD card and its twin on USB (not on pi3);
 # own-disk-first: the same on the partitions of the first cards.
 # trial-data: a system on trial whose /data does not mount restarts without touching it (not on pi3).
-# pi3 boots its own kernel on QEMU's raspi3b, the others a generic one. Not a test of the hardware:
+# pi3 boots its own kernel on QEMU's raspi3b, the others a generic one, built from the build's kernel
+# archive or named by QEMU_KERNEL. Not a test of the hardware:
 # no firmware, display, Wi-Fi or Bluetooth here.
 set -eu
 os=$(cd "$(dirname "$0")/.." && pwd)
@@ -18,11 +19,21 @@ mkdir -p "$q"
 options="-e SQUASHFS -e SQUASHFS_ZSTD -e EXT4_FS -e VIRTIO_BLK -e VIRTIO_MMIO -e VIRTIO_PCI -e VIRTIO_NET
 	-e MMC -e MMC_BLOCK -e MMC_SDHCI -e MMC_SDHCI_PCI -e USB_XHCI_HCD -e USB_STORAGE -e VFAT_FS -e EXFAT_FS -e NTFS3_FS -e NLS_UTF8 -e CIFS -d CIFS_ALLOW_INSECURE_LEGACY
 	-e NFS_FS -e NFS_V3 -e NFS_V4 -e NFS_V4_1 -e NFS_V4_2 -d ROOT_NFS -d DEBUG_INFO -d NETFILTER -d WLAN -d BT -d SOUND -d DRM"
-kernel=Image-$(echo "$options" | cksum | cut -d' ' -f1)
-if [ "$board" != pi3 ] && [ ! -f "$q/$kernel" ]; then
-	docker run --rm -e options="$options" -e kernel="$kernel" --user "$(id -u):$(id -g)" -v "$cache:/cache" fliks-os-buildroot:trixie nice -n 19 sh -ec '
+kernel=
+if [ -n "${QEMU_KERNEL:-}" ]; then
+	kernel=Image-given
+	cp "$QEMU_KERNEL" "$q/$kernel"
+elif [ "$board" != pi3 ]; then
+	# The archive the build under test names, never another one lying around.
+	tarball=$(sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION=.*\/\([^\/"]*\)"$/\1/p' "$cache/output-pi4-release/.config")
+	[ -f "$cache/dl/linux/$tarball" ] || { echo "no kernel archive of this build: $tarball"; exit 1; }
+	kernel=Image-$(echo "$options $tarball" | cksum | cut -d' ' -f1)
+	find "$q" -maxdepth 1 -name 'Image-[0-9]*' ! -name "$kernel" -delete
+fi
+if [ -n "$kernel" ] && [ ! -f "$q/$kernel" ]; then
+	docker run --rm -e options="$options" -e kernel="$kernel" -e tarball="$tarball" --user "$(id -u):$(id -g)" -v "$cache:/cache" fliks-os-buildroot:trixie nice -n 19 sh -ec '
 		rm -rf /cache/qemu/linux && mkdir -p /cache/qemu/linux
-		tar -xf /cache/dl/linux/linux-*.tar.gz -C /cache/qemu/linux --strip-components=1
+		tar -xf "/cache/dl/linux/$tarball" -C /cache/qemu/linux --strip-components=1
 		cd /cache/qemu/linux
 		h=/cache/output-pi4-release/host
 		export ARCH=arm64 CROSS_COMPILE=aarch64-linux- PATH=$h/bin:$PATH

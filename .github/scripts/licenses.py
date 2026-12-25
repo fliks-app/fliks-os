@@ -24,6 +24,8 @@ The Raspberry Pi and Wi-Fi firmware are not free software; their terms are below
 === Fliks TV (AGPL-3.0) ===
 """)
 print((repo / "LICENSE").read_text())
+print("=== Figtree font (OFL-1.1) ===\n")
+print((repo / "crates/tv/ui/fonts/OFL.txt").read_text())
 print("=== Rust libraries ===\n")
 print(about)
 

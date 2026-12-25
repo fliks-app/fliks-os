@@ -74,6 +74,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets --features fliks-tv/dev --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo test --workspace --features fliks-tv/dev --locked
+      # The vendored renderer is not a member of the workspace.
+      - run: cargo test -p i-slint-renderer-femtovg --lib --locked
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-about@0.9.3
@@ -125,6 +127,7 @@ jobs:
       - run: os/tests/usb.sh
       - run: os/tests/release-test.sh
       - run: os/tests/linux-config.sh
+      - run: vendor/slint-femtovg.patches/check.sh
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/fliks-os/buildroot/dl/ffmpeg

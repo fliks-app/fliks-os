@@ -30,6 +30,6 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 2
 
-# 1.19.1, itemrenderer.rs fixed: image anti-aliasing, and kept layers cut at the screen edge.
+# 1.19.1 and vendor/slint-femtovg.patches, one per change; check.sh there compares them.
 [patch.crates-io]
 i-slint-renderer-femtovg = { path = "vendor/slint-femtovg" }
