@@ -595,7 +595,7 @@ impl Client {
     }
 
     /// Status and body as they came, for routes whose refusals carry a code. Fails once `turn` is over.
-    pub(crate) fn exchange(&self, turn: u64, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Vec<u8>)> {
+    pub fn exchange(&self, turn: u64, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Vec<u8>)> {
         let mut res = self.authed(turn, method, path, body)?;
         let bytes = res.body_mut().read_to_vec().map_err(|e| Error::Offline(e.to_string()))?;
         Ok((res.status().as_u16(), bytes))

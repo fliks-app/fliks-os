@@ -4,7 +4,9 @@ use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
+use fliks_core::api::{Client, VIDEOS};
 use fliks_core::focus::Key;
+use fliks_core::models::{Kind as Title, List, Media};
 use fliks_core::playback::{Player, Position};
 use fliks_system::audio::Kind;
 use fliks_system::cec::{self, Cec, Event};
@@ -14,7 +16,8 @@ use fliks_system::updates::State;
 use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, Timer, TimerMode};
 
-use super::{APP, App, with};
+use super::{APP, App, Transition, with};
+use crate::images::{Fit, Spec};
 use crate::system::System;
 use crate::{Failure, Message, Screen, StandbyData};
 
@@ -38,6 +41,9 @@ impl Default for Power {
 
 /// The saver's art and clock go elsewhere this often.
 const MOVE: Duration = Duration::from_secs(30);
+/// And shows the next film this often.
+const PICTURE: Duration = Duration::from_secs(60);
+const UNSEEN: &str = "/api/media/recently-added?mode=file&limit=50&excludeWatched=true";
 pub(crate) const SLEEP: u16 = 142;
 
 pub struct Standby {
@@ -61,6 +67,12 @@ pub struct Standby {
     refused: bool,
     place: i32,
     moved: Instant,
+    /// Films not seen, which the saver goes through, and since when this one is up.
+    films: Vec<Media>,
+    turn: usize,
+    turned: Instant,
+    /// The one whose picture is on screen.
+    on_screen: Option<Media>,
     _timer: Timer,
 }
 
@@ -80,8 +92,29 @@ impl Standby {
         // Kept from before: an app that crashes in a loop must still look idle.
         let _ = OpenOptions::new().write(true).create_new(true).open(&idle_file);
         let (asleep, by_tv, saver, warned, waking, refused, place) = (false, false, false, None, None, false, 0);
-        let (played, busy, told, moved) = (now, now, now, now);
-        Self { cec, asleep, by_tv, saver, warned, played, busy, told, idle_file, waking, refused, place, moved, _timer: timer }
+        let (played, busy, told, moved, turned) = (now, now, now, now, now);
+        let (films, turn, on_screen) = (Vec::new(), 0, None);
+        let (cec, _timer) = (cec, timer);
+        Self {
+            cec,
+            asleep,
+            by_tv,
+            saver,
+            warned,
+            played,
+            busy,
+            told,
+            idle_file,
+            waking,
+            refused,
+            place,
+            moved,
+            films,
+            turn,
+            turned,
+            on_screen,
+            _timer,
+        }
     }
 }
 
@@ -163,6 +196,16 @@ fn turns_tv_off(was_asleep: bool, wake_tv: bool) -> bool {
     wake_tv && !was_asleep
 }
 
+/// The films of `list` the saver can show.
+fn showable(list: Vec<Media>) -> Vec<Media> {
+    list.into_iter().filter(|m| m.kind == Title::Movie && !m.watched && m.fanart_url.is_some()).collect()
+}
+
+/// None without a server: the saver then shows the page it covers.
+fn unseen(client: &Client) -> Vec<Media> {
+    showable(client.get_of::<List<Media>>(VIDEOS, UNSEEN).map(|list| list.0).unwrap_or_default())
+}
+
 /// A film left paused is covered too.
 fn saver_due(minutes: u32, film: bool, idle: Duration) -> bool {
     minutes > 0 && !film && idle >= Duration::from_secs(u64::from(minutes) * 60)
@@ -216,8 +259,12 @@ impl App {
                 standby.saver = false;
                 return true;
             }
+            let next = !standby.films.is_empty() && now.saturating_duration_since(standby.turned) >= PICTURE;
+            if next {
+                (standby.turn, standby.turned) = (standby.turn + 1, now);
+            }
             if now.saturating_duration_since(standby.moved) < MOVE {
-                return false;
+                return next;
             }
             (standby.place, standby.moved) = ((standby.place + 1) % 4, now);
             return true;
@@ -225,7 +272,26 @@ impl App {
         let idle = now.saturating_duration_since(standby.busy);
         standby.saver = covers && saver_due(self.cx.prefs.settings.power.saver, film, idle);
         standby.moved = now;
-        standby.saver
+        let started = standby.saver;
+        if started {
+            self.ask_films();
+        }
+        started
+    }
+
+    /// Not on a board that decodes as little as it can, nor over a film left paused: OK would leave it.
+    fn ask_films(&mut self) {
+        (self.standby.films, self.standby.on_screen) = (Vec::new(), None);
+        if self.cx.sys.abilities().calm || self.playing.is_some() {
+            return;
+        }
+        let client = self.cx.client.clone();
+        std::thread::spawn(move || {
+            let films = unseen(&client);
+            let _ = slint::invoke_from_event_loop(move || {
+                with(|a| (a.standby.films, a.standby.turned) = (films, Instant::now()));
+            });
+        });
     }
 
     /// Nothing shown now would be seen.
@@ -345,6 +411,17 @@ impl App {
         true
     }
 
+    /// `wake` by a key: OK on the saver also opens the film it shows.
+    pub(super) fn wake_on(&mut self, key: Option<Key>) -> bool {
+        let shown = self.standby.saver && key == Some(Key::Ok) && self.confirm.is_none();
+        let film = self.standby.on_screen.clone().filter(|_| shown);
+        let woke = self.wake();
+        if let Some(film) = film {
+            self.open(crate::pages::title(film), Transition::Forward);
+        }
+        woke
+    }
+
     /// The one way out of standby, whoever ends it.
     fn leave_standby(&mut self) {
         (self.standby.asleep, self.standby.refused) = (false, false);
@@ -385,7 +462,7 @@ impl App {
                 self.used();
                 self.sleep_by_choice();
             } else {
-                self.wake();
+                self.wake_on(key);
             }
             self.standby.waking = Some((device, code));
         }
@@ -473,10 +550,23 @@ impl App {
         data.set_saver(self.standby.saver);
         data.set_place(self.standby.place);
         data.set_warning(self.standby.warned.is_some());
-        if self.standby.saver
-            && let Some(image) = self.backdrop.spec.clone().and_then(|spec| self.cx.images.get(spec))
-        {
-            data.set_art(image);
+        if self.standby.saver {
+            let films = &self.standby.films;
+            let film = films.get(self.standby.turn % films.len().max(1)).cloned();
+            let (width, height) = self.cx.size();
+            let spec = film.as_ref().and_then(|film| film.fanart_url.as_deref());
+            let spec = spec.map(|url| Spec::new(url, 1280, (1280.0 * height / width).round() as u32, Fit::Cover(0)));
+            if let Some(image) = spec.and_then(|spec| self.cx.images.get(spec)) {
+                data.set_art(image);
+                data.set_title(film.as_ref().map(|film| film.title.as_str()).unwrap_or_default().into());
+                self.standby.on_screen = film;
+            } else if self.standby.on_screen.is_none() {
+                // No film, or its picture not there yet: the page's own.
+                data.set_title(Default::default());
+                if let Some(image) = self.backdrop.spec.clone().and_then(|spec| self.cx.images.get(spec)) {
+                    data.set_art(image);
+                }
+            }
         }
         if self.standby.asleep || self.standby.saver || self.standby.warned.is_some() {
             // The cover is drawn by the UI, which the box stops drawing over a video.
@@ -567,6 +657,21 @@ mod tests {
     fn a_tv_going_off_leaves_music_on_another_output() {
         assert!(is_tv(None) && is_tv(Some(Kind::Tv)));
         assert!(!is_tv(Some(Kind::Headset)) && !is_tv(Some(Kind::Usb)));
+    }
+
+    #[test]
+    fn the_saver_shows_only_films_not_seen_that_have_a_picture() {
+        let film = |id, kind, watched, picture: bool| {
+            let fanart_url = picture.then(|| "/p".to_string());
+            Media { id, kind, watched, fanart_url, ..Media::default() }
+        };
+        let list = vec![
+            film(1, Title::Movie, false, true),
+            film(2, Title::Series, false, true),
+            film(3, Title::Movie, true, true),
+            film(4, Title::Movie, false, false),
+        ];
+        assert_eq!(showable(list).iter().map(|m| m.id).collect::<Vec<_>>(), [1]);
     }
 
     #[test]

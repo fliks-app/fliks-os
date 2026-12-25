@@ -9,6 +9,8 @@ export global StandbyData {
     in property <bool> saver;
     in property <int> place;
     in property <image> art;
+    // Of the film in `art`, empty without one.
+    in property <string> title;
     // The idle box is about to sleep.
     in property <bool> warning;
 }
@@ -47,18 +49,32 @@ export component StandbyCover inherits Rectangle {
         opacity: 0.3;
         animate x, y { duration: 3s; easing: ease-in-out; }
     }
-    if StandbyData.saver: Label {
+    // The clock and the film's title move together: nothing stays on the same pixels.
+    if StandbyData.saver: Rectangle {
         property <bool> right: StandbyData.place == 1 || StandbyData.place == 2;
         property <bool> low: StandbyData.place >= 2;
         x: right ? parent.width - self.width - Theme.page-margin : Theme.page-margin;
-        y: low ? parent.height - self.height - 160px : 160px;
-        width: 420px;
-        height: 130px;
-        horizontal-alignment: center;
-        text: Ui.clock;
-        font-size: 110px;
-        font-weight: 700;
+        y: low ? parent.height - self.height - 140px : 160px;
+        width: 640px;
+        height: 180px;
         opacity: 0.6;
         animate x, y { duration: 3s; easing: ease-in-out; }
+        Label {
+            width: parent.width;
+            height: 130px;
+            horizontal-alignment: center;
+            text: Ui.clock;
+            font-size: 110px;
+            font-weight: 700;
+        }
+        Label {
+            y: 140px;
+            width: parent.width;
+            height: 36px;
+            horizontal-alignment: center;
+            overflow: elide;
+            text: StandbyData.title;
+            font-size: Theme.small;
+        }
     }
 }
