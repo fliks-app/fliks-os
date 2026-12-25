@@ -50,14 +50,18 @@ impl Client {
 
     /// The start of a long report and, above all, its end.
     pub fn send_report(&self, text: &str) -> Result<()> {
-        let mut text = text.to_string();
-        if text.len() > REPORT {
-            let head = text.floor_char_boundary(2_000);
-            let tail = text.ceil_char_boundary(text.len() - (REPORT - head - 10));
-            text = format!("{}\n…\n{}", &text[..head], &text[tail..]);
-        }
-        self.tell("POST", "/api/devices/reports", &json!({"text": text}))
+        self.tell("POST", "/api/devices/reports", &json!({"text": fitted(text)}))
     }
+}
+
+/// The report as the server takes it: too long, its middle goes.
+pub fn fitted(text: &str) -> String {
+    if text.len() <= REPORT {
+        return text.into();
+    }
+    let head = text.floor_char_boundary(2_000);
+    let tail = text.ceil_char_boundary(text.len() - (REPORT - head - 10));
+    format!("{}\n…\n{}", &text[..head], &text[tail..])
 }
 
 /// Sends the state after each registration, then when it changes.

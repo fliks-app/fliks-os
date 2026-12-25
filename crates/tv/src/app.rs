@@ -829,7 +829,7 @@ impl App {
         let sys = self.cx.sys.clone();
         std::thread::spawn(move || {
             let offline = sys.network().is_ok_and(|n| n.active.is_none() && !on_cable(&n));
-            if !offline || sys.nearby().is_ok_and(|all| all.iter().any(|n| n.known)) {
+            if !offline || sys.nearby().is_ok_and(|all| all.iter().any(|n| n.known && !n.away)) {
                 return;
             }
             let _ = slint::invoke_from_event_loop(move || {

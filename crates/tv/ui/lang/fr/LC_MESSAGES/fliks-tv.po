@@ -1905,9 +1905,6 @@ msgstr "Votre serveur voit l'état de la box, jamais ce que vous regardez"
 msgid "Sent"
 msgstr "Envoyé"
 
-msgid "Send to my server"
-msgstr "Envoyer à mon serveur"
-
 msgid "Request this film?"
 msgstr "Demander ce film ?"
 
@@ -1958,3 +1955,12 @@ msgstr "Aucun compte sur le serveur"
 
 msgid "Updating"
 msgstr "Mise à jour"
+
+msgid "Already in use"
+msgstr "Déjà utilisé"
+
+msgid "Out of range"
+msgstr "Hors de portée"
+
+msgid "Send to {}"
+msgstr "Envoyer à {}"

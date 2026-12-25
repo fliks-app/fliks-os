@@ -16,6 +16,7 @@ pub fn network(error: &net::Error) -> Note {
         net::Error::Unsupported => Note::Unsupported,
         net::Error::Cancelled => Note::Cancelled,
         net::Error::Unavailable => Note::Unavailable,
+        net::Error::InUse => Note::AlreadyUsed,
         net::Error::Bus(name) => {
             eprintln!("network: {name}");
             Note::Failed

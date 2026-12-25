@@ -4,11 +4,14 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 
 const GONE: &str = "…";
 /// Folders whose file and folder names are the viewer's.
-const THEIRS: [&str; 4] = ["/data/disks/", "/data/shares/", "/media/", "/mnt/"];
-const MEDIA: [&str; 16] = ["mkv", "mp4", "m4v", "avi", "mov", "ts", "iso", "srt", "ass", "sup", "mp3", "flac", "m4a", "ogg", "wav", "m3u8"];
+const THEIRS: [&str; 6] = ["/data/disks/", "/data/shares/", "/media/", "/mnt/", "media-usb-", "media-net-"];
+const MEDIA: [&str; 30] = [
+    "mkv", "mp4", "m4v", "avi", "mov", "ts", "m2ts", "mts", "webm", "vob", "wmv", "mpg", "mpeg", "flv", "ogm", "divx", "3gp", "iso", "srt",
+    "ass", "sup", "vtt", "mp3", "flac", "m4a", "ogg", "opus", "aac", "wav", "m3u8",
+];
 const LOCAL: [&str; 4] = [".local", ".lan", ".home", ".box"];
 
-/// `names`: networks and folders the box knows, taken out wherever they appear.
+/// `names`: the networks, machines, disks and devices the box knows, taken out wherever they appear.
 pub fn line(line: &str, names: &[String]) -> String {
     // What the box's server and its database write may name any title: only who spoke stays.
     let speaker = line.split_whitespace().nth(4).unwrap_or_default();
@@ -17,9 +20,36 @@ pub fn line(line: &str, names: &[String]) -> String {
     }
     let mut line = quoted(line);
     for name in names.iter().filter(|n| n.chars().count() >= 3) {
-        line = line.replace(name.as_str(), GONE);
+        line = without(&line, name);
     }
-    addresses(&hosts(&files(&line)))
+    addresses(&hosts(&files(&secrets(&line))))
+}
+
+/// The kernel and programs write a name in their own case.
+fn without(line: &str, name: &str) -> String {
+    // Lowered byte for byte: the places found in it are those of the line.
+    let (lower, name) = (line.to_ascii_lowercase(), name.to_ascii_lowercase());
+    let (mut out, mut from) = (String::new(), 0);
+    for (at, found) in lower.match_indices(&name) {
+        out.push_str(&line[from..at]);
+        out.push_str(GONE);
+        from = at + found.len();
+    }
+    out + &line[from..]
+}
+
+/// Tokens and session ids, and the machine of a Windows path as the kernel writes it.
+fn secrets(line: &str) -> String {
+    let mut line = line.to_string();
+    for (mark, ends) in [("token=", "& \"'"), ("sid=", "& \"'"), ("\\\\", "\\ ")] {
+        let mut from = 0;
+        while let Some(at) = line[from..].find(mark).map(|at| from + at + mark.len()) {
+            let end = line[at..].find(|c| ends.contains(c)).map_or(line.len(), |i| at + i);
+            line.replace_range(at..end, GONE);
+            from = at + GONE.len();
+        }
+    }
+    line
 }
 
 /// What stands between quotes; an apostrophe inside a word opens and closes nothing.
@@ -92,9 +122,9 @@ fn mac(run: &str) -> bool {
 
 fn address(run: &str) -> bool {
     let run = run.trim_matches(['.', '-', '_']).trim_end_matches(':');
-    // With a port.
-    let v4 = |s: &str| s.split(':').next().is_some_and(|s| s.parse::<Ipv4Addr>().is_ok());
-    mac(run) || run.split(['-', '_']).any(v4) || (run.bytes().any(|b| b.is_ascii_hexdigit()) && run.parse::<Ipv6Addr>().is_ok())
+    let v4 = |s: &str| s.parse::<Ipv4Addr>().is_ok();
+    // A port or a label may be stuck to it with a colon.
+    mac(run) || run.split(['-', '_', ':']).any(v4) || (run.bytes().any(|b| b.is_ascii_hexdigit()) && run.parse::<Ipv6Addr>().is_ok())
 }
 
 /// IPv4, IPv6 and hardware addresses, wherever they are written.
@@ -148,6 +178,16 @@ mod tests {
             ("mount of nas-de-paul.local: refused for paul@example.org", "mount of … refused for …"),
             ("Dec 25 10:00:00 fliks-box server[88]: no match for Dune Part Two", "Dec 25 10:00:00 fliks-box server[88]: …"),
             ("lost the network Maison Martin again", "lost the network … again"),
+            (
+                "kernel: CIFS: VFS: \\\\NAS-de-Paul has not responded in 180 seconds. Reconnecting...",
+                "kernel: CIFS: VFS: \\\\… has not responded in 180 seconds. Reconnecting...",
+            ),
+            ("systemd: media-usb-Vacances\\x2d1A.mount: Deactivated", "systemd: …"),
+            ("peer address:192.168.1.42 port:53", "peer address:… port:53"),
+            ("GET /api/stream/12/master.m3u8?token=eyJh.b&sid=ab12 401", "GET …"),
+            ("retry with token=eyJhbGci and sid=9f3c", "retry with token=… and sid=…"),
+            ("fliks-app[77]: cannot open Zélie.webm: gone", "fliks-app[77]: …"),
+            ("lost FILMS NAS", "lost …"),
             (
                 "the TV can't start: 10:00:00 is not an address, nor is kernel 6.12.25",
                 "the TV can't start: 10:00:00 is not an address, nor is kernel 6.12.25",

@@ -89,7 +89,7 @@ impl cec::Adapter for Tv {
 }
 
 fn network(name: &str, signal: u8, security: Security, known: bool) -> Nearby {
-    Nearby { ssid: name.into(), signal, security, known, connected: false }
+    Nearby { ssid: name.into(), signal, security, known, connected: false, away: false }
 }
 
 fn device(address: &str, name: &str, kind: Kind, paired: bool) -> Device {
@@ -245,7 +245,7 @@ impl System for Fake {
         for n in &mut list {
             n.connected = world.joined.as_ref() == Some(&n.ssid);
         }
-        list.sort_by(|a, b| b.signal.cmp(&a.signal).then_with(|| a.ssid.cmp(&b.ssid)));
+        list.sort_by(|a, b| a.away.cmp(&b.away).then(b.signal.cmp(&a.signal)).then_with(|| a.ssid.cmp(&b.ssid)));
         Ok(list)
     }
 
@@ -287,7 +287,15 @@ impl System for Fake {
         if password.is_some_and(|p| p.len() < 8) {
             return Err(net::Error::WrongPassword);
         }
-        self.lock().networks.iter_mut().filter(|n| n.ssid == ssid).for_each(|n| n.known = true);
+        let mut world = self.lock();
+        if world.joined.as_deref() == Some(ssid) {
+            return Err(net::Error::InUse);
+        }
+        if !world.networks.iter().any(|n| n.ssid == ssid) {
+            let new = network(&String::from_utf8_lossy(ssid), 0, Security::Wpa2, false);
+            world.networks.push(Nearby { away: true, ..new });
+        }
+        world.networks.iter_mut().filter(|n| n.ssid == ssid).for_each(|n| n.known = true);
         Ok(())
     }
 
@@ -298,6 +306,8 @@ impl System for Fake {
     fn forget_network(&self, ssid: &[u8]) -> Result<(), net::Error> {
         let mut world = self.lock();
         world.networks.iter_mut().filter(|n| n.ssid == ssid).for_each(|n| n.known = false);
+        // Out of range and no longer saved: nothing is left to list.
+        world.networks.retain(|n| n.known || !n.away);
         if world.joined.as_deref() == Some(ssid) {
             world.joined = None;
         }

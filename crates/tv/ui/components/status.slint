@@ -8,7 +8,7 @@ export enum Note {
     searching, pairing, passkey, trusting, linking, waiting-input, ready, no-input, connect-failed, pairing-refused,
     busy, last-control, no-device, bluetooth-missing, saved, reset-again, cable, sign-in-page, black-screen, no-press,
     please-wait, share-denied, share-not-found, share-unreachable, share-unsupported, share-taken, disk-busy, disk-ejected, no-machine,
-    accept-on-tv, refused-on-tv, tv-away, no-tv, pair-headset, server-off, not-admin, too-many, starting, updating, not-answering, no-account,
+    accept-on-tv, refused-on-tv, tv-away, no-tv, pair-headset, server-off, not-admin, too-many, starting, updating, not-answering, no-account, already-used,
 }
 
 export component StatusLine inherits Label {
@@ -30,6 +30,7 @@ export component StatusLine inherits Label {
         : note == Note.updating ? @tr("Updating")
         : note == Note.not-answering ? @tr("The server is not answering")
         : note == Note.no-account ? @tr("No account on the server yet")
+        : note == Note.already-used ? @tr("Already in use")
         : note == Note.not-admin ? @tr("Not an administrator")
         : note == Note.too-many ? @tr("Too many tries. Wait a moment")
         : note == Note.not-found ? @tr("Network not found")

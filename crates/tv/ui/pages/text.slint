@@ -15,6 +15,8 @@ export global TextData {
     in property <bool> more;
     // 0 no button, 1 send, 2 sent
     in property <int> send;
+    // Where it goes.
+    in property <string> server;
     in property <Note> note;
 }
 
@@ -31,7 +33,7 @@ export component TextPage inherits Rectangle {
     if TextData.send != 0: Button {
         x: parent.width - self.width - 160px;
         y: 96px;
-        text: TextData.send == 2 ? @tr("Sent") : @tr("Send to my server");
+        text: TextData.send == 2 ? @tr("Sent") : @tr("Send to {}", TextData.server);
         focused: TextData.send == 1;
     }
     StatusLine { x: 160px; y: 164px; width: 1600px; horizontal-alignment: right; note: TextData.note; }
