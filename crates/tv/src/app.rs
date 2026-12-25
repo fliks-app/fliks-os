@@ -1036,7 +1036,7 @@ impl App {
             self.used();
             return self.sleep_by_choice();
         }
-        if self.wake() {
+        if self.wake_on(Some(key)) {
             return;
         }
         // A double press would start the film of a page not seen yet, or the one just stopped.
