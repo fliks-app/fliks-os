@@ -21,6 +21,8 @@ export enum Title {
     buttons, every-genre, unwatched, by-added, by-title, by-year, by-artist, by-album, by-plays, by-played,
     movies, shows, albums, artists, songs, playlists,
     all-titles, collections, video-playlists, favourites, history, cast,
+    // asking for a title
+    library, seasons, first-season, all-seasons,
     problem, problem-picture, problem-sound, problem-subtitles, problem-playback, problem-other,
     // the box's own server
     place, place-existing, place-here, host-unavailable, host-box-old, host-no-internet, host-not-starting,
@@ -66,6 +68,10 @@ export global TitleText {
     public pure function of(title: Title, text: string) -> string {
         return title == Title.all-titles ? @tr("All titles")
             : title == Title.server-delete ? @tr("Delete the server and its library")
+            : title == Title.library ? @tr("Which library?")
+            : title == Title.seasons ? @tr("Which seasons?")
+            : title == Title.first-season ? @tr("First season")
+            : title == Title.all-seasons ? @tr("All seasons ({})", text)
             : title == Title.collections ? @tr("Collections")
             : title == Title.video-playlists ? @tr("Video playlists")
             : title == Title.favourites ? @tr("Favorites")

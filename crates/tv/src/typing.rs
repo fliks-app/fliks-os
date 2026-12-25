@@ -1,6 +1,7 @@
 //! What the keys of a real keyboard type: the box reads them as codes, with no layout of its own.
 
 use fliks_system::input::Action;
+use fliks_system::remotes::DeviceId;
 
 /// US English: the codes from 2, plain and with Shift.
 const US: [(u16, &str, &str); 5] = [
@@ -73,8 +74,12 @@ pub struct Typing {
     shift: [bool; 2],
     alt_gr: bool,
     caps: bool,
-    /// The accent waiting for its letter.
-    dead: Option<char>,
+    /// The accent waiting for its letter, and the page it was typed on.
+    dead: Option<(char, u64)>,
+    /// The page typed on since the focus last moved: Enter sends its text.
+    writing: Option<u64>,
+    /// The devices with letter keys: the others' digits stay digits in French.
+    keyboards: Vec<DeviceId>,
 }
 
 impl Typing {
@@ -90,13 +95,36 @@ impl Typing {
         }
     }
 
+    pub fn keyboard(&mut self, device: DeviceId) {
+        self.keyboards.push(device);
+    }
+
+    pub fn wrote(&mut self, page: u64) {
+        self.writing = Some(page);
+    }
+
+    pub fn sends(&self, page: u64) -> bool {
+        self.writing == Some(page)
+    }
+
+    /// The focus moved on the screen's own keyboard: Enter is its OK again.
+    pub fn moved(&mut self) {
+        self.writing = None;
+    }
+
+    /// A key that is no letter leaves no accent waiting.
+    pub fn forget_accent(&mut self) {
+        self.dead = None;
+    }
+
     /// The characters this key adds: none for a key that types nothing, or an accent still waiting.
-    pub fn press(&mut self, code: u16, french: bool) -> String {
+    pub fn press(&mut self, device: DeviceId, code: u16, french: bool, page: u64) -> String {
+        let french = french && self.keyboards.contains(&device);
         let Some(c) = self.char(code, french) else { return String::new() };
         let dead_key = french && code == 26 && !self.alt_gr;
-        let Some(accent) = self.dead.take() else {
+        let Some((accent, _)) = self.dead.take().filter(|d| d.1 == page) else {
             if dead_key {
-                self.dead = Some(c);
+                self.dead = Some((c, page));
                 return String::new();
             }
             return c.into();
@@ -131,13 +159,22 @@ impl Typing {
 mod tests {
     use super::*;
 
+    const KEYBOARD: DeviceId = DeviceId { vendor: 1, product: 1 };
+    const REMOTE: DeviceId = DeviceId { vendor: 2, product: 2 };
+
+    fn plugged() -> Typing {
+        let mut typing = Typing::default();
+        typing.keyboard(KEYBOARD);
+        typing
+    }
+
     fn typed(typing: &mut Typing, french: bool, codes: &[u16]) -> String {
-        codes.iter().map(|&c| typing.press(c, french)).collect()
+        codes.iter().map(|&c| typing.press(KEYBOARD, c, french, 1)).collect()
     }
 
     #[test]
     fn english_types_qwerty_with_shift() {
-        let mut typing = Typing::default();
+        let mut typing = plugged();
         assert_eq!(typed(&mut typing, false, &[16, 17, 2, 57, 43, 50, 53]), "qw1 \\m/");
         typing.note(54, Action::Press);
         assert_eq!(typed(&mut typing, false, &[16, 3, 40]), "Q@\"");
@@ -147,7 +184,7 @@ mod tests {
 
     #[test]
     fn french_types_azerty_with_shift_and_alt_gr() {
-        let mut typing = Typing::default();
+        let mut typing = plugged();
         assert_eq!(typed(&mut typing, true, &[16, 17, 3, 11, 39, 40, 43, 50, 86]), "azéàmù*,<");
         typing.note(42, Action::Press);
         assert_eq!(typed(&mut typing, true, &[16, 2, 51, 41]), "A1.", "Shift on ² types nothing");
@@ -158,7 +195,7 @@ mod tests {
 
     #[test]
     fn caps_lock_turns_letters_only() {
-        let mut typing = Typing::default();
+        let mut typing = plugged();
         typing.note(58, Action::Press);
         typing.note(58, Action::Release);
         assert_eq!(typed(&mut typing, true, &[16, 3, 50]), "Aé,");
@@ -166,11 +203,38 @@ mod tests {
 
     #[test]
     fn an_accent_waits_for_its_letter() {
-        let mut typing = Typing::default();
+        let mut typing = plugged();
         assert_eq!(typed(&mut typing, true, &[26, 18, 26, 57, 26, 45]), "ê^^x");
         typing.note(42, Action::Press);
-        assert_eq!(typing.press(26, true), "");
+        assert_eq!(typing.press(KEYBOARD, 26, true, 1), "");
         typing.note(42, Action::Release);
-        assert_eq!(typing.press(22, true), "ü");
+        assert_eq!(typing.press(KEYBOARD, 22, true, 1), "ü");
+    }
+
+    #[test]
+    fn a_remote_s_digits_stay_digits_in_french() {
+        let mut typing = plugged();
+        assert_eq!(typing.press(REMOTE, 2, true, 1), "1");
+        assert_eq!(typing.press(KEYBOARD, 2, true, 1), "&");
+    }
+
+    #[test]
+    fn an_accent_does_not_follow_to_another_field() {
+        let mut typing = plugged();
+        assert_eq!(typed(&mut typing, true, &[26]), "");
+        typing.forget_accent();
+        assert_eq!(typed(&mut typing, true, &[18]), "e", "after Backspace, Enter or an arrow");
+        assert_eq!(typed(&mut typing, true, &[26]), "");
+        assert_eq!(typing.press(KEYBOARD, 18, true, 2), "e", "on another page");
+    }
+
+    #[test]
+    fn enter_sends_again_until_the_focus_moves() {
+        let mut typing = Typing::default();
+        assert!(!typing.sends(1));
+        typing.wrote(1);
+        assert!(typing.sends(1) && typing.sends(1) && !typing.sends(2));
+        typing.moved();
+        assert!(!typing.sends(1));
     }
 }
