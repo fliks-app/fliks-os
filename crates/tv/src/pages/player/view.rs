@@ -10,18 +10,21 @@ use slint::{ComponentHandle, ModelRc};
 use super::controls::Menu;
 use super::{More, SPEEDS, STATS, Session, Trouble, look_row, stats};
 use crate::draw::{clock, scroll, sync};
-use crate::pages::settings::{BACKGROUNDS, COLORS, SIZES};
+use crate::pages::settings::{BACKGROUNDS, COLORS, EDGES, SIZES};
 use crate::video::Video;
 use crate::{AppWindow, PlayerChoice, PlayerData, Title};
 
 const MENU_ROWS: usize = 9;
+/// The settings under a list that show at once; the others scroll in.
+const SETTINGS_ROWS: usize = 5;
 
 /// How many setting rows end a list of tracks.
 pub(super) fn settings(rows: &[PlayerChoice]) -> usize {
-    rows.iter().rev().take_while(|c| matches!(c.kind, 1 | 7 | 8 | 9 | 12..=15)).count()
+    rows.iter().rev().take_while(|c| matches!(c.kind, 1 | 7 | 8 | 9 | 12..=17)).count()
 }
 
 /// How many rows show at once; fewer tracks fit above more settings, on a panel taller for subtitles.
+/// `settings` counts those that show.
 fn visible(menu: Menu, settings: usize) -> usize {
     match (menu, settings) {
         (Menu::Audio | Menu::Subtitles, 0) => 8,
@@ -105,9 +108,10 @@ impl Session {
                     ..PlayerChoice::default()
                 };
                 let look = look_row(info).map(|_| {
-                    let height = PlayerChoice { kind: 14, label: format!("{} %", style.margin).into(), ..PlayerChoice::default() };
-                    let color = named(12, &COLORS, style.color);
-                    [named(8, &SIZES, style.size), color, named(13, &BACKGROUNDS, style.background), height]
+                    let percent = |kind, at| PlayerChoice { kind, label: format!("{at} %").into(), ..PlayerChoice::default() };
+                    let (size, color) = (named(8, &SIZES, style.size), named(12, &COLORS, style.color));
+                    let (edge, background) = (named(16, &EDGES, style.edge), named(13, &BACKGROUNDS, style.background));
+                    [size, color, edge, background, percent(14, style.margin), percent(17, style.top)]
                 });
                 std::iter::once(off).chain(subs).chain(delay).chain(look.into_iter().flatten()).collect()
             }
@@ -276,7 +280,12 @@ impl Session {
             let row = row.min(rows.len().saturating_sub(1));
             self.controls.menu = Some((menu, row));
             let kept = rows.split_off(rows.len() - settings(&rows));
-            let visible = visible(menu, kept.len());
+            let shown = kept.len().min(SETTINGS_ROWS);
+            let visible = visible(menu, shown);
+            let on_setting = row.saturating_sub(rows.len());
+            let first_setting = first_shown(data.get_settings_first().max(0) as usize, on_setting, kept.len(), shown);
+            data.set_settings_visible(shown as i32);
+            data.set_settings_first(first_setting as i32);
             // The focus on a setting leaves the tracks on their last ones.
             let focus = row.min(rows.len().saturating_sub(1));
             let first = first_shown(data.get_menu_first().max(0) as usize, focus, rows.len(), visible);

@@ -55,6 +55,8 @@ pub fn device_profile(caps: &DeviceCaps) -> Value {
         "switchesDirectPlayAudio": true,
         "supportsHlsSubtitles": false,
         "supportsImageSubtitles": true,
+        // The player cuts them itself, so the file is not converted for them.
+        "cropsBlackBarsLocally": true,
         "probesSegZero": true,
         "supportsAbr": false,
         "useTs": false,
@@ -79,6 +81,7 @@ mod tests {
         let hdr = device_profile(&caps(true));
         assert_eq!(hdr["supportsHdr"], true);
         assert_eq!(hdr["maxAudioChannels"], 8);
+        assert_eq!(hdr["cropsBlackBarsLocally"], true);
         let videos = hdr["directPlayProfiles"][0]["videoCodecs"].to_string();
         assert!(!videos.contains("av1") && !videos.contains("vp9"));
         assert_eq!(hdr["codecConditions"][0]["maxBitDepth"], 8);

@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use away::Away;
-use fliks_core::playback::{Load, Player, PlayerEvent, Position, SubtitleSource};
+use fliks_core::playback::{Crop, Load, Player, PlayerEvent, Position, SubtitleSource};
 use fliks_screen::mpv::{Happened, Left, Mpv, Surface};
 use fliks_screen::{Display, Screen, Signal, Transfer};
 use fliks_system::audio::Mix;
@@ -18,7 +18,7 @@ use slint::{Timer, TimerMode};
 
 use crate::AppWindow;
 use crate::app::volume::Level;
-use crate::prefs::{MARGIN_MAX, SubtitleStyle};
+use crate::prefs::SubtitleStyle;
 
 /// An end of file this far before the end is a stream that broke off.
 const CUT_SHORT: f64 = 30.0;
@@ -99,7 +99,7 @@ const PLAYBACK: u64 = 1;
 const HEALTH: u64 = 2;
 const FOLLOWED: [&str; 5] = ["time-pos", "duration", "pause", "seeking", "paused-for-cache"];
 /// What the UI's picture is drawn around: the subtitles, then the video's shape.
-const AROUND: [&str; 13] = [
+const AROUND: [&str; 15] = [
     "sid",
     "current-tracks/sub/codec",
     "sub-start",
@@ -109,6 +109,8 @@ const AROUND: [&str; 13] = [
     "sub-font-size",
     "sub-color",
     "sub-back-color",
+    "sub-outline-size",
+    "sub-margin-y",
     "video-params/dw",
     "video-params/dh",
     "panscan",
@@ -170,9 +172,9 @@ pub struct Video {
     /// Stops a film closed in a window, once the page covers it.
     late: Timer,
     watching: Cell<bool>,
-    /// Percent of the picture under plain subtitles.
-    margin: Cell<u32>,
-    /// The subtitle picked is plain text, which `margin` moves.
+    /// The margins place the plain subtitles.
+    style: Cell<SubtitleStyle>,
+    /// The subtitle picked is plain text, which the margins move.
     plain: Cell<bool>,
     /// The formats sent undecoded, and whether the speed stops that for now.
     spdif: RefCell<String>,
@@ -198,6 +200,8 @@ pub struct Video {
     last: Position,
     /// What was last loaded, to load it again when the screen changes.
     loaded: Option<Load>,
+    /// Fill the screen.
+    zoom: Cell<bool>,
     away: Away,
 }
 
@@ -263,7 +267,7 @@ impl Video {
             Some(screen) => screen.show_video(mpv.clone()).map_err(|e| e.to_string())?,
             None => underlay::attach(window, mpv.clone())?,
         };
-        let (hide, watching, margin, plain) = (Timer::default(), Cell::new(false), Cell::new(0), Cell::default());
+        let (hide, watching, style, plain) = (Timer::default(), Cell::new(false), Cell::default(), Cell::default());
         let (spdif, resampled) = (RefCell::default(), Cell::new(false));
         let mut away = Away::default();
         away.held = screen.as_ref().is_some_and(|s| !s.plugged());
@@ -275,7 +279,7 @@ impl Video {
             settle: Timer::default(),
             late: Timer::default(),
             watching,
-            margin,
+            style,
             plain,
             spdif,
             wanted: RefCell::default(),
@@ -294,6 +298,7 @@ impl Video {
             sought: false,
             last: Position::default(),
             loaded: None,
+            zoom: Cell::new(false),
             away,
         })
     }
@@ -430,14 +435,14 @@ impl Video {
     }
 
     pub fn set_subtitle_style(&self, style: &SubtitleStyle) {
-        self.margin.set(style.margin);
+        self.style.set(*style);
         style.properties().iter().for_each(|(name, value)| self.mpv.command(&["set", name, value]));
         self.place_subtitles();
     }
 
     /// Sticky: styled text and pictures stay where their author put them.
     fn place_subtitles(&self) {
-        self.mpv.command(&["set", "sub-pos", &sub_pos(self.plain.get(), self.margin.get()).to_string()]);
+        self.mpv.command(&["set", "sub-pos", &self.style.get().sub_pos(self.plain.get()).to_string()]);
     }
 
     /// Seconds later the subtitles show; negative for earlier.
@@ -459,7 +464,15 @@ impl Video {
 
     /// Crops the picture to fill the screen instead of leaving black bars.
     pub fn set_zoom(&self, fill: bool) {
+        self.zoom.set(fill);
         self.mpv.command(&["set", "panscan", if fill { "1" } else { "0" }]);
+        self.cut_bars();
+    }
+
+    /// Only when filling: the picture is right with its bars, whatever the video plane makes of a crop.
+    fn cut_bars(&self) {
+        let crop = self.loaded.as_ref().and_then(|l| l.crop).filter(|_| self.zoom.get());
+        self.mpv.command(&["set", "video-crop", &video_crop(crop)]);
     }
 
     fn go(&mut self, seconds: f64, how: &str) {
@@ -583,6 +596,11 @@ impl Video {
     }
 }
 
+/// mpv's `video-crop`; empty shows the whole picture.
+fn video_crop(crop: Option<Crop>) -> String {
+    crop.map_or_else(String::new, |c| format!("{}x{}+{}+{}", c.width, c.height, c.x, c.y))
+}
+
 /// mpv names a bitstream format `spdif-ac3`, `spdif-dtshd`…
 fn raw(format: Option<&str>) -> bool {
     format.is_some_and(|f| f.starts_with("spdif"))
@@ -639,6 +657,7 @@ impl Player for Video {
         self.music.set(load.music.is_some());
         self.filter();
         self.loaded = Some(load.clone());
+        self.cut_bars();
         let paused = self.away.load(load.music.is_none(), load.paused);
         let options = options(&Load { paused, ..load.clone() });
         self.entry = Entry::Asked(self.mpv.load(&["loadfile", &load.url, "replace", "-1", &options]));
@@ -845,11 +864,6 @@ fn moving_subtitle(sid: &str, codec: Option<&str>) -> bool {
     sid != "no" && matches!(codec, None | Some("ass" | "ssa"))
 }
 
-/// mpv's `sub-pos`: 100 is where the subtitle's author put it.
-fn sub_pos(plain: bool, margin: u32) -> u32 {
-    100 - if plain { margin.min(MARGIN_MAX) } else { 0 }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -861,6 +875,12 @@ mod tests {
         assert_eq!((entry, chained), (Entry::Asked(1), Some(Entry::NONE)));
         assert!(answer(&mut entry, &mut chained, 1, -1));
         assert!(!answer(&mut Entry::Asked(3), &mut None, 3, 7));
+    }
+
+    #[test]
+    fn the_bars_are_cut_as_mpv_writes_a_crop() {
+        assert_eq!(video_crop(Some(Crop { width: 1920, height: 800, x: 0, y: 140 })), "1920x800+0+140");
+        assert_eq!(video_crop(None), "");
     }
 
     #[test]
@@ -898,7 +918,7 @@ mod tests {
         let options_of_mpv = [("config", "no"), ("load-scripts", "no"), ("ytdl", "no"), ("vo", "null"), ("ao", "null")];
         let lavf = [("demuxer-lavf-o", net.as_str()), ("stream-lavf-o", net.as_str())];
         let mpv = Mpv::new(&[options_of_mpv.as_slice(), &lavf].concat()).unwrap();
-        let load = Load { url, start: 0.0, paused: false, audio_language: None, music: None, direct };
+        let load = Load { url, start: 0.0, paused: false, audio_language: None, music: None, direct, crop: None };
         // CI's libmpv predates the index argument of the box's.
         let old = mpv.ask("mpv-version").is_some_and(|v| v.split('.').nth(1).is_some_and(|minor| minor < "38"));
         let options = options(&load);
@@ -1002,11 +1022,6 @@ mod tests {
         // What mpv reports for a PQ film with no metadata.
         assert_eq!(said([10000.0, 0.000001, 0.0, 0.0]), [0; 4]);
         assert_eq!(light(|_| None), [0; 4]);
-    }
-
-    #[test]
-    fn only_plain_text_is_raised() {
-        assert_eq!((sub_pos(true, 10), sub_pos(true, 90), sub_pos(false, 10)), (90, 80, 100));
     }
 
     #[test]
