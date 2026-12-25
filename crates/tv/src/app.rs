@@ -125,6 +125,7 @@ pub fn start(
             let _ = slint::invoke_from_event_loop(move || with(|a| a.remote(event)));
         });
     });
+    crate::pages::watch_server(sys.clone(), client.clone());
     let saved = client.clone();
     std::thread::spawn(move || {
         // The network comes after the app, and a server may get https later.

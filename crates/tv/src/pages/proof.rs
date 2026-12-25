@@ -1,6 +1,7 @@
 //! An administrator's password, before what destroys the home's library.
 
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use fliks_core::api::{Account, Client, Error};
@@ -20,6 +21,10 @@ use crate::system::System;
 use crate::{AppWindow, EntryData, Note, Row, Screen, Title, draw};
 
 const AGAIN: Duration = Duration::from_secs(3);
+const WATCH: Duration = Duration::from_secs(30);
+
+/// Since when this box has seen its server silent, whichever page was open.
+static SILENT: Mutex<Option<Instant>> = Mutex::new(None);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
@@ -66,11 +71,32 @@ fn server(own: Option<&Own>, holds: bool, installing: bool, awaits: impl FnOnce(
     }
 }
 
-fn probe(sys: &dyn System, client: &Client) -> (Server, Vec<String>) {
+/// A storage service that does not answer tells nothing of the server.
+fn note(since: &mut Option<Instant>, found: &Server) {
+    match found {
+        Server::Silent => drop(since.get_or_insert_with(Instant::now)),
+        Server::Unknown => {}
+        _ => *since = None,
+    }
+}
+
+fn probe(sys: &dyn System, client: &Client) -> (Server, Vec<String>, Option<Instant>) {
     let installing = sys.server_updates().read().state == State::Installing;
     let own = sys.own_server();
     let found = server(own.as_ref(), sys.holds_server(), installing, || client.awaits_admin(hosting::URL));
-    (found, admins(client.accounts()))
+    let mut since = SILENT.lock().unwrap_or_else(PoisonError::into_inner);
+    note(&mut since, &found);
+    (found, admins(client.accounts()), *since)
+}
+
+/// Looks now and then with no page open: a server silent since the morning is broken when someone comes.
+pub fn watch_server(sys: Arc<dyn System>, client: Arc<Client>) {
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(WATCH);
+            probe(sys.as_ref(), &client);
+        }
+    });
 }
 
 /// The administrators of the box's own server it already knows, the one signed in first. The server is never asked.
@@ -153,14 +179,14 @@ impl ProofPage {
 
     fn look(&mut self, cx: &mut Cx) {
         let (sys, client) = (cx.sys.clone(), cx.client.clone());
-        cx.run(move || probe(sys.as_ref(), &client), |page: &mut Self, cx, (found, admins)| page.found(found, admins, cx));
+        cx.run(move || probe(sys.as_ref(), &client), |page: &mut Self, cx, (found, admins, since)| page.found(found, admins, since, cx));
     }
 
     fn again(&mut self, cx: &mut Cx) {
         cx.after(&self.retry, TimerMode::SingleShot, AGAIN, |page: &mut Self, cx| page.look(cx));
     }
 
-    fn found(&mut self, found: Server, admins: Vec<String>, cx: &mut Cx) {
+    fn found(&mut self, found: Server, admins: Vec<String>, since: Option<Instant>, cx: &mut Cx) {
         if !matches!(self.step, Step::Looking | Step::Waiting | Step::Broken) {
             return;
         }
@@ -176,8 +202,7 @@ impl ProofPage {
                 self.again(cx);
             }
             Server::Silent => {
-                let broken = broken(&mut self.silent);
-                self.wait(broken);
+                self.unanswered(since);
                 // It may still come back: then it is asked, broken or not.
                 self.again(cx);
             }
@@ -196,6 +221,13 @@ impl ProofPage {
             self.on_other = false;
         }
         (self.step, self.note) = if broken { (Step::Broken, Note::NotAnswering) } else { (Step::Waiting, Note::Starting) };
+    }
+
+    /// `since`: when the box first saw it silent, maybe long before this page.
+    fn unanswered(&mut self, since: Option<Instant>) {
+        self.silent = since;
+        let broken = broken(&mut self.silent);
+        self.wait(broken);
     }
 
     fn unchecked(&mut self) {
@@ -441,6 +473,21 @@ mod tests {
         assert!(!broken(&mut since) && !broken(&mut since));
         since = Instant::now().checked_sub(START);
         assert!(broken(&mut since), "a broken server is still removable");
+    }
+
+    #[test]
+    fn the_silence_counts_from_when_the_box_saw_it() {
+        let mut since = None;
+        note(&mut since, &Server::Silent);
+        let first = since;
+        note(&mut since, &Server::Silent);
+        note(&mut since, &Server::Unknown);
+        assert!(first.is_some() && since == first, "not counted anew at each look");
+        note(&mut since, &Server::Answers);
+        assert_eq!(since, None);
+        let mut page = ProofPage::new(Cmd::Reset);
+        page.unanswered(Instant::now().checked_sub(START));
+        assert_eq!(page.step, Step::Broken, "\"Continue\" at once");
     }
 
     #[test]
