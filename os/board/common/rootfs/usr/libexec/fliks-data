@@ -47,7 +47,7 @@ if dev=$("$fpart" data); then
 	case $(tune2fs -l "$dev" 2>/dev/null) in *"with errors"*) fault=1 ;; esac
 	rc=0
 	e2fsck -p "$dev" || rc=$?
-	[ "$rc" -lt 4 ] || { leave_trial; fault=1; e2fsck -y "$dev" || true; }
+	[ "$rc" -lt 4 ] || { leave_trial; e2fsck -y "$dev" || true; }
 	# The last gigabyte is for root and the app's group: whatever the box's own server writes, an update still fits.
 	if mount -t ext4 -o "noatime,nosuid,nodev,errors=remount-ro,resgid=$(id -g fliks)" "$dev" /data; then
 		resize2fs "$dev" || true

@@ -211,7 +211,7 @@ pub fn start(
         standby,
         tv_screen: Default::default(),
         battery: Default::default(),
-        card_asked: false,
+        card_asked: None,
         current: Default::default(),
         zone: String::new(),
         no_network: false,
@@ -387,7 +387,7 @@ pub struct App {
     tv_screen: tv_app::TvScreen,
     battery: battery::Battery,
     /// Said once: a card that cannot be written.
-    card_asked: bool,
+    card_asked: Option<Instant>,
     current: current::Watch,
     /// The time zone last applied.
     zone: String,
@@ -606,7 +606,7 @@ impl App {
     /// The version that has waited some days, asked once a day, at power-on or after a film.
     pub(crate) fn offer_update(&mut self) {
         // "Who is watching" has an account too.
-        if self.confirm.is_some() || self.playing.is_some() || self.standby.asleep || !self.cx.client.signed_in() || !clock::synced() {
+        if self.confirm.is_some() || self.playing.is_some() || self.standby.asleep || !self.cx.client.signed_in() {
             return;
         }
         let (updates, now) = (self.cx.sys.updates(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()));

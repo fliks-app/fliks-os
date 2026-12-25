@@ -8,7 +8,7 @@ use super::{App, with};
 use crate::Message;
 
 const EVERY: Duration = Duration::from_secs(600);
-const QUIET: Duration = Duration::from_secs(86_400);
+pub(super) const QUIET: Duration = Duration::from_secs(86_400);
 const LOW: u8 = 15;
 
 #[derive(Default)]
