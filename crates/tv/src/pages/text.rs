@@ -3,7 +3,9 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use fliks_core::api::Error;
 use fliks_core::focus::Key;
+use fliks_core::redact;
 use fliks_system::health::Card;
 use fliks_system::updates::{Outcome, Update, Why};
 use fliks_system::{device, health};
@@ -12,18 +14,38 @@ use slint::{ComponentHandle, SharedString, VecModel};
 use super::{Cmd, Cx, Page};
 use crate::draw::sync;
 use crate::system::System;
-use crate::{AppWindow, Screen, TextData, Title};
+use crate::{AppWindow, Note, Screen, TextData, Title};
 
 const LICENCES: &str = "/usr/share/fliks/licenses.txt";
 /// Lines on screen, and characters on a line.
 const SHOWN: usize = 24;
 const WIDE: usize = 120;
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Send {
+    #[default]
+    Not,
+    Offered,
+    Sending,
+    Sent,
+}
+
 pub struct TextPage {
     title: Title,
     lines: Option<Vec<String>>,
     top: usize,
+    /// The report's button: none, to send, or sent.
+    send: Send,
+    note: Note,
     shown: Rc<VecModel<SharedString>>,
+}
+
+/// The report as it leaves the box: what names the home or what is watched is taken out.
+fn leaving(sys: &dyn System, report: &[String]) -> String {
+    let nearby = sys.nearby().unwrap_or_default().into_iter().map(|n| String::from_utf8_lossy(&n.ssid).into_owned());
+    let shares = sys.shares().into_iter().flat_map(|s| [s.name, s.path]);
+    let names: Vec<String> = nearby.chain(shares).collect();
+    report.iter().map(|l| redact::line(l, &names)).collect::<Vec<_>>().join("\n")
 }
 
 /// Cuts long lines, so that only what is on screen reaches the interface.
@@ -135,7 +157,7 @@ fn scrolled(top: usize, key: Key, lines: usize) -> usize {
 
 impl TextPage {
     fn new(title: Title) -> Self {
-        Self { title, lines: None, top: 0, shown: Rc::default() }
+        Self { title, lines: None, top: 0, send: Send::Not, note: Note::None, shown: Rc::default() }
     }
 
     pub fn licences() -> Self {
@@ -147,6 +169,25 @@ impl TextPage {
     }
 }
 
+impl TextPage {
+    fn send(&mut self, cx: &mut Cx) {
+        (self.send, self.note) = (Send::Sending, Note::PleaseWait);
+        let (french, sys, client) = (cx.prefs.french(), cx.sys.clone(), cx.client.clone());
+        cx.run(
+            move || client.send_report(&leaving(sys.as_ref(), &report(french, sys.as_ref()))),
+            |page: &mut Self, _, sent: Result<(), Error>| {
+                (page.send, page.note) = match sent {
+                    Ok(()) => (Send::Sent, Note::None),
+                    // An older server: the button goes, without a word.
+                    Err(Error::Status(404)) => (Send::Not, Note::None),
+                    Err(Error::Status(429)) => (Send::Offered, Note::TooMany),
+                    Err(_) => (Send::Offered, Note::Failed),
+                };
+            },
+        );
+    }
+}
+
 impl Page for TextPage {
     fn screen(&self) -> Screen {
         Screen::Text
@@ -154,6 +195,9 @@ impl Page for TextPage {
 
     fn load(&mut self, cx: &mut Cx) {
         let (licences, french, sys) = (self.title == Title::Licences, cx.prefs.french(), cx.sys.clone());
+        if !licences && cx.client.takes_reports() {
+            self.send = Send::Offered;
+        }
         cx.run(
             move || match licences {
                 true => wrap(&std::fs::read_to_string(LICENCES).unwrap_or_default()),
@@ -166,6 +210,7 @@ impl Page for TextPage {
     fn key(&mut self, key: Key, cx: &mut Cx) {
         match key {
             Key::Back => cx.cmds.push(Cmd::Back),
+            Key::Ok if self.send == Send::Offered => self.send(cx),
             key => self.top = scrolled(self.top, key, self.lines.as_ref().map_or(0, Vec::len)),
         }
     }
@@ -179,6 +224,12 @@ impl Page for TextPage {
         data.set_waiting(self.lines.is_none());
         data.set_empty(self.lines.as_ref().is_some_and(Vec::is_empty));
         data.set_more(self.top + SHOWN < lines.len());
+        data.set_send(match self.send {
+            Send::Not => 0,
+            Send::Offered | Send::Sending => 1,
+            Send::Sent => 2,
+        });
+        data.set_note(self.note);
     }
 }
 

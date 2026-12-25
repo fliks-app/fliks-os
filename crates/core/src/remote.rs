@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::api::{Client, Error, encode};
+use crate::boxes::{BoxState, Reporter};
 use crate::music::queue::Repeat;
 
 /// Between two requests to a server that does not hold them.
@@ -168,11 +169,17 @@ pub fn acknowledge(client: &Client, answer: &Answer) {
 }
 
 /// Runs for as long as the app does. `name` is what the other apps show for this device.
-pub fn listen(client: &Arc<Client>, name: &RwLock<String>, each: impl Fn(Event)) {
-    let (mut registered, mut lost) = Default::default();
+pub fn listen(client: &Arc<Client>, name: &RwLock<String>, state: impl Fn() -> BoxState, each: impl Fn(Event)) {
+    let mut reporter = Reporter::new(state);
+    let (mut registered, mut lost): ((u64, String), bool) = Default::default();
     loop {
         let started = Instant::now();
-        if !client.signed_in() || !turn(client, name, &mut registered, &mut lost, &each) {
+        let (target, account) = (client.target(), registered.0);
+        let more = client.signed_in() && turn(client, name, &mut registered, &mut lost, &each);
+        if client.signed_in() && client.target().is_some() {
+            reporter.turn(client, target.is_none() || account != registered.0);
+        }
+        if !more {
             std::thread::sleep(POLL.saturating_sub(started.elapsed()));
         }
     }

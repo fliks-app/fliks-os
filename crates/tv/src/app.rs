@@ -117,9 +117,10 @@ pub fn start(
         }
     });
     let name = Arc::new(RwLock::new(prefs.name().to_string()));
-    let (driven, shown) = (client.clone(), name.clone());
+    let (driven, shown, asked) = (client.clone(), name.clone(), sys.clone());
     std::thread::spawn(move || {
-        fliks_core::remote::listen(&driven, &shown, |event| {
+        let state = || crate::told::state(asked.as_ref());
+        fliks_core::remote::listen(&driven, &shown, state, |event| {
             let _ = slint::invoke_from_event_loop(move || with(|a| a.remote(event)));
         });
     });

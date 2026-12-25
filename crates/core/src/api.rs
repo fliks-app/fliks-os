@@ -202,6 +202,8 @@ pub struct Client {
     refreshing: Mutex<()>,
     /// The name other devices command this one by, once registered.
     target: Mutex<Option<String>>,
+    /// The session turn whose server knows nothing of boxes.
+    refused: Mutex<Option<u64>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -244,7 +246,14 @@ impl Client {
             .http_status_as_error(false)
             .build()
             .into();
-        let client = Self { agent, file, session: Mutex::new(session), refreshing: Mutex::new(()), target: Mutex::new(None) };
+        let client = Self {
+            agent,
+            file,
+            session: Mutex::new(session),
+            refreshing: Mutex::new(()),
+            target: Mutex::new(None),
+            refused: Mutex::new(None),
+        };
         // Written whole at once: the next reader finds a sound file and takes no new copy.
         if damaged && let Err(e) = client.update(|_| {}) {
             eprintln!("<3>sign-ins not saved: {e:?}");
@@ -259,6 +268,14 @@ impl Client {
     /// The copy of a sign-in file that could not be read holds tokens: gone at the next sign-in or sign-out.
     fn forget_copy(&self) {
         let _ = fs::remove_file(self.file.with_extension("bad"));
+    }
+
+    pub(crate) fn refused(&self) -> Option<u64> {
+        *lock(&self.refused)
+    }
+
+    pub(crate) fn refuse(&self, turn: u64) {
+        *lock(&self.refused) = Some(turn);
     }
 
     pub(crate) fn device_id(&self) -> String {
