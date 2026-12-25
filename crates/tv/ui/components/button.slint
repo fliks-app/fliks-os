@@ -104,6 +104,12 @@ export component CastButton inherits Button {
     hint: @tr("Cast and crew");
 }
 
+export component ReportButton inherits Button {
+    has-icon: true;
+    icon: @image-url("../icons/circle-exclamation-point.svg");
+    hint: @tr("Report a problem");
+}
+
 export component UnresumeButton inherits Button {
     has-icon: true;
     icon: @image-url("../icons/x.svg");

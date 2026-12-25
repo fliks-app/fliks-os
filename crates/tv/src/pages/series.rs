@@ -2,16 +2,16 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
-use fliks_core::api::{Client, Error, User};
+use fliks_core::api::{Error, User};
 use fliks_core::focus::{Focus, Key, Vertical};
-use fliks_core::models::{Likes, Media, Resume};
+use fliks_core::models::{Media, Resume};
 use fliks_core::spoiler::{self, Hidden};
 use fliks_screen::mpv::redact;
 use slint::{ComponentHandle, VecModel};
 
-use super::cast::Cast;
 use super::player::Target;
-use super::title_buttons::{Buttons, TitleButton, in_row, unresume};
+use super::report::{self, Report};
+use super::title_state::{self, Asked, TitleButton, TitlePage, TitleState};
 use super::{Cmd, Cx, Page, Sought, confirmed};
 use crate::draw::{self, scroll, slots, sync};
 use crate::images::{Fit, Spec};
@@ -22,24 +22,16 @@ const SEASONS: usize = 6;
 const EPISODES: usize = 4;
 
 pub struct SeriesPage {
-    media: Media,
+    state: TitleState,
     /// `None` until the server says: nothing is toggled blind.
     watched: Option<Vec<i64>>,
     progress: HashMap<i64, f32>,
-    liked: bool,
-    resume: Option<Resume>,
     /// The server has said whether there is a place to resume.
     resume_read: bool,
     /// Play was asked before it could be told which episode: the [`Sought::mark`] of then.
     asked: Option<u64>,
     /// One of the two answers that name the episode did not come.
     failed: bool,
-    cast: Cast,
-    buttons: Buttons,
-    /// In "Continue watching".
-    started: bool,
-    /// The dialog that asks before it leaves that row is up.
-    leaving: bool,
     season: usize,
     /// Row 0: the buttons, then one row per season.
     left: Focus,
@@ -53,7 +45,6 @@ pub struct SeriesPage {
     held: bool,
     season_first: usize,
     first: usize,
-    loaded: bool,
     season_rows: Rc<VecModel<SeasonRow>>,
     episode_rows: Rc<VecModel<EpisodeRow>>,
 }
@@ -72,18 +63,12 @@ fn trim_seasons(media: &mut Media) {
 impl SeriesPage {
     pub fn new(media: Media) -> Self {
         Self {
-            media,
+            state: TitleState::new(media, &[TitleButton::Play, TitleButton::Like]),
             watched: None,
             progress: HashMap::new(),
-            liked: false,
-            resume: None,
             resume_read: false,
             asked: None,
             failed: false,
-            cast: Cast::default(),
-            buttons: Buttons::new(&[TitleButton::Play, TitleButton::Like]),
-            started: false,
-            leaving: false,
             season: 0,
             left: Focus::new(&[2], Vertical::Remember),
             episodes: Focus::new(&[], Vertical::Align),
@@ -93,14 +78,13 @@ impl SeriesPage {
             held: false,
             season_first: 0,
             first: 0,
-            loaded: false,
             season_rows: Rc::default(),
             episode_rows: Rc::default(),
         }
     }
 
     fn episode_count(&self) -> usize {
-        self.media.seasons.get(self.season).map_or(0, |s| s.episodes.len())
+        self.state.media.seasons.get(self.season).map_or(0, |s| s.episodes.len())
     }
 
     fn select_season(&mut self, season: usize) {
@@ -114,9 +98,14 @@ impl SeriesPage {
     /// The episode "Play" starts: the one to resume, else the first not watched.
     fn next_episode(&self) -> Option<(usize, usize)> {
         let all = || {
-            self.media.seasons.iter().enumerate().flat_map(|(s, season)| season.episodes.iter().enumerate().map(move |(e, ep)| (s, e, ep)))
+            self.state
+                .media
+                .seasons
+                .iter()
+                .enumerate()
+                .flat_map(|(s, season)| season.episodes.iter().enumerate().map(move |(e, ep)| (s, e, ep)))
         };
-        let resumed = self.resume.as_ref().and_then(|r| r.episode_id);
+        let resumed = self.state.resume.as_ref().and_then(|r| r.episode_id);
         all()
             .find(|(_, _, ep)| Some(ep.id) == resumed)
             .or_else(|| all().find(|(_, _, ep)| ep.has_file && !self.seen(ep.id)))
@@ -126,14 +115,14 @@ impl SeriesPage {
 
     fn next_id(&self) -> Option<i64> {
         let (season, episode) = self.next_episode()?;
-        Some(self.media.seasons.get(season)?.episodes.get(episode)?.id)
+        Some(self.state.media.seasons.get(season)?.episodes.get(episode)?.id)
     }
 
     /// Takes one answer in. The focus goes to the next episode when that one changes, unless it is held.
     fn apply(&mut self, change: impl FnOnce(&mut Self)) {
         let before = self.next_id();
-        let on_all = self.markable() && self.left.row() > self.media.seasons.len();
-        let season = self.media.seasons.get(self.season);
+        let on_all = self.markable() && self.left.row() > self.state.media.seasons.len();
+        let season = self.state.media.seasons.get(self.season);
         let number = season.map(|s| s.season_number);
         let episode = season.and_then(|s| s.episodes.get(self.episodes.row())).map(|e| e.id);
         change(self);
@@ -142,75 +131,20 @@ impl SeriesPage {
             let (season, episode) = self.next_episode().unwrap_or_default();
             self.seat(season, episode);
         } else {
-            let season = self.media.seasons.iter().position(|s| Some(s.season_number) == number).unwrap_or(0);
-            let found = self.media.seasons.get(season).and_then(|s| s.episodes.iter().position(|e| Some(e.id) == episode));
+            let season = self.state.media.seasons.iter().position(|s| Some(s.season_number) == number).unwrap_or(0);
+            let found = self.state.media.seasons.get(season).and_then(|s| s.episodes.iter().position(|e| Some(e.id) == episode));
             self.seat(season, found.unwrap_or(self.episodes.row()));
         }
         if on_all {
-            self.left.set(self.media.seasons.len() + 1, 0);
+            self.left.set(self.state.media.seasons.len() + 1, 0);
         } else if self.left.row() > 0 {
             self.left.set(self.season + 1, 0);
         }
     }
 
-    fn set_media(&mut self, mut media: Media) {
-        trim_seasons(&mut media);
-        self.apply(|page| {
-            page.media = media;
-            page.loaded = true;
-        });
-    }
-
-    /// All but the title, each on its own.
-    fn parts(&self, cx: &mut Cx) {
-        let id = self.media.id;
-        cx.spawn(
-            move |c| c.get::<Vec<i64>>(&format!("/api/playback/media/{id}/watched-episodes")),
-            |page: &mut Self, cx, found| match found {
-                Ok(ids) => {
-                    page.apply(|page| page.watched = Some(ids));
-                    page.answered(cx);
-                }
-                Err(e) => page.unread("watched episodes", e, cx),
-            },
-        );
-        cx.extra(
-            move |c| c.get::<HashMap<i64, f32>>(&format!("/api/playback/media/{id}/episode-progress")),
-            |page: &mut Self, _, found| page.progress = found,
-        );
-        cx.extra(
-            move |c| in_row(c, id),
-            |page: &mut Self, _, found| {
-                page.started = found;
-                page.lay();
-            },
-        );
-        // It does not change while the page is open.
-        if self.cast.is_empty() {
-            cx.extra(
-                move |c| Cast::read(c, id),
-                |page: &mut Self, _, found| {
-                    page.cast = found;
-                    page.lay();
-                },
-            );
-        }
-        cx.extra(move |c| c.get::<Likes>(&format!("/api/likes/state/{id}")), |page: &mut Self, _, found| page.liked = found.media);
-        cx.spawn(
-            move |c| c.get::<Option<Resume>>(&format!("/api/playback/media/{id}")),
-            |page: &mut Self, cx, found| match found {
-                Ok(found) => {
-                    page.resumed(found);
-                    page.answered(cx);
-                }
-                Err(e) => page.unread("resume place", e, cx),
-            },
-        );
-    }
-
     fn resumed(&mut self, resume: Option<Resume>) {
         self.resume_read = true;
-        self.apply(|page| page.resume = resume);
+        self.apply(|page| page.state.resume = resume);
     }
 
     fn unread(&mut self, what: &str, error: Error, cx: &mut Cx) {
@@ -232,7 +166,7 @@ impl SeriesPage {
     }
 
     fn due_play(&mut self, sought: &Sought) -> Option<(usize, usize)> {
-        if self.watched.is_none() || !self.resume_read {
+        if !self.state.loaded || self.watched.is_none() || !self.resume_read {
             return None;
         }
         // Standby forgets what was asked: nothing starts while the box sleeps.
@@ -257,7 +191,7 @@ impl SeriesPage {
 
     fn resumes(&self) -> bool {
         let next = self.next_id();
-        self.resume.as_ref().is_some_and(|r| r.position_seconds > 0.0 && r.episode_id == next)
+        self.state.resume.as_ref().is_some_and(|r| r.position_seconds > 0.0 && r.episode_id == next)
     }
 
     fn seen(&self, id: i64) -> bool {
@@ -271,30 +205,13 @@ impl SeriesPage {
 
     /// Whether "mark all" has something to do: the server leaves the specials alone.
     fn markable(&self) -> bool {
-        let seasons = self.media.seasons.iter().filter(|s| s.season_number > 0);
+        let seasons = self.state.media.seasons.iter().filter(|s| s.season_number > 0);
         self.watched.is_some() && seasons.flat_map(|s| &s.episodes).any(|e| e.has_file)
-    }
-
-    /// The buttons, the seasons, then "mark all".
-    fn lay(&mut self) {
-        let later =
-            [(TitleButton::Restart, self.resumes()), (TitleButton::Unresume, self.started), (TitleButton::Cast, !self.cast.is_empty())];
-        let col = self.left.col_of(0);
-        // No Play without an episode to start.
-        let first = [(TitleButton::Play, self.next_episode().is_some()), (TitleButton::Like, true)];
-        let first = first.into_iter().filter_map(|(button, shown)| shown.then_some(button)).collect();
-        let col = self.buttons.lay(first, later, col);
-        let mut lens = vec![self.buttons.len()];
-        lens.resize(1 + self.media.seasons.len() + usize::from(self.markable()), 1);
-        self.left.resize(&lens);
-        let row = self.left.row();
-        self.left.set(0, col);
-        self.left.set(row, self.left.col_of(row));
     }
 
     /// Every episode there is to see has been.
     fn all_watched(&self) -> bool {
-        self.media.seasons.iter().flat_map(|s| &s.episodes).filter(|e| e.has_file).all(|e| self.seen(e.id))
+        self.state.media.seasons.iter().flat_map(|s| &s.episodes).filter(|e| e.has_file).all(|e| self.seen(e.id))
     }
 
     fn episode_key(&mut self, key: Key, armed: Option<Instant>, cx: &mut Cx) {
@@ -324,13 +241,13 @@ impl SeriesPage {
     }
 
     fn toggle_episode(&mut self, armed: Option<Instant>, cx: &mut Cx) {
-        let episode = self.media.seasons.get(self.season).and_then(|s| s.episodes.get(self.episodes.row()));
+        let episode = self.state.media.seasons.get(self.season).and_then(|s| s.episodes.get(self.episodes.row()));
         let Some(id) = episode.map(|e| e.id) else { return };
         let started = !self.seen(id) && self.progress.get(&id).is_some_and(|&p| p > 0.0);
         if started && !confirmed(&mut self.armed, armed) {
             return;
         }
-        let path = format!("/api/playback/media/{}/toggle-watched", self.media.id);
+        let path = format!("/api/playback/media/{}/toggle-watched", self.state.media.id);
         self.toggle(path, serde_json::json!({"episodeId": id}), cx, move |page| page.toggled(id));
     }
 
@@ -343,8 +260,8 @@ impl SeriesPage {
             }
         }
         self.progress.remove(&id);
-        if self.resume.as_ref().is_some_and(|r| r.episode_id == Some(id)) {
-            self.resume = None;
+        if self.state.resume.as_ref().is_some_and(|r| r.episode_id == Some(id)) {
+            self.state.resume = None;
         }
     }
 
@@ -353,12 +270,12 @@ impl SeriesPage {
             return;
         }
         let watched = !self.all_watched();
-        let path = format!("/api/playback/media/{}/toggle-series-watched", self.media.id);
+        let path = format!("/api/playback/media/{}/toggle-series-watched", self.state.media.id);
         self.toggle(path, serde_json::json!({"watched": watched}), cx, move |page| {
-            let ids = page.media.seasons.iter().flat_map(|s| &s.episodes).map(|e| e.id);
+            let ids = page.state.media.seasons.iter().flat_map(|s| &s.episodes).map(|e| e.id);
             page.watched = Some(if watched { ids.collect() } else { Vec::new() });
             page.progress.clear();
-            page.resume = None;
+            page.state.resume = None;
         });
     }
 
@@ -375,9 +292,9 @@ impl SeriesPage {
     }
 
     fn play(&self, (season, episode): (usize, usize), cx: &mut Cx) {
-        let Some(episode) = self.media.seasons.get(season).and_then(|s| s.episodes.get(episode)) else { return };
+        let Some(episode) = self.state.media.seasons.get(season).and_then(|s| s.episodes.get(episode)) else { return };
         cx.cmds.push(if episode.has_file {
-            Cmd::Play(Target { media: self.media.id, episode: Some(episode.id) })
+            Cmd::Play(Target { media: self.state.media.id, episode: Some(episode.id) })
         } else {
             Cmd::Unavailable
         });
@@ -387,26 +304,93 @@ impl SeriesPage {
         if let Some(at) = self.ask_play(&cx.sought) {
             self.play(at, cx);
         } else if std::mem::take(&mut self.failed) {
-            self.parts(cx);
+            title_state::load(self, cx);
         }
     }
 
     fn button(&mut self, cx: &mut Cx) {
-        match self.buttons.get(self.left.col()) {
+        let id = self.state.media.id;
+        match self.state.buttons.get(self.left.col()) {
             Some(TitleButton::Play) => self.play_next(cx),
             Some(TitleButton::Restart) => {
-                cx.cmds.extend(self.next_id().map(|id| Cmd::Restart(Target { media: self.media.id, episode: Some(id) })));
+                cx.cmds.extend(self.next_id().map(|episode| Cmd::Restart(Target { media: id, episode: Some(episode) })));
             }
-            Some(TitleButton::Unresume) => {
-                self.leaving = true;
-                cx.cmds.push(Cmd::AskUnresume { name: self.media.title.clone(), series: true });
-            }
-            Some(TitleButton::Cast) => self.cast.open(cx),
-            Some(TitleButton::Like) if self.loaded => {
-                cx.like(self.media.id, !self.liked, |page: &mut Self| &mut page.liked);
-            }
+            Some(TitleButton::Unresume) => title_state::ask_unresume(self, cx, true),
+            Some(TitleButton::Cast) => self.state.cast.open(cx),
+            Some(TitleButton::Like) => title_state::like(self, cx),
+            Some(TitleButton::Report) => self.report(cx),
             _ => {}
         }
+    }
+
+    /// About the episode the list is on: the sheet names it.
+    fn report(&mut self, cx: &mut Cx) {
+        let season = self.state.media.seasons.get(self.season);
+        let Some((number, episode)) = season.and_then(|s| Some((s.season_number, s.episodes.get(self.episodes.row())?))) else { return };
+        let report = Report { media: self.state.media.id, item: Some(episode.id), file: None };
+        let name = format!("{} · S{number} E{}", self.state.media.title, episode.episode_number);
+        self.state.asked = Some(Asked::Report(report));
+        report::open(cx, name);
+    }
+}
+
+impl TitlePage for SeriesPage {
+    fn state(&mut self) -> &mut TitleState {
+        &mut self.state
+    }
+
+    /// The buttons, the seasons, then "mark all".
+    fn lay(&mut self) {
+        let col = self.left.col_of(0);
+        // No Play without an episode to start.
+        let first = [(TitleButton::Play, self.next_episode().is_some()), (TitleButton::Like, true)];
+        let first = first.into_iter().filter_map(|(button, shown)| shown.then_some(button)).collect();
+        let has_file = self.state.media.seasons.iter().flat_map(|s| &s.episodes).any(|e| e.has_file);
+        let col = self.state.lay(first, self.resumes(), has_file, col);
+        let mut lens = vec![self.state.buttons.len()];
+        lens.resize(1 + self.state.media.seasons.len() + usize::from(self.markable()), 1);
+        self.left.resize(&lens);
+        let row = self.left.row();
+        self.left.set(0, col);
+        self.left.set(row, self.left.col_of(row));
+    }
+
+    fn set_media(&mut self, mut media: Media, cx: &mut Cx) {
+        trim_seasons(&mut media);
+        self.apply(|page| {
+            page.state.media = media;
+            page.state.loaded = true;
+        });
+        // Play was pressed while only the parts were in.
+        self.answered(cx);
+    }
+
+    fn parts(&mut self, cx: &mut Cx) {
+        let id = self.state.media.id;
+        cx.spawn(
+            move |c| c.get::<Vec<i64>>(&format!("/api/playback/media/{id}/watched-episodes")),
+            |page: &mut Self, cx, found| match found {
+                Ok(ids) => {
+                    page.apply(|page| page.watched = Some(ids));
+                    page.answered(cx);
+                }
+                Err(e) => page.unread("watched episodes", e, cx),
+            },
+        );
+        cx.extra(
+            move |c| c.get::<HashMap<i64, f32>>(&format!("/api/playback/media/{id}/episode-progress")),
+            |page: &mut Self, _, found| page.progress = found,
+        );
+        cx.spawn(
+            move |c| c.get::<Option<Resume>>(&format!("/api/playback/media/{id}")),
+            |page: &mut Self, cx, found| match found {
+                Ok(found) => {
+                    page.resumed(found);
+                    page.answered(cx);
+                }
+                Err(e) => page.unread("resume place", e, cx),
+            },
+        );
     }
 }
 
@@ -416,21 +400,7 @@ impl Page for SeriesPage {
     }
 
     fn load(&mut self, cx: &mut Cx) {
-        let id = self.media.id;
-        let media = move |c: &Client| c.get::<Media>(&format!("/api/media/{id}"));
-        let done = |page: &mut Self, cx: &mut Cx, media| {
-            let first = !page.loaded;
-            page.set_media(media);
-            if first {
-                page.parts(cx);
-            }
-        };
-        if self.loaded {
-            cx.extra(media, done);
-            self.parts(cx);
-        } else {
-            cx.fetch(media, done);
-        }
+        title_state::load(self, cx);
     }
 
     fn returned(&mut self, changed: bool, cx: &mut Cx) {
@@ -446,11 +416,11 @@ impl Page for SeriesPage {
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
         let armed = self.armed.take();
-        self.held |= self.loaded;
-        self.leaving = false;
+        self.held |= self.state.loaded;
+        self.state.asked = None;
         // Moving on takes back a Play still waiting.
         self.asked = None;
-        let seasons = self.media.seasons.len();
+        let seasons = self.state.media.seasons.len();
         match key {
             Key::Back => cx.cmds.push(Cmd::Back),
             Key::PlayPause => self.play_next(cx),
@@ -474,27 +444,21 @@ impl Page for SeriesPage {
     }
 
     fn chosen(&mut self, index: usize, cx: &mut Cx) {
-        if std::mem::take(&mut self.leaving) {
-            return unresume(cx, self.media.id, |page: &mut Self, _| {
-                page.started = false;
-                page.lay();
-            });
-        }
-        self.cast.chosen(index, cx);
+        title_state::chosen(self, index, cx);
     }
 
     fn picture(&self, size: (f32, f32)) -> Option<Spec> {
-        draw::behind(&self.media, size)
+        draw::behind(&self.state.media, size)
     }
 
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let data = window.global::<SeriesData>();
         let left = !self.on_episodes && cx.focused;
-        data.set_meta(draw::meta(&mut cx.images, &self.media, false, false));
-        data.set_loaded(self.loaded);
+        data.set_meta(draw::meta(&mut cx.images, &self.state.media, false, false));
+        data.set_loaded(self.state.loaded);
         data.set_empty(self.episode_count() == 0);
         data.set_button(if left && self.left.row() == 0 { self.left.col() as i32 } else { -1 });
-        let seasons = self.media.seasons.iter().enumerate().map(|(i, season)| SeasonRow {
+        let seasons = self.state.media.seasons.iter().enumerate().map(|(i, season)| SeasonRow {
             number: season.season_number,
             count: season.episodes.len() as i32,
             watched: season.episodes.iter().filter(|e| self.seen(e.id)).count() as i32,
@@ -503,7 +467,7 @@ impl Page for SeriesPage {
             focused: left && self.left.row() == i + 1,
         });
         sync(&self.season_rows, seasons.collect());
-        let episodes = self.media.seasons.get(self.season).map_or(&[][..], |s| &s.episodes);
+        let episodes = self.state.media.seasons.get(self.season).map_or(&[][..], |s| &s.episodes);
         let start = self.first.saturating_sub(1);
         let user = cx.client.user();
         let rows = slots(start, episodes.len(), SLOTS).into_iter().map(|index| {
@@ -533,22 +497,23 @@ impl Page for SeriesPage {
         data.set_episodes(self.episode_rows.clone().into());
         data.set_season_first(self.season_first as i32);
         data.set_first(self.first as i32);
-        data.set_liked(self.liked);
-        data.set_playable(self.buttons.at(TitleButton::Play) >= 0);
-        data.set_like_button(self.buttons.at(TitleButton::Like));
-        data.set_restart_button(self.buttons.at(TitleButton::Restart));
-        data.set_cast_button(self.buttons.at(TitleButton::Cast));
-        data.set_unresume_button(self.buttons.at(TitleButton::Unresume));
+        data.set_liked(self.state.liked == Some(true));
+        data.set_playable(self.state.buttons.at(TitleButton::Play) >= 0);
+        data.set_like_button(self.state.buttons.at(TitleButton::Like));
+        data.set_restart_button(self.state.buttons.at(TitleButton::Restart));
+        data.set_cast_button(self.state.buttons.at(TitleButton::Cast));
+        data.set_report_button(self.state.buttons.at(TitleButton::Report));
+        data.set_unresume_button(self.state.buttons.at(TitleButton::Unresume));
         data.set_all_shown(self.markable());
-        let all = left && self.left.row() > self.media.seasons.len();
+        let all = left && self.left.row() > self.state.media.seasons.len();
         data.set_all_focused(all);
         data.set_all_watched(self.markable() && self.all_watched());
         data.set_all_confirm(all && self.armed.is_some());
-        let next = self.next_episode().and_then(|(s, e)| self.media.seasons.get(s)?.episodes.get(e));
+        let next = self.next_episode().and_then(|(s, e)| self.state.media.seasons.get(s)?.episodes.get(e));
         data.set_resume_episode(next.map_or(1, |e| e.episode_number));
-        let season = self.next_episode().and_then(|(s, _)| self.media.seasons.get(s));
+        let season = self.next_episode().and_then(|(s, _)| self.state.media.seasons.get(s));
         data.set_resume_season(season.map_or(0, |s| s.season_number));
-        let resume = self.resume.as_ref().filter(|r| next.is_some_and(|e| Some(e.id) == r.episode_id));
+        let resume = self.state.resume.as_ref().filter(|r| next.is_some_and(|e| Some(e.id) == r.episode_id));
         data.set_resume_seconds(resume.map_or(0, |r| r.position_seconds as i32));
     }
 }
@@ -567,7 +532,7 @@ mod tests {
 
     fn read(watched: Vec<i64>) -> SeriesPage {
         let mut page = SeriesPage::new(Media::default());
-        page.set_media(media());
+        page.set_media(media(), &mut Cx::test());
         page.apply(|page| page.watched = Some(watched));
         page
     }
@@ -576,7 +541,7 @@ mod tests {
     fn an_episode_is_hidden_until_it_is_known_to_be_seen() {
         let asks = serde_json::from_value::<User>(serde_json::json!({"id": 1, "username": "a", "hideSpoilers": true})).unwrap();
         let mut page = SeriesPage::new(Media::default());
-        page.set_media(media());
+        page.set_media(media(), &mut Cx::test());
         assert!(page.hidden(Some(&asks), 1).title, "not known yet");
         let page = read(vec![1]);
         assert_eq!(page.hidden(Some(&asks), 1), Hidden::default());
@@ -606,7 +571,7 @@ mod tests {
     #[test]
     fn play_before_the_place_is_known_waits_for_it() {
         let mut page = SeriesPage::new(Media::default());
-        page.set_media(media());
+        page.set_media(media(), &mut Cx::test());
         let mut sought = Sought::default();
         assert_eq!(page.ask_play(&sought), None);
         page.apply(|page| page.watched = Some(vec![1]));
@@ -623,29 +588,50 @@ mod tests {
     }
 
     #[test]
+    fn like_with_no_answer_yet_is_not_sent_blind_on_either_page() {
+        let mut cx = Cx::test();
+        let mut series = SeriesPage::new(Media::default());
+        title_state::like(&mut series, &mut cx);
+        let mut film = super::super::film::FilmPage::new(Media::default());
+        title_state::like(&mut film, &mut cx);
+        assert!(matches!(cx.cmds[..], [Cmd::ActionFailed, Cmd::ActionFailed]));
+    }
+
+    #[test]
+    fn play_pressed_before_the_title_waits_for_it() {
+        let mut page = SeriesPage::new(Media::default());
+        let sought = Sought::default();
+        assert_eq!(page.ask_play(&sought), None);
+        page.apply(|page| page.watched = Some(vec![1]));
+        page.resumed(None);
+        assert_eq!(page.due_play(&sought), None, "no episode yet");
+        assert!(page.asked.is_some(), "kept");
+    }
+
+    #[test]
     fn nothing_is_marked_before_the_watched_ones_are_known() {
         let mut page = SeriesPage::new(Media::default());
-        page.set_media(media());
+        page.set_media(media(), &mut Cx::test());
         assert!(!page.markable());
     }
 
     #[test]
     fn a_series_without_episodes_has_no_play() {
         let mut page = SeriesPage::new(Media::default());
-        page.set_media(serde_json::from_value(serde_json::json!({"id": 7, "title": "Show", "type": "series"})).unwrap());
-        assert_eq!((page.buttons.at(TitleButton::Play), page.buttons.at(TitleButton::Like)), (-1, 0));
+        page.set_media(serde_json::from_value(serde_json::json!({"id": 7, "title": "Show", "type": "series"})).unwrap(), &mut Cx::test());
+        assert_eq!((page.state.buttons.at(TitleButton::Play), page.state.buttons.at(TitleButton::Like)), (-1, 0));
         assert_eq!((page.left.row(), page.left.col()), (0, 0));
     }
 
     #[test]
     fn a_show_in_continue_watching_can_leave_it() {
         let mut page = read(vec![]);
-        assert_eq!(page.buttons.at(TitleButton::Unresume), -1);
-        page.started = true;
+        assert_eq!(page.state.buttons.at(TitleButton::Unresume), -1);
+        page.state.started = true;
         page.lay();
-        assert_eq!(page.buttons.at(TitleButton::Unresume), 2);
+        assert_eq!(page.state.buttons.at(TitleButton::Unresume), 2);
         page.left.set(0, 2);
-        page.started = false;
+        page.state.started = false;
         page.lay();
         assert_eq!((page.left.row(), page.left.col()), (0, 0));
     }

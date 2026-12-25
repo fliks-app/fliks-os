@@ -1,7 +1,7 @@
 import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
 import { Icon, Label, Progress, FocusRing } from "../components/basics.slint";
-import { Button, ButtonRow, LikeButton, RestartButton, UnresumeButton, CastButton } from "../components/button.slint";
+import { Button, ButtonRow, LikeButton, RestartButton, UnresumeButton, CastButton, ReportButton } from "../components/button.slint";
 import { RowView, RowKind } from "../components/sheet.slint";
 import { Meta, TitleArt, MetaLine, Overview } from "../components/meta.slint";
 import { Reveal } from "../components/reveal.slint";
@@ -20,6 +20,7 @@ export global SeriesData {
     in property <int> like-button: 1;
     in property <int> restart-button: -1;
     in property <int> cast-button: -1;
+    in property <int> report-button: -1;
     in property <int> unresume-button: -1;
     in property <bool> liked;
     in property <int> resume-seconds;
@@ -159,6 +160,7 @@ export component SeriesPage inherits Rectangle {
             if SeriesData.restart-button >= 0: RestartButton { focused: SeriesData.button == SeriesData.restart-button; }
             if SeriesData.unresume-button >= 0: UnresumeButton { hint-inward: true; focused: SeriesData.button == SeriesData.unresume-button; }
             if SeriesData.cast-button >= 0: CastButton { hint-inward: true; focused: SeriesData.button == SeriesData.cast-button; }
+            if SeriesData.report-button >= 0: ReportButton { hint-inward: true; focused: SeriesData.button == SeriesData.report-button; }
         }
     }
     if SeriesData.loaded: Reveal {

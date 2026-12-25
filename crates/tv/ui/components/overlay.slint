@@ -105,7 +105,8 @@ export component Toast inherits Rectangle {
             text: Ui.toast == Message.remote-connected ? @tr("Remote connected") : Ui.toast == Message.session-expired ? @tr("Session expired") : Ui.toast == Message.unavailable ? @tr("Unavailable")
                 : Ui.toast == Message.battery-low ? @tr("Remote battery low") : Ui.toast == Message.amplifier ? @tr("The amplifier sets the volume") : Ui.toast == Message.weak-power ? @tr("Not enough current: plug in the disk's power supply")
                 : Ui.toast == Message.disks-gone ? @tr("USB disks no longer answer") : Ui.toast == Message.tv-opening ? @tr("Opening on the TV…") : Ui.toast == Message.tv-silent ? @tr("The TV is not answering")
-                : Ui.toast == Message.tv-refused ? @tr("Connect the TV again in the settings") : @tr("It failed. Try again");
+                : Ui.toast == Message.tv-refused ? @tr("Connect the TV again in the settings")
+                : Ui.toast == Message.reported ? @tr("Report sent") : Ui.toast == Message.already-reported ? @tr("Already reported") : @tr("It failed. Try again");
         }
     }
 }

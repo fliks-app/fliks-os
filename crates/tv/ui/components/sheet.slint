@@ -21,6 +21,7 @@ export enum Title {
     buttons, every-genre, unwatched, by-added, by-title, by-year, by-artist, by-album, by-plays, by-played,
     movies, shows, albums, artists, songs, playlists,
     all-titles, collections, video-playlists, favourites, history, cast,
+    problem, problem-picture, problem-sound, problem-subtitles, problem-playback, problem-other,
     // the box's own server
     place, place-existing, place-here, host-unavailable, host-box-old, host-no-internet, host-not-starting,
     web-page, disk, disk-writable, disk-eject, network-folder, share-add, share-type, share-remove, share-host, share-path, share-user, share-password, server-delete,
@@ -68,6 +69,12 @@ export global TitleText {
             : title == Title.favourites ? @tr("Favorites")
             : title == Title.history ? @tr("History")
             : title == Title.cast ? @tr("Cast and crew")
+            : title == Title.problem ? @tr("Report a problem")
+            : title == Title.problem-picture ? @tr("Picture")
+            : title == Title.problem-sound ? @tr("Sound")
+            : title == Title.problem-subtitles ? @tr("Subtitles")
+            : title == Title.problem-playback ? @tr("It does not play")
+            : title == Title.problem-other ? @tr("Something else")
             : title == Title.server ? @tr("Fliks server")
             : title == Title.account ? @tr("Account")
             : title == Title.network ? @tr("Network")
