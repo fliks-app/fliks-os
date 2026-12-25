@@ -23,6 +23,14 @@ pub struct Entry<P> {
 }
 
 impl<P> Entry<P> {
+    /// Another failure starts on its own button: a focus moved on the last one does not come back.
+    pub fn set_failure(&mut self, failure: Failure) {
+        if failure != self.failure {
+            self.failure = failure;
+            self.failure_focus = None;
+        }
+    }
+
     /// The failure page's button in focus: "Choose Wi-Fi" where the sentence asks for a network.
     pub fn failure_focus(&self, no_network: bool) -> usize {
         let network = self.failure == Failure::SignIn || self.failure == Failure::Unreachable && no_network;
@@ -207,6 +215,11 @@ mod tests {
         assert_eq!(entry.failure_focus(false), 1);
         entry.failure_focus = Some(2);
         assert_eq!(entry.failure_focus(true), 2, "a focus the person moved stays");
+        entry.set_failure(Failure::SignIn);
+        assert_eq!(entry.failure_focus(false), 2, "as long as the failure does");
+        entry.set_failure(Failure::None);
+        entry.set_failure(Failure::Unreachable);
+        assert_eq!(entry.failure_focus(false), 0);
     }
 
     #[test]

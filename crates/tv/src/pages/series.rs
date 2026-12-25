@@ -326,12 +326,13 @@ impl SeriesPage {
         }
     }
 
-    /// About the episode the list is on: the sheet names it.
+    /// About the episode the list is on, or the show where it has none: the sheet names it.
     fn report(&mut self, cx: &mut Cx) {
         let season = self.state.media.seasons.get(self.season);
-        let Some((number, episode)) = season.and_then(|s| Some((s.season_number, s.episodes.get(self.episodes.row())?))) else { return };
-        let report = Report { media: self.state.media.id, item: Some(episode.id), file: None };
-        let name = format!("{} · S{number} E{}", self.state.media.title, episode.episode_number);
+        let episode = season.and_then(|s| Some((s.season_number, s.episodes.get(self.episodes.row())?)));
+        let report = Report { media: self.state.media.id, item: episode.map(|(_, e)| e.id), file: None };
+        let title = &self.state.media.title;
+        let name = episode.map_or_else(|| title.clone(), |(number, e)| format!("{title} · S{number} E{}", e.episode_number));
         self.state.asked = Some(Asked::Report(report));
         report::open(cx, name);
     }
@@ -565,6 +566,15 @@ mod tests {
         page.held = true;
         page.apply(|page| page.toggled(1));
         assert_eq!((page.season, page.episodes.row()), (1, 1), "stays on the episode");
+    }
+
+    #[test]
+    fn a_season_with_no_episode_reports_the_show() {
+        let empty = serde_json::json!({"id": 7, "title": "Show", "type": "series", "seasons": [{"seasonNumber": 1, "episodes": []}]});
+        let (mut page, cx) = (SeriesPage::new(Media::default()), &mut Cx::test());
+        page.set_media(serde_json::from_value(empty).unwrap(), cx);
+        page.report(cx);
+        assert!(matches!(page.state.asked, Some(Asked::Report(Report { media: 7, item: None, .. }))));
     }
 
     #[test]

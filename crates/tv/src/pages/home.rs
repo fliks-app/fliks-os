@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use fliks_core::api::{Client, Error, MUSIC, Result, VIDEOS};
+use fliks_core::api::{Client, Error, MUSIC, Result, User, VIDEOS};
 use fliks_core::focus::{Focus, Key, Vertical};
 use fliks_core::models::{ContinueItem, Kind, Library, List, Media};
 use fliks_core::spoiler;
@@ -302,7 +302,7 @@ impl HomePage {
                 self.follow.moved(cx, Self::settle);
             }
             Key::Ok if self.rows.is_empty() => {
-                if self.loaded && hosted(cx) {
+                if self.loaded && empty_home(cx.client.user().as_ref(), cx.client.server().as_deref()).1 {
                     cx.cmds.push(Cmd::Open(Box::new(HostPage::from_settings())));
                 }
             }
@@ -395,7 +395,9 @@ impl Page for HomePage {
         let data = window.global::<HomeData>();
         data.set_loaded(self.loaded);
         data.set_empty(self.loaded && self.rows.is_empty());
-        data.set_hosted(hosted(cx));
+        let (admin, hosted) = empty_home(cx.client.user().as_ref(), cx.client.server().as_deref());
+        data.set_admin(admin);
+        data.set_hosted(hosted);
         data.set_focused(cx.focused);
         let row = self.focus.row();
         let size = cx.size();
@@ -456,9 +458,10 @@ impl Page for HomePage {
     }
 }
 
-/// The server in use is this box's own.
-fn hosted(cx: &Cx) -> bool {
-    cx.client.server().as_deref() == Some(fliks_system::hosting::URL)
+/// Of an empty home: whether this account adds films, and whether this box's own server shows it how.
+fn empty_home(user: Option<&User>, server: Option<&str>) -> (bool, bool) {
+    let admin = user.is_some_and(|user| user.admin);
+    (admin, admin && server == Some(fliks_system::hosting::URL))
 }
 
 /// The cards on each side of one, then itself.
@@ -577,6 +580,15 @@ fn head(c: &Client) -> Result<Head> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_empty_home_asks_only_an_administrator_to_add_films() {
+        let user = |admin| User { admin, ..serde_json::from_str(r#"{"id":1,"username":"a","avatar":null}"#).unwrap() };
+        let own = Some(fliks_system::hosting::URL);
+        assert_eq!(empty_home(Some(&user(true)), own), (true, true));
+        assert_eq!(empty_home(Some(&user(true)), Some("http://elsewhere")), (true, false));
+        assert_eq!(empty_home(Some(&user(false)), own), (false, false));
+    }
     use std::io::{BufRead, BufReader, Write};
 
     #[test]
