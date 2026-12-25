@@ -8,7 +8,7 @@ export component Dialog inherits Rectangle {
     private property <bool> open: Ui.confirm >= 0;
     // A title leaves "Continue watching".
     private property <bool> unresume: Ui.ask == Ask.unresume || Ui.ask == Ask.unresume-show;
-    private property <bool> wide: unresume || Ui.ask == Ask.delete-server;
+    private property <bool> wide: unresume || Ui.ask == Ask.delete-server || Ui.ask == Ask.reset-server;
     background: Theme.scrim;
     opacity: open ? 1 : 0;
     visible: self.opacity > 0;
@@ -31,13 +31,13 @@ export component Dialog inherits Rectangle {
             font-size: Theme.subtitle;
             font-weight: 700;
             overflow: elide;
-            text: Ui.ask == Ask.reset ? @tr("Reset the box?") : Ui.ask == Ask.erase ? @tr("Storage damaged") : Ui.ask == Ask.replace ? @tr("Replace the card")
+            text: Ui.ask == Ask.reset || Ui.ask == Ask.reset-server ? @tr("Reset the box?") : Ui.ask == Ask.erase ? @tr("Storage damaged") : Ui.ask == Ask.replace ? @tr("Replace the card")
                 : Ui.ask == Ask.reset-again ? @tr("Reset not finished") : Ui.ask == Ask.restart ? @tr("Restart the box?") : Ui.ask == Ask.delete-server ? @tr("Delete the server?") : root.unresume ? @tr("Remove from Continue watching?")
                 : !Ui.confirm-remove ? @tr("Sign out?") : Ui.confirm-name != "" ? @tr("Remove {}?", Ui.confirm-name) : @tr("Remove this account?");
         }
         if Ui.confirm-remove || (Ui.ask != Ask.sign-out && Ui.ask != Ask.restart && !root.unresume): Label {
             x: 40px;
-            y: Ui.ask == Ask.sign-out || Ui.ask == Ask.delete-server ? 100px : 130px;
+            y: Ui.ask == Ask.sign-out || root.wide ? 100px : 130px;
             width: parent.width - 80px;
             height: 40px;
             horizontal-alignment: center;
@@ -55,6 +55,15 @@ export component Dialog inherits Rectangle {
             overflow: elide;
             text: Ui.confirm-name;
         }
+        if Ui.ask == Ask.reset-server: Label {
+            x: 40px;
+            y: 148px;
+            width: parent.width - 80px;
+            height: 40px;
+            horizontal-alignment: center;
+            color: Theme.mu;
+            text: @tr("Also erases the server and its library. Your films stay");
+        }
         if Ui.ask == Ask.unresume-show: Label {
             x: 40px;
             y: 148px;
@@ -69,7 +78,7 @@ export component Dialog inherits Rectangle {
             y: parent.height - (Ui.confirm-remove || root.wide ? 122px : 130px);
             Button { text: @tr("Cancel"); focused: Ui.confirm == 0; }
             Button {
-                text: Ui.confirm-remove ? @tr("Remove") : Ui.ask == Ask.sign-out ? @tr("Sign out") : Ui.ask == Ask.reset ? @tr("Reset") : Ui.ask == Ask.erase ? @tr("Erase")
+                text: Ui.confirm-remove ? @tr("Remove") : Ui.ask == Ask.sign-out ? @tr("Sign out") : Ui.ask == Ask.reset || Ui.ask == Ask.reset-server ? @tr("Reset") : Ui.ask == Ask.erase ? @tr("Erase")
                     : Ui.ask == Ask.replace ? @tr("OK") : Ui.ask == Ask.reset-again ? @tr("Try again") : Ui.ask == Ask.delete-server ? @tr("Delete") : root.unresume ? @tr("Remove") : @tr("Restart");
                 focused: Ui.confirm == 1;
             }

@@ -33,6 +33,8 @@ use fliks_system::storage::Storage;
 use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
 use volume::Volume;
 
+use fliks_system::hosting::Own;
+
 use crate::images::{Images, Spec};
 use crate::nav::{LastOk, Nav};
 use crate::pages;
@@ -279,6 +281,10 @@ fn factory_reset(client: &Client, storage: &Storage, restart: impl FnOnce() -> b
         storage.cancel_reset();
     }
     restarted
+}
+
+fn reset_question(own: Option<&Own>) -> Ask {
+    if own.is_some_and(|own| own.installed) { Ask::ResetServer } else { Ask::Reset }
 }
 
 /// Whether a start asks who is watching: a box with one account opens home.
@@ -541,7 +547,7 @@ impl App {
     fn answered(&mut self, question: Question) {
         let asked = match question.ask {
             Ask::SignOut => return self.sign_out(question.account),
-            Ask::Reset | Ask::ResetAgain => return self.factory_reset(),
+            Ask::Reset | Ask::ResetServer | Ask::ResetAgain => return self.factory_reset(),
             Ask::Restart => return self.restart(),
             Ask::Replace => return,
             Ask::Unresume | Ask::UnresumeShow | Ask::DeleteServer => return self.chosen(0),
@@ -551,6 +557,21 @@ impl App {
         if asked.is_err() {
             self.show_toast(Message::Failed);
         }
+    }
+
+    /// A box that hosts a server loses it too: the question says so.
+    fn ask_reset(&mut self) {
+        let (sys, page) = (self.cx.sys.clone(), self.nav.top().map(|e| e.id));
+        std::thread::spawn(move || {
+            let ask = reset_question(sys.own_server().as_ref());
+            let _ = slint::invoke_from_event_loop(move || {
+                with(|a| {
+                    if a.confirm.is_none() && a.playing.is_none() && a.nav.top().map(|e| e.id) == page {
+                        a.confirm = Some(Question::new(ask));
+                    }
+                });
+            });
+        });
     }
 
     fn factory_reset(&mut self) {
@@ -812,7 +833,7 @@ impl App {
                         self.back();
                         self.chosen(index);
                     }
-                    Cmd::AskReset => self.confirm = Some(Question::new(Ask::Reset)),
+                    Cmd::AskReset => self.ask_reset(),
                     Cmd::AskDeleteServer => self.confirm = Some(Question::new(Ask::DeleteServer)),
                     Cmd::ServerDeleted if self.cx.client.accounts().is_empty() => {
                         self.reset(Box::new(Blank));
@@ -1014,14 +1035,17 @@ impl App {
         if entry.failure == Failure::None {
             return entry.page.key(key, &mut self.cx);
         }
+        let gone = entry.failure == Failure::Gone;
+        let focus = entry.failure_focus(self.no_network);
         match key {
             // A title's page has no bar: the focus would be nowhere.
             Key::Up if entry.page.section().is_some() => self.open_bar(),
-            Key::Left => entry.failure_focus = entry.failure_focus.saturating_sub(1),
-            Key::Right => entry.failure_focus = (entry.failure_focus + 1).min(2),
+            Key::Left if !gone => entry.failure_focus = Some(focus.saturating_sub(1)),
+            Key::Right if !gone => entry.failure_focus = Some((focus + 1).min(2)),
             Key::Back => self.back(),
-            Key::Ok if entry.failure_focus == 0 => self.try_again(),
-            Key::Ok if entry.failure_focus == 1 => self.open(Box::new(NetworkStep::new(false)), Transition::Forward),
+            Key::Ok if gone => self.back(),
+            Key::Ok if focus == 0 => self.try_again(),
+            Key::Ok if focus == 1 => self.open(Box::new(NetworkStep::new(false)), Transition::Forward),
             Key::Ok => self.change_server(),
             _ => {}
         }
@@ -1101,7 +1125,7 @@ impl App {
         ui.set_screen(entry.page.screen());
         ui.set_failure(entry.failure);
         ui.set_no_network(entry.failure == Failure::Unreachable && self.no_network);
-        ui.set_failure_focus(entry.failure_focus as i32);
+        ui.set_failure_focus(entry.failure_focus(self.no_network) as i32);
         let ready = entry.failure != Failure::None || entry.page.ready();
         self.show_bar(&ui);
         self.show_picture(&ui);
@@ -1304,6 +1328,13 @@ mod tests {
         assert!(due(false, RESTING, Failure::None, None) && (old.is_none() || due(false, RESTING, Failure::None, old)));
         assert!(!due(true, RESTING, Failure::None, None) && !due(false, Duration::ZERO, Failure::None, None));
         assert!(!due(false, RESTING, Failure::Other, None) && !due(false, RESTING, Failure::None, Some(Instant::now())));
+    }
+
+    #[test]
+    fn a_box_that_hosts_says_its_server_goes_with_a_reset() {
+        let own = |installed| Own { installed, ..Own::default() };
+        assert!(reset_question(Some(&own(true))) == Ask::ResetServer);
+        assert!(reset_question(Some(&own(false))) == Ask::Reset && reset_question(None) == Ask::Reset);
     }
 
     #[test]

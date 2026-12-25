@@ -619,7 +619,11 @@ impl App {
                     eprintln!("page load failed: {}", redact(&format!("{e:?}")));
                 }
                 if !e.passes() {
-                    entry.failure = Failure::Other;
+                    // Only a page above another: a root has nowhere to go back to.
+                    let gone = matches!(e, Error::Status(404)) && self.nav.is_above_root(id);
+                    if let Some(entry) = self.nav.get_mut(id) {
+                        entry.failure = if gone { Failure::Gone } else { Failure::Other };
+                    }
                     return;
                 }
                 // A server that answers is not asked again as fast, and one that says "too often" even less.

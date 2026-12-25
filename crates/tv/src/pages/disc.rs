@@ -130,7 +130,7 @@ impl DiscPage {
             Key::Up if self.on_songs && self.at == 0 => self.on_songs = false,
             Key::Up if self.on_songs => self.at -= 1,
             Key::Down if self.on_songs => self.at = (self.at + 1).min(self.tracks.len() - 1),
-            Key::Down => (self.on_songs, self.at) = (true, 0),
+            Key::Down => self.on_songs = true,
             Key::Left if self.on_songs => self.on_songs = false,
             Key::Left => self.button = self.button.saturating_sub(1),
             Key::Right if self.button < last && !self.on_songs => self.button += 1,
@@ -258,6 +258,16 @@ mod tests {
         let on = |disc| Row { disc, ..Row::of_playlist(Song::default()) };
         assert_eq!(discs(&[on(1), on(1), on(2), on(2), on(3)]), [0, 2, 4]);
         assert!(discs(&[on(1), on(1)]).is_empty() && discs(&[]).is_empty());
+    }
+
+    #[test]
+    fn down_from_the_buttons_keeps_the_song() {
+        let mut page = DiscPage::new(0, true, String::new(), String::new(), None);
+        page.set((0..3).map(|_| Row::of_playlist(Song::default())).collect());
+        for key in [Key::Down, Key::Down, Key::Down, Key::Left, Key::Down] {
+            page.move_to(key);
+        }
+        assert_eq!((page.on_songs, page.at), (true, 2));
     }
 
     #[test]

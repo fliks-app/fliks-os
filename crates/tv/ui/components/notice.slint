@@ -12,23 +12,26 @@ export component Notice inherits Rectangle {
         horizontal-alignment: center;
         font-size: Theme.key;
         font-weight: 700;
-        text: Ui.no-network ? @tr("No Wi-Fi. Choose your network")
-            : Ui.failure == Failure.sign-in ? @tr("This Wi-Fi won't work here")
+        text: Ui.no-network ? @tr("No connection. Choose your network")
+            : Ui.failure == Failure.gone ? @tr("No longer available")
+            : Ui.failure == Failure.sign-in ? @tr("This Wi-Fi asks for a web page")
             : Ui.failure == Failure.unreachable ? @tr("Fliks is not answering") : @tr("Something went wrong");
     }
-    if Ui.failure != Failure.other && !Ui.no-network: Label {
+    if Ui.failure == Failure.unreachable || Ui.failure == Failure.sign-in: Label {
         y: 470px;
         width: 100%;
         height: 36px;
         horizontal-alignment: center;
         color: Theme.mu;
-        text: Ui.failure == Failure.sign-in ? @tr("Choose another") : @tr("Trying again by itself");
+        text: Ui.failure == Failure.sign-in ? @tr("Share your phone's connection") : @tr("Trying again by itself");
     }
     ButtonRow {
+        private property <bool> lit: Ui.tab-focus < 0 && Ui.tool-focus < 0;
         x: (parent.width - self.width) / 2;
         y: 540px;
-        Button { text: @tr("Try again"); focused: Ui.failure-focus == 0 && Ui.tab-focus < 0 && Ui.tool-focus < 0; }
-        Button { text: @tr("Choose Wi-Fi"); focused: Ui.failure-focus == 1 && Ui.tab-focus < 0 && Ui.tool-focus < 0; }
-        Button { text: @tr("Change address"); focused: Ui.failure-focus == 2 && Ui.tab-focus < 0 && Ui.tool-focus < 0; }
+        if Ui.failure != Failure.gone: Button { text: @tr("Try again"); focused: Ui.failure-focus == 0 && parent.lit; }
+        if Ui.failure != Failure.gone: Button { text: @tr("Choose Wi-Fi"); focused: Ui.failure-focus == 1 && parent.lit; }
+        if Ui.failure != Failure.gone: Button { text: @tr("Change address"); focused: Ui.failure-focus == 2 && parent.lit; }
+        if Ui.failure == Failure.gone: Button { text: @tr("Back"); focused: parent.lit; }
     }
 }
