@@ -381,7 +381,7 @@ printf '#!/bin/sh\necho 111\n' > "$t/data-id"
 mkdir "$t/databin"; for c in "$t"/data-*; do mv "$c" "$t/databin/${c##*data-}"; done
 cp "$t/bin/systemctl" "$t/databin/"; chmod +x "$t/databin/"*
 printf '#!/bin/sh\n[ "$1" != select ] || exec echo "%s/parts/select"\n[ ! -f "%s/unknown" ] && echo /dev/card-data\n' "$t" "$t" > "$t/databin/part"; chmod +x "$t/databin/part"
-data() { : > "$t/calls"; PATH="$t/databin:$PATH" FLIKS_RUN="$t" FLIKS_PART="$t/databin/part" sh "$os/board/common/rootfs/usr/libexec/fliks-data" "$@"; }
+data() { : > "$t/calls"; PATH="$t/databin:$PATH" FLIKS_RUN="$t" FLIKS_PART="$t/databin/part" FLIKS_FAULTS="$t/card-faults" sh "$os/board/common/rootfs/usr/libexec/fliks-data" "$@"; }
 called() { grep -q "^$1" "$t/calls"; }
 data
 ok "sound partition: mounted, nothing said" 'called "mount -t ext4" && ! called mke2fs && [ ! -e "$t/fliks-data.state" ]'
@@ -389,7 +389,17 @@ ok "a damaged file system turns read-only" 'called "mount -t ext4 -o [a-z,]*erro
 ok "a gigabyte only root and the app can use" 'grep -q "^mount -t ext4 -o .*resgid=111" "$t/calls" && called "tune2fs -r 262144"'
 cp "$t/databin/tune2fs" "$t/databin/tune2fs.4k"; sed -i '2i [ "$1" != -l ] || echo "Block size:               1024"' "$t/databin/tune2fs"
 data; ok "on a card with small blocks too" 'called "tune2fs -r 1048576"'
+cp "$t/databin/tune2fs.4k" "$t/databin/tune2fs"
+sed -i '2i [ "$1" != -l ] || printf "Block size: 4096\\nReserved block count:     262144\\n"' "$t/databin/tune2fs"
+data; ok "a reserve already set is not written again" '! called "tune2fs -r" && called "tune2fs -l" && [ ! -e "$t/card-faults" ]'
+cp "$t/databin/tune2fs.4k" "$t/databin/tune2fs"
+sed -i '2i [ "$1" != -l ] || echo "Filesystem state:         clean with errors"' "$t/databin/tune2fs"
+data; ok "an error the kernel met is counted" 'called "e2fsck -p" && ! called "e2fsck -y" && [ "$(wc -l < "$t/card-faults")" = 1 ]'
 mv "$t/databin/tune2fs.4k" "$t/databin/tune2fs"
+data; ok "a clean start adds nothing" '[ "$(wc -l < "$t/card-faults")" = 1 ]'
+cp "$t/databin/e2fsck" "$t/databin/e2fsck.ok"; sed -i '2i [ "$1" != -p ] || { echo "e2fsck $*" >> "'"$t"'/calls"; exit 4; }' "$t/databin/e2fsck"
+data; ok "a check that gives up is forced, and counted" 'called "e2fsck -y" && called "mount -t ext4" && [ ! -e "$t/fliks-data.state" ] && [ "$(wc -l < "$t/card-faults")" = 2 ]'
+mv "$t/databin/e2fsck.ok" "$t/databin/e2fsck"; rm "$t/card-faults"
 data erase
 ok "sound partition: never erased" '! called mke2fs'
 touch "$t/broken"; data
