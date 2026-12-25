@@ -25,9 +25,11 @@ mod phone;
 mod place;
 pub mod player;
 mod playing;
+mod proof;
 mod remote_search;
 mod report;
 mod search;
+mod secret;
 mod series;
 mod settings;
 mod shares;
@@ -68,6 +70,7 @@ pub use host::HostPage;
 pub use phone::PhonePage;
 pub use place::PlacePage;
 pub use playing::PlayingPage;
+pub use proof::ProofPage;
 pub use remote_search::known as known_remote;
 pub use search::SearchPage;
 pub use settings::SettingsPage;
@@ -160,6 +163,10 @@ pub enum Cmd {
     AskReset,
     /// Asks before the box's own server and its library go: the page on top is told with `chosen`.
     AskDeleteServer,
+    /// The administrator's password was right, or could not be checked: the page on top is told with `proven`.
+    Proven,
+    /// The password step of a reset was passed.
+    Reset,
     /// The server in use is no more.
     ServerDeleted,
     Standby,
@@ -422,6 +429,9 @@ pub trait Page: Any {
 
     /// The option a `ChoicePage` opened from here picked.
     fn chosen(&mut self, _index: usize, _cx: &mut Cx) {}
+
+    /// What a `ProofPage` opened from here allows.
+    fn proven(&mut self, _cx: &mut Cx) {}
 
     /// The Menu button on a page with the top bar; false leaves it to the bar.
     fn menu(&mut self, _cx: &mut Cx) -> bool {

@@ -100,4 +100,8 @@ impl Pane for Server {
     fn chosen(&mut self, index: usize, cx: &mut Cx) {
         self.hosting.chosen(index, cx);
     }
+
+    fn proven(&mut self, cx: &mut Cx) {
+        self.hosting.proven(cx);
+    }
 }
