@@ -10,6 +10,7 @@ use slint::{ComponentHandle, ModelRc};
 use super::controls::Menu;
 use super::{More, SPEEDS, STATS, Session, Trouble, look_row, stats};
 use crate::draw::{clock, scroll, sync};
+use crate::pages::report;
 use crate::pages::settings::{BACKGROUNDS, COLORS, EDGES, SIZES};
 use crate::video::Video;
 use crate::{AppWindow, PlayerChoice, PlayerData, Title};
@@ -134,6 +135,7 @@ impl Session {
                     More::Zoom => PlayerChoice { kind: 3, current: self.zoom, ..PlayerChoice::default() },
                     More::Chapters => PlayerChoice { kind: 4, ..PlayerChoice::default() },
                     More::Versions => PlayerChoice { kind: 5, ..PlayerChoice::default() },
+                    More::Report => PlayerChoice { kind: 18, ..PlayerChoice::default() },
                 })
                 .collect(),
             Menu::Speed => SPEEDS
@@ -162,7 +164,29 @@ impl Session {
                 .iter()
                 .map(|v| PlayerChoice { label: v.label.as_str().into(), current: v.file_id == info.file_id, ..PlayerChoice::default() })
                 .collect(),
+            Menu::Report => {
+                let reason = |&(_, value): &(&str, Title)| PlayerChoice { kind: 19, value, ..PlayerChoice::default() };
+                report::REASONS.iter().map(reason).collect()
+            }
         }
+    }
+
+    /// Season, number and name of what follows, as the card says it; a film's season is -1.
+    fn upcoming<'a>(&'a self, account: Option<&User>) -> Option<(i32, i32, &'a str)> {
+        let Some(queue) = &self.queue else {
+            let n = self.playback.as_ref()?.info().next.as_ref()?;
+            // Whether it was seen is not known here: an account that hides titles hides this one.
+            return Some((n.season_number, n.episode_number, next_title(n.title.as_deref(), account)));
+        };
+        let after = queue.after(self.target)?;
+        Some(match &after.episode {
+            Some((season, number, name)) if after.target.media == self.target.media => {
+                (*season, *number, next_title(name.as_deref(), account))
+            }
+            // Of another show, its name says more than the episode's.
+            Some((season, number, _)) => (*season, *number, &after.name),
+            None => (-1, 0, &after.name),
+        })
     }
 
     fn current(&self, menu: Menu) -> PlayerChoice {
@@ -215,13 +239,10 @@ impl Session {
         data.set_shown(self.controls.shown && picture);
         let title = self.title.as_ref();
         data.set_title(title.map_or("", |t| t.title.as_str()).into());
-        if let Some(info) = self.playback.as_ref().map(Playback::info)
-            && let Some(n) = &info.next
-        {
-            data.set_next_season(n.season_number);
-            data.set_next_episode(n.episode_number);
-            // Whether it was seen is not known here: an account that hides titles hides this one.
-            data.set_next_title(next_title(n.title.as_deref(), account).into());
+        if let Some((season, number, name)) = self.upcoming(account) {
+            data.set_next_season(season);
+            data.set_next_episode(number);
+            data.set_next_title(name.into());
         }
         data.set_stats(self.stats.is_some() && picture);
         let measured = video.watch_health(self.stats.is_some() && picture);
