@@ -224,11 +224,15 @@ fn matching_audio(saved: &str, tracks: &[AudioTrack]) -> Option<usize> {
     let parts: Vec<&str> = saved.split(':').collect();
     let wanted = language(parts.first().copied());
     let mut pool: Vec<usize> = (0..tracks.len()).filter(|&i| language(tracks[i].language.as_deref()) == wanted).collect();
+    let role = parts.get(1).copied().unwrap_or("main");
+    // Karaoke and music-only call themselves "main": not by memory while a full track is there.
+    if role == "main" && pool.iter().any(|&i| !tracks[i].side()) {
+        pool.retain(|&i| !tracks[i].side());
+    }
     let tag = variant(parts.get(3).copied());
     if !tag.is_empty() && pool.iter().any(|&i| variant(tracks[i].language_tag.as_deref()) == tag) {
         pool.retain(|&i| variant(tracks[i].language_tag.as_deref()) == tag);
     }
-    let role = parts.get(1).copied().unwrap_or("main");
     if pool.iter().any(|&i| tracks[i].role() == role) {
         pool.retain(|&i| tracks[i].role() == role);
     }
@@ -420,7 +424,10 @@ mod tests {
         for marker in ["musicAndEffects", "karaoke", "audioDescription"] {
             let tracks = [marked("fre", marker), audio("fre", 2)];
             assert_eq!(pick_audio(&tracks, &french, false, None, None), Some(1), "{marker}");
+            assert_eq!(pick_audio(&tracks, &french, false, None, Some("fr:main:2")), Some(1), "nor by memory, {marker}");
         }
+        let only = [audio("eng", 2), marked("fre", "karaoke")];
+        assert_eq!(pick_audio(&only, &french, false, None, Some("fr:main:2")), Some(1), "the one track of the language");
         let tracks = [audio("eng", 6), marked("eng", "audioDescription"), audio("fre", 6), marked("fre", "audioDescription")];
         assert_eq!(pick_audio(&tracks, &french, true, None, None), Some(3));
         assert_eq!(pick_audio(&tracks, &french, false, None, None), Some(2), "off by default");
