@@ -312,7 +312,7 @@ impl App {
         let Some((path, body)) = report.request(row) else { return };
         let client = self.cx.client.clone();
         std::thread::spawn(move || {
-            let answer = client.call("POST", &path, &body);
+            let answer = report::post(&client, &path, &body);
             let _ = slint::invoke_from_event_loop(move || app::with(|a| a.cx.cmds.push(report::outcome(answer))));
         });
     }

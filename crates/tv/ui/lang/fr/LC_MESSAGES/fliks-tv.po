@@ -1871,3 +1871,6 @@ msgstr "Film suivant dans {} s"
 
 msgid "Proposed by {}"
 msgstr "Proposé par {}"
+
+msgid "Too many open reports"
+msgstr "Trop de signalements en cours"
