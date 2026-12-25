@@ -202,8 +202,8 @@ impl Drop for Approval {
 #[derive(Debug)]
 struct Local {
     ask: fn(&str) -> Option<Ipv4Addr>,
-    /// The last answer: a page opens many connections at once, which wait for one question.
-    kept: Mutex<Option<(String, Option<Ipv4Addr>, Instant)>>,
+    /// The last answer and when it came: a page opens many connections at once, which wait for one question.
+    kept: Mutex<Option<(String, Option<Ipv4Addr>, Option<Instant>)>>,
 }
 
 impl Local {
@@ -216,16 +216,24 @@ impl Local {
             return None;
         }
         let mut kept = lock(&self.kept);
-        if let Some((name, address, at)) = kept.as_ref()
-            && name == host
+        let known = kept.as_ref().filter(|(name, ..)| name == host);
+        if let Some(&(_, address, Some(at))) = known
             // No answer is asked again sooner: a server just turned on.
             && at.elapsed() < Duration::from_secs(if address.is_some() { 60 } else { 5 })
         {
-            return *address;
+            return address;
         }
-        let address = (self.ask)(host);
-        *kept = Some((host.into(), address, Instant::now()));
+        // One lost answer does not take away an address that is known.
+        let address = (self.ask)(host).or(known.and_then(|k| k.1));
+        *kept = Some((host.into(), address, Some(Instant::now())));
         address
+    }
+
+    /// A connection failed: the address may have changed, so the next request asks.
+    fn doubt(&self) {
+        if let Some(kept) = lock(&self.kept).as_mut() {
+            kept.2 = None;
+        }
     }
 
     /// The server as a program that looks names up itself can open it; `https` stays by name, as its certificate is.
@@ -326,6 +334,13 @@ impl Client {
     /// `server`, for the player, which looks names up itself.
     pub fn player_server(&self) -> Option<String> {
         self.server().map(|server| self.local.numbered(server))
+    }
+
+    /// The `Host` the player sends when `player_server` holds an address: a proxy may sort by name.
+    pub fn player_host(&self) -> Option<String> {
+        let server = self.server()?;
+        let name = server.strip_prefix("http://")?.split('/').next()?;
+        (self.local.numbered(server.clone()) != server).then(|| name.into())
     }
 
     pub fn server(&self) -> Option<String> {
@@ -740,7 +755,7 @@ impl Client {
             let mut headers = vec![("Authorization", bearer.as_str()), ("X-Fliks-Kinds", kinds)];
             headers.extend(connection.as_deref().map(|c| ("X-Fliks-Sse-Connection", c)));
             headers.extend_from_slice(extra);
-            let res = send_within(&self.agent, whole, method, &url, &headers, body)?;
+            let res = self.send_within(whole, method, &url, &headers, body)?;
             if Uri::try_from(url.as_str()).is_ok_and(|asked| asked.host() != res.get_uri().host()) {
                 return Err(Error::SignInPage);
             }
@@ -759,7 +774,22 @@ impl Client {
     }
 
     fn send(&self, method: &str, url: &str, headers: &[(&str, &str)], body: Option<&Value>) -> Result<Response<ureq::Body>> {
-        send(&self.agent, method, url, headers, body)
+        self.send_within(None, method, url, headers, body)
+    }
+
+    fn send_within(
+        &self,
+        whole: Option<Duration>,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<&Value>,
+    ) -> Result<Response<ureq::Body>> {
+        send_within(&self.agent, whole, method, url, headers, body).inspect_err(|e| {
+            if matches!(e, Error::Offline(_)) {
+                self.local.doubt();
+            }
+        })
     }
 }
 
@@ -934,6 +964,16 @@ pub(crate) mod tests {
         for kept in ["https://server.local", "http://fliks.example.org/a.local", "http://other.local:4848"] {
             assert_eq!(local.numbered(kept.into()), kept);
         }
+    }
+
+    #[test]
+    fn a_lost_answer_keeps_the_known_address() {
+        static SILENT: AtomicU32 = AtomicU32::new(0);
+        let local = Local::new(|_| (SILENT.fetch_add(1, Ordering::SeqCst) == 0).then_some(Ipv4Addr::LOCALHOST));
+        assert_eq!(local.address("server.local"), Some(Ipv4Addr::LOCALHOST));
+        local.doubt();
+        assert_eq!(local.address("server.local"), Some(Ipv4Addr::LOCALHOST));
+        assert_eq!(SILENT.load(Ordering::SeqCst), 2, "asked again after a failed connection");
     }
 
     pub(crate) fn serve(answer: impl Fn(&str, &str, &str) -> (u16, String) + Send + Sync + 'static) -> String {

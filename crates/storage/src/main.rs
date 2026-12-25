@@ -130,7 +130,12 @@ struct Storage {
     usb: Place,
     net: Place,
     gid: String,
+    /// Network folders as they were refused at a new address.
+    refused: Mutex<Vec<Share>>,
 }
+
+/// The machines of the network, searched only when first read.
+type Machines = LazyCell<Vec<find::Machine>>;
 
 impl Storage {
     fn new() -> io::Result<Self> {
@@ -139,7 +144,13 @@ impl Storage {
         let server = PathBuf::from("/data/server");
         // Tried again at the next start: the disks must not wait for it.
         let _ = server::clear(&server).inspect_err(|error| eprintln!("deleted server: {error}"));
-        Ok(Self { server, usb: Place::new("/media/usb", gid)?, net: Place::new("/media/net", gid)?, gid: gid.into() })
+        Ok(Self {
+            server,
+            usb: Place::new("/media/usb", gid)?,
+            net: Place::new("/media/net", gid)?,
+            gid: gid.into(),
+            refused: Mutex::default(),
+        })
     }
 
     fn shares(&self) -> PathBuf {
@@ -188,7 +199,7 @@ impl Storage {
     fn retry(&self) -> bool {
         let mut waiting = false;
         // One search of the network serves every folder that waits.
-        let machines = LazyCell::new(find::machines);
+        let machines: Machines = LazyCell::new(find::machines);
         for share in shares::all(&self.shares()) {
             let _work = lock(&self.net.work);
             // Removed meanwhile, or refused: many NAS lock the account after a few wrong passwords.
@@ -200,16 +211,18 @@ impl Storage {
                 // Never let go for silence alone: the server would see an empty folder.
                 Some(mount) => {
                     let Some(from) = mount.address.filter(|&from| !share.answers(from)) else { continue };
-                    let Some(there) = self.elsewhere(&share, Some(from), &machines) else {
+                    if share.nameless() {
+                        continue;
+                    }
+                    let Some(done) = self.follow(&share, from, &machines) else {
                         waiting = true;
                         continue;
                     };
-                    let _ = mount::detach(&mount.target, true);
-                    self.attach(there)
+                    Ok(done)
                 }
                 None => self.reconnect(&share, &machines),
             };
-            let problem = done.map(|(share, mac)| self.keep(share, mac)).map_err(|error| (problem(&error), error));
+            let problem = done.map(|(share, mac)| self.keep(share, mac, &machines)).map_err(|error| (problem(&error), error));
             let news = self.net.set_problem(&share.name, problem.as_ref().err().map(|(name, _)| *name));
             match &problem {
                 Ok(()) => eprintln!("{}: mounted", share.name),
@@ -225,8 +238,27 @@ impl Storage {
         share.mount(&self.net.folder, &self.gid).map(|mac| (share, mac))
     }
 
+    /// Mounts a folder over itself at its machine's new address; `None` leaves it as it is.
+    fn follow(&self, share: &Share, from: IpAddr, machines: &Machines) -> Option<(Share, String)> {
+        let there = self.elsewhere(share, Some(from), machines)?;
+        // A password refused there is not sent again: it locks accounts.
+        if lock(&self.refused).contains(&there) {
+            return None;
+        }
+        match self.attach(there.clone()) {
+            Ok(done) => Some(done),
+            Err(error) => {
+                if matches!(error, Error::Denied(_)) {
+                    eprintln!("{}: {error}", there.name);
+                    lock(&self.refused).push(there);
+                }
+                None
+            }
+        }
+    }
+
     /// Mounts a folder that is not there, at its machine's new address if it moved.
-    fn reconnect(&self, share: &Share, machines: &[find::Machine]) -> Result<(Share, String), Error> {
+    fn reconnect(&self, share: &Share, machines: &Machines) -> Result<(Share, String), Error> {
         let error = match self.attach(share.clone()) {
             Err(error @ (Error::Unreachable(_) | Error::OtherDevice(_))) => error,
             done => return done,
@@ -240,15 +272,19 @@ impl Storage {
     }
 
     /// The folder where the kept machine answers now, other than at `from`.
-    fn elsewhere(&self, share: &Share, from: Option<IpAddr>, machines: &[find::Machine]) -> Option<Share> {
+    fn elsewhere(&self, share: &Share, from: Option<IpAddr>, machines: &Machines) -> Option<Share> {
         if share.mac.is_empty() {
             return None;
         }
-        share.hosts(machines).into_iter().map(|host| Share { host, ..share.clone() }).find(|there| there.is_at(from))
+        share.hosts(|| machines).into_iter().map(|host| Share { host, ..share.clone() }).find(|there| there.is_at(from))
     }
 
     /// Saved once it has worked, when its machine or address is news.
-    fn keep(&self, share: Share, mac: String) {
+    fn keep(&self, mut share: Share, mac: String, machines: &Machines) {
+        // A folder added without its machine's name learns it where its hardware address answers.
+        if share.nameless() && !mac.is_empty() {
+            share.machine = machines.iter().find(|m| m.address == share.host).map(|m| m.name.clone()).unwrap_or_default();
+        }
         // Unreadable this time: what is known stays.
         let mac = if mac.is_empty() { share.mac.clone() } else { mac };
         let kept = shares::all(&self.shares()).into_iter().find(|s| s.name == share.name);
@@ -374,7 +410,7 @@ impl Storage {
         let (mut share, mac) = self.attach(share)?;
         share.machine = announced(&share.host);
         self.net.set_problem(&share.name, None);
-        self.keep(share, mac);
+        self.keep(share, mac, &LazyCell::new(find::machines));
         Ok(())
     }
 

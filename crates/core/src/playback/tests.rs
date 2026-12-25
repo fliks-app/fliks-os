@@ -682,7 +682,16 @@ fn a_track_picked_while_the_session_reopens_is_kept() {
     let mut player = FakePlayer::default();
     let open = |number| {
         let info = Info { audio: vec![AudioTrack::default(); 2], audio_index: Some(0), ..Default::default() };
-        let load = Load { url: String::new(), start: 0.0, paused: false, audio_language: None, music: None, direct: false, crop: None };
+        let load = Load {
+            url: String::new(),
+            host: None,
+            start: 0.0,
+            paused: false,
+            audio_language: None,
+            music: None,
+            direct: false,
+            crop: None,
+        };
         out.send(Update::Open(Box::new(Opened { number, info, load, subtitle: None, sources: Vec::new() }))).unwrap();
     };
     open(1);
@@ -846,7 +855,8 @@ fn an_end_far_from_the_server_duration_is_a_broken_stream() {
     let (mut playback, inbox, out) = detached();
     let mut player = FakePlayer::default();
     let info = Info { duration: 600.0, ..Default::default() };
-    let load = Load { url: String::new(), start: 100.0, paused: false, audio_language: None, music: None, direct: false, crop: None };
+    let load =
+        Load { url: String::new(), host: None, start: 100.0, paused: false, audio_language: None, music: None, direct: false, crop: None };
     out.send(Update::Open(Box::new(Opened { number: 1, info, load, subtitle: None, sources: Vec::new() }))).unwrap();
     playback.sync(&mut player);
     player.position.duration = 0.0;
@@ -861,7 +871,16 @@ fn a_seek_made_while_the_session_reopens_is_kept() {
     let (mut playback, _inbox, out) = detached();
     let mut player = FakePlayer::default();
     let open = |number| {
-        let load = Load { url: String::new(), start: 100.0, paused: false, audio_language: None, music: None, direct: false, crop: None };
+        let load = Load {
+            url: String::new(),
+            host: None,
+            start: 100.0,
+            paused: false,
+            audio_language: None,
+            music: None,
+            direct: false,
+            crop: None,
+        };
         out.send(Update::Open(Box::new(Opened { number, info: Info::default(), load, subtitle: None, sources: Vec::new() }))).unwrap();
     };
     open(1);
@@ -880,7 +899,16 @@ fn a_pause_asked_while_the_session_reopens_holds_for_the_next_file() {
     let (mut playback, _inbox, out) = detached();
     let mut player = FakePlayer::default();
     let open = |number| {
-        let load = Load { url: String::new(), start: 0.0, paused: false, audio_language: None, music: None, direct: false, crop: None };
+        let load = Load {
+            url: String::new(),
+            host: None,
+            start: 0.0,
+            paused: false,
+            audio_language: None,
+            music: None,
+            direct: false,
+            crop: None,
+        };
         out.send(Update::Open(Box::new(Opened { number, info: Info::default(), load, subtitle: None, sources: Vec::new() }))).unwrap();
     };
     open(1);
