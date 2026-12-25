@@ -1,6 +1,6 @@
 //! Focus on a list followed by a row of buttons, kept on the same item while the list changes.
 
-use fliks_core::focus::Key;
+use fliks_core::focus::{Key, SCREEN};
 
 #[derive(Debug)]
 pub struct Cursor<T> {
@@ -57,6 +57,8 @@ impl<T: PartialEq + Clone> Cursor<T> {
             Key::Down if self.at < list => Some(self.at + 1).filter(|&i| i < self.items.len()),
             Key::Left if self.at > list => Some(self.at - 1),
             Key::Right if self.at >= list => Some(self.at + 1).filter(|&i| i < self.items.len()),
+            Key::Rewind if self.at < list => Some(self.at.saturating_sub(SCREEN)).filter(|&i| i != self.at),
+            Key::Forward if self.at < list => Some((self.at + SCREEN).min(list - 1)).filter(|&i| i != self.at),
             _ => None,
         };
         if let Some(to) = to {
@@ -77,6 +79,16 @@ mod tests {
         c.focus(&2);
         c.set_back(vec![1, 3]);
         assert_eq!(c.current(), Some(&1));
+    }
+
+    #[test]
+    fn rewind_and_forward_stay_in_the_list() {
+        let mut c = Cursor::default();
+        c.set((0..10).collect(), vec![100]);
+        assert!(c.press(Key::Forward) && c.press(Key::Forward) && !c.press(Key::Forward));
+        assert_eq!(c.current(), Some(&9), "not onto the button");
+        assert!(c.press(Key::Rewind) && c.press(Key::Rewind) && !c.press(Key::Rewind));
+        assert_eq!(c.current(), Some(&0));
     }
 
     #[test]

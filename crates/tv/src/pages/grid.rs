@@ -818,7 +818,11 @@ impl Page for GridPage {
             Key::Back => cx.cmds.push(Cmd::Back),
             Key::Up if self.focus.row() == 0 => self.zone = self.controls().first().copied().unwrap_or(Zone::Items),
             _ => {
-                if self.focus.press(key) || matches!(key, Key::Rewind | Key::Forward) && self.jump(key) {
+                let moved = match key {
+                    Key::Rewind | Key::Forward => self.jump(key),
+                    _ => self.focus.press(key),
+                };
+                if moved {
                     self.follow.moved(cx, |page: &mut Self, _| page.follow.settle());
                 }
                 if self.wants_more() {

@@ -1,0 +1,208 @@
+//! What a film's and a show's page both hold, read and do.
+
+use fliks_core::api::{Client, Result};
+use fliks_core::models::{ContinueItem, Likes, List, Media, Resume};
+
+use super::cast::Cast;
+use super::report::{self, Report};
+use super::{Cmd, Cx, Page};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TitleButton {
+    Play,
+    Like,
+    Watched,
+    Restart,
+    Unresume,
+    Cast,
+    Report,
+}
+
+/// Those shown, from the left.
+pub struct Buttons(Vec<TitleButton>);
+
+impl Buttons {
+    pub fn new(first: &[TitleButton]) -> Self {
+        Self(first.to_vec())
+    }
+
+    /// Takes the new ones and says where the focus of `col` goes: to the first when its button went.
+    pub fn lay(&mut self, mut first: Vec<TitleButton>, later: [(TitleButton, bool); 4], col: usize) -> usize {
+        let on = self.0.get(col).copied();
+        first.extend(later.into_iter().filter_map(|(button, shown)| shown.then_some(button)));
+        self.0 = first;
+        self.0.iter().position(|&b| Some(b) == on).unwrap_or(0)
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn get(&self, col: usize) -> Option<TitleButton> {
+        self.0.get(col).copied()
+    }
+
+    /// Where `button` is, -1 when it is not shown.
+    pub fn at(&self, button: TitleButton) -> i32 {
+        self.0.iter().position(|&b| b == button).map_or(-1, |at| at as i32)
+    }
+}
+
+/// What a page opened from the buttons answers to.
+pub enum Asked {
+    /// The dialog before the title leaves "Continue watching".
+    Unresume,
+    Report(Report),
+}
+
+pub struct TitleState {
+    pub media: Media,
+    /// The title's own answer is in: before it, `media` is what the list knew.
+    pub loaded: bool,
+    /// Loads asked before that answer.
+    asks: u32,
+    /// `None` until the server says: a blind toggle could undo the wrong thing.
+    pub liked: Option<bool>,
+    pub resume: Option<Resume>,
+    /// In "Continue watching".
+    pub started: bool,
+    /// The server takes problem reports.
+    pub reportable: bool,
+    pub cast: Cast,
+    pub buttons: Buttons,
+    pub asked: Option<Asked>,
+}
+
+impl TitleState {
+    pub fn new(media: Media, buttons: &[TitleButton]) -> Self {
+        Self {
+            media,
+            loaded: false,
+            asks: 0,
+            liked: None,
+            resume: None,
+            started: false,
+            reportable: false,
+            cast: Cast::default(),
+            buttons: Buttons::new(buttons),
+            asked: None,
+        }
+    }
+
+    /// Lays `first` and then what is known later; returns where the focus of `col` goes.
+    pub fn lay(&mut self, first: Vec<TitleButton>, restart: bool, report: bool, col: usize) -> usize {
+        let later = [
+            (TitleButton::Restart, restart),
+            (TitleButton::Unresume, self.started),
+            (TitleButton::Cast, !self.cast.is_empty()),
+            (TitleButton::Report, self.reportable && report),
+        ];
+        self.buttons.lay(first, later, col)
+    }
+}
+
+pub trait TitlePage: Page {
+    fn state(&mut self) -> &mut TitleState;
+
+    fn lay(&mut self);
+
+    /// The title's own answer.
+    fn set_media(&mut self, media: Media, cx: &mut Cx);
+
+    /// What only this kind of page reads under its title.
+    fn parts(&mut self, cx: &mut Cx);
+}
+
+/// The title and what is under it, asked together: only the title can fail the page.
+pub fn load<P: TitlePage>(page: &mut P, cx: &mut Cx) {
+    let id = page.state().media.id;
+    let media = move |c: &Client| c.get::<Media>(&format!("/api/media/{id}"));
+    let done = |page: &mut P, cx: &mut Cx, media| {
+        // The parts asked with a title the server did not give may be lost too.
+        let again = !page.state().loaded && page.state().asks > 1;
+        page.set_media(media, cx);
+        if again {
+            parts(page, cx);
+        }
+    };
+    if page.state().loaded {
+        cx.extra(media, done);
+        return parts(page, cx);
+    }
+    page.state().asks += 1;
+    cx.fetch(media, done);
+    if page.state().asks == 1 {
+        parts(page, cx);
+    }
+}
+
+fn parts<P: TitlePage>(page: &mut P, cx: &mut Cx) {
+    let id = page.state().media.id;
+    ask_liked::<P>(cx, id);
+    cx.extra(
+        move |c| in_row(c, id),
+        |page: &mut P, _, found| {
+            page.state().started = found;
+            page.lay();
+        },
+    );
+    // It does not change while the page is open.
+    if page.state().cast.is_empty() {
+        cx.extra(
+            move |c| Cast::read(c, id),
+            |page: &mut P, _, found| {
+                page.state().cast = found;
+                page.lay();
+            },
+        );
+    }
+    // An older server, or a refusal: no button and no word.
+    cx.spawn(report::offered, |page: &mut P, _, found| {
+        page.state().reportable = found.is_ok();
+        page.lay();
+    });
+    page.parts(cx);
+}
+
+fn ask_liked<P: TitlePage>(cx: &mut Cx, id: i64) {
+    cx.extra(move |c| c.get::<Likes>(&format!("/api/likes/state/{id}")), |page: &mut P, _, found| page.state().liked = Some(found.media));
+}
+
+/// OK on the heart.
+pub fn like<P: TitlePage>(page: &mut P, cx: &mut Cx) {
+    let id = page.state().media.id;
+    let Some(liked) = page.state().liked else {
+        cx.cmds.push(Cmd::ActionFailed);
+        return ask_liked::<P>(cx, id);
+    };
+    cx.like(id, !liked, |page: &mut P| page.state().liked.get_or_insert_default());
+}
+
+/// OK on "Remove from Continue watching".
+pub fn ask_unresume<P: TitlePage>(page: &mut P, cx: &mut Cx, series: bool) {
+    page.state().asked = Some(Asked::Unresume);
+    cx.cmds.push(Cmd::AskUnresume { name: page.state().media.title.clone(), series });
+}
+
+/// The answer of a page opened from the buttons.
+pub fn chosen<P: TitlePage>(page: &mut P, index: usize, cx: &mut Cx) {
+    let id = page.state().media.id;
+    match page.state().asked.take() {
+        Some(Asked::Unresume) => unresume(cx, id, |page: &mut P, _| {
+            page.state().started = false;
+            page.lay();
+        }),
+        Some(Asked::Report(report)) => report::send::<P>(cx, &report, index),
+        None => page.state().cast.chosen(index, cx),
+    }
+}
+
+/// Whether the title is in the home page's "Continue watching".
+fn in_row(c: &Client, id: i64) -> Result<bool> {
+    Ok(c.get::<List<ContinueItem>>("/api/playback/continue-watching")?.0.iter().any(|i| i.media_id == id))
+}
+
+/// Takes the title out of "Continue watching", a show with all its episodes.
+pub fn unresume<P: Page>(cx: &Cx, id: i64, done: fn(&mut P, &mut Cx)) {
+    cx.act("DELETE", format!("/api/playback/hide/{id}"), serde_json::Value::Null, done);
+}

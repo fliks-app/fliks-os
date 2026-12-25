@@ -22,6 +22,9 @@ pub enum Key {
     Stop,
 }
 
+/// What Rewind and Forward move by where the list does not count its own.
+pub const SCREEN: usize = 6;
+
 /// Where focus lands when it changes row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Vertical {
@@ -115,9 +118,25 @@ impl Focus {
                 }
                 self.row = next;
             }
+            Key::Rewind | Key::Forward if len > 1 => {
+                let to = if key == Key::Rewind { col.saturating_sub(SCREEN) } else { (col + SCREEN).min(len - 1) };
+                self.rows[self.row].col = to;
+                return to != col;
+            }
+            Key::Rewind | Key::Forward => return self.jump(key, SCREEN),
             _ => return false,
         }
         true
+    }
+
+    /// Rewind and Forward by `rows` rows of one item, as in a list; a row of several stops it.
+    pub fn jump(&mut self, key: Key, rows: usize) -> bool {
+        let from = self.row;
+        for _ in 0..rows {
+            let Some(next) = self.next_row(key == Key::Forward).filter(|&r| self.rows[r].len == 1) else { break };
+            self.row = next;
+        }
+        self.row != from
     }
 
     fn next_row(&self, down: bool) -> Option<usize> {
@@ -155,6 +174,22 @@ mod tests {
         assert_eq!(at(&f), (0, 2));
         f.set(0, 0);
         assert!(!f.press(Key::Left));
+    }
+
+    #[test]
+    fn rewind_and_forward_move_by_a_screen_and_stop_at_the_ends() {
+        let mut list = Focus::new(&[3, 1, 1, 1, 1, 1, 1, 1, 1], Vertical::Remember);
+        list.set(2, 0);
+        assert!(list.press(Key::Forward));
+        assert_eq!(at(&list), (8, 0));
+        assert!(!list.press(Key::Forward));
+        assert!(list.press(Key::Rewind) && list.press(Key::Rewind));
+        assert_eq!(at(&list), (1, 0), "not onto the buttons above");
+        let mut row = Focus::new(&[10], Vertical::Remember);
+        assert!(row.press(Key::Forward) && row.press(Key::Forward) && !row.press(Key::Forward));
+        assert_eq!(at(&row), (0, 9));
+        assert!(row.press(Key::Rewind));
+        assert_eq!(at(&row), (0, 3));
     }
 
     #[test]
