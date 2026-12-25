@@ -140,8 +140,9 @@ impl Fake {
                     free: 812_000_000_000,
                     mounted: true,
                     writable: false,
+                    problem: String::new(),
                 },
-                Disk { name: "Mac-03AA".into(), label: "Mac".into(), ..Disk::default() },
+                Disk { name: "Mac-03AA".into(), label: "Mac".into(), problem: "format".into(), ..Disk::default() },
             ],
             shares: Vec::new(),
             alone: false,
@@ -468,7 +469,8 @@ impl System for Fake {
         if !share.user.is_empty() && share.password != PASSWORD {
             return Err(Problem::Denied);
         }
-        let added = Share { name: share.name().into(), host: share.host.clone(), mounted: true, problem: String::new() };
+        let added =
+            Share { name: share.name().into(), host: share.host.clone(), path: share.path.clone(), mounted: true, problem: String::new() };
         self.lock().shares.push(added);
         Ok(())
     }
@@ -492,7 +494,7 @@ impl System for Fake {
 
     fn find_tvs(&self) -> Vec<webos::Tv> {
         thread::sleep(self.delay);
-        vec![webos::Tv { id: "fake".into(), name: "LG OLED48".into(), address: "192.0.2.8".into(), key: String::new() }]
+        vec![webos::Tv { id: "fake".into(), name: "LG OLED48".into(), address: "192.0.2.8".into(), ..webos::Tv::default() }]
     }
 
     fn pair_tv(&self, tv: &webos::Tv, _wanted: &dyn Fn() -> bool) -> webos::Result<(webos::Tv, Vec<webos::TvApp>)> {

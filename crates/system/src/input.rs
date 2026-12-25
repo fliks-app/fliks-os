@@ -344,7 +344,7 @@ mod tests {
         [353, 103, 108, 105, 106, 139, 362, 364, 174, 28, 402, 403, 115, 114, 113, 200, 166, 201, 163, 165, 168, 208, 398];
 
     fn scanned(codes: &[usize], bus: &str, address: &str, axes: &[usize]) -> Vec<Device> {
-        let root = folder(&format!("scan-{bus}-{}-{}", address.len(), codes.len()));
+        let root = folder(&format!("scan-{bus}-{address}-{codes:?}-{axes:?}").replace([' ', ':'], ""));
         let sys = root.join("sys");
         fake(&sys, "event0", "device\n", codes);
         let info = sys.join("event0/device");

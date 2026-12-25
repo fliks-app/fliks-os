@@ -10,4 +10,5 @@ blocking = "1"
 fliks-files = { path = "../files" }
 rustix = { version = "1", features = ["event", "fs", "mount"] }
 serde = "1"
+serde_json = "1"
 zbus = "5"

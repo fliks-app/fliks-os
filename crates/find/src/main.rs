@@ -28,6 +28,10 @@ enum Question {
         #[serde(default)]
         password: String,
     },
+    /// A `.local` name.
+    Resolve {
+        name: String,
+    },
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -35,6 +39,7 @@ enum Question {
 enum Answer {
     Machines(Vec<Machine>),
     Folders(Vec<Folder>),
+    Address(Ipv4Addr),
     Problem(Problem),
 }
 
@@ -95,6 +100,7 @@ fn machines() -> Vec<Machine> {
 fn answer(question: Question) -> Answer {
     match question {
         Question::Machines => Answer::Machines(machines()),
+        Question::Resolve { name } => lan::resolve(&name).map_or(Answer::Problem(Problem::Unreachable), Answer::Address),
         // The password goes to a machine of this network or nowhere.
         Question::Folders { address, .. } if !lan::here(address) => Answer::Problem(Problem::Unreachable),
         Question::Folders { address, user, password } => match smb::list(address, &user, &password) {

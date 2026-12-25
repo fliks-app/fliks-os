@@ -120,6 +120,32 @@ fn named_too(told: &mut Machine, machine: Machine) {
     told.kind = kind;
 }
 
+/// The address a neighbour answers with for a `.local` name.
+pub fn resolve(name: &str) -> Option<Ipv4Addr> {
+    let question = dns::address_question(name)?;
+    let nets = mine();
+    let sockets: Vec<_> = nets.iter().filter_map(|n| open(&n.port).ok().map(|s| (n, s))).collect();
+    let (start, mut asked, mut buffer) = (Instant::now(), 0, [0; 4096]);
+    while start.elapsed() < LISTEN && !sockets.is_empty() {
+        if start.elapsed() >= LISTEN / 2 * asked {
+            for (_, socket) in &sockets {
+                let _ = socket.set_multicast_ttl_v4(255).and_then(|()| socket.send_to(&question, dns_group()));
+            }
+            asked += 1;
+        }
+        for (net, socket) in &sockets {
+            while let Ok((size, SocketAddr::V4(from))) = socket.recv_from(&mut buffer) {
+                let found = dns::address(&buffer[..size], name).filter(|&a| net.holds(*from.ip()) && net.holds(a));
+                if found.is_some() || start.elapsed() >= LISTEN {
+                    return found;
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    None
+}
+
 /// An entry of `told` without an address is a machine that has not said it shares anything.
 fn heard(packet: &[u8], from: Ipv4Addr, told: &mut BTreeMap<Ipv4Addr, Machine>, to_ask: &mut BTreeMap<Ipv4Addr, wsd::Door>) {
     if packet.first() == Some(&b'<') || packet.starts_with(b"\xef\xbb\xbf<") {

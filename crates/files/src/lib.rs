@@ -1,7 +1,8 @@
-//! Root reading what a service that may have been broken into can write.
+//! Small reads the box's services share: a file a broken service wrote, a neighbour's hardware address.
 
 use std::fs::File;
 use std::io::{self, Read};
+use std::net::Ipv4Addr;
 use std::path::Path;
 
 use rustix::fs::{Mode, OFlags, ResolveFlags, open, openat2};
@@ -17,6 +18,23 @@ pub fn read_inside(folder: &Path, file: &str, most: u64) -> io::Result<String> {
     let mut text = String::new();
     file.take(most).read_to_string(&mut text)?;
     Ok(text)
+}
+
+/// The hardware address of a machine of the local network just spoken to: its one mark that the network cannot
+/// be asked for. A hostile machine can still copy it.
+pub fn mac_of(ip: Ipv4Addr) -> Option<String> {
+    in_table(&std::fs::read_to_string("/proc/net/arp").ok()?, ip)
+}
+
+/// `/proc/net/arp`: address, type, flags, hardware address; flag 2 once it has answered.
+fn in_table(table: &str, ip: Ipv4Addr) -> Option<String> {
+    let ip = ip.to_string();
+    table.lines().skip(1).find_map(|line| {
+        let mut fields = line.split_whitespace();
+        let (address, _, flags, mac) = (fields.next()?, fields.next()?, fields.next()?, fields.next()?);
+        let answered = u8::from_str_radix(flags.trim_start_matches("0x"), 16).is_ok_and(|f| f & 2 != 0);
+        (address == ip && answered).then(|| mac.to_ascii_lowercase())
+    })
 }
 
 #[cfg(test)]
@@ -40,5 +58,15 @@ mod tests {
             assert!(read_inside(&app, planted, 6).is_err(), "{planted}");
         }
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_an_answered_neighbour_has_an_address() {
+        let table = "IP address HW type Flags HW address Mask Device\n\
+            192.0.2.7 0x1 0x2 AA:BB:CC:00:11:22 * eth0\n\
+            192.0.2.8 0x1 0x0 00:00:00:00:00:00 * eth0\n";
+        assert_eq!(in_table(table, [192, 0, 2, 7].into()).as_deref(), Some("aa:bb:cc:00:11:22"));
+        assert_eq!(in_table(table, [192, 0, 2, 8].into()), None);
+        assert_eq!(in_table(table, [192, 0, 2, 9].into()), None);
     }
 }

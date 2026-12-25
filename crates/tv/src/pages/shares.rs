@@ -96,8 +96,9 @@ impl SharesPage {
     }
 
     fn added(&self, folder: &Folder) -> bool {
-        let name = NewShare { path: folder.path.clone(), ..NewShare::default() };
-        self.open.as_ref().is_some_and(|m| self.shares.iter().any(|s| s.host == m.address && s.name == name.name()))
+        let path = |p: &str| p.replace('\\', "/").trim_matches('/').to_string();
+        let same = |s: &Share| path(&s.path) == path(&folder.path);
+        self.open.as_ref().is_some_and(|m| self.shares.iter().any(|s| s.host == m.address && same(s)))
     }
 
     fn place(&mut self) {
@@ -377,7 +378,7 @@ mod tests {
     fn a_folder_already_there_cannot_be_pressed() {
         let mut page =
             SharesPage { open: Some(machine(5, "NAS")), folders: vec![folder("Films"), folder("Photos")], ..SharesPage::default() };
-        page.shares = vec![Share { name: "Films".into(), host: "192.0.2.5".into(), ..Share::default() }];
+        page.shares = vec![Share { name: "Films 2".into(), host: "192.0.2.5".into(), path: "/Films".into(), ..Share::default() }];
         page.place();
         assert_eq!(page.focus(), Some(1));
         let rows = page.rows();
