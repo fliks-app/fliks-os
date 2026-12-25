@@ -1,5 +1,6 @@
 //! "TV apps": connects an LG TV, then says which of its apps the home page shows.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use fliks_core::focus::Key;
@@ -25,8 +26,8 @@ pub struct TvAppsPage {
     tvs: Vec<Tv>,
     searched: bool,
     searching: bool,
-    /// The question is on the TV.
-    asking: bool,
+    /// The question is on the TV, as long as this page is there to hear the answer.
+    asking: Option<Arc<()>>,
     /// What the connected TV has; `None` until it answers.
     apps: Option<Vec<TvApp>>,
     note: Note,
@@ -38,7 +39,7 @@ pub struct TvAppsPage {
 
 impl TvAppsPage {
     fn search(&mut self, cx: &mut Cx) {
-        if self.searching || self.asking || cx.id != cx.top || cx.prefs.settings.tv_apps.tv.is_some() {
+        if self.searching || self.asking.is_some() || cx.id != cx.top || cx.prefs.settings.tv_apps.tv.is_some() {
             return;
         }
         self.searching = true;
@@ -71,18 +72,25 @@ impl TvAppsPage {
     }
 
     fn pair(&mut self, tv: Tv, cx: &mut Cx) {
-        (self.asking, self.note) = (true, Note::AcceptOnTv);
+        let here = Arc::new(());
+        let wanted = Arc::downgrade(&here);
+        (self.asking, self.note) = (Some(here), Note::AcceptOnTv);
         let sys = cx.sys.clone();
-        cx.run(move || sys.pair_tv(&tv), Self::told);
+        cx.run(move || sys.pair_tv(&tv, &|| wanted.strong_count() > 0), Self::told);
     }
 
     fn told(&mut self, cx: &mut Cx, answer: Result<(Tv, Vec<TvApp>), Problem>) {
-        let asked = std::mem::take(&mut self.asking);
+        let asked = self.asking.take().is_some();
         let kept = &mut cx.prefs.settings.tv_apps;
         self.note = match answer {
             Ok((tv, apps)) => {
-                if kept.tv.as_ref() != Some(&tv) {
-                    kept.tv = Some(tv);
+                let before = (kept.tv.replace(tv), kept.shown.len());
+                // Those the TV no longer has would stay on the home page with no switch to take them off.
+                let (stay, gone): (Vec<_>, Vec<_>) =
+                    std::mem::take(&mut kept.shown).into_iter().partition(|s| apps.is_empty() || apps.iter().any(|a| a.id == s.id));
+                kept.shown = stay;
+                gone.iter().for_each(tiles::forget);
+                if before != (kept.tv.clone(), kept.shown.len()) {
                     cx.save_prefs();
                 }
                 self.apps = Some(apps);
@@ -156,7 +164,7 @@ impl Page for TvAppsPage {
     fn key(&mut self, key: Key, cx: &mut Cx) {
         match (key, self.cursor.current().cloned()) {
             (Key::Back, _) => cx.cmds.push(Cmd::Back),
-            _ if self.asking => {}
+            _ if self.asking.is_some() => {}
             (Key::Ok, Some(Item::Tv(id))) => {
                 if let Some(tv) = self.tvs.iter().find(|t| t.id == id).cloned() {
                     self.pair(tv, cx);

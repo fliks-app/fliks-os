@@ -260,6 +260,7 @@ impl App {
     }
 
     fn screen_off(&mut self) {
+        self.drop_tv_app();
         self.standby.warned = None;
         // A Play still waiting would start in the dark, also with music left on another output.
         self.cx.sought.forget();
@@ -374,7 +375,7 @@ impl App {
     pub fn tv(&mut self, event: Event) {
         match event {
             Event::Standby => {
-                self.leave_tv_app();
+                self.drop_tv_app();
                 if self.cx.prefs.settings.power.pause_with_tv {
                     self.pause_tv_music();
                     let top = self.nav.top_mut().map(|e| e.page.screen());
@@ -386,7 +387,7 @@ impl App {
                 self.standby.by_tv = self.standby.asleep;
             }
             Event::Selected => {
-                self.leave_tv_app();
+                self.tv_screen.relay = None;
                 self.wake();
             }
             Event::Left => {

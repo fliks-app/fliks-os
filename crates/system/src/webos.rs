@@ -15,7 +15,8 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureScheme, StreamOwned};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tungstenite::{Message, WebSocket};
+use socket2::{SockRef, TcpKeepalive};
+use tungstenite::{Error, Message, WebSocket};
 
 const PORT: u16 = 3001;
 /// The one of the TVs of before 2018.
@@ -26,6 +27,8 @@ const ANSWER: Duration = Duration::from_secs(8);
 /// How long the question stays on the TV.
 const ACCEPT: Duration = Duration::from_secs(60);
 const SEARCH: Duration = Duration::from_secs(3);
+/// A connection that lasted this long is worth making again.
+const STEADY: Duration = Duration::from_secs(10);
 /// An app list, or a picture.
 const MOST: usize = 4 << 20;
 
@@ -124,6 +127,9 @@ fn dial(ip: Ipv4Addr, port: u16) -> Result<TcpStream> {
     let stream = TcpStream::connect_timeout(&SocketAddrV4::new(ip, port).into(), Duration::from_secs(3));
     let stream = stream.map_err(|_| Problem::Unreachable)?;
     let set = stream.set_nodelay(true).and_then(|()| stream.set_read_timeout(Some(ANSWER)));
+    // A TV that loses its power says nothing: without this, the one who only listens would wait for ever.
+    let alive = TcpKeepalive::new().with_time(Duration::from_secs(10)).with_interval(Duration::from_secs(5)).with_retries(3);
+    let set = set.and_then(|()| SockRef::from(&stream).set_tcp_keepalive(&alive));
     set.and_then(|()| stream.set_write_timeout(Some(ANSWER))).map_err(|_| Problem::Failed)?;
     Ok(stream)
 }
@@ -187,11 +193,18 @@ impl ServerCertVerifier for AnyTv {
 fn get(stream: &mut dyn Wire, ip: Ipv4Addr, path: &str) -> Option<Vec<u8>> {
     stream.write_all(format!("GET {path} HTTP/1.0\r\nHost: {ip}\r\nConnection: close\r\n\r\n").as_bytes()).ok()?;
     stream.flush().ok()?;
-    let mut all = Vec::new();
-    // A TV that cuts without a goodbye has still said it all.
-    match stream.take(MOST as u64).read_to_end(&mut all) {
-        Err(e) if e.kind() != io::ErrorKind::UnexpectedEof => return None,
-        _ => {}
+    let (start, mut all, mut part) = (Instant::now(), Vec::new(), [0; 16 * 1024]);
+    loop {
+        match stream.read(&mut part) {
+            Ok(0) => break,
+            Ok(size) => all.extend_from_slice(&part[..size]),
+            // A TV that cuts without a goodbye has still said it all.
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => break,
+            Err(_) => return None,
+        }
+        if all.len() > MOST || start.elapsed() > ANSWER {
+            return None;
+        }
     }
     let end = all.windows(4).position(|w| w == b"\r\n\r\n")?;
     let ok = all.starts_with(b"HTTP/1.") && all.get(9..12) == Some(b"200");
@@ -228,12 +241,16 @@ impl Session {
         Ok(Self { socket, raw, last: 0 })
     }
 
-    /// Signs in with the key of `tv`, or asks for one on its screen.
-    fn open(tv: &mut Tv) -> Result<Self> {
+    /// Signs in with the key of `tv`, or asks for one on its screen while `wanted`.
+    fn open_while(tv: &mut Tv, wanted: &dyn Fn() -> bool) -> Result<Self> {
         let ip = tv.ip()?;
         let mut session = Self::connect(ip, PORT).or_else(|_| Self::connect(ip, PLAIN_PORT))?;
-        tv.key = session.register(&tv.key)?;
+        tv.key = session.register(&tv.key, wanted)?;
         Ok(session)
+    }
+
+    fn open(tv: &mut Tv) -> Result<Self> {
+        Self::open_while(tv, &|| true)
     }
 
     /// `open`, wherever the TV is now.
@@ -248,7 +265,7 @@ impl Session {
         }
     }
 
-    fn register(&mut self, key: &str) -> Result<String> {
+    fn register(&mut self, key: &str, wanted: &dyn Fn() -> bool) -> Result<String> {
         let permissions =
             ["LAUNCH", "CONTROL_AUDIO", "CONTROL_POWER", "CONTROL_MOUSE_AND_KEYBOARD", "READ_INSTALLED_APPS", "READ_RUNNING_APPS"];
         let mut payload = json!({
@@ -260,14 +277,22 @@ impl Session {
             payload["client-key"] = key.into();
         }
         self.send(&json!({ "type": "register", "id": "register", "payload": payload }))?;
+        let mut asked: Option<Instant> = None;
         loop {
-            let said = self.read()?;
+            let said = match self.next()? {
+                Some(said) => said,
+                None if asked.is_some_and(|at| at.elapsed() < ACCEPT) && wanted() => continue,
+                None => return Err(if asked.is_some() { Problem::Refused } else { Problem::Unreachable }),
+            };
             match said["type"].as_str() {
                 Some("registered") => return Ok(said["payload"]["client-key"].as_str().unwrap_or(key).into()),
                 Some("error") => return Err(Problem::Refused),
                 // Someone who only opens an app must not find a question on the TV.
                 _ if !key.is_empty() => return Err(Problem::Refused),
-                _ => drop(self.raw.set_read_timeout(Some(ACCEPT))),
+                _ => {
+                    asked = Some(Instant::now());
+                    let _ = self.raw.set_read_timeout(Some(Duration::from_secs(1)));
+                }
             }
         }
     }
@@ -276,14 +301,20 @@ impl Session {
         self.socket.send(Message::text(message.to_string())).map_err(|_| Problem::Unreachable)
     }
 
-    fn read(&mut self) -> Result<Value> {
+    /// `None` when nothing came in time.
+    fn next(&mut self) -> Result<Option<Value>> {
         loop {
-            match self.socket.read().map_err(|_| Problem::Unreachable)? {
-                Message::Text(text) => return serde_json::from_str(&text).map_err(|_| Problem::Failed),
-                Message::Close(_) => return Err(Problem::Unreachable),
-                _ => {}
+            match self.socket.read() {
+                Ok(Message::Text(text)) => return serde_json::from_str(&text).map(Some).map_err(|_| Problem::Failed),
+                Err(Error::Io(e)) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => return Ok(None),
+                Ok(Message::Close(_)) | Err(_) => return Err(Problem::Unreachable),
+                Ok(_) => {}
             }
         }
+    }
+
+    fn read(&mut self) -> Result<Value> {
+        self.next()?.ok_or(Problem::Unreachable)
     }
 
     fn ask(&mut self, kind: &str, uri: &str, payload: Value) -> Result<Value> {
@@ -320,10 +351,10 @@ impl Session {
     }
 }
 
-/// Asks to be let in: someone accepts it on the TV, within a minute.
-pub fn pair(tv: &Tv) -> Result<(Tv, Vec<TvApp>)> {
+/// Asks to be let in: someone accepts it on the TV, within a minute and while it is `wanted`.
+pub fn pair(tv: &Tv, wanted: &dyn Fn() -> bool) -> Result<(Tv, Vec<TvApp>)> {
     let mut tv = Tv { key: String::new(), ..tv.clone() };
-    let mut session = Session::open(&mut tv)?;
+    let mut session = Session::open_while(&mut tv, wanted)?;
     let _ = session.raw.set_read_timeout(Some(ANSWER));
     Ok((tv, list(&mut session)?))
 }
@@ -411,17 +442,17 @@ pub fn open(tv: &Tv, app: &str, ended: impl FnOnce() + Send + 'static) -> Result
         shown.store(false, Ordering::SeqCst);
         ended();
     });
-    let known = tv.clone();
-    thread::spawn(move || obey(buttons, known, &home, &todo));
+    let (known, shown) = (tv.clone(), away.clone());
+    thread::spawn(move || obey(buttons, known, &home, &shown, &todo));
     Ok(Relay { tv, orders, away, watched, paused: false })
 }
 
 /// Returns once the TV shows the box again, or no longer answers.
 fn watch(mut session: Session, mut tv: Tv, home: &str, away: &AtomicBool, watched: &Watched) {
     loop {
+        let since = Instant::now();
         let _ = session.raw.set_read_timeout(None);
         let mut said = session.ask("subscribe", "com.webos.applicationManager/getForegroundAppInfo", json!({}));
-        let heard = said.is_ok();
         while let Ok(now) = said {
             match now["appId"].as_str() {
                 Some("") | None => {}
@@ -432,12 +463,12 @@ fn watch(mut session: Session, mut tv: Tv, home: &str, away: &AtomicBool, watche
                 }
                 Some(_) => away.store(true, Ordering::SeqCst),
             }
-            said = session.read().map(|mut said| said["payload"].take());
+            said = session.read().map(|said| said["payload"].clone());
         }
-        if !heard || !watched.renew(&session) {
+        // Lost after a while: the network, maybe. At once: the TV wants none of it.
+        if since.elapsed() < STEADY || !watched.renew(&session) {
             return;
         }
-        // The network, maybe: once more, then it is over.
         let Ok(again) = Session::open(&mut tv) else { return };
         if !watched.renew(&again) {
             return;
@@ -446,10 +477,12 @@ fn watch(mut session: Session, mut tv: Tv, home: &str, away: &AtomicBool, watche
     }
 }
 
-fn obey(buttons: Session, mut tv: Tv, home: &str, todo: &Receiver<Order>) {
+fn obey(buttons: Session, mut tv: Tv, home: &str, away: &AtomicBool, todo: &Receiver<Order>) {
     let mut buttons = Some(buttons);
     for order in todo {
         let done = match order {
+            // Late: it would be for something else by now.
+            Order::Press(_) if !away.load(Ordering::SeqCst) => Ok(()),
             Order::Press(name) => {
                 let press = Message::text(format!("type:button\nname:{name}\n\n"));
                 let sent = buttons.as_mut().is_some_and(|b| b.socket.send(press.clone()).is_ok());
@@ -550,12 +583,18 @@ mod tests {
             say(&mut s, json!({ "type": "response", "id": "register", "payload": { "pairingType": "PROMPT" } }));
             say(&mut s, json!({ "type": "registered", "id": "register", "payload": { "client-key": "k" } }));
         });
-        assert_eq!(session.register(""), Ok("k".into()));
+        assert_eq!(session.register("", &|| true), Ok("k".into()));
         let mut refused = tv(|mut s| {
             heard(&mut s);
             say(&mut s, json!({ "type": "error", "id": "register", "error": "403 cancelled" }));
         });
-        assert_eq!(refused.register(""), Err(Problem::Refused));
+        assert_eq!(refused.register("", &|| true), Err(Problem::Refused));
+        let mut left = tv(|mut s| {
+            heard(&mut s);
+            say(&mut s, json!({ "type": "response", "id": "register", "payload": { "pairingType": "PROMPT" } }));
+            let _ = s.read();
+        });
+        assert_eq!(left.register("", &|| false), Err(Problem::Refused), "nobody waits for it any more");
     }
 
     #[test]
@@ -565,7 +604,7 @@ mod tests {
             say(&mut s, json!({ "type": "response", "id": "register", "payload": { "pairingType": "PROMPT" } }));
             let _ = s.read();
         });
-        assert_eq!(session.register("old"), Err(Problem::Refused));
+        assert_eq!(session.register("old", &|| true), Err(Problem::Refused));
     }
 
     #[test]
@@ -574,6 +613,8 @@ mod tests {
         let seen = away.clone();
         let session = tv(move |mut s| {
             let id = heard(&mut s)["id"].clone();
+            say(&mut s, json!({ "type": "response", "id": id, "payload": { "appId": "" } }));
+            say(&mut s, json!(["not", "an", "answer"]));
             let mut show = |app: &str| say(&mut s, json!({ "type": "response", "id": id, "payload": { "appId": app } }));
             show("com.webos.app.hdmi2");
             show("canalplus");
