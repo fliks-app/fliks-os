@@ -48,8 +48,7 @@ impl Item {
 
     /// What the title on top or the card's line lacks: the title's own answer is asked.
     fn lacks_hero(&self) -> bool {
-        let none = self.media.overview.is_none() && self.media.logo_url.is_none() && self.media.rating.is_none();
-        self.words.is_some() || self.resume.is_some() && none
+        self.words.is_some() || self.resume.as_ref().is_some_and(|r| !r.told)
     }
 }
 
@@ -61,6 +60,8 @@ struct Resumed {
     minutes: i32,
     progress: f32,
     seconds: f64,
+    /// The entry already says all the top of the page shows.
+    told: bool,
 }
 
 struct Row {
@@ -703,14 +704,15 @@ struct Entry {
     overview: Option<String>,
     logo_url: Option<String>,
     rating: Option<f32>,
-    release_date: Option<String>,
+    /// Sent, even empty, by a server that also sends the year and the length.
+    genres: Option<Vec<String>>,
+    year: Option<i32>,
+    runtime: Option<i32>,
 }
 
 fn started(list: Vec<Entry>) -> Vec<Item> {
     let started = list.into_iter().filter(|e| e.item.media_type.supported()).map(|e| {
-        let i = e.item;
-        // Of a film, its own date and length are the title's.
-        let film = i.media_type == Kind::Movie;
+        let (i, told) = (e.item, e.genres.is_some());
         let media = Media {
             id: i.media_id,
             title: i.media_title,
@@ -720,8 +722,9 @@ fn started(list: Vec<Entry>) -> Vec<Item> {
             overview: e.overview,
             logo_url: e.logo_url,
             rating: e.rating,
-            year: e.release_date.filter(|_| film).and_then(|date| date.get(..4)?.parse().ok()),
-            runtime: (film && i.duration_seconds > 0.0).then(|| draw::minutes(i.duration_seconds)),
+            genres: e.genres.unwrap_or_default(),
+            year: e.year,
+            runtime: e.runtime,
             ..Media::default()
         };
         let resume = Resumed {
@@ -731,6 +734,7 @@ fn started(list: Vec<Entry>) -> Vec<Item> {
             minutes: draw::minutes(i.duration_seconds - i.position_seconds),
             progress: if i.duration_seconds > 0.0 { (i.position_seconds / i.duration_seconds) as f32 } else { 0.0 },
             seconds: i.position_seconds,
+            told,
         };
         Item { media, resume: Some(resume), words: None }
     });
@@ -847,7 +851,7 @@ mod tests {
     #[test]
     fn only_a_started_card_in_the_rows_can_be_removed() {
         let resumed = Item {
-            resume: Some(Resumed { episode: None, file: None, label: String::new(), minutes: 1, progress: 0.5, seconds: 1.0 }),
+            resume: Some(Resumed { episode: None, file: None, label: String::new(), minutes: 1, progress: 0.5, seconds: 1.0, told: false }),
             ..Item::new(Media { id: 4, kind: Kind::Movie, ..Media::default() })
         };
         let mut page = HomePage::new();
@@ -955,13 +959,15 @@ mod tests {
     fn the_top_of_the_page_asks_no_more_of_a_server_that_says_it_all() {
         let entry = |more: serde_json::Value| {
             let mut entry = serde_json::json!({"mediaId": 1, "mediaTitle": "Film", "mediaType": "movie",
-                "positionSeconds": 60.0, "durationSeconds": 5400.0, "releaseDate": "2001-05-02"});
+                "positionSeconds": 60.0, "durationSeconds": 5400.0});
             entry.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
             started(vec![serde_json::from_value(entry).unwrap()]).remove(0)
         };
         assert!(entry(serde_json::json!({})).lacks_hero(), "an older server");
-        let item = entry(serde_json::json!({"overview": "Words", "logoUrl": null, "rating": 7.4}));
-        assert!(!item.lacks_hero());
+        let some = serde_json::json!({"overview": "Words", "logoUrl": null, "rating": 7.4});
+        assert!(entry(some).lacks_hero(), "a server without the genres");
+        let item = entry(serde_json::json!({"genres": [], "year": 2001, "runtime": 90, "rating": 7.4}));
+        assert!(!item.lacks_hero(), "no genre is still an answer");
         assert_eq!((item.media.year, item.media.runtime, item.media.rating), (Some(2001), Some(90), Some(7.4)));
     }
 
