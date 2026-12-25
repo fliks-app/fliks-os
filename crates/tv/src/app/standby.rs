@@ -196,6 +196,11 @@ fn turns_tv_off(was_asleep: bool, wake_tv: bool) -> bool {
     wake_tv && !was_asleep
 }
 
+/// OK on the saver opens its film, unless it was pressed to call the sleep off.
+fn opens(ok_on_saver: bool, sleep_notice: bool) -> bool {
+    ok_on_saver && !sleep_notice
+}
+
 /// The films of `list` the saver can show.
 fn showable(list: Vec<Media>) -> Vec<Media> {
     list.into_iter().filter(|m| m.kind == Title::Movie && !m.watched && m.fanart_url.is_some()).collect()
@@ -413,10 +418,14 @@ impl App {
 
     /// `wake` by a key: OK on the saver also opens the film it shows.
     pub(super) fn wake_on(&mut self, key: Option<Key>) -> bool {
-        let shown = self.standby.saver && key == Some(Key::Ok) && self.confirm.is_none();
+        let asked = self.standby.saver && key == Some(Key::Ok) && self.confirm.is_none();
+        let shown = opens(asked, self.standby.warned.is_some());
         let film = self.standby.on_screen.clone().filter(|_| shown);
         let woke = self.wake();
         if let Some(film) = film {
+            // The second OK of a double press would press "Play" on the page that opens.
+            let screen = (self.nav.top().map(|e| e.id), self.playing.is_some());
+            self.last_ok.doubles(Key::Ok, screen, Instant::now());
             self.open(crate::pages::title(film), Transition::Forward);
         }
         woke
@@ -664,6 +673,12 @@ mod tests {
     fn a_tv_going_off_leaves_music_on_another_output() {
         assert!(is_tv(None) && is_tv(Some(Kind::Tv)));
         assert!(!is_tv(Some(Kind::Headset)) && !is_tv(Some(Kind::Usb)));
+    }
+
+    #[test]
+    fn an_ok_that_calls_the_sleep_off_opens_nothing() {
+        assert!(opens(true, false));
+        assert!(!opens(true, true) && !opens(false, false));
     }
 
     #[test]

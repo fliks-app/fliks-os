@@ -6,7 +6,7 @@ pub const LAYERS: [&str; 6] = [
     "abcdefghijklmnopqrstuvwxyz",
     "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
     "1234567890.:-_/@",
-    "!\"#$%&'()*+,;<=>?[\\]^`{|}~",
+    ".@-_:/!\"#$%&'()*+,;<=>?[\\]^`{|}~",
     "àâäáçéèêëíîïñóôöúùûüÿœæß",
     "ÀÂÄÁÇÉÈÊËÍÎÏÑÓÔÖÚÙÛÜŸŒÆ",
 ];
@@ -129,10 +129,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_printable_ascii_character_can_be_typed_once() {
+    fn every_printable_ascii_character_can_be_typed() {
         let mut all: Vec<char> = LAYERS[..4].iter().flat_map(|l| l.chars()).chain([' ']).collect();
         all.sort_unstable();
+        all.dedup();
         assert_eq!(all, (' '..='~').collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn every_sign_of_the_digits_page_is_with_the_symbols_too() {
+        assert!(LAYERS[2].chars().filter(|c| !c.is_ascii_digit()).all(|c| LAYERS[3].contains(c)));
     }
 
     #[test]
