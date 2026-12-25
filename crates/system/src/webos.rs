@@ -80,7 +80,12 @@ pub struct TvApp {
 impl Tv {
     /// Its id is public: only a TV whose hardware address can be checked is tried at a new address.
     fn may_be(&self, found: &Tv) -> bool {
-        !self.mac.is_empty() && found.id == self.id && found.address != self.address
+        !self.mac.is_empty() && found.id == self.id
+    }
+
+    /// The port it was paired on: the key never goes out another way.
+    fn port(&self) -> u16 {
+        if self.plain { PLAIN_PORT } else { PORT }
     }
 
     fn ip(&self) -> Result<Ipv4Addr> {
@@ -271,7 +276,7 @@ impl Session {
 
     /// Signs in with the key of `tv`, on the port it was paired on and to that TV only.
     fn open(tv: &mut Tv) -> Result<Self> {
-        Self::open_on(tv, if tv.plain { PLAIN_PORT } else { PORT })
+        Self::open_on(tv, tv.port())
     }
 
     fn open_on(tv: &mut Tv, port: u16) -> Result<Self> {
@@ -294,7 +299,12 @@ impl Session {
             Err(Problem::Unreachable) => {
                 let now = find().into_iter().find(|t| tv.may_be(t)).ok_or(Problem::Unreachable)?;
                 tv.address = now.address;
-                Self::open(tv)
+                let ip = tv.ip()?;
+                match Self::open(tv) {
+                    // Its id on other hardware (cable to Wi-Fi): only the user can trust it again.
+                    Err(Problem::Unreachable) if mac_of(ip).is_some_and(|mac| mac != tv.mac) => Err(Problem::Refused),
+                    other => other,
+                }
             }
             other => other,
         }
@@ -829,5 +839,11 @@ mod tests {
         assert!(tv.may_be(&there));
         assert!(!Tv { mac: String::new(), ..tv.clone() }.may_be(&there));
         assert!(!tv.may_be(&Tv { id: "b".into(), ..there }));
+    }
+
+    #[test]
+    fn a_tv_is_opened_on_the_port_it_was_paired_on() {
+        assert_eq!(Tv::default().port(), PORT);
+        assert_eq!(Tv { plain: true, ..Tv::default() }.port(), PLAIN_PORT);
     }
 }
