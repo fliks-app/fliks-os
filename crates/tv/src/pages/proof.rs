@@ -94,7 +94,12 @@ pub fn watch_server(sys: Arc<dyn System>, client: Arc<Client>) {
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(WATCH);
-            probe(sys.as_ref(), &client);
+            // Looking starts the storage service, which a box that hosts nothing does not run.
+            if sys.holds_server() {
+                probe(sys.as_ref(), &client);
+            } else {
+                *SILENT.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            }
         }
     });
 }
