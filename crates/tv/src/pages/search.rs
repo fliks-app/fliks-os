@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use fliks_core::api::{Client, Error, Result, VIDEOS, encode};
+use fliks_core::api::{Client, Result, VIDEOS, encode};
 use fliks_core::focus::{Focus, Key, Vertical};
 use fliks_core::keyboard::{Event, Keyboard};
 use fliks_core::models::{Kind, List, Media, Page as Paged, Person};
@@ -12,7 +12,7 @@ use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
 
 use super::artist::ArtistPage;
 use super::choice::ChoicePage;
-use super::elsewhere::{self, Hit};
+use super::elsewhere::{self, ALL, Hit, NO_CHOICE, SeasonsPage};
 use super::grid::{GridPage, Set};
 use super::{Cmd, Cx, Page, Section, title};
 use crate::covers::{CoverShelf, Thing};
@@ -104,16 +104,12 @@ struct Asking {
     /// Those that take it: two or more are offered.
     libraries: Vec<Value>,
     library: usize,
-    /// A show's: with two or more, the first or all of them are offered.
-    seasons: Vec<i64>,
-    first_only: bool,
+    /// The one season asked of a show; none is the whole title.
+    season: Option<i64>,
     step: Step,
 }
 
-#[derive(PartialEq)]
 enum Step {
-    /// The show's seasons are on their way.
-    Waiting,
     Library,
     Season,
     Dialog,
@@ -305,51 +301,10 @@ impl SearchPage {
         });
     }
 
-    /// The title elsewhere that has focus.
-    fn pointed(&self) -> Option<&Hit> {
-        let here = self.in_results && self.results.rows().get(self.focus.row()).is_some_and(|r| r.0 == Found::Elsewhere);
-        self.results.elsewhere.get(self.focus.col()).filter(|_| here)
-    }
-
-    fn waits_for(&self, hit: &Hit) -> bool {
-        self.asking.as_ref().is_some_and(|a| a.step == Step::Waiting && a.hit.same(hit))
-    }
-
     fn start(&mut self, hit: Hit, cx: &mut Cx) {
-        // A second press while its seasons are on their way.
-        if self.waits_for(&hit) {
-            return;
-        }
         let libraries = elsewhere::takes(&self.libraries, hit.media_type);
-        let asking = Asking { hit: hit.clone(), libraries, library: 0, seasons: Vec::new(), first_only: false, step: Step::Waiting };
-        self.asking = Some(asking);
-        if hit.media_type != Kind::Series {
-            return self.choose_library(cx);
-        }
-        let sent = hit.clone();
-        cx.spawn(
-            move |c| elsewhere::seasons(c, &sent),
-            move |page: &mut Self, cx, seasons| {
-                if !page.waits_for(&hit) {
-                    return;
-                }
-                // Gone elsewhere meanwhile: nothing opens over it.
-                if cx.id != cx.top || !page.pointed().is_some_and(|h| h.same(&hit)) {
-                    page.asking = None;
-                    return;
-                }
-                match (seasons, &mut page.asking) {
-                    (Ok(seasons), Some(asking)) => {
-                        asking.seasons = seasons;
-                        page.choose_library(cx);
-                    }
-                    (answer, _) => {
-                        page.asking = None;
-                        cx.cmds.push(if matches!(answer, Err(Error::SignedOut)) { Cmd::SignIn } else { Cmd::ActionFailed });
-                    }
-                }
-            },
-        );
+        self.asking = Some(Asking { hit, libraries, library: 0, season: None, step: Step::Library });
+        self.choose_library(cx);
     }
 
     fn choose_library(&mut self, cx: &mut Cx) {
@@ -365,25 +320,27 @@ impl SearchPage {
 
     fn choose_season(&mut self, cx: &mut Cx) {
         let Some(asking) = &mut self.asking else { return };
-        if asking.seasons.len() > 1 {
-            asking.step = Step::Season;
-            let all = Row { title: Title::AllSeasons, text: asking.seasons.len().to_string().into(), ..row() };
-            let page = ChoicePage::new(Title::Seasons, vec![Row { title: Title::FirstSeason, ..row() }, all]);
-            cx.cmds.push(Cmd::Open(Box::new(page.with_subtitle(asking.hit.named()))));
-        } else if asking.libraries.len() > 1 {
-            // Picking the library was the yes.
-            self.send(cx);
-        } else {
-            asking.step = Step::Dialog;
-            cx.cmds.push(Cmd::AskRequest { name: asking.hit.named(), series: asking.hit.media_type == Kind::Series });
+        if asking.hit.media_type != Kind::Series {
+            return self.confirm(cx);
         }
+        asking.step = Step::Season;
+        cx.cmds.push(Cmd::Open(Box::new(SeasonsPage::new(asking.hit.clone()))));
+    }
+
+    /// Picking a library was the yes; otherwise the dialog asks.
+    fn confirm(&mut self, cx: &mut Cx) {
+        let Some(asking) = &mut self.asking else { return };
+        if asking.libraries.len() > 1 {
+            return self.send(cx);
+        }
+        asking.step = Step::Dialog;
+        cx.cmds.push(Cmd::AskRequest { name: asking.hit.named(), series: asking.hit.media_type == Kind::Series });
     }
 
     fn send(&mut self, cx: &mut Cx) {
-        let Some(Asking { hit, libraries, library, seasons, first_only, .. }) = self.asking.take() else { return };
+        let Some(Asking { hit, libraries, library, season, .. }) = self.asking.take() else { return };
         self.mark(&hit, true);
         let (sent, library) = (hit.clone(), libraries.get(library).cloned());
-        let season = seasons.first().copied().filter(|_| first_only);
         cx.spawn(
             move |c| Ok(elsewhere::ask(c, &sent, library.as_ref(), season)),
             move |page: &mut Self, cx, answer| {
@@ -420,12 +377,12 @@ impl Page for SearchPage {
                 asking.library = index;
                 self.choose_season(cx);
             }
+            Step::Season if index == NO_CHOICE => self.confirm(cx),
             Step::Season => {
-                asking.first_only = index == 0;
+                asking.season = i64::try_from(index).ok().filter(|_| index != ALL);
                 self.send(cx);
             }
             Step::Dialog => self.send(cx),
-            Step::Waiting => {}
         }
     }
 
@@ -511,6 +468,7 @@ impl Page for SearchPage {
                 Found::Elsewhere => {
                     let things = self.results.elsewhere.iter().map(|hit| Thing {
                         title: hit.title.clone(),
+                        sub: hit.year.map(|y| y.to_string()).unwrap_or_default(),
                         picture: hit.poster_url.clone(),
                         standing: hit.standing().unwrap_or_default(),
                         ..Thing::default()
@@ -629,10 +587,9 @@ mod tests {
         assert!(page.asking.is_none(), "that pick was the yes");
         page.libraries = vec![library(1)];
         page.start(serde_json::from_value(serde_json::json!({"mediaType": "series"})).unwrap(), &mut cx);
-        assert!(cx.cmds.is_empty(), "the seasons come first");
-        page.asking.as_mut().unwrap().seasons = vec![1, 2];
-        page.choose_library(&mut cx);
-        assert!(matches!(cx.cmds.pop(), Some(Cmd::Open(_))), "the first season or all");
+        assert!(matches!(cx.cmds.pop(), Some(Cmd::Open(_))), "the seasons' list, at once");
+        page.chosen(elsewhere::NO_CHOICE, &mut cx);
+        assert!(matches!(cx.cmds.pop(), Some(Cmd::AskRequest { .. })), "one season: the dialog");
     }
 
     #[test]

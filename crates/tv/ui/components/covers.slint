@@ -22,6 +22,11 @@ export component CoverView inherits Rectangle {
     private property <length> side: song ? self.height : self.width;
     private property <length> tall: kind == CoverKind.poster ? side * 1.5 : side;
     private property <Card> card: { image: data.image, loaded: data.loaded, focused: !song && data.focused };
+    // Short: the year goes before it on a line as wide as a poster.
+    private property <string> word: data.standing == Standing.askable ? @tr("Request") : data.standing == Standing.requested ? @tr("Pending")
+        : data.standing == Standing.held ? @tr("In Fliks") : "";
+    // Outside the library a name is all there is to know a title by: whole when in focus.
+    private property <bool> named-whole: word != "" && data.focused;
     if song: Rectangle {
         border-radius: Theme.radius-poster;
         background: Theme.tx;
@@ -53,11 +58,12 @@ export component CoverView inherits Rectangle {
         width: parent.width - self.left - (root.song ? 20px : 0px);
         height: 66px;
         animate y { duration: Motion.quick; easing: Motion.enter; }
-        Label {
+        name := Label {
             x: 0;
             y: 0;
             width: parent.width;
-            height: 34px;
+            height: root.named-whole ? min(self.preferred-height, 68px) : 34px;
+            wrap: root.named-whole ? word-wrap : no-wrap;
             font-size: root.kind == CoverKind.round ? Theme.caption : Theme.small;
             font-weight: 600;
             horizontal-alignment: root.kind == CoverKind.round ? TextHorizontalAlignment.center : TextHorizontalAlignment.left;
@@ -68,15 +74,15 @@ export component CoverView inherits Rectangle {
         }
         Label {
             x: 0;
-            y: 34px;
+            y: name.height;
             width: parent.width;
             height: 32px;
             font-size: Theme.caption;
             overflow: elide;
             opacity: root.strength;
             color: root.song && root.data.focused ? Theme.s2 : root.data.focused && root.data.standing == Standing.askable ? Theme.tx : Theme.mu;
-            text: root.data.standing == Standing.askable ? @tr("Request") : root.data.standing == Standing.requested ? @tr("Already requested")
-                : root.data.standing == Standing.held ? @tr("Already in Fliks") : root.data.count >= 0 ? @tr("{n} title" | "{n} titles" % root.data.count) : root.data.sub;
+            text: root.word != "" ? (root.data.sub == "" ? root.word : root.data.sub + " · " + root.word)
+                : root.data.count >= 0 ? @tr("{n} title" | "{n} titles" % root.data.count) : root.data.sub;
         }
     }
 }
