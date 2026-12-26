@@ -22,9 +22,9 @@ pub fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
     }
 }
 
-/// The first item shown, moved only as much as the focused one needs.
+/// The first item shown, moved only as much as the focused one needs. An empty list shows none.
 pub fn scroll(first: usize, focus: usize, visible: usize) -> usize {
-    first.clamp((focus + 1).saturating_sub(visible), focus)
+    first.clamp((focus + 1).saturating_sub(visible.max(1)), focus)
 }
 
 /// Which item each recycled cell shows: item `i` always lands in slot `i % slots`.

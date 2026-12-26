@@ -346,8 +346,8 @@ impl TitlePage for SeriesPage {
     /// The buttons, the seasons, then "mark all".
     fn lay(&mut self) {
         let col = self.left.col_of(0);
-        // No Play without an episode to start.
-        let first = [(TitleButton::Play, self.next_episode().is_some()), (TitleButton::Like, true)];
+        // No Play without an episode to start; it keeps its place, and the focus, until they are known.
+        let first = [(TitleButton::Play, !self.state.loaded || self.next_episode().is_some()), (TitleButton::Like, true)];
         let first = first.into_iter().filter_map(|(button, shown)| shown.then_some(button)).collect();
         let has_file = self.state.media.seasons.iter().flat_map(|s| &s.episodes).any(|e| e.has_file);
         let col = self.state.lay(first, self.resumes(), has_file, col);
@@ -638,6 +638,14 @@ mod tests {
         page.set_media(serde_json::from_value(serde_json::json!({"id": 7, "title": "Show", "type": "series"})).unwrap(), &mut Cx::test());
         assert_eq!((page.state.buttons.at(TitleButton::Play), page.state.buttons.at(TitleButton::Like)), (-1, 0));
         assert_eq!((page.left.row(), page.left.col()), (0, 0));
+    }
+
+    #[test]
+    fn the_focus_waits_on_play_for_the_episodes() {
+        let mut page = SeriesPage::new(Media::default());
+        page.resumed(None);
+        page.set_media(media(), &mut Cx::test());
+        assert_eq!(page.state.buttons.get(page.left.col()), Some(TitleButton::Play));
     }
 
     #[test]

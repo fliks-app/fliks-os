@@ -146,12 +146,13 @@ export component SeriesPage inherits Rectangle {
             x: Theme.page-margin;
             y: root.below + 62px;
             spacing: 14px;
+            // The row ends before the episodes: past three icons, Play keeps only its number.
+            property <bool> crowded: SeriesData.restart-button >= 0 || SeriesData.unresume-button >= 0;
             if SeriesData.playable: Button {
                 has-icon: true;
                 icon: @image-url("../icons/play.svg");
-                // Beside "From the start" the season is left to the list, to end before the episodes.
-                text: SeriesData.resume-seconds > 0 && SeriesData.unresume-button >= 0 ? @tr("E{}", SeriesData.resume-episode)
-                    : SeriesData.resume-seconds > 0 ? @tr("Resume E{}", SeriesData.resume-episode)
+                text: parent.crowded && (SeriesData.resume-seconds > 0 || SeriesData.resume-season == 0) ? @tr("E{}", SeriesData.resume-episode)
+                    : parent.crowded ? @tr("S{} E{}", SeriesData.resume-season, SeriesData.resume-episode)
                     : SeriesData.resume-season == 0 ? @tr("Play E{}", SeriesData.resume-episode)
                     : @tr("Play S{} E{}", SeriesData.resume-season, SeriesData.resume-episode);
                 focused: SeriesData.button == 0;

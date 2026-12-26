@@ -2,7 +2,7 @@ import { Theme } from "../theme.slint";
 import { Motion, StageState } from "../motion.slint";
 import { Icon, Label, Heading, Languages } from "../components/basics.slint";
 import { Button, ButtonRow } from "../components/button.slint";
-import { RowView, RowKind, Head, Title, TitleText } from "../components/sheet.slint";
+import { RowView, RowKind, Title, TitleText } from "../components/sheet.slint";
 import { Spinner } from "../components/spinner.slint";
 
 export struct PlayerChoice { language: string, channels: int, flags: int, title: string, label: string, current: bool, off: bool, automatic: bool, eco: bool, kind: int, value: Title }
@@ -42,19 +42,16 @@ export global PlayerData {
     in property <image> preview;
     in property <bool> has-preview;
     in property <float> preview-ratio: 0.5625;
-    // 0 none, 1 audio, 2 subtitles, 3 quality, 4 more, 5 speed, 6 chapters, 7 version
+    // 0 none, 1 audio, 2 subtitles, 3 quality, 4 more, 5 speed, 6 chapters, 7 version, 8 report, 9 and 10 the settings of 1 and 2
     in property <int> menu;
     // The list the panel shows: `menu`, kept while the panel fades out.
     in property <int> menu-list;
     // Where the chapters start on the bar.
     in property <[float]> marks;
     in property <[PlayerChoice]> rows;
-    // The rows kept under `rows`, and how many of those show at once.
-    in property <[PlayerChoice]> settings;
-    in property <int> menu-visible;
     in-out property <int> menu-first;
-    in property <int> settings-visible;
-    in-out property <int> settings-first;
+    // A gear over the list, focused as the row after its last.
+    in property <bool> has-settings;
     in property <int> menu-row;
     in property <bool> skip;
     in property <int> next-in: -1;
@@ -307,110 +304,50 @@ component ChoiceRow inherits RowView {
     };
 }
 
-component Group inherits RowView {
-    in property <Head> head;
-    height: 36px;
-    data: { kind: RowKind.header, head: root.head, battery: -1 };
-}
-
 component Choices inherits Rectangle {
-    // Audio and Subtitles: the tracks under one heading, their settings at the bottom.
-    private property <bool> grouped: PlayerData.menu-list == 1 || PlayerData.menu-list == 2;
-    // Closer rows, so that the panel ends above the subtitle being styled.
-    in property <bool> tight;
-    private property <length> pitch: root.tight ? 72px : 80px;
-    private property <length> settings-height: 72px + (PlayerData.settings-visible - 1) * root.pitch;
-    private property <length> settings-y: self.height - 120px - settings-height;
-    // Grouped, the list ends halfway down the next track, which shows there are more.
-    private property <length> list-height: PlayerData.menu-visible * root.pitch + (root.grouped ? 36px : -8px);
+    private property <bool> nested: PlayerData.menu-list >= 9;
     background: Theme.s1;
     border-radius: Theme.radius-field;
     clip: true;
+    if root.nested: Icon {
+        x: 42px;
+        y: 34px;
+        size: 36px;
+        colorize: Theme.mu;
+        source: @image-url("../icons/arrow-left.svg");
+    }
     Heading {
-        x: 46px;
+        x: root.nested ? 96px : 46px;
         y: 28px;
         height: 48px;
         text: PlayerData.menu-list == 1 ? @tr("Audio") : PlayerData.menu-list == 2 ? @tr("Subtitles") : PlayerData.menu-list == 3 ? @tr("Quality")
             : PlayerData.menu-list == 4 ? @tr("More") : PlayerData.menu-list == 5 ? @tr("Speed") : PlayerData.menu-list == 6 ? @tr("Chapters")
-            : PlayerData.menu-list == 8 ? TitleText.of(Title.problem, "") : @tr("Version");
+            : PlayerData.menu-list == 8 ? TitleText.of(Title.problem, "") : root.nested ? @tr("player" => "Settings") : @tr("Version");
+    }
+    if PlayerData.has-settings: Button {
+        x: parent.width - self.width - 20px;
+        y: 14px;
+        has-icon: true;
+        icon: @image-url("../icons/settings.svg");
+        focused: PlayerData.menu-row == PlayerData.rows.length;
     }
     Rectangle {
         x: 20px;
         y: 100px;
         width: parent.width - 40px;
         height: parent.height - 120px;
-        if root.grouped: Group {
-            x: 30px;
-            y: 0;
-            width: parent.width - 60px;
-            head: Head.language;
-        }
+        clip: true;
         Rectangle {
             x: 0;
-            y: root.grouped ? 44px : 0;
-            width: parent.width;
-            height: root.list-height;
-            clip: true;
-            Rectangle {
+            y: -PlayerData.menu-first * 80px;
+            height: 0;
+            animate y { duration: Motion.base; easing: Motion.enter; }
+            for row[i] in PlayerData.rows: ChoiceRow {
                 x: 0;
-                y: -PlayerData.menu-first * root.pitch;
-                height: 0;
-                animate y { duration: Motion.base; easing: Motion.enter; }
-                for row[i] in PlayerData.rows: ChoiceRow {
-                    x: 0;
-                    y: i * root.pitch;
-                    width: parent.width;
-                    choice: row;
-                    at: i;
-                }
-            }
-        }
-        // Over the cut track only: the last whole row ends above it.
-        if root.grouped && PlayerData.menu-first + PlayerData.menu-visible < PlayerData.rows.length: Rectangle {
-            x: 0;
-            y: 44px + root.list-height - self.height;
-            width: parent.width;
-            height: 40px;
-            background: @linear-gradient(180deg, Theme.s1.with-alpha(0) 0%, Theme.s1 100%);
-        }
-        if PlayerData.settings.length > 0: Rectangle {
-            x: 30px;
-            y: 44px + root.list-height;
-            width: parent.width - 60px;
-            height: 2px;
-            background: Theme.track.with-alpha(0.5);
-        }
-        if PlayerData.settings.length > 0: Group {
-            x: 30px;
-            y: root.settings-y - 44px;
-            width: parent.width - 60px;
-            head: Head.adjustments;
-        }
-        if PlayerData.settings-first + PlayerData.settings-visible < PlayerData.settings.length: Icon {
-            x: parent.width - 66px;
-            y: root.settings-y - 44px;
-            size: 34px;
-            colorize: Theme.mu;
-            source: @image-url("../icons/chevron-down.svg");
-        }
-        Rectangle {
-            x: 0;
-            y: root.settings-y;
-            width: parent.width;
-            height: root.settings-height;
-            clip: true;
-            Rectangle {
-                x: 0;
-                y: -PlayerData.settings-first * root.pitch;
-                height: 0;
-                animate y { duration: Motion.base; easing: Motion.enter; }
-                for row[i] in PlayerData.settings: ChoiceRow {
-                    x: 0;
-                    y: i * root.pitch;
-                    width: parent.width;
-                    choice: row;
-                    at: PlayerData.rows.length + i;
-                }
+                y: i * 80px;
+                width: parent.width;
+                choice: row;
+                at: i;
             }
         }
     }
@@ -470,18 +407,19 @@ export component PlayerPage inherits Rectangle {
     }
     Fading {
         // Not over the subtitle being sized or delayed.
-        up: PlayerData.shown && StageState.player && PlayerData.menu != 2;
+        up: PlayerData.shown && StageState.player && PlayerData.menu != 10;
         Controls { }
     }
     Fading {
         x: root.width - Theme.page-margin - self.width;
-        private property <bool> tight: PlayerData.menu-list == 2 && PlayerData.settings.length > 0;
-        y: self.tight ? 48px : 96px;
+        y: 96px;
         width: 700px;
-        height: self.tight ? 832px : 836px;
+        // Settings are as tall as their rows, to end above the subtitle they change.
+        height: PlayerData.menu-list >= 9 ? 112px + PlayerData.rows.length * 80px : 836px;
+        animate height { duration: Motion.base; easing: Motion.enter; }
         rise: Motion.shift;
         up: PlayerData.menu != 0;
-        Choices { tight: parent.tight; }
+        Choices { }
     }
     // Skip the intro
     Fading {
