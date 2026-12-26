@@ -117,6 +117,15 @@ pub fn confirmed(armed: &mut Option<Instant>, was: Option<Instant>) -> bool {
 /// The left and right margins of the pages.
 pub const MARGIN: f32 = 96.0;
 
+/// A text field on screen, focused or not: what a phone may type in.
+pub struct Field<'a> {
+    /// `search`, `address`, `name`, `password` or `text`.
+    pub kind: &'static str,
+    /// Its text never leaves the box.
+    pub secret: bool,
+    pub keyboard: &'a mut Keyboard,
+}
+
 /// What a page asks of the app.
 pub enum Cmd {
     Open(Box<dyn Page>),
@@ -433,6 +442,11 @@ pub trait Page: Any {
     }
 
     fn text_event(&mut self, _event: Event, _cx: &mut Cx) {}
+
+    /// The text field shown, if a phone may type in it.
+    fn field(&mut self) -> Option<Field<'_>> {
+        None
+    }
 
     /// What an entry page opened from here typed.
     fn entered(&mut self, _text: String, _cx: &mut Cx) {}

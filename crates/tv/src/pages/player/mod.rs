@@ -867,7 +867,9 @@ impl Session {
             | remote::Action::Browse { .. }
             | remote::Action::Stop
             | remote::Action::Volume(_)
-            | remote::Action::Mute(_) => return Err("no_player"),
+            | remote::Action::Mute(_)
+            | remote::Action::Key(_)
+            | remote::Action::Text { .. } => return Err("no_player"),
         };
         Ok(self.choose(menu, row, client, memory, video))
     }

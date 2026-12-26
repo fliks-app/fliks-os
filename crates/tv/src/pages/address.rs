@@ -5,7 +5,7 @@ use fliks_core::focus::Key;
 use fliks_core::keyboard::{Event, Keyboard};
 use slint::{ComponentHandle, SharedString, VecModel};
 
-use super::{Cmd, Cx, Page};
+use super::{Cmd, Cx, Field, Page};
 use crate::{AddressData, AppWindow, Screen, draw};
 
 pub struct AddressPage {
@@ -106,6 +106,10 @@ impl Page for AddressPage {
 
     fn keyboard(&mut self) -> Option<&mut Keyboard> {
         (!self.on_phone).then_some(&mut self.keyboard)
+    }
+
+    fn field(&mut self) -> Option<Field<'_>> {
+        (self.state != 2).then_some(Field { kind: "address", secret: false, keyboard: &mut self.keyboard })
     }
 
     fn text_event(&mut self, event: Event, cx: &mut Cx) {

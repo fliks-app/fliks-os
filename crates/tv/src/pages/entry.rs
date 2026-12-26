@@ -6,7 +6,7 @@ use fliks_core::focus::Key;
 use fliks_core::keyboard::{Event, Keyboard};
 use slint::{ComponentHandle, SharedString, VecModel};
 
-use super::{Cmd, Cx, Page};
+use super::{Cmd, Cx, Field, Page};
 use crate::{AppWindow, EntryData, Note, Screen, Title, draw};
 
 pub struct EntryPage {
@@ -53,6 +53,16 @@ impl Page for EntryPage {
 
     fn keyboard(&mut self) -> Option<&mut Keyboard> {
         Some(&mut self.keyboard)
+    }
+
+    fn field(&mut self) -> Option<Field<'_>> {
+        let kind = match self.title {
+            Title::Address | Title::Gateway | Title::Dns | Title::ShareHost => "address",
+            Title::DeviceName | Title::Rename | Title::ShareUser => "name",
+            Title::SharePassword => "password",
+            _ => "text",
+        };
+        Some(Field { kind, secret: self.title == Title::SharePassword, keyboard: &mut self.keyboard })
     }
 
     fn text_event(&mut self, event: Event, cx: &mut Cx) {

@@ -282,6 +282,8 @@ pub struct Client {
     refreshing: Mutex<()>,
     /// The name other devices command this one by, once registered.
     target: Mutex<Option<String>>,
+    /// How many times a server gave a target.
+    registrations: std::sync::atomic::AtomicU64,
     /// The session turn whose server knows nothing of boxes.
     refused: Mutex<Option<u64>>,
 }
@@ -325,6 +327,7 @@ impl Client {
             session: Mutex::new(session),
             refreshing: Mutex::new(()),
             target: Mutex::new(None),
+            registrations: Default::default(),
             refused: Mutex::new(None),
         };
         // Written whole at once: the next reader finds a sound file and takes no new copy.
@@ -371,7 +374,12 @@ impl Client {
         lock(&self.target).clone()
     }
 
+    pub(crate) fn registrations(&self) -> u64 {
+        self.registrations.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub(crate) fn set_target(&self, target: Option<String>) {
+        self.registrations.fetch_add(target.is_some().into(), std::sync::atomic::Ordering::Relaxed);
         *lock(&self.target) = target;
     }
 

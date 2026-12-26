@@ -14,7 +14,7 @@ use super::artist::ArtistPage;
 use super::choice::ChoicePage;
 use super::elsewhere::{self, ALL, Hit, NO_CHOICE, SeasonsPage};
 use super::grid::{GridPage, Set};
-use super::{Cmd, Cx, Page, Section, title};
+use super::{Cmd, Cx, Field, Page, Section, title};
 use crate::covers::{CoverShelf, Thing};
 use crate::draw::{self, sync};
 use crate::sheet::row;
@@ -491,6 +491,10 @@ impl Page for SearchPage {
 
     fn keyboard(&mut self) -> Option<&mut Keyboard> {
         (!self.in_results).then_some(&mut self.keyboard)
+    }
+
+    fn field(&mut self) -> Option<Field<'_>> {
+        (!self.in_results).then_some(Field { kind: "search", secret: false, keyboard: &mut self.keyboard })
     }
 
     fn text_event(&mut self, event: Event, cx: &mut Cx) {
