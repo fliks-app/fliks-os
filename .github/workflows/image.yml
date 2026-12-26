@@ -135,7 +135,7 @@ jobs:
           TARGET: ${{ matrix.part == 'kernel' && 'kernel' || 'base-but-kernel' }}
         run: |
           mkdir -p "$HOME/.cache/fliks-os/buildroot/ccache"
-          echo 'max_size = 1G' > "$HOME/.cache/fliks-os/buildroot/ccache/ccache.conf"
+          echo 'max_size = 2G' > "$HOME/.cache/fliks-os/buildroot/ccache/ccache.conf"
           os/build.sh "$IMAGE" release "$TARGET"
       - if: steps.known.outputs.cache-hit != 'true'
         run: |
