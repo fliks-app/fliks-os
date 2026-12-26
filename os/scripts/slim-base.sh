@@ -10,14 +10,18 @@ new=$1
 shift
 if [ -n "$new" ]; then
 	mkdir -p "$new"
-	rm -rf "$new/build" "$new/per-package" "$new/legal-info" "$new/images"
+	rm -rf "$new/pieces" "$new/build" "$new/per-package" "$new/legal-info" "$new/images"
 	# Only finished packages: the others need their sources.
 	for d in build/*/.stamp_installed; do find "${d%/*}" ! -type d "$@" -print0; done | tar -c --null -T - | tar -x -C "$new"
 	for d in per-package legal-info images; do [ ! -d $d ] || cp -a $d "$new/"; done
-	cp pieces.json "$new/"
+	cp -a pieces "$new/"
 	exit
 fi
-[ -f legal-info/manifest.csv ] || { echo "$PWD: no finished base" >&2; exit 1; }
+[ -d pieces ] || { echo "$PWD: no base" >&2; exit 1; }
+# An unfinished package starts again, its licences aside.
+for d in build/*/; do
+	[ -f "$d.stamp_installed" ] || [ "$d" = build/buildroot-config/ ] || find "$d" ! -type d ! -name .stamp_legal -delete
+done
 find build -mindepth 2 ! -type d ! "$@" -delete
 find build -mindepth 1 -type d -empty -delete
 # Put together again from per-package by each build.

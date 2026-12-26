@@ -15,7 +15,8 @@ build() {
 	BR_CACHE="$tmp/cache-$1" "$tmp/$1/os/build.sh" rpi release show-targets > "$tmp/$1/log" 2>&1 || { cat "$tmp/$1/log"; exit 1; }
 	python3 -c 'import json, pathlib, sys
 out = pathlib.Path(sys.argv[1])
-for n, p in json.loads((out / "pieces.json").read_text())["packages"].items():
+for f in (out / "pieces").glob("*.json"):
+    n, p = f.stem, json.loads(f.read_text())
     (out / "build" / p["dir"]).mkdir(parents=True, exist_ok=True)
     (out / "per-package" / n).mkdir(parents=True, exist_ok=True)' "$tmp/cache-$1/output-rpi-release"
 }
