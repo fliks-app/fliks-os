@@ -94,9 +94,6 @@ msgstr "Films similaires"
 msgid "E{}"
 msgstr "É{}"
 
-msgid "Resume E{}"
-msgstr "Reprendre É{}"
-
 msgid "Play E{}"
 msgstr "Regarder É{}"
 
