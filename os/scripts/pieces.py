@@ -121,9 +121,10 @@ def drop():
     for n in kept:
         stamps = [f for f in (out / "build" / new[n]["dir"]).glob(".*") if f.name == ".config" or f.name.startswith(".stamp_")]
         times = {f: f.stat().st_mtime_ns for f in stamps}
+        order = sorted(set(times.values()))
+        # In the same order, but all after those files.
         for f, t in times.items():
-            t += now - max(times.values())
-            os.utime(f, ns=(t, t))
+            os.utime(f, ns=(now + order.index(t) * 1000,) * 2)
         # CI keeps the kernel without the tools it was built with.
         (out / "per-package" / n / "host").mkdir(parents=True, exist_ok=True)
     for n in new:
