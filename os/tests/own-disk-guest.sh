@@ -71,4 +71,5 @@ case $phase in
 esac
 echo "=== end: $failures failures"
 # Erasing restarts the box; the PC then looks at the card.
-[ "$phase" != 3 ] || { touch /data/fliks/erase; sleep 300; }
+# Without the card's own erasing, which QEMU does 512 bytes at a time.
+[ "$phase" != 3 ] || { echo 0 > /sys/block/mmcblk0/queue/discard_max_bytes; touch /data/fliks/erase; sleep 300; }
