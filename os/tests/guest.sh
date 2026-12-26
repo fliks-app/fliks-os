@@ -75,6 +75,7 @@ echo "=== hardening"
 want ctrl-alt-del /dev/null "$(readlink /etc/systemd/system/ctrl-alt-del.target)"
 want "started for nothing" "" "$(systemctl list-units --no-legend --plain "systemd-report*" "systemd-pstore*" "systemd-network-generator*" "systemd-journald-audit*" | awk "{print \$1}" | tr "\n" " ")"
 want "bluetooth restart" "always 2s 0" "$(for p in Restart RestartUSec StartLimitIntervalUSec; do systemctl show -P $p bluetooth; done | tr "\n" " " | sed "s/ $//")"
+want "calls to BlueZ left waiting without an adapter" 0 "$(busctl --timeout=10 call org.bluez / org.freedesktop.DBus.ObjectManager GetManagedObjects 2>&1 | grep -c "timed out")"
 protocols=" $(ffmpeg -hide_banner -protocols 2>&1 | tr -s " \n" "  ") "
 echo "$protocols"
 for p in hls https; do case $protocols in *" $p "*) ;; *) fail "ffmpeg lacks $p" ;; esac; done

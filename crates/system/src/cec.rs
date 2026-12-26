@@ -76,6 +76,7 @@ enum Command {
     Wake,
     /// Says the box is what plays, without turning the TV on; `false` only if the TV showed it last.
     Claim(bool),
+    Take,
     Off,
     Volume(Key),
 }
@@ -162,6 +163,11 @@ impl Cec {
         let _ = self.0.send(Command::Claim(true));
     }
 
+    /// `claim` for a button: a TV without CEC is not waited for, which would hold the volume buttons back.
+    pub fn take(&self) {
+        let _ = self.0.send(Command::Take);
+    }
+
     /// Answers a "who is on screen?" heard while asleep.
     pub fn answer(&self) {
         let _ = self.0.send(Command::Claim(false));
@@ -205,6 +211,7 @@ pub fn start(adapter: Arc<dyn Adapter>) -> (Cec, Receiver<Event>) {
                         shared.active.store(true, Ordering::SeqCst);
                     }
                 }
+                Command::Take => take(bus.as_ref(), &shared),
                 Command::Off => {
                     if shared.active.load(Ordering::SeqCst) {
                         off(bus.as_ref());
@@ -295,6 +302,18 @@ fn claim(bus: &dyn Adapter) {
     let Some((own, physical)) = bus.address() else { return };
     let [high, low] = physical.to_be_bytes();
     bus.transmit(&[own << 4 | BROADCAST, ACTIVE_SOURCE, high, low]);
+}
+
+fn take(bus: &dyn Adapter, state: &State) {
+    if bus.address().is_none() {
+        return;
+    }
+    // On screen already, leaving the box must still be noticed.
+    if !state.active.swap(true, Ordering::SeqCst) {
+        state.claiming();
+    }
+    // Even then: not every TV says that it left the box.
+    claim(bus);
 }
 
 fn volume(bus: &dyn Adapter, takes: &mut Option<u8>, key: Key) -> bool {
@@ -544,6 +563,17 @@ mod tests {
         bus.sent.lock().unwrap().clear();
         off(&bus);
         assert_eq!(*bus.sent.lock().unwrap(), [vec![0x40, 0x36]]);
+    }
+
+    #[test]
+    fn taking_the_screen_settles_only_when_it_was_elsewhere() {
+        let (bus, state) = (Bus::default(), State::default());
+        take(&bus, &state);
+        assert!(state.active.load(Ordering::SeqCst) && !state.settled());
+        *state.claimed.lock().unwrap() = None;
+        take(&bus, &state);
+        assert!(state.settled());
+        assert_eq!(*bus.sent.lock().unwrap(), vec![vec![0x4f, 0x82, 0x20, 0x00]; 2]);
     }
 
     #[test]

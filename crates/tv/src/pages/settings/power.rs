@@ -16,25 +16,27 @@ enum Item {
     Idle,
     PauseWithTv,
     WakeTv,
+    HomeTakesTv,
     TvVolume,
     TvApps,
     Standby,
     Restart,
 }
 
-const LIST: [Item; 6] = [Item::Saver, Item::Idle, Item::PauseWithTv, Item::WakeTv, Item::TvVolume, Item::TvApps];
+const LIST: [Item; 7] = [Item::Saver, Item::Idle, Item::PauseWithTv, Item::WakeTv, Item::HomeTakesTv, Item::TvVolume, Item::TvApps];
 
 pub struct Power {
     cursor: Cursor<Item>,
     /// The row whose choice page is open.
     choosing: Item,
+    offset: f32,
 }
 
 impl Default for Power {
     fn default() -> Self {
         let mut cursor = Cursor::default();
         cursor.set(LIST.to_vec(), vec![Item::Standby, Item::Restart]);
-        Self { cursor, choosing: Item::Saver }
+        Self { cursor, choosing: Item::Saver, offset: 0.0 }
     }
 }
 
@@ -86,6 +88,7 @@ impl Pane for Power {
             Item::Restart => cx.cmds.push(Cmd::AskRestart),
             Item::PauseWithTv => power.pause_with_tv = !power.pause_with_tv,
             Item::WakeTv => power.wake_tv = !power.wake_tv,
+            Item::HomeTakesTv => power.home_takes_tv = !power.home_takes_tv,
             Item::TvVolume => power.tv_volume = !power.tv_volume,
         }
         if LIST.contains(&item) {
@@ -115,12 +118,13 @@ impl Pane for Power {
             choice(Title::SleepIdle, &options(Item::Idle, cx)),
             on(Title::PauseWithTv, power.pause_with_tv),
             on(Title::WakeTv, power.wake_tv),
+            on(Title::HomeTakesTv, power.home_takes_tv),
             on(Title::TvVolume, power.tv_volume),
             Row { title: Title::TvApps, chevron: true, ..row() },
         ];
         rows.insert(2, Row { kind: RowKind::Header, head: Head::Tv, ..row() });
         let focus = LIST.iter().position(|&i| current == Some(i)).map(|i| if i < 2 { i } else { i + 1 });
-        sheet.list(rows, focus, 7, &mut 0.0);
+        sheet.list(rows, focus, 7, &mut self.offset);
         let button = match current {
             Some(Item::Standby) => Some(Btn::Standby),
             Some(Item::Restart) => Some(Btn::Restart),
