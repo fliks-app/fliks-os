@@ -22,7 +22,102 @@ concurrency:
   group: image-${{ github.ref }}
 
 jobs:
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/fliks-os/cross
+          key: cross-${{ hashFiles('Cargo.lock', 'scripts/pi.Dockerfile') }}
+          restore-keys: cross-
+      - run: scripts/build-pi.sh
+      - run: |
+          mkdir app
+          ln "$(scripts/cross-cache.sh target)"/aarch64-unknown-linux-gnu/release/fliks-{tv,fetch,storage,find} app/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app
+          retention-days: 1
+          compression-level: 1
+          path: app/
+
+  # Everything but our own packages, kept from one run to the next.
+  base:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      key: ${{ steps.base.outputs.cache-primary-key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Behind the other steps: the space is only needed late in the build.
+      - name: Free disk space
+        run: sudo nohup rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL > /dev/null 2>&1 &
+      # The packages of the last build. The key only tells when to keep new ones: os/scripts/pieces.py compares
+      # them with this tree, here and in the job below. No rootfs: hashFiles fails on its symlinks.
+      - id: base
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/fliks-os/buildroot/output-rpi-release
+          key: pieces-rpi-${{ hashFiles('os/configs/common.fragment', 'os/configs/rpi_defconfig', 'os/board/**', '!os/board/*/rootfs/**', '!os/board/*/post-*.sh', '!os/board/*/genimage.cfg*', '!os/board/*/cmdline.txt', 'os/package/*/*.mk', 'os/package/*/Config.in', 'os/package/noto-thai/**', 'os/*.*', '!os/*.md', 'os/Dockerfile', 'os/scripts/*.*', 'scripts/mpv-source.sh') }}
+          restore-keys: pieces-rpi-
+      - if: steps.base.outputs.cache-hit != 'true'
+        id: ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/fliks-os/buildroot/ccache
+          key: ccache-rpi-${{ github.run_id }}
+          restore-keys: ccache-rpi-
+      - name: Base of the system
+        if: steps.base.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$HOME/.cache/fliks-os/buildroot/ccache"
+          echo 'max_size = 1G' > "$HOME/.cache/fliks-os/buildroot/ccache/ccache.conf"
+          os/build.sh rpi release base
+      - if: steps.base.outputs.cache-hit != 'true'
+        run: os/scripts/slim-base.sh "$HOME/.cache/fliks-os/buildroot/output-rpi-release"
+      - if: steps.base.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/fliks-os/buildroot/output-rpi-release
+          key: ${{ steps.base.outputs.cache-primary-key }}
+      # A failed build keeps what it did.
+      - if: always() && steps.ccache.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/fliks-os/buildroot/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+
+  # The generic kernel of the boot tests.
+  test-kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Named after its sources and options: a stale one is never booted.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/fliks-os/buildroot/qemu/Image-[0-9]*
+          key: qemu-${{ hashFiles('os/tests/qemu.sh', 'os/configs/rpi_defconfig', 'os/board/common/linux-hardening.fragment') }}
+      - run: os/tests/qemu.sh rpi kernel
+      # server.yml starts a server file on this image before signing it.
+      - run: cp ~/.cache/fliks-os/buildroot/qemu/Image-[0-9]* fliks-os-rpi-test-kernel
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: downloads-kernel
+          retention-days: 7
+          compression-level: 1
+          path: fliks-os-rpi-test-kernel
+
   image:
+    needs: [app, base]
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
@@ -62,62 +157,28 @@ jobs:
           } >> "$GITHUB_ENV"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/fliks-os/cross
-          key: cross-${{ hashFiles('Cargo.lock', 'scripts/pi.Dockerfile') }}
-          restore-keys: cross-
-      # The packages of the last build. os/scripts/pieces.py drops those that changed, whatever the key says:
-      # the key only tells when to keep a new one. No rootfs: hashFiles fails on its symlinks.
-      - id: base
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
           path: ~/.cache/fliks-os/buildroot/output-rpi-release
-          key: pieces-rpi-${{ hashFiles('os/configs/common.fragment', 'os/configs/rpi_defconfig', 'os/board/**', '!os/board/*/rootfs/**', '!os/board/*/post-*.sh', '!os/board/*/genimage.cfg*', '!os/board/*/cmdline.txt', 'os/package/*/*.mk', 'os/package/*/Config.in', 'os/package/noto-thai/**', 'os/*.*', '!os/*.md', 'os/Dockerfile', 'os/scripts/slim-base.sh', 'scripts/mpv-source.sh') }}
-          restore-keys: pieces-rpi-
-      - if: steps.base.outputs.cache-hit != 'true'
-        id: ccache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          key: ${{ needs.base.outputs.key }}
+          fail-on-cache-miss: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: ~/.cache/fliks-os/buildroot/ccache
-          key: ccache-rpi-${{ github.run_id }}
-          restore-keys: ccache-rpi-
-      - name: Base of the system
-        run: |
-          mkdir -p "$BR/ccache"
-          echo 'max_size = 1G' > "$BR/ccache/ccache.conf"
-          os/build.sh rpi release base
-      - if: steps.base.outputs.cache-hit != 'true'
-        run: os/scripts/slim-base.sh "$BR/output-rpi-release"
-      - if: steps.base.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/fliks-os/buildroot/output-rpi-release
-          key: ${{ steps.base.outputs.cache-primary-key }}
-      # A failed build keeps what it did.
-      - if: always() && steps.ccache.outcome == 'success'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/fliks-os/buildroot/ccache
-          key: ${{ steps.ccache.outputs.cache-primary-key }}
-      # The test kernel is named after its sources and options: a stale one is never booted.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/fliks-os/buildroot/qemu/Image-[0-9]*
-          key: qemu-${{ hashFiles('os/tests/qemu.sh', 'os/configs/**', 'os/board/common/linux-hardening.fragment') }}
+          name: app
+          path: app
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-about@0.9.3
-      - name: App, and the licence file of the box
+      - name: The licence file of the box
         run: |
-          .github/scripts/licenses.py "$FLIKS_VERSION" "$BR/output-rpi-release/legal-info" > "$RUNNER_TEMP/licenses.txt" & licenses=$!
-          scripts/build-pi.sh
-          wait $licenses
-          bin=$(scripts/cross-cache.sh target)/aarch64-unknown-linux-gnu/release
+          # Nothing to build here, but the sources of our own packages change without a new base.
+          os/build.sh rpi release base
+          .github/scripts/licenses.py "$FLIKS_VERSION" "$BR/output-rpi-release/legal-info" > "$RUNNER_TEMP/licenses.txt"
+          chmod +x app/*
           {
             echo "FLIKS_LICENSES=$RUNNER_TEMP/licenses.txt"
-            echo "FLIKS_APP_BINARY=$bin/fliks-tv"
-            echo "FLIKS_FETCH_BINARY=$bin/fliks-fetch"
-            echo "FLIKS_STORAGE_BINARY=$bin/fliks-storage"
-            echo "FLIKS_FIND_BINARY=$bin/fliks-find"
+            echo "FLIKS_APP_BINARY=$PWD/app/fliks-tv"
+            echo "FLIKS_FETCH_BINARY=$PWD/app/fliks-fetch"
+            echo "FLIKS_STORAGE_BINARY=$PWD/app/fliks-storage"
+            echo "FLIKS_FIND_BINARY=$PWD/app/fliks-find"
           } >> "$GITHUB_ENV"
       - name: Image
         run: os/build.sh rpi release all
@@ -137,15 +198,10 @@ jobs:
           ls -l "$RUNNER_TEMP/update.tar"
       - name: No development access in the image
         run: os/tests/release.sh "$BR/output-rpi-release/images" "$FLIKS_UPDATE_PUBKEY" "$FLIKS_UPDATE_SPARE_PUBKEY"
-      - name: Kernel of the virtual machine
-        run: |
-          mkdir -p "$BR/dl/linux"
-          ln -f "$BR"/output-rpi-release/legal-info/sources/linux-*/*.tar.gz "$BR/dl/linux/"
-          os/tests/qemu.sh rpi kernel
       - name: What the boot tests need
         run: |
           mkdir card
-          ln "$BR"/output-rpi-release/images/{sdcard.img,select.vfat,cmdline-a.txt} "$BR"/qemu/Image-* card/
+          ln "$BR"/output-rpi-release/images/{sdcard.img,select.vfat,cmdline-a.txt} card/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: card
@@ -154,8 +210,6 @@ jobs:
           path: card/
       - name: Compress the card image
         run: xz -T0 -c "$BR/output-rpi-release/images/sdcard.img" > out/fliks-os-rpi-sdcard.img.xz
-      # server.yml starts a server file on this image before signing it.
-      - run: cp "$BR"/qemu/Image-[0-9]* out/fliks-os-rpi-test-kernel
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: images
@@ -176,7 +230,7 @@ jobs:
 
   # A generic kernel and emulation: the user space only, not the board.
   boot:
-    needs: image
+    needs: [image, test-kernel]
     name: boot (${{ matrix.suite }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -193,7 +247,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: '{card,images}'
+          pattern: '{card,images,downloads-kernel}'
           path: images
           merge-multiple: true
       - if: matrix.suite == 'hybrid'
@@ -202,4 +256,4 @@ jobs:
         env:
           SUITE: ${{ matrix.suite }}
         run: |
-          QEMU_KERNEL=$(echo "$IMAGES"/Image-*) os/tests/qemu.sh rpi "$SUITE"
+          QEMU_KERNEL=$IMAGES/fliks-os-rpi-test-kernel os/tests/qemu.sh rpi "$SUITE"
