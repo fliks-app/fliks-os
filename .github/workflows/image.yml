@@ -33,46 +33,6 @@ env:
     ~/.cache/fliks-os/buildroot/output-{0}-release/images/bzImage
 
 jobs:
-  app:
-    name: app (${{ matrix.image }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        # Not released for PCs until one has run it.
-        image: ${{ fromJSON(inputs.tag && '["rpi"]' || '["rpi", "x86"]') }}
-    env:
-      BOX_ARCH: ${{ matrix.image == 'x86' && 'x86_64' || 'aarch64' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # Saved by ci.yml, for the Raspberry Pi only.
-      - if: matrix.image == 'rpi'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/fliks-os/cross
-          key: cross-aarch64-${{ hashFiles('Cargo.lock', 'scripts/app.Dockerfile') }}
-          restore-keys: cross-aarch64-
-      # The app of a PC is only built here.
-      - if: matrix.image == 'x86'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/fliks-os/cross
-          key: cross-x86_64-${{ hashFiles('Cargo.lock', 'scripts/app.Dockerfile') }}
-          restore-keys: cross-x86_64-
-      - run: scripts/build-app.sh
-      - run: |
-          mkdir app
-          ln "$(scripts/cross-cache.sh target)/$BOX_ARCH-unknown-linux-gnu/release/"fliks-{tv,fetch,storage,find} app/
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: app-${{ matrix.image }}
-          retention-days: 1
-          compression-level: 1
-          path: app/
-
   # Everything but our own packages, kept from one run to the next. The kernel, a third of the work, has its own machine.
   base:
     name: base (${{ matrix.image }}, ${{ matrix.part }})
@@ -102,15 +62,20 @@ jobs:
         env:
           HASH: ${{ hashFiles('os/configs/common.fragment', format('os/configs/{0}_defconfig', matrix.image), 'os/board/common/**', format('os/board/{0}/**', matrix.image), '!os/board/*/rootfs/**', '!os/board/*/post-*.sh', '!os/board/*/genimage.cfg*', '!os/board/*/cmdline.txt', 'os/package/*/*.mk', 'os/package/*/Config.in', 'os/package/noto-thai/**', 'os/*.*', '!os/*.md', 'os/Dockerfile', 'os/scripts/*.*', 'scripts/mpv-source.sh') }}
         run: echo "$IMAGE=$IMAGE-$HASH" >> "$GITHUB_OUTPUT"
-      - id: others
+      - id: known
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          lookup-only: true
+          path: ${{ format(matrix.part == 'kernel' && env.KERNEL || env.OUT, matrix.image) }}
+          key: ${{ matrix.part }}-${{ steps.key.outputs[matrix.image] }}
+      - if: steps.known.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ format(env.OUT, matrix.image) }}
           key: others-${{ steps.key.outputs[matrix.image] }}
           restore-keys: others-${{ matrix.image }}-
       # Over the others, for the tools it is built with.
-      - id: kernel
-        if: matrix.part == 'kernel'
+      - if: matrix.part == 'kernel' && steps.known.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ format(env.KERNEL, matrix.image) }}
@@ -120,31 +85,31 @@ jobs:
       - id: ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          lookup-only: ${{ steps[matrix.part].outputs.cache-hit == 'true' }}
+          lookup-only: ${{ steps.known.outputs.cache-hit == 'true' }}
           path: ~/.cache/fliks-os/buildroot/ccache
           key: ccache-${{ matrix.part }}-${{ matrix.image }}-${{ github.run_id }}
           restore-keys: ccache-${{ matrix.part }}-${{ matrix.image }}-
       - name: Base of the system
-        if: steps[matrix.part].outputs.cache-hit != 'true'
+        if: steps.known.outputs.cache-hit != 'true'
         env:
           TARGET: ${{ matrix.part == 'kernel' && 'kernel' || 'base-but-kernel' }}
         run: |
           mkdir -p "$HOME/.cache/fliks-os/buildroot/ccache"
           echo 'max_size = 1G' > "$HOME/.cache/fliks-os/buildroot/ccache/ccache.conf"
           os/build.sh "$IMAGE" release "$TARGET"
-      - if: steps[matrix.part].outputs.cache-hit != 'true'
+      - if: steps.known.outputs.cache-hit != 'true'
         run: |
           out=$HOME/.cache/fliks-os/buildroot/output-$IMAGE-release
           os/scripts/slim-base.sh "$out"
           # Not released: nobody is owed its sources, and GitHub keeps 10 GB of caches in all.
           [ "$IMAGE" = rpi ] || rm -rf "$out/legal-info/sources"
-      - if: steps[matrix.part].outputs.cache-hit != 'true'
+      - if: steps.known.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ format(matrix.part == 'kernel' && env.KERNEL || env.OUT, matrix.image) }}
           key: ${{ matrix.part }}-${{ steps.key.outputs[matrix.image] }}
       # A failed build keeps what it did.
-      - if: always() && steps.ccache.outcome == 'success' && steps[matrix.part].outputs.cache-hit != 'true'
+      - if: always() && steps.ccache.outcome == 'success' && steps.known.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/fliks-os/buildroot/ccache
@@ -177,7 +142,7 @@ jobs:
 
   image:
     name: image (${{ matrix.image }})
-    needs: [app, base]
+    needs: base
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     strategy:
@@ -188,6 +153,7 @@ jobs:
     env:
       TAG: ${{ inputs.tag }}
       IMAGE: ${{ matrix.image }}
+      BOX_ARCH: ${{ matrix.image == 'x86' && 'x86_64' || 'aarch64' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -195,6 +161,22 @@ jobs:
       # Behind the other steps: the space is only needed late in the build.
       - name: Free disk space
         run: sudo nohup rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL > /dev/null 2>&1 &
+      # Saved by ci.yml, for the Raspberry Pi only.
+      - if: matrix.image == 'rpi'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/fliks-os/cross
+          key: cross-aarch64-${{ hashFiles('Cargo.lock', 'scripts/app.Dockerfile') }}
+          restore-keys: cross-aarch64-
+      # The app of a PC is only built here.
+      - if: matrix.image == 'x86'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/fliks-os/cross
+          key: cross-x86_64-${{ hashFiles('Cargo.lock', 'scripts/app.Dockerfile') }}
+          restore-keys: cross-x86_64-
+      # Behind the other steps too: "App" waits for it.
+      - run: nohup sh -c "scripts/build-app.sh; echo \$? > '$RUNNER_TEMP/app.rc'" > "$RUNNER_TEMP/app.log" 2>&1 &
       - run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends squashfs-tools mtools
@@ -231,10 +213,6 @@ jobs:
           path: ${{ format(env.KERNEL, matrix.image) }}
           key: kernel-${{ needs.base.outputs[matrix.image] }}
           fail-on-cache-miss: true
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: app-${{ matrix.image }}
-          path: app
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-about@0.9.3
@@ -245,13 +223,18 @@ jobs:
           os/build.sh "$IMAGE" release base
           wait $!
           .github/scripts/licenses.py "$FLIKS_VERSION" "$BR/output-$IMAGE-release/legal-info" "$RUNNER_TEMP/rust.txt" > "$RUNNER_TEMP/licenses.txt"
-          chmod +x app/*
+          echo "FLIKS_LICENSES=$RUNNER_TEMP/licenses.txt" >> "$GITHUB_ENV"
+      - name: App
+        run: |
+          until [ -s "$RUNNER_TEMP/app.rc" ]; do sleep 1; done
+          cat "$RUNNER_TEMP/app.log"
+          [ "$(cat "$RUNNER_TEMP/app.rc")" = 0 ]
+          app=$(scripts/cross-cache.sh target)/$BOX_ARCH-unknown-linux-gnu/release
           {
-            echo "FLIKS_LICENSES=$RUNNER_TEMP/licenses.txt"
-            echo "FLIKS_APP_BINARY=$PWD/app/fliks-tv"
-            echo "FLIKS_FETCH_BINARY=$PWD/app/fliks-fetch"
-            echo "FLIKS_STORAGE_BINARY=$PWD/app/fliks-storage"
-            echo "FLIKS_FIND_BINARY=$PWD/app/fliks-find"
+            echo "FLIKS_APP_BINARY=$app/fliks-tv"
+            echo "FLIKS_FETCH_BINARY=$app/fliks-fetch"
+            echo "FLIKS_STORAGE_BINARY=$app/fliks-storage"
+            echo "FLIKS_FIND_BINARY=$app/fliks-find"
           } >> "$GITHUB_ENV"
       - name: Image
         run: os/build.sh "$IMAGE" release all
