@@ -92,10 +92,11 @@ jobs:
           path: ${{ env.KERNEL }}
           key: kernel-${{ steps.key.outputs.key }}
           restore-keys: kernel-rpi-
-      - if: steps[matrix.part].outputs.cache-hit != 'true'
-        id: ccache
+      # Only looked up when nothing is to build: GitHub deletes what is not read for a week.
+      - id: ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
+          lookup-only: ${{ steps[matrix.part].outputs.cache-hit == 'true' }}
           path: ~/.cache/fliks-os/buildroot/ccache
           key: ccache-${{ matrix.part }}-rpi-${{ github.run_id }}
           restore-keys: ccache-${{ matrix.part }}-rpi-
@@ -115,7 +116,7 @@ jobs:
           path: ${{ matrix.part == 'kernel' && env.KERNEL || env.OUT }}
           key: ${{ matrix.part }}-${{ steps.key.outputs.key }}
       # A failed build keeps what it did.
-      - if: always() && steps.ccache.outcome == 'success'
+      - if: always() && steps.ccache.outcome == 'success' && steps[matrix.part].outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/fliks-os/buildroot/ccache
