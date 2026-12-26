@@ -8,7 +8,7 @@ import { KeyName, RemoteKey } from "remote.slint";
 // `plain`: a row of a list that cannot be pressed.
 export enum RowKind { card, item, header, plain }
 export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, language, name, address, gateway, dns, mode, version, film, show, disc, song, playlist, screen, speaker, collection, heart, history, folder }
-export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output, audio-track, subtitles, tv, time, updates, help, episodes, actions, adjustments, own-server, disks, folders }
+export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output, audio-track, subtitles, tv, time, updates, help, episodes, actions, own-server, disks, folders }
 export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
     reachable, unreachable, auto, fixed, going-back, replay, hides-spoilers, set-on, asks-then-sleeps, asks-then-stops,
@@ -176,7 +176,7 @@ export global TitleText {
             : title == Title.sub-background ? @tr("Background")
             : title == Title.sub-height ? @tr("Bottom edge position")
             : title == Title.sub-top ? @tr("Top edge position")
-            : title == Title.sub-edge ? @tr("Drop shadow")
+            : title == Title.sub-edge ? @tr("Text edge")
             : title == Title.no-edge ? @tr("edge" => "None")
             : title == Title.drop-shadow ? @tr("Drop shadow")
             : title == Title.outline ? @tr("Outline")
@@ -365,7 +365,6 @@ export component RowView inherits Rectangle {
             : data.head == Head.sound ? @tr("Headphones and speakers")
             : data.head == Head.others ? @tr("Other devices")
             : data.head == Head.language ? @tr("Language")
-            : data.head == Head.adjustments ? @tr("player" => "Settings")
             : data.head == Head.server ? @tr("Server in use")
             : data.head == Head.actions ? @tr("What should the button do?")
             : data.head == Head.own-server ? @tr("Server on this box")

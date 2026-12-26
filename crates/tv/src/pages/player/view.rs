@@ -8,7 +8,7 @@ use fliks_core::tracks::{Subtitle, language};
 use slint::{ComponentHandle, ModelRc};
 
 use super::controls::Menu;
-use super::{More, SPEEDS, STATS, Session, Trouble, look_row, stats};
+use super::{More, SPEEDS, STATS, Session, Trouble, stats};
 use crate::draw::{clock, scroll, sync};
 use crate::pages::report;
 use crate::pages::settings::{BACKGROUNDS, COLORS, EDGES, SIZES};
@@ -16,24 +16,6 @@ use crate::video::Video;
 use crate::{AppWindow, PlayerChoice, PlayerData, Title};
 
 const MENU_ROWS: usize = 9;
-/// The settings under a list that show at once; the others scroll in.
-const SETTINGS_ROWS: usize = 5;
-
-/// How many setting rows end a list of tracks.
-pub(super) fn settings(rows: &[PlayerChoice]) -> usize {
-    rows.iter().rev().take_while(|c| matches!(c.kind, 1 | 7 | 8 | 9 | 12..=17)).count()
-}
-
-/// How many rows show at once; fewer tracks fit above more settings, on a panel taller for subtitles.
-/// `settings` counts those that show.
-fn visible(menu: Menu, settings: usize) -> usize {
-    match (menu, settings) {
-        (Menu::Audio | Menu::Subtitles, 0) => 8,
-        (Menu::Audio, n) => 7 - n,
-        (Menu::Subtitles, n) => 8 - n,
-        _ => MENU_ROWS,
-    }
-}
 
 /// The row a list starts at; `first` is where the list before it was left.
 fn first_shown(first: usize, focus: usize, total: usize, visible: usize) -> usize {
@@ -76,7 +58,7 @@ impl Session {
         self.list(menu)
     }
 
-    fn list(&self, menu: Menu) -> Vec<PlayerChoice> {
+    pub(super) fn list(&self, menu: Menu) -> Vec<PlayerChoice> {
         let Some(info) = self.playback.as_ref().map(Playback::info) else { return Vec::new() };
         match menu {
             Menu::Audio => {
@@ -87,10 +69,13 @@ impl Session {
                     current: info.audio_index == Some(i),
                     ..PlayerChoice::default()
                 });
+                tracks.collect()
+            }
+            Menu::AudioSettings => {
                 let delay = PlayerChoice { kind: 7, label: format!("{:+} ms", self.sound_delay).into(), ..PlayerChoice::default() };
                 let night = PlayerChoice { kind: 9, flags: i32::from(self.night), ..PlayerChoice::default() };
                 let voices = PlayerChoice { kind: 15, flags: i32::from(self.voices), ..PlayerChoice::default() };
-                tracks.chain([delay, night, voices]).collect()
+                vec![delay, night, voices]
             }
             Menu::Subtitles => {
                 let off = PlayerChoice { off: true, current: info.subtitle_index.is_none(), ..PlayerChoice::default() };
@@ -101,20 +86,23 @@ impl Session {
                     current: info.subtitle_index == Some(i),
                     ..PlayerChoice::default()
                 });
-                let delay = self.delay_row().map(|_| PlayerChoice { kind: 1, channels: self.delay, ..PlayerChoice::default() });
+                std::iter::once(off).chain(subs).collect()
+            }
+            Menu::SubtitleSettings => {
+                let delay = self.has_delay().then(|| PlayerChoice { kind: 1, channels: self.delay, ..PlayerChoice::default() });
                 let style = self.style;
                 let named = |kind, titles: &[Title], at: usize| PlayerChoice {
                     kind,
                     value: titles.get(at).copied().unwrap_or(Title::None),
                     ..PlayerChoice::default()
                 };
-                let look = look_row(info).map(|_| {
+                let look = info.plain_subtitle().then(|| {
                     let percent = |kind, at| PlayerChoice { kind, label: format!("{at} %").into(), ..PlayerChoice::default() };
                     let (size, color) = (named(8, &SIZES, style.size), named(12, &COLORS, style.color));
                     let (edge, background) = (named(16, &EDGES, style.edge), named(13, &BACKGROUNDS, style.background));
                     [size, color, edge, background, percent(14, style.margin), percent(17, style.top)]
                 });
-                std::iter::once(off).chain(subs).chain(delay).chain(look.into_iter().flatten()).collect()
+                delay.into_iter().chain(look.into_iter().flatten()).collect()
             }
             Menu::Quality => {
                 let automatic = PlayerChoice { automatic: true, current: self.quality.is_none(), ..PlayerChoice::default() };
@@ -294,30 +282,28 @@ impl Session {
         if let Some(image) = preview {
             data.set_preview(image);
         }
+        // A phone's pick may have taken the open settings away.
+        if let Some(parent) = self.controls.menu.and_then(|(menu, _)| menu.parent())
+            && self.choices().is_empty()
+        {
+            self.controls.menu = Some((parent, 0));
+        }
         data.set_menu(self.controls.menu.map_or(0, |(m, _)| m as i32 + 1));
         if let Some((menu, row)) = self.controls.menu {
-            let mut rows = self.choices();
-            // A phone's pick may have shortened the list under the focus.
-            let row = row.min(rows.len().saturating_sub(1));
+            let rows = self.choices();
+            let gear = self.has_settings();
+            // Or shortened the list under the focus.
+            let row = row.min((rows.len() + usize::from(gear)).saturating_sub(1));
             self.controls.menu = Some((menu, row));
-            let kept = rows.split_off(rows.len() - settings(&rows));
-            let shown = kept.len().min(SETTINGS_ROWS);
-            let visible = visible(menu, shown);
-            let on_setting = row.saturating_sub(rows.len());
-            let first_setting = first_shown(data.get_settings_first().max(0) as usize, on_setting, kept.len(), shown);
-            data.set_settings_visible(shown as i32);
-            data.set_settings_first(first_setting as i32);
-            // The focus on a setting leaves the tracks on their last ones.
-            let focus = row.min(rows.len().saturating_sub(1));
-            let first = first_shown(data.get_menu_first().max(0) as usize, focus, rows.len(), visible);
+            // The gear is over the first row.
+            let focus = if row < rows.len() { row } else { 0 };
+            let first = first_shown(data.get_menu_first().max(0) as usize, focus, rows.len(), MENU_ROWS);
             data.set_menu_list(menu as i32 + 1);
-            data.set_menu_visible(visible as i32);
+            data.set_has_settings(gear);
             data.set_menu_first(first as i32);
             data.set_menu_row(row as i32);
             sync(&self.rows, rows);
-            sync(&self.settings, kept);
             data.set_rows(ModelRc::from(self.rows.clone()));
-            data.set_settings(ModelRc::from(self.settings.clone()));
         }
     }
 }
@@ -332,23 +318,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_settings_are_the_rows_that_end_a_list() {
-        let kinds = |kinds: &[i32]| kinds.iter().map(|&kind| PlayerChoice { kind, ..PlayerChoice::default() }).collect::<Vec<_>>();
-        assert_eq!(settings(&kinds(&[0, 0, 7, 9])), 2);
-        assert_eq!(settings(&kinds(&[0, 0])), 0);
-        assert_eq!(settings(&kinds(&[2, 3, 4, 5])), 0);
-    }
-
-    #[test]
     fn a_short_list_after_a_long_one_hides_no_row() {
         assert_eq!(first_shown(6, 1, 2, 5), 0);
         assert_eq!(first_shown(0, 9, 10, 5), 5);
-    }
-
-    #[test]
-    fn a_menu_without_settings_shows_none() {
-        assert_eq!(first_shown(0, 0, 0, 0), 0);
-        assert_eq!(first_shown(3, 0, 0, 0), 0, "left scrolled by another menu");
+        assert_eq!(first_shown(3, 0, 0, 5), 0, "nor does an empty one stop there");
     }
 
     #[test]

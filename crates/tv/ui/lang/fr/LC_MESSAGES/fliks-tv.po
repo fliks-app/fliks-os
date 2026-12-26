@@ -828,12 +828,15 @@ msgstr "Position du bord inférieur"
 msgid "Top edge position"
 msgstr "Position du bord supérieur"
 
+msgid "Text edge"
+msgstr "Bord du texte"
+
 msgid "Drop shadow"
 msgstr "Ombre portée"
 
 msgctxt "edge"
 msgid "None"
-msgstr "Aucune"
+msgstr "Aucun"
 
 msgid "Outline"
 msgstr "Contour"

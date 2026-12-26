@@ -144,7 +144,6 @@ pub struct Session {
     /// Standby came while loading.
     held: bool,
     rows: Rc<VecModel<PlayerChoice>>,
-    settings: Rc<VecModel<PlayerChoice>>,
     /// When the statistics were last read; `None` while they are hidden.
     pub stats: Option<Instant>,
     stat_lines: Rc<VecModel<StatLine>>,
@@ -218,7 +217,6 @@ impl Session {
             released: false,
             held: false,
             rows: Rc::default(),
-            settings: Rc::default(),
             stats: None,
             stat_lines: Rc::default(),
             marks: Rc::default(),
@@ -681,7 +679,7 @@ impl Session {
         }
         self.position = video.position();
         let rows = self.choices();
-        let cx = Context { settings: view::settings(&rows) > 0, ..self.context() };
+        let cx = Context { settings: self.has_settings(), ..self.context() };
         match self.controls.key(key, Instant::now(), cx, rows.len())? {
             Action::Close => return Some(Leave::Close),
             Action::Toggle => {
@@ -772,20 +770,24 @@ impl Session {
         None
     }
 
-    /// The row under the subtitle tracks, there while the player draws one itself.
-    fn delay_row(&self) -> Option<usize> {
-        let info = self.playback.as_ref()?.info();
-        let sub = info.subtitles.get(info.subtitle_index?)?;
-        (!sub.needs_burn_in(info.direct_play)).then(|| info.subtitles.len() + 1)
+    /// Whether the open list has a gear.
+    fn has_settings(&self) -> bool {
+        self.controls.menu.and_then(|(menu, _)| menu.settings()).is_some_and(|pane| !self.list(pane).is_empty())
+    }
+
+    /// The first subtitle setting, and the only one of a picture: there while the player draws the track itself.
+    fn has_delay(&self) -> bool {
+        let Some(info) = self.playback.as_ref().map(Playback::info) else { return false };
+        let sub = info.subtitle_index.and_then(|i| info.subtitles.get(i));
+        sub.is_some_and(|s| !s.needs_burn_in(info.direct_play))
     }
 
     fn is_delay(&self, menu: Menu, row: usize) -> bool {
-        menu == Menu::Subtitles && self.delay_row() == Some(row)
+        menu == Menu::SubtitleSettings && row == 0 && self.has_delay()
     }
 
-    /// The row under the audio tracks.
     fn is_sound_delay(&self, menu: Menu, row: usize) -> bool {
-        menu == Menu::Audio && self.playback.as_ref().is_some_and(|p| p.info().audio.len() == row)
+        menu == Menu::AudioSettings && row == 0
     }
 
     /// `by` in tenths of a second.
@@ -897,7 +899,9 @@ impl Session {
                 return Some(self.pick_quality(row, &rungs));
             }
             // Handled where the key is.
-            Menu::More | Menu::Speed | Menu::Chapters | Menu::Versions | Menu::Report => return None,
+            Menu::More | Menu::Speed | Menu::Chapters | Menu::Versions | Menu::Report | Menu::AudioSettings | Menu::SubtitleSettings => {
+                return None;
+            }
         };
         if let Err(e) = stored {
             eprintln!("cannot remember the choice: {e}");
@@ -976,15 +980,10 @@ fn newly_kept(told: &mut i32, info: &Info, shown: Option<usize>, picks: &Picks) 
     (delay != std::mem::replace(told, delay)).then(|| f64::from(delay) / 10.0)
 }
 
-/// The track a row of the subtitle list picks; `None` for a setting's row, gone since.
+/// The track a row of the subtitle list picks; `None` for one gone since.
 fn picked(info: &Info, row: usize) -> Option<Option<usize>> {
     let index = row.checked_sub(1);
     index.is_none_or(|i| i < info.subtitles.len()).then_some(index)
-}
-
-/// The first of the look rows (size, colour, edge, background, height, top), for a track they apply to.
-fn look_row(info: &Info) -> Option<usize> {
-    info.plain_subtitle().then(|| info.subtitles.len() + 2)
 }
 
 /// A margin after a press; OK goes round.
@@ -996,17 +995,19 @@ fn stepped(margin: u32, max: u32, way: Option<i32>) -> u32 {
     }
 }
 
-/// What a key on a row of a setting asks of the app; `way` is Left or Right, `None` is OK.
+/// What a key on a setting under the delay asks of the app; `way` is Left or Right, `None` is OK.
 fn comfort(info: &Info, style: SubtitleStyle, menu: Menu, row: usize, way: Option<i32>) -> Option<Leave> {
-    // Under the sound delay.
-    if menu == Menu::Audio {
-        let switches = [Leave::Night, Leave::Voices];
-        return switches.into_iter().nth(row.checked_sub(info.audio.len() + 1)?).filter(|_| way.is_none());
+    let row = row.checked_sub(1)?;
+    if menu == Menu::AudioSettings {
+        return [Leave::Night, Leave::Voices].into_iter().nth(row).filter(|_| way.is_none());
+    }
+    if menu != Menu::SubtitleSettings || !info.plain_subtitle() {
+        return None;
     }
     // OK has one way only, so it goes round.
     let step = |at: usize, len: usize| way.map_or_else(|| (at + 1) % len, |way| at.saturating_add_signed(way as isize).min(len - 1));
     let mut next = style;
-    match row.checked_sub(look_row(info).filter(|_| menu == Menu::Subtitles)?)? {
+    match row {
         0 => next.size = step(style.size, prefs::SIZES.len()),
         1 => next.color = step(style.color, prefs::COLORS.len()),
         2 => next.edge = step(style.edge, prefs::EDGES.len()),
@@ -1043,7 +1044,7 @@ mod tests {
 
     /// The style after a key on the look row `row` places under the size one.
     fn pressed(info: &Info, style: SubtitleStyle, row: usize, way: Option<i32>) -> Option<SubtitleStyle> {
-        match comfort(info, style, Menu::Subtitles, 3 + row, way)? {
+        match comfort(info, style, Menu::SubtitleSettings, 1 + row, way)? {
             Leave::Subtitles(style) => Some(style),
             _ => None,
         }
@@ -1058,9 +1059,8 @@ mod tests {
     }
 
     #[test]
-    fn the_look_of_a_text_subtitle_is_changed_from_its_list() {
+    fn the_look_of_a_text_subtitle_is_changed_from_its_settings() {
         let text = with(Subtitle { codec: "subrip".into(), ..Subtitle::default() });
-        assert_eq!(look_row(&text), Some(3), "after Off, the track and the delay");
         let style = SubtitleStyle::default();
         let size = |at, way| pressed(&text, SubtitleStyle { size: at, ..style }, 0, way).map(|s| s.size);
         assert_eq!((size(4, Some(1)), size(4, Some(-1))), (Some(5), Some(3)));
@@ -1073,7 +1073,7 @@ mod tests {
         let top = |at, way| pressed(&text, SubtitleStyle { top: at, ..style }, 5, way).map(|s| s.top);
         assert_eq!((top(5, Some(1)), top(15, Some(1)), top(15, None)), (Some(10), None, Some(0)));
         assert_eq!(pressed(&text, style, 6, None), None, "no such row");
-        assert_eq!(look_row(&with(Subtitle { image: true, ..Subtitle::default() })), None, "a picture has its own look");
+        assert_eq!(pressed(&with(Subtitle { image: true, ..Subtitle::default() }), style, 0, None), None, "a picture has its own look");
     }
 
     #[test]
@@ -1234,17 +1234,16 @@ mod tests {
     fn a_row_that_is_gone_picks_nothing() {
         let info = with(Subtitle::default());
         assert_eq!((picked(&info, 0), picked(&info, 1)), (Some(None), Some(Some(0))));
-        assert_eq!((picked(&info, 2), picked(&info, 3)), (None, None), "delay and size, not Off");
+        assert_eq!(picked(&info, 2), None, "not Off");
     }
 
     #[test]
     fn the_sound_switches_are_under_the_sound_delay() {
-        let info = Info { audio: vec![Default::default(); 2], ..Info::default() };
-        let pressed = |row, way| comfort(&info, SubtitleStyle::default(), Menu::Audio, row, way);
-        assert!(matches!(pressed(3, None), Some(Leave::Night)));
-        assert!(matches!(pressed(4, None), Some(Leave::Voices)));
-        assert!(pressed(2, None).is_none(), "that one is the delay");
-        assert!(pressed(3, Some(1)).is_none());
+        let pressed = |row, way| comfort(&Info::default(), SubtitleStyle::default(), Menu::AudioSettings, row, way);
+        assert!(matches!(pressed(1, None), Some(Leave::Night)));
+        assert!(matches!(pressed(2, None), Some(Leave::Voices)));
+        assert!(pressed(0, None).is_none(), "that one is the delay");
+        assert!(pressed(1, Some(1)).is_none());
     }
 
     #[test]
