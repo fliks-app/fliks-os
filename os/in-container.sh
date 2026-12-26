@@ -18,10 +18,10 @@ rm -rf "$out"/build/fliks-*
 case ${1:-} in
 # In the container: show-info names files under /repo and /buildroot.
 sbom) mk -s --no-print-directory show-info | /buildroot/utils/generate-cyclonedx ;;
-# All that is not ours, which rarely changes: CI keeps it, and an image then takes minutes.
+# All that is not ours, what ours need included: it rarely changes, CI keeps it, and an image then takes minutes.
 base)
 	# shellcheck disable=SC2046
-	mk $(mk -s --no-print-directory show-targets | tr ' ' '\n' | grep -vE '^(fliks|rootfs)-') host-fakeroot
+	mk $(mk -s --no-print-directory show-targets | tr ' ' '\n' | sed '/^rootfs-/d; s/^fliks-.*/&-depends/') host-fakeroot
 	mk legal-info ;;
 '') mk; echo "image: $out/images/sdcard.img" ;;
 *) mk "$@" ;;
