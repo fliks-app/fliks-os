@@ -7,6 +7,8 @@ import { Note, StatusLine } from "status.slint";
 export component Setup inherits Rectangle {
     in property <string> title;
     in property <string> text;
+    // The logo over the title.
+    in property <bool> logo;
     // Wider where the right side is only a picture.
     in property <length> column: 740px;
     // Where the right side starts, and how wide it is.
@@ -19,6 +21,11 @@ export component Setup inherits Rectangle {
         width: root.column;
         height: self.preferred-height;
         spacing: 20px;
+        if root.logo: HorizontalLayout {
+            alignment: start;
+            padding-bottom: 20px;
+            Image { width: 148px; height: 162px; source: @image-url("../fliks.png"); }
+        }
         // Three lines at most: a network's name can be long.
         Heading { max-height: 234px; font-size: Theme.title; wrap: word-wrap; overflow: elide; vertical-alignment: TextVerticalAlignment.top; text: root.title; }
         if root.text != "": Label { font-size: Theme.lead; wrap: word-wrap; color: Theme.mu; text: root.text; }

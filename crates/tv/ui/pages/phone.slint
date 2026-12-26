@@ -76,7 +76,6 @@ export component PhonePage inherits Rectangle {
             : view == PhoneView.stopped ? PhoneData.reason(PhoneData.error)
             : "";
     }
-    if view == PhoneView.remote: Image { x: Theme.page-margin; y: 84px; width: 74px; height: 81px; source: @image-url("../fliks.png"); }
     if view == PhoneView.remote: VerticalLayout {
         x: Theme.page-margin;
         y: 380px;

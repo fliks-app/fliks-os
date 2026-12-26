@@ -28,8 +28,10 @@ export global ListData {
 
 export component ListPage inherits Rectangle {
     if ListData.setup: setup := Setup {
+        logo: ListData.title == Title.choose-language;
         title: TitleText.of(ListData.title, ListData.name);
-        text: ListData.title == Title.place ? @tr("It holds your films and series")
+        text: ListData.title == Title.choose-language ? @tr("Choose your language")
+            : ListData.title == Title.place ? @tr("It holds your films and series")
             : ListData.title == Title.add-tv-apps ? @tr("Netflix, YouTube… on the Fliks home page")
             : ListData.title == Title.accept-on-tv ? @tr("With the TV’s own remote")
             : ListData.title == Title.pick-tv-apps ? @tr("You can change this in the settings")

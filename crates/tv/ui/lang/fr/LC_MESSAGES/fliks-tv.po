@@ -2007,6 +2007,12 @@ msgstr "Avec un téléphone ou un ordinateur du même réseau"
 msgid "Scan this picture, or open this address:"
 msgstr "Scannez l’image, ou ouvrez cette adresse :"
 
+msgid "Welcome to Fliks"
+msgstr "Bienvenue sur Fliks"
+
+msgid "Choose your language"
+msgstr "Choisissez votre langue"
+
 msgid "How do you want to continue?"
 msgstr "Comment voulez-vous continuer ?"
 
