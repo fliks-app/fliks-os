@@ -1,7 +1,7 @@
 #!/bin/sh
 # Settings of the announcement. The box's name is the one the app gives it by default.
 name=$(sed -n 's/^name=//p' /etc/fliks-device | tr ' ' '-')
-end=$(cat /sys/class/net/eth0/address /sys/class/net/wlan0/address 2>/dev/null | head -n 1 | tr -d ':\n' | tail -c 4 | tr a-f A-F)
+end=$(tr -d '\0' 2>/dev/null < /sys/firmware/devicetree/base/serial-number | tail -c 4 | tr a-f A-F)
 cat > /run/avahi-daemon/conf <<END
 [server]
 host-name=${name:-Fliks}${end:+-$end}

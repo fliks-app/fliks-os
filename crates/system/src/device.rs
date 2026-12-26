@@ -1,16 +1,17 @@
 //! What the image says of the machine it runs on.
 
 const FILE: &str = "/etc/fliks-device";
+/// The board's own number: a network address can be drawn at random, and its port has another name on each board.
+const SERIAL: &str = "/sys/firmware/devicetree/base/serial-number";
 
 /// The product's name, such as "Fliks Box". `None` anywhere but on a device: there, nothing may touch the radios.
 pub fn product() -> Option<String> {
     name(&std::fs::read_to_string(FILE).ok()?)
 }
 
-/// The product's name and the end of a network address, to tell two boxes apart before they are named.
+/// The product's name and the end of the board's number, to tell two boxes apart before they are named.
 pub fn default_name() -> Option<String> {
-    let address = ["eth0", "wlan0"].iter().find_map(|i| std::fs::read_to_string(format!("/sys/class/net/{i}/address")).ok());
-    Some(suffixed(&product()?, &address.unwrap_or_default()))
+    Some(suffixed(&product()?, &std::fs::read_to_string(SERIAL).unwrap_or_default()))
 }
 
 /// The board's model, such as "rpi".
@@ -19,8 +20,8 @@ pub fn model() -> Option<String> {
     file.lines().find_map(|l| l.strip_prefix("model=")).map(|m| m.trim().to_string())
 }
 
-fn suffixed(product: &str, address: &str) -> String {
-    let hex: String = address.chars().filter(char::is_ascii_hexdigit).collect::<String>().to_uppercase();
+fn suffixed(product: &str, serial: &str) -> String {
+    let hex: String = serial.chars().filter(char::is_ascii_hexdigit).collect::<String>().to_uppercase();
     match hex.len().checked_sub(4) {
         Some(at) => format!("{product} {}", &hex[at..]),
         None => product.into(),
@@ -38,7 +39,7 @@ mod tests {
 
     #[test]
     fn two_boxes_do_not_share_a_name() {
-        assert_eq!(suffixed("Fliks Box", "dc:a6:32:01:ab:cd\n"), "Fliks Box ABCD");
+        assert_eq!(suffixed("Fliks Box", "100000000d93abcd\0"), "Fliks Box ABCD");
         assert_eq!(suffixed("Fliks Box", ""), "Fliks Box");
     }
 
