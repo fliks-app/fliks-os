@@ -21,6 +21,17 @@ permissions:
 concurrency:
   group: image-${{ github.ref }}
 
+env:
+  # Of the image that format() puts in {0}.
+  OUT: ~/.cache/fliks-os/buildroot/output-{0}-release
+  KERNEL: |
+    ~/.cache/fliks-os/buildroot/output-{0}-release/pieces/linux.json
+    ~/.cache/fliks-os/buildroot/output-{0}-release/build/linux-[0-9c]*
+    ~/.cache/fliks-os/buildroot/output-{0}-release/per-package/linux/target
+    ~/.cache/fliks-os/buildroot/output-{0}-release/images/Image
+    ~/.cache/fliks-os/buildroot/output-{0}-release/images/*.dtb
+    ~/.cache/fliks-os/buildroot/output-{0}-release/images/bzImage
+
 jobs:
   app:
     name: app (${{ matrix.image }})
@@ -62,9 +73,9 @@ jobs:
           compression-level: 1
           path: app/
 
-  # Everything but our own packages, kept from one run to the next.
+  # Everything but our own packages, kept from one run to the next. The kernel, a third of the work, has its own machine.
   base:
-    name: base (${{ matrix.image }})
+    name: base (${{ matrix.image }}, ${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     strategy:
@@ -72,6 +83,7 @@ jobs:
       matrix:
         # Not released for PCs until one has run it.
         image: ${{ fromJSON(inputs.tag && '["rpi"]' || '["rpi", "x86"]') }}
+        part: [kernel, others]
     outputs:
       rpi: ${{ steps.key.outputs.rpi }}
       x86: ${{ steps.key.outputs.x86 }}
@@ -84,42 +96,52 @@ jobs:
       # Behind the other steps: the space is only needed late in the build.
       - name: Free disk space
         run: sudo nohup rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL > /dev/null 2>&1 &
-      # The packages of the last build. The key only tells when to keep new ones: os/scripts/pieces.py compares
-      # them with this tree, here and in the job below. No rootfs: hashFiles fails on its symlinks.
-      - id: base
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/fliks-os/buildroot/output-${{ matrix.image }}-release
-          key: pieces-${{ matrix.image }}-${{ hashFiles('os/configs/common.fragment', format('os/configs/{0}_defconfig', matrix.image), 'os/board/common/**', format('os/board/{0}/**', matrix.image), '!os/board/*/rootfs/**', '!os/board/*/post-*.sh', '!os/board/*/genimage.cfg*', '!os/board/*/cmdline.txt', 'os/package/*/*.mk', 'os/package/*/Config.in', 'os/package/noto-thai/**', 'os/*.*', '!os/*.md', 'os/Dockerfile', 'os/scripts/*.*', 'scripts/mpv-source.sh') }}
-          restore-keys: pieces-${{ matrix.image }}-
+      # The key only tells when to keep new packages: os/scripts/pieces.py compares those of the last build
+      # with this tree, here and in the job below. No rootfs: hashFiles fails on its symlinks.
       - id: key
         env:
-          KEY: ${{ steps.base.outputs.cache-primary-key }}
-        run: echo "$IMAGE=$KEY" >> "$GITHUB_OUTPUT"
-      - if: steps.base.outputs.cache-hit != 'true'
+          HASH: ${{ hashFiles('os/configs/common.fragment', format('os/configs/{0}_defconfig', matrix.image), 'os/board/common/**', format('os/board/{0}/**', matrix.image), '!os/board/*/rootfs/**', '!os/board/*/post-*.sh', '!os/board/*/genimage.cfg*', '!os/board/*/cmdline.txt', 'os/package/*/*.mk', 'os/package/*/Config.in', 'os/package/noto-thai/**', 'os/*.*', '!os/*.md', 'os/Dockerfile', 'os/scripts/*.*', 'scripts/mpv-source.sh') }}
+        run: echo "$IMAGE=$IMAGE-$HASH" >> "$GITHUB_OUTPUT"
+      - id: others
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ format(env.OUT, matrix.image) }}
+          key: others-${{ steps.key.outputs[matrix.image] }}
+          restore-keys: others-${{ matrix.image }}-
+      # Over the others, for the tools it is built with.
+      - id: kernel
+        if: matrix.part == 'kernel'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ format(env.KERNEL, matrix.image) }}
+          key: kernel-${{ steps.key.outputs[matrix.image] }}
+          restore-keys: kernel-${{ matrix.image }}-
+      - if: steps[matrix.part].outputs.cache-hit != 'true'
         id: ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/fliks-os/buildroot/ccache
-          key: ccache-${{ matrix.image }}-${{ github.run_id }}
-          restore-keys: ccache-${{ matrix.image }}-
+          key: ccache-${{ matrix.part }}-${{ matrix.image }}-${{ github.run_id }}
+          restore-keys: ccache-${{ matrix.part }}-${{ matrix.image }}-
       - name: Base of the system
-        if: steps.base.outputs.cache-hit != 'true'
+        if: steps[matrix.part].outputs.cache-hit != 'true'
+        env:
+          TARGET: ${{ matrix.part == 'kernel' && 'kernel' || 'base-but-kernel' }}
         run: |
           mkdir -p "$HOME/.cache/fliks-os/buildroot/ccache"
           echo 'max_size = 1G' > "$HOME/.cache/fliks-os/buildroot/ccache/ccache.conf"
-          os/build.sh "$IMAGE" release base
-      - if: steps.base.outputs.cache-hit != 'true'
+          os/build.sh "$IMAGE" release "$TARGET"
+      - if: steps[matrix.part].outputs.cache-hit != 'true'
         run: |
           out=$HOME/.cache/fliks-os/buildroot/output-$IMAGE-release
           os/scripts/slim-base.sh "$out"
           # Not released: nobody is owed its sources, and GitHub keeps 10 GB of caches in all.
           [ "$IMAGE" = rpi ] || rm -rf "$out/legal-info/sources"
-      - if: steps.base.outputs.cache-hit != 'true'
+      - if: steps[matrix.part].outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/fliks-os/buildroot/output-${{ matrix.image }}-release
-          key: ${{ steps.base.outputs.cache-primary-key }}
+          path: ${{ format(matrix.part == 'kernel' && env.KERNEL || env.OUT, matrix.image) }}
+          key: ${{ matrix.part }}-${{ steps.key.outputs[matrix.image] }}
       # A failed build keeps what it did.
       - if: always() && steps.ccache.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -136,10 +158,12 @@ jobs:
         with:
           persist-credentials: false
       # Named after its sources and options: a stale one is never booted.
+      - id: kernel
+        run: echo "name=$(os/tests/qemu.sh rpi kernel-name)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/fliks-os/buildroot/qemu/Image-[0-9]*
-          key: qemu-${{ hashFiles('os/tests/qemu.sh', 'os/configs/rpi_defconfig', 'os/board/common/linux-hardening.fragment') }}
+          key: qemu-${{ steps.kernel.outputs.name }}
       - run: os/tests/qemu.sh rpi kernel
       # server.yml starts a server file on this image before signing it.
       - run: cp ~/.cache/fliks-os/buildroot/qemu/Image-[0-9]* fliks-os-rpi-test-kernel
@@ -198,8 +222,13 @@ jobs:
           } >> "$GITHUB_ENV"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/fliks-os/buildroot/output-${{ matrix.image }}-release
-          key: ${{ needs.base.outputs[matrix.image] }}
+          path: ${{ format(env.OUT, matrix.image) }}
+          key: others-${{ needs.base.outputs[matrix.image] }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ format(env.KERNEL, matrix.image) }}
+          key: kernel-${{ needs.base.outputs[matrix.image] }}
           fail-on-cache-miss: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

@@ -44,7 +44,7 @@ out=$cache/output-$device-$variant
 mkdir -p "$out"
 # A first build starts from the packages of the other variant.
 for o in "$cache/output-$device-"*; do
-	[ ! -f "$out/pieces.json" ] && [ -f "$o/pieces.json" ] && [ -z "$(docker ps -q -f "name=^$name-${o##*/output-}$")" ] || continue
+	[ ! -d "$out/pieces" ] && [ -d "$o/pieces" ] && [ -z "$(docker ps -q -f "name=^$name-${o##*/output-}$")" ] || continue
 	echo "starting from ${o##*/}"
 	"$here/scripts/slim-base.sh" "$o" "$out"
 done
@@ -62,5 +62,5 @@ done
 # shellcheck disable=SC2086
 exec docker run --rm --name "$name-$device-$variant" --user "$(id -u):$(id -g)" \
 	-e HOME=/cache/home -e BR2_DL_DIR=/cache/dl -e BR2_CCACHE_DIR=/cache/ccache \
-	-e BR2_JLEVEL="${BR2_JLEVEL:-4}" $env $mounts "$image" \
+	-e BR2_JLEVEL="${BR2_JLEVEL:-$(nproc)}" $env $mounts "$image" \
 	nice -n 19 sh /repo/os/in-container.sh "$@"
