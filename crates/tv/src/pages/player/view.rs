@@ -346,6 +346,12 @@ mod tests {
     }
 
     #[test]
+    fn a_menu_without_settings_shows_none() {
+        assert_eq!(first_shown(0, 0, 0, 0), 0);
+        assert_eq!(first_shown(3, 0, 0, 0), 0, "left scrolled by another menu");
+    }
+
+    #[test]
     fn the_quality_served_is_marked_when_the_kept_one_is_missing() {
         let rungs = [Quality { id: "original".into(), ..Default::default() }, Quality { id: "720p".into(), ..Default::default() }];
         assert_eq!(marked(Some("720p"), Some("original"), &rungs), Some("720p"));
