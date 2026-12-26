@@ -12,19 +12,19 @@ export component Dialog inherits Rectangle {
     // The title asked about stands under the question.
     private property <bool> named: unresume || request || Ui.ask == Ask.dismiss;
     private property <bool> wide: named || Ui.ask == Ask.delete-server || Ui.ask == Ask.reset-server;
-    background: Theme.scrim;
-    opacity: open ? 1 : 0;
-    visible: self.opacity > 0;
-    animate opacity { duration: Motion.quick; easing: Motion.enter; }
-    Rectangle {
+    // The panel fades in a layer of its own size, a weak board has no time for a full-screen one.
+    background: open ? Theme.scrim : Theme.scrim.with-alpha(0);
+    visible: panel.opacity > 0;
+    animate background { duration: root.open ? Motion.base : Motion.quick; easing: root.open ? Motion.enter : Motion.leave; }
+    panel := Rectangle {
         x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
+        y: (parent.height - self.height) / 2 + (root.open ? 0px : Motion.slide);
+        opacity: root.open ? 1 : 0;
+        animate y, opacity { duration: root.open ? Motion.slow : Motion.quick; easing: root.open ? Motion.enter : Motion.leave; }
         width: root.wide ? 920px : 800px;
         height: Ui.ask == Ask.sign-out || Ui.ask == Ask.restart || Ui.ask == Ask.unresume || Ui.ask == Ask.request-film || Ui.ask == Ask.dismiss || Ui.ask == Ask.delete-server ? 300px : 360px;
         border-radius: Theme.radius-field;
         background: Theme.s1;
-        transform-scale: root.open ? 1 : 1 - Motion.depth;
-        animate transform-scale { duration: Motion.base; easing: Motion.enter; }
         Label {
             x: 40px;
             y: Ui.confirm-remove || root.wide ? 44px : 60px;
