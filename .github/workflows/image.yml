@@ -1,4 +1,4 @@
-# The Pi 4 release image, checked by os/tests/release.sh, with Buildroot's licence list. No secret here:
+# The Raspberry Pi release image, checked by os/tests/release.sh, with Buildroot's licence list. No secret here:
 # the image is signed by release.yml. Outside a release it is built with keys made for the run.
 name: Image
 
@@ -93,13 +93,13 @@ jobs:
         run: |
           mkdir -p "$BR/ccache"
           echo 'max_size = 2G' > "$BR/ccache/ccache.conf"
-          os/build.sh pi4 release legal-info
+          os/build.sh rpi release legal-info
       - name: The licence file of the box
         run: |
-          .github/scripts/licenses.py "$FLIKS_VERSION" "$BR/output-pi4-release/legal-info" > "$RUNNER_TEMP/licenses.txt"
+          .github/scripts/licenses.py "$FLIKS_VERSION" "$BR/output-rpi-release/legal-info" > "$RUNNER_TEMP/licenses.txt"
           echo "FLIKS_LICENSES=$RUNNER_TEMP/licenses.txt" >> "$GITHUB_ENV"
       - name: Image
-        run: os/build.sh pi4 release all
+        run: os/build.sh rpi release all
       # A failed build keeps what it downloaded and compiled.
       - if: always() && steps.br.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -110,44 +110,46 @@ jobs:
           key: ${{ steps.br.outputs.cache-primary-key }}
       - name: Package licences
         run: |
-          legal=$BR/output-pi4-release/legal-info
+          legal=$BR/output-rpi-release/legal-info
           mkdir out
-          tar -C "$legal" --exclude=./sources --exclude=./host-sources -czf out/fliks-os-pi4-licenses.tar.gz .
-          tar -C "$legal" -cf out/fliks-os-pi4-sources.tar sources
-          cp "$FLIKS_LICENSES" out/fliks-os-pi4-licenses.txt
+          tar -C "$legal" --exclude=./sources --exclude=./host-sources -czf out/fliks-os-rpi-licenses.tar.gz .
+          tar -C "$legal" -cf out/fliks-os-rpi-sources.tar sources
+          cp "$FLIKS_LICENSES" out/fliks-os-rpi-licenses.txt
           ls -l out
       - name: A bundle can be made from the image
         if: env.TAG == ''
         run: |
-          FLIKS_KEY_PASS='' os/scripts/make-update.sh "$BR/output-pi4-release/images" "$FLIKS_VERSION" \
+          FLIKS_KEY_PASS='' os/scripts/make-update.sh "$BR/output-rpi-release/images" "$FLIKS_VERSION" \
             "$RUNNER_TEMP/keys/update.key" "$RUNNER_TEMP/update.tar" https://example.invalid/update.tar
           ls -l "$RUNNER_TEMP/update.tar"
       - name: No development access in the image
-        run: os/tests/release.sh "$BR/output-pi4-release/images" "$FLIKS_UPDATE_PUBKEY" "$FLIKS_UPDATE_SPARE_PUBKEY"
+        run: os/tests/release.sh "$BR/output-rpi-release/images" "$FLIKS_UPDATE_PUBKEY" "$FLIKS_UPDATE_SPARE_PUBKEY"
       # A generic kernel and emulation: the user space only, not the board.
       - name: It boots in a virtual machine
         run: os/tests/qemu.sh
       - name: Disks and network folders
-        run: os/tests/qemu.sh pi4 storage
+        run: os/tests/qemu.sh rpi storage
       - name: A system on trial that cannot mount its data
-        run: os/tests/qemu.sh pi4 trial-data
+        run: os/tests/qemu.sh rpi trial-data
       - name: Only the disk it started from
-        run: os/tests/qemu.sh pi4 own-disk && os/tests/qemu.sh pi4 own-disk-first
+        run: os/tests/qemu.sh rpi own-disk && os/tests/qemu.sh rpi own-disk-first
+      - name: A bigger card keeps the entry a Pi 3 starts from
+        run: os/tests/hybrid.sh
       - name: Compress the card image
-        run: xz -T0 -c "$BR/output-pi4-release/images/sdcard.img" > out/fliks-os-pi4-sdcard.img.xz
+        run: xz -T0 -c "$BR/output-rpi-release/images/sdcard.img" > out/fliks-os-rpi-sdcard.img.xz
       # server.yml starts a server file on this image before signing it.
-      - run: cp "$BR"/qemu/Image-[0-9]* out/fliks-os-pi4-test-kernel
+      - run: cp "$BR"/qemu/Image-[0-9]* out/fliks-os-rpi-test-kernel
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: images
           retention-days: 7
           compression-level: 1
           path: |
-            ~/.cache/fliks-os/buildroot/output-pi4-release/images/boot-a.vfat
-            ~/.cache/fliks-os/buildroot/output-pi4-release/images/boot-b.vfat
-            ~/.cache/fliks-os/buildroot/output-pi4-release/images/rootfs.squashfs
-            ~/.cache/fliks-os/buildroot/output-pi4-release/images/fliks-device
-            ~/.cache/fliks-os/buildroot/output-pi4-release/images/release
+            ~/.cache/fliks-os/buildroot/output-rpi-release/images/boot-a.vfat
+            ~/.cache/fliks-os/buildroot/output-rpi-release/images/boot-b.vfat
+            ~/.cache/fliks-os/buildroot/output-rpi-release/images/rootfs.squashfs
+            ~/.cache/fliks-os/buildroot/output-rpi-release/images/fliks-device
+            ~/.cache/fliks-os/buildroot/output-rpi-release/images/release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: downloads

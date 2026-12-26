@@ -1,17 +1,18 @@
 #!/bin/sh
 # Boots a release image in QEMU and runs a test in it: qemu.sh [BOARD] [SUITE], where SUITE is
-# guest, storage, hosting, own-disk, own-disk-first or trial-data. Needs a finished release build.
-# storage: tests/storage-guest.sh, with USB disks and a NAS (not on pi3).
-# hosting: tests/hosting-guest.sh, with the server file named by FLIKS_SERVER_FILE (not on pi3).
-# own-disk: tests/own-disk-guest.sh, the card as an SD card and its twin on USB (not on pi3);
+# guest, raspi3b, storage, hosting, own-disk, own-disk-first or trial-data. Needs a finished release build.
+# storage: tests/storage-guest.sh, with USB disks and a NAS.
+# hosting: tests/hosting-guest.sh, with the server file named by FLIKS_SERVER_FILE.
+# own-disk: tests/own-disk-guest.sh, the card as an SD card and its twin on USB;
 # own-disk-first: the same on the partitions of the first cards.
-# trial-data: a system on trial whose /data does not mount restarts without touching it (not on pi3).
-# pi3 boots its own kernel on QEMU's raspi3b, the others a generic one, built from the build's kernel
-# archive or named by QEMU_KERNEL. Not a test of the hardware:
+# trial-data: a system on trial whose /data does not mount restarts without touching it.
+# raspi3b: the guest suite with the image's own kernel on QEMU's Pi 3, the others use a generic one, built from the
+# build's kernel archive or named by QEMU_KERNEL. Not a test of the hardware:
 # no firmware, display, Wi-Fi or Bluetooth here.
 set -eu
 os=$(cd "$(dirname "$0")/.." && pwd)
-board=${1:-pi4} suite=${2:-guest}
+board=${1:-rpi} suite=${2:-guest} machine=virt
+[ "$suite" != raspi3b ] || machine=raspi3b suite=guest
 cache=${BR_CACHE:-$HOME/.cache/fliks-os/buildroot}
 q=$cache/qemu
 images=${IMAGES:-$cache/output-$board-release/images}
@@ -23,9 +24,9 @@ kernel=
 if [ -n "${QEMU_KERNEL:-}" ]; then
 	kernel=Image-given
 	cp "$QEMU_KERNEL" "$q/$kernel"
-elif [ "$board" != pi3 ]; then
+elif [ $machine = virt ]; then
 	# The archive the build under test names, never another one lying around.
-	tarball=$(sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION=.*\/\([^\/"]*\)"$/\1/p' "$cache/output-pi4-release/.config")
+	tarball=$(sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION=.*\/\([^\/"]*\)"$/\1/p' "$cache/output-rpi-release/.config")
 	[ -f "$cache/dl/linux/$tarball" ] || { echo "no kernel archive of this build: $tarball"; exit 1; }
 	kernel=Image-$({ cat "$os/board/common/linux-hardening.fragment"; echo "$options $tarball"; } | cksum | cut -d' ' -f1)
 	find "$q" -maxdepth 1 -name 'Image-[0-9]*' ! -name "$kernel" -delete
@@ -36,7 +37,7 @@ if [ -n "$kernel" ] && [ ! -f "$q/$kernel" ]; then
 		rm -rf /cache/qemu/linux && mkdir -p /cache/qemu/linux
 		tar -xf "/cache/dl/linux/$tarball" -C /cache/qemu/linux --strip-components=1
 		cd /cache/qemu/linux
-		h=/cache/output-pi4-release/host
+		h=/cache/output-rpi-release/host
 		export ARCH=arm64 CROSS_COMPILE=aarch64-linux- PATH=$h/bin:$PATH
 		# The build image has no OpenSSL headers: borrow the ones Buildroot built.
 		make() { command make HOSTCC="gcc -I$h/include -L$h/lib -Wl,-rpath,$h/lib" "$@"; }
@@ -73,15 +74,15 @@ run_cmd() { # guest-side command finding and running the script, then the kernel
 	printf "root=PARTLABEL=rootA rootfstype=squashfs ro rootwait console=$1,115200 loglevel=4 panic=5 ${3:-} systemd.run=\"/bin/sh -c 'sleep 45; %s'\" systemd.run_success_action=poweroff systemd.run_failure_action=poweroff" \
 		"$(printf %s "$2" | base64 -w0 | sed 's/.*/echo & | base64 -d | sh/')"
 }
-if [ "$board" = pi3 ]; then
+if [ $machine = raspi3b ]; then
 	# One SD slot and no virtio: the script sits in the spare partition, which nothing else reads.
 	spare=$(sfdisk -d "$q/disk.img" | sed -n 's/.*start= *\([0-9]*\),.*name="spare".*/\1/p')
 	dd if="$q/guest.sh" of="$q/disk.img" bs=512 seek="$spare" conv=notrunc 2>/dev/null
-	cp "$images/Image" "$q/Image-pi3"  # not Image: that name is the pi4 test's cached kernel
+	cp "$images/Image" "$q/Image-raspi3b"
 	cp "$images/bcm2710-rpi-3-b.dtb" "$q/"
 	# QEMU resets the machine as soon as the watchdog is armed; its PL011 is ttyAMA1 with this DTB.
 	cmd=$(run_cmd ttyAMA1 'tr -d \\000 </dev/disk/by-partlabel/spare >/run/guest.sh; sh /run/guest.sh >/dev/console 2>&1' systemd.watchdog_sec=0)
-	set -- -M raspi3b -kernel /q/Image-pi3 -dtb /q/bcm2710-rpi-3-b.dtb -drive if=sd,file=/q/disk.img,format=raw
+	set -- -M raspi3b -kernel /q/Image-raspi3b -dtb /q/bcm2710-rpi-3-b.dtb -drive if=sd,file=/q/disk.img,format=raw
 else
 	# The guest script is found by its first bytes: virtio disks have no stable order.
 	cmd=$(run_cmd ttyAMA0 'for d in /dev/vd?; do [ "$(head -c6 $d)" = "#guest" ] && tr -d \\000 <$d >/run/guest.sh; done; sh /run/guest.sh >/dev/ttyAMA0 2>&1')
@@ -180,7 +181,7 @@ if [ "$suite" = hosting ]; then
 		-drive if=none,file=/q/updates.img,format=raw,id=d3,readonly=on -device virtio-blk-device,drive=d3 \
 		-device qemu-xhci -drive if=none,id=u0,file=/q/stick.img,format=raw -device usb-storage,drive=u0 \
 		-netdev user,id=n0 -device virtio-net-pci,netdev=n0,romfile=
-elif [ "$board" != pi3 ]; then
+elif [ $machine = virt ]; then
 	set -- "$@" -nic none
 fi
 docker run --rm --name "$name" --user "$(id -u):$(id -g)" -v "$q:/q" ${file:+-v "$file:/server.squashfs:ro"} fliks-os-qemu:trixie \

@@ -1,10 +1,8 @@
 # fliks-os
 
 The system of Fliks devices, built with Buildroot: power on, logo, app. No console, no login, no
-desktop. One device today: `pi4`, the Fliks Box on a Raspberry Pi 4.
-
-A `pi3` board (3B and 3B+) builds with `os/build.sh pi3`. It is not supported: it has never run on
-a real Pi 3.
+desktop. One image today, `rpi`: the Fliks Box on a Raspberry Pi 4 (4B, 400, CM4), and the
+Raspberry Pi 3 (3B, 3B+). The Pi 3 is not supported: the image has never run on a real one.
 
 ## Build
 
@@ -21,31 +19,35 @@ FLIKS_FIND_BINARY=path/to/fliks-find \
 FLIKS_UPDATE_PUBKEY=~/.config/fliks-os/update.pub \
 FLIKS_UPDATE_SPARE_PUBKEY=/media/usb/spare/update.pub \
 FLIKS_VERSION=0.1.0 \
-os/build.sh pi4 release
+os/build.sh rpi release
 ```
 
 - A release build fails without the app, the fetcher, the storage helper, both public keys or an `x.y.z` version.
 - `keygen.sh` asks for a passphrase (`FLIKS_KEY_PASS` gives it; empty means none). Copy each key
   to two places. Either public key in the image accepts a bundle, so a lost key can be replaced.
-- The image is `~/.cache/fliks-os/buildroot/output-pi4-release/images/sdcard.img`.
+- The image is `~/.cache/fliks-os/buildroot/output-rpi-release/images/sdcard.img`.
 - The Licences page is the file `FLIKS_LICENSES` names, made by `.github/scripts/licenses.py`
-  from `os/build.sh pi4 release legal-info`. Without it `os/tests/release.sh` refuses the image.
+  from `os/build.sh rpi release legal-info`. Without it `os/tests/release.sh` refuses the image.
 - Extra arguments are make targets (`linux-menuconfig`, `mpv-dirclean all`, ...).
 - mpv is our fork, pinned in `scripts/mpv-source.sh`; a new pin needs its tarball hash in
   `os/board/common/pins.sh`.
 
 ## Layout of the tree
 
-- `os/board/common/`: root filesystem, services, updater, package patches, `logo.png` (the app's loading page shows
-  the same file); `os/configs/common.fragment`.
-- `os/board/rpi/`: what the Raspberry Pi boards share: kernel settings and patches, partitions,
-  boot script, `cmdline.txt`; `os/configs/rpi.fragment`.
-- `os/board/pi4/`, `os/board/pi3/`: `config.txt`, the board's own kernel settings,
-  `/etc/fliks-device`; `os/configs/<board>_defconfig`.
+An image serves every board that shares a processor type and a way to start: `rpi` is one. It finds out at
+start which board it runs on, and nothing is chosen when the card is written.
 
-A new device provides `configs/<name>_defconfig` and `board/<name>/` with its `/etc/fliks-device`
-(`model=`, `name=`). One that is no Raspberry Pi also needs its own `pins.sh`, image script,
-`/usr/libexec/fliks-boot` and patches.
+- `os/board/common/`, `os/configs/common.fragment`: what every image has: root filesystem, services, updater,
+  package patches, kernel settings, `logo.png` (the app's loading page shows the same file).
+- `os/board/<image>/`, `os/configs/<image>_defconfig`: processor, kernel, partitions, image script, boot slots
+  (`/usr/libexec/fliks-boot`), `/etc/fliks-device` (`model=`, `name=`), and its own `pins.sh` and patches if any.
+- `os/board/<image>/linux/`: `family.fragment` for all its boards, then one file per board.
+
+To add a board to `rpi`: its kernel settings in `linux/<board>.fragment`, that file and its device tree in
+`rpi_defconfig`, its part of `config.txt` (`[pi3]`, `[pi4]`). What the app does differently comes from the
+hardware it finds (`crates/tv/src/system/abilities.rs`), never from a list of models.
+
+A board with another processor type or another way to start needs an image of its own.
 
 The build stops when something a kernel fragment turns off (`=n`) ends up on: a recipe of Buildroot may turn it
 back on, as systemd's did with user namespaces.
@@ -63,7 +65,7 @@ sudo dd if=sdcard.img of=/dev/sdX bs=4M oflag=direct conv=fsync status=progress
 SSH with a key, root only, no password. Kernel log on the serial pins (115200).
 
 ```sh
-FLIKS_SSH_KEY=~/.ssh/id_ed25519.pub FLIKS_APP_BINARY=... os/build.sh pi4 dev
+FLIKS_SSH_KEY=~/.ssh/id_ed25519.pub FLIKS_APP_BINARY=... os/build.sh rpi dev
 ```
 
 It trusts a development key only (`FLIKS_UPDATE_PUBKEY`, optional). Without `FLIKS_APP_BINARY`
@@ -321,20 +323,22 @@ for `os.fliks.media`. The spare key never goes to GitHub.
 
 ## Tests
 
-Both take a board, `pi4` by default.
+Both take an image, `rpi` by default.
 
 - `os/tests/update.sh`: updater rules, with files standing in for partitions.
-- `os/tests/qemu.sh`: after a release build. `pi4` runs its user space with a generic kernel. `pi3`
-  boots its own kernel on QEMU's `raspi3b`, and does not finish yet: it stops in the update check.
-- `FLIKS_SERVER_FILE=server.squashfs os/tests/qemu.sh pi4 hosting`: the box's own server, a real one: first
+- `os/tests/qemu.sh`: after a release build, its user space with a generic kernel.
+- `os/tests/qemu.sh rpi raspi3b`: the same with the image's own kernel on QEMU's Pi 3. It does not finish yet: it
+  stops in the update check.
+- `FLIKS_SERVER_FILE=server.squashfs os/tests/qemu.sh rpi hosting`: the box's own server, a real one: first
   start, open ports, what it can read, killed, off and on, updated, and back from a version that changed its
   database before it failed. Half an hour. Needs squashfs-tools.
 - `os/tests/server-update.sh`: the same installer with a scripted server.
-- `os/tests/qemu.sh pi4 own-disk`, `own-disk-first`: an SD card and its twin on USB; update, erase and
+- `os/tests/qemu.sh rpi own-disk`, `own-disk-first`: an SD card and its twin on USB; update, erase and
   a damaged `/data` stay on the card.
-- `os/tests/qemu.sh pi4 storage`: disks unplugged while they are read, wrong password, a NAS that goes silent.
-- `os/tests/qemu.sh pi4 trial-data`: a system on trial whose `/data` does not mount restarts and writes nothing.
-- `os/tests/hybrid.sh`: growing `/data` keeps a Pi 3 image's MBR entry (after a release build).
+- `os/tests/qemu.sh rpi storage`: disks unplugged while they are read, wrong password, a NAS that goes silent.
+- `os/tests/qemu.sh rpi trial-data`: a system on trial whose `/data` does not mount restarts and writes nothing.
+- `os/tests/hybrid.sh`: the MBR lists the three partitions a Pi starts from, and growing `/data` keeps it (after a
+  release build).
 - `os/tests/media/make-clips.sh`: short clips in many formats (ffmpeg), in `~/.cache/fliks-os/media/bench`.
 - `os/tests/media/bench-server.sh up [name=folder ...]` then `down`: a throwaway Fliks with those clips
   and other folders, read only. User `bench`, password in `admin-password` beside the clips.
@@ -346,7 +350,7 @@ Both take a board, `pi4` by default.
 ## Not proven on a real Pi 3
 
 The whole start chain. Raspberry Pi documents GPT for USB drives only, and users report that a
-Pi 3 needs an MBR entry for the first partition: the `pi3` image has one (a hybrid table), which
+Pi 3 needs an MBR entry for the first partition: the image has one (a hybrid table), which
 growing `/data` keeps (`os/tests/hybrid.sh`). Try first:
 
 1. Does it start?
@@ -360,6 +364,7 @@ Seen on a Pi 4 with the dev image, Ethernet and a 3440x1440 monitor: boot to the
 grown, updates written to each slot in turn and kept, Fire TV remote paired and back after a
 restart, H.264 1080p. The rest was not tried:
 
+0. The Pi 4 starts from the hybrid table: it was only seen with a plain GPT.
 1. On a TV: no text, no rainbow square, both HDMI ports. Time it from power-on.
 2. The logo stays put when the app takes over, on a 1080p and on a 4K screen.
 3. HEVC 4K HDR10 with `drmprime-overlay`, sound over HDMI, on both ports.

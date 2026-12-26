@@ -3,7 +3,7 @@
 # Needs sh, bash, openssl, gzip and coreutils.
 set -eu
 os=$(cd "$(dirname "$0")/.." && pwd)
-board=${1:-pi4} # update.sh [BOARD]
+board=${1:-rpi} # update.sh [BOARD]
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/etc/fliks" "$t/parts" "$t/dt" "$t/images" "$t/bin"

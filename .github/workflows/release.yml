@@ -61,15 +61,15 @@ jobs:
           [ -n "$KEY" ] || { echo "::error::no UPDATE_SIGNING_KEY in the release environment"; exit 1; }
           (umask 077; printf '%s\n' "$KEY" > "$RUNNER_TEMP/update.key")
           mkdir signed
-          name=fliks-os-pi4-$TAG.tar
+          name=fliks-os-rpi-$TAG.tar
           FLIKS_MIN_SERVER=$(cat os/min-server) os/scripts/make-update.sh images "${TAG#v}" "$RUNNER_TEMP/update.key" "signed/$name" \
             "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$name"
           rm "$RUNNER_TEMP/update.key"
           tar -C signed -xf "signed/$name" manifest manifest.sig
           # A wrong secret must fail here, not on every box.
           openssl dgst -sha256 -verify os/keys/update.pub -signature signed/manifest.sig signed/manifest
-          mv signed/manifest signed/pi4.manifest
-          mv signed/manifest.sig signed/pi4.manifest.sig
+          mv signed/manifest signed/rpi.manifest
+          mv signed/manifest.sig signed/rpi.manifest.sig
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed

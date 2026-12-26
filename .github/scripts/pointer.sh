@@ -3,7 +3,7 @@
 # server-vX.Y.Z is the box's own server, with its channels beside those of the system.
 # The site is the gh-pages branch; only the manifest and its signature move.
 set -eu
-channel=$1 tag=$2 model=pi4 version=${2#v}
+channel=$1 tag=$2 model=rpi version=${2#v}
 case $tag in server-v*) model=server-arm64 version=${tag#server-v} ;; esac
 die() { echo "pointer: $*" >&2; exit 1; }
 case $channel in beta | stable) ;; *) die "channel: beta or stable" ;; esac
@@ -29,7 +29,7 @@ else
 fi
 site=$t/site
 # A box checks with the keys of its own image: those of the system the channel gives now must accept this.
-now=$(sed -n 's/^version=//p' "$site/v1/pi4/$channel/manifest" 2>/dev/null) || now=
+now=$(sed -n 's/^version=//p' "$site/v1/rpi/$channel/manifest" 2>/dev/null) || now=
 if [ -n "$now" ] && [ "$tag" != "v$now" ] && [ "${FLIKS_REMOVED:-}" != "v$now" ]; then
 	keys=$t/live
 	mkdir "$keys"

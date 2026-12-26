@@ -26,12 +26,12 @@ chmod +x "$t/bin/gh"
 release() { # tag, signing key [model]; its image ships the keys of $ships
 	mkdir -p "$t/releases/$1/keys"
 	cp "${ships:-$t/keys}"/*.pub "$t/releases/$1/keys/"
-	m=$t/releases/$1/${3:-pi4}.manifest
-	printf 'format=1\nmodel=%s\nversion=%s\n' "${3:-pi4}" "${1##*v}" > "$m"
+	m=$t/releases/$1/${3:-rpi}.manifest
+	printf 'format=1\nmodel=%s\nversion=%s\n' "${3:-rpi}" "${1##*v}" > "$m"
 	openssl dgst -sha256 -sign "$t/$2.key" -out "$m.sig" "$m"
 }
 point() { PATH=$t/bin:$PATH RELEASES=$t/releases FLIKS_KEYS=${tree:-$t/keys} PAGES_REMOTE=$t/site.git "$here/pointer.sh" "$@" 2>&1; }
-at() { git -C "$t/site.git" show "gh-pages:v1/${2:-pi4}/$1/manifest" | sed -n 's/^version=//p'; }
+at() { git -C "$t/site.git" show "gh-pages:v1/${2:-rpi}/$1/manifest" | sed -n 's/^version=//p'; }
 fails=0
 ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
 
@@ -53,7 +53,7 @@ release server-v7.9.0 update server-arm64
 point beta server-v7.9.0 >/dev/null
 ok "a server has its own channel" '[ "$(at beta server-arm64)" = 7.9.0 ] && [ "$(at beta)" = 1.1.0 ]'
 release server-v7.9.1 update server-arm64
-sed -i s/server-arm64/pi4/ "$t/releases/server-v7.9.1/server-arm64.manifest"
+sed -i s/server-arm64/rpi/ "$t/releases/server-v7.9.1/server-arm64.manifest"
 openssl dgst -sha256 -sign "$t/update.key" -out "$t/releases/server-v7.9.1/server-arm64.manifest.sig" "$t/releases/server-v7.9.1/server-arm64.manifest"
 ok "a system published as a server is refused" '! point beta server-v7.9.1 >/dev/null && [ "$(at beta server-arm64)" = 7.9.0 ]'
 

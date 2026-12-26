@@ -1,0 +1,7 @@
+# HDMI's I2C, needed to show the screen early
+CONFIG_I2C_BCM2835=y
+
+# Ethernet is on USB: the 3B's chip, then the 3B+'s
+CONFIG_USB_USBNET=m
+CONFIG_USB_NET_SMSC95XX=m
+CONFIG_USB_LAN78XX=m
