@@ -6,7 +6,7 @@
 # own-disk: tests/own-disk-guest.sh, the card as an SD card and its twin on USB;
 # own-disk-first: the same on the partitions of the first cards.
 # trial-data: a system on trial whose /data does not mount restarts without touching it.
-# kernel: only builds the generic kernel of the other suites.
+# kernel: only builds the generic kernel of the other suites; kernel-name: the name it has in the cache.
 # raspi3b: the guest suite with the image's own kernel on QEMU's Pi 3, the others use a generic one, built from the
 # build's kernel archive or named by QEMU_KERNEL. Not a test of the hardware:
 # no firmware, display, Wi-Fi or Bluetooth here.
@@ -29,6 +29,7 @@ elif [ $machine = virt ]; then
 	# The archive the build under test names, never another one lying around.
 	tarball=$(sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION=.*\/\([^\/"]*\)"$/\1/p' "$os/configs/rpi_defconfig")
 	kernel=Image-$({ cat "$os/board/common/linux-hardening.fragment"; echo "$options $tarball"; } | cksum | cut -d' ' -f1)
+	[ "$suite" != kernel-name ] || { echo "$kernel"; exit 0; }
 	find "$q" -maxdepth 1 -name 'Image-[0-9]*' ! -name "$kernel" -delete
 fi
 if [ -n "$kernel" ] && [ ! -f "$q/$kernel" ]; then

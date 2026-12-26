@@ -102,10 +102,12 @@ jobs:
         with:
           persist-credentials: false
       # Named after its sources and options: a stale one is never booted.
+      - id: kernel
+        run: echo "name=$(os/tests/qemu.sh rpi kernel-name)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/fliks-os/buildroot/qemu/Image-[0-9]*
-          key: qemu-${{ hashFiles('os/tests/qemu.sh', 'os/configs/rpi_defconfig', 'os/board/common/linux-hardening.fragment') }}
+          key: qemu-${{ steps.kernel.outputs.name }}
       - run: os/tests/qemu.sh rpi kernel
       # server.yml starts a server file on this image before signing it.
       - run: cp ~/.cache/fliks-os/buildroot/qemu/Image-[0-9]* fliks-os-rpi-test-kernel
