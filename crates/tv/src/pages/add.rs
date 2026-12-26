@@ -145,7 +145,12 @@ impl AddPage {
             None => self.found.iter().map(|d| Item::Device(d.address.clone())).collect(),
             Some(_) => Vec::new(),
         };
+        let on_first = self.cursor.current() == self.cursor.list().first();
         self.cursor.set(items, self.button().map(Item::Button).into_iter().collect());
+        // Else those that arrive above push the focus down, and themselves off the screen.
+        if let Some(first) = self.cursor.list().first().filter(|_| on_first).cloned() {
+            self.cursor.focus(&first);
+        }
     }
 
     fn start(&mut self, device: Device, cx: &mut Cx) {
@@ -297,9 +302,8 @@ mod tests {
         assert_eq!(note(&state(Some(true)), Note::None, true), Note::NoDevice);
     }
 
-    #[test]
-    fn what_the_page_is_for_comes_before_the_neighbours() {
-        let device = |(name, kind): (&str, Kind)| Device {
+    fn device(name: &str, kind: Kind) -> Device {
+        Device {
             address: name.into(),
             name: name.into(),
             kind,
@@ -309,16 +313,38 @@ mod tests {
             ready: false,
             seen: true,
             near: false,
-        };
+        }
+    }
+
+    #[test]
+    fn what_the_page_is_for_comes_before_the_neighbours() {
         let sorted = |headset| {
-            let kinds =
-                [("lamp", Kind::Other), ("tv", Kind::Headphones), ("bulb", Kind::Other), ("pad", Kind::Gamepad), ("remote", Kind::Remote)];
-            let mut found = kinds.map(device);
+            let mut found = [
+                device("lamp", Kind::Other),
+                device("tv", Kind::Headphones),
+                device("bulb", Kind::Other),
+                device("pad", Kind::Gamepad),
+                device("remote", Kind::Remote),
+            ];
             wanted_first(&mut found, headset);
             found.map(|d| d.name)
         };
         assert_eq!(sorted(false), ["pad", "remote", "tv", "lamp", "bulb"]);
         assert_eq!(sorted(true), ["tv", "pad", "remote", "lamp", "bulb"]);
+    }
+
+    #[test]
+    fn the_focus_stays_on_top_until_it_is_moved() {
+        let mut page = AddPage::new();
+        let find = |page: &mut AddPage, name, kind| {
+            page.found.insert(0, device(name, kind));
+            page.buttons();
+            page.cursor.current().cloned()
+        };
+        assert_eq!(find(&mut page, "lamp", Kind::Other), Some(Item::Device("lamp".into())));
+        assert_eq!(find(&mut page, "tv", Kind::Headphones), Some(Item::Device("tv".into())));
+        assert!(page.cursor.press(Key::Down));
+        assert_eq!(find(&mut page, "remote", Kind::Remote), Some(Item::Device("lamp".into())));
     }
 
     #[test]
