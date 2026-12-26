@@ -1,14 +1,24 @@
 #!/usr/bin/env python3
-"""The one licence file of a box: licenses.py VERSION [LEGAL_INFO_DIR]. Needs cargo-about."""
+"""The one licence file of a box: licenses.py VERSION [LEGAL_INFO_DIR [RUST_FILE]]. Needs cargo-about.
+licenses.py rust > RUST_FILE: the slow part, that needs nothing else."""
 import csv, hashlib, pathlib, subprocess, sys
 
 version = sys.argv[1]
 legal = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else None
 repo = pathlib.Path(__file__).resolve().parents[2]
-about = subprocess.run(
-    ["cargo", "about", "generate", "--workspace", "--locked", "--fail",
-     "-c", ".github/about.toml", ".github/about.hbs"],
-    cwd=repo, check=True, stdout=subprocess.PIPE, text=True).stdout
+
+
+def rust():
+    return subprocess.run(
+        ["cargo", "about", "generate", "--workspace", "--locked", "--fail",
+         "-c", ".github/about.toml", ".github/about.hbs"],
+        cwd=repo, check=True, stdout=subprocess.PIPE, text=True).stdout
+
+
+if version == "rust":
+    print(rust(), end="")
+    sys.exit()
+about = pathlib.Path(sys.argv[3]).read_text() if len(sys.argv) > 3 else rust()
 
 rows = list(csv.DictReader((legal / "manifest.csv").open())) if legal else []
 toolchain = next((r["VERSION"] for r in rows if r["PACKAGE"] == "toolchain-external-bootlin"), "")
