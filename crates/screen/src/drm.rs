@@ -6,10 +6,10 @@ use std::fs::{File, OpenOptions};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
 use std::path::{Path, PathBuf};
 
-use drm::Device as _;
-use drm::buffer::{Buffer as _, DrmFourcc, DrmModifier, Handle, PlanarBuffer};
+use drm::buffer::{Buffer, DrmFourcc, DrmModifier, Handle, PlanarBuffer};
 use drm::control::dumbbuffer::DumbBuffer;
 use drm::control::{Device as _, Event, FbCmd2Flags, ResourceHandle, connector, crtc, framebuffer, plane};
+use drm::{Device as _, DriverCapability};
 
 use crate::backdrop::Pixels;
 use crate::edid;
@@ -329,10 +329,10 @@ pub struct Picture {
     framebuffer: framebuffer::Handle,
 }
 
-/// The crate's own way to add a framebuffer for a dumb buffer only takes the BGR order.
-struct Rgb<'a>(&'a DumbBuffer);
+/// A buffer of one plane without modifier: the crate has no way of its own that takes any colour order.
+struct Plain<'a, B>(&'a B);
 
-impl PlanarBuffer for Rgb<'_> {
+impl<B: Buffer> PlanarBuffer for Plain<'_, B> {
     fn size(&self) -> (u32, u32) {
         self.0.size()
     }
@@ -369,9 +369,11 @@ struct Link {
     crtc: crtc::Handle,
     connector_properties: Properties,
     crtc_properties: Properties,
-    /// From the lowest to the highest: the two of the backdrop, then the UI's.
-    overlays: [Plane; 3],
-    /// The bottom plane, which mpv puts the video on.
+    /// The UI's: the highest of three overlays, or the primary when the GPU draws everything on one plane.
+    ui: Plane,
+    /// The two of the backdrop, the lowest first; none on one plane.
+    backdrop: Option<[Plane; 2]>,
+    /// The bottom plane, which mpv puts the video on when the UI has its own.
     primary: plane::Handle,
     /// Every plane our CRTC can use, to switch off what the console left.
     planes: Vec<Plane>,
@@ -427,8 +429,16 @@ impl Link {
             planes.push(Plane { handle, properties });
         }
 
+        let primary = primary.ok_or_else(|| error("no primary plane"))?;
+        // No decoder of a PC gives mpv a picture that a plane takes.
+        let layers = <[Plane; 3]>::try_from(overlays).ok().filter(|_| cfg!(not(target_arch = "x86_64")));
+        let (ui, backdrop) = match layers {
+            Some([lower, upper, ui]) => (ui, Some([lower, upper])),
+            None => (Plane { handle: primary, properties: card.properties(primary)? }, None),
+        };
+
         let modes = if plugged_in(connector) { left(&usable(connector), refused) } else { Vec::new() };
-        let colour = card.colour(connector.handle(), primary.ok_or_else(|| error("no primary plane"))?);
+        let colour = card.colour(connector.handle(), primary);
         let described = card.property(connector.handle(), "EDID").and_then(|(blob, _)| card.get_property_blob(blob).ok());
         let described = described.filter(|_| plugged_in(connector));
         let tv = described.as_deref().and_then(identity);
@@ -439,8 +449,9 @@ impl Link {
             crtc,
             connector_properties: card.properties(connector.handle())?,
             crtc_properties: card.properties(crtc)?,
-            overlays: overlays.try_into().map_err(|_| error("not three overlay planes with ARGB8888 and a settable zpos"))?,
-            primary: primary.ok_or_else(|| error("no primary plane"))?,
+            ui,
+            backdrop,
+            primary,
             planes,
             hdmi: (connector.interface() == connector::Interface::HDMIA).then(|| connector.interface_id()),
             modes,
@@ -450,6 +461,16 @@ impl Link {
             mode: raw_mode.as_ref().map_or(last, mode_of),
             tv,
         })
+    }
+
+    /// The size the UI is drawn at. A primary plane may not scale: on one plane it is the mode's.
+    fn ui_size(&self, lines: u32) -> (u32, u32) {
+        if self.backdrop.is_some() { ui_size(&self.mode, lines) } else { (self.mode.width, self.mode.height) }
+    }
+
+    /// The format of the UI's picture: see-through over other planes only, which not every primary plane takes.
+    fn format(&self) -> gbm::Format {
+        if self.backdrop.is_some() { gbm::Format::Argb8888 } else { gbm::Format::Xrgb8888 }
     }
 }
 
@@ -497,9 +518,8 @@ fn left<T: Copy + PartialEq>(offered: &[T], refused: &[T]) -> Vec<T> {
     if left.is_empty() { offered.to_vec() } else { left }
 }
 
-fn surface(gbm: &gbm::Device<std::os::fd::OwnedFd>, (width, height): (u32, u32)) -> Result<gbm::Surface<()>> {
-    gbm.create_surface(width, height, gbm::Format::Argb8888, gbm::BufferObjectFlags::SCANOUT | gbm::BufferObjectFlags::RENDERING)
-        .context("GBM surface")
+fn surface(gbm: &gbm::Device<std::os::fd::OwnedFd>, format: gbm::Format, (width, height): (u32, u32)) -> Result<gbm::Surface<()>> {
+    gbm.create_surface(width, height, format, gbm::BufferObjectFlags::SCANOUT | gbm::BufferObjectFlags::RENDERING).context("GBM surface")
 }
 
 impl Output {
@@ -528,10 +548,10 @@ impl Output {
 
         let connector = pick(&connectors, |_| false, plugged_in).ok_or_else(|| error("no connector"))?;
         let link = Link::new(&card, connector, &[], Wanted::default(), Mode::NONE)?;
-        let ui_size = ui_size(&link.mode, ui_lines);
+        let ui_size = link.ui_size(ui_lines);
 
         let gbm = gbm::Device::new(card.as_fd().try_clone_to_owned().context("duplicating the DRM fd")?).context("GBM device")?;
-        let surface = surface(&gbm, ui_size)?;
+        let surface = surface(&gbm, link.format(), ui_size)?;
         Ok(Self {
             card,
             link,
@@ -554,6 +574,15 @@ impl Output {
 
     pub fn plugged(&self) -> bool {
         self.link.raw_mode.is_some()
+    }
+
+    /// The film, the backdrop and the UI each have a plane; else the GPU draws them all on one.
+    pub fn layered(&self) -> bool {
+        self.link.backdrop.is_some()
+    }
+
+    pub fn format(&self) -> gbm::Format {
+        self.link.format()
     }
 
     pub fn crtc(&self) -> u32 {
@@ -683,13 +712,13 @@ impl Output {
 
     /// The size the UI should now be drawn at, when a new screen has another shape.
     pub fn new_ui_size(&self) -> Option<(u32, u32)> {
-        Some(ui_size(&self.link.mode, self.ui_lines)).filter(|&size| size != self.ui_size)
+        Some(self.link.ui_size(self.ui_lines)).filter(|&size| size != self.ui_size)
     }
 
     /// Replaces the UI's buffers; the EGL surface over the old ones must be gone.
     pub fn resize(&mut self, size: (u32, u32)) -> Result<()> {
         self.drop_buffers();
-        self.surface = Some(surface(&self.gbm, size)?);
+        self.surface = Some(surface(&self.gbm, self.format(), size)?);
         self.ui_size = size;
         Ok(())
     }
@@ -716,8 +745,11 @@ impl Output {
         // SAFETY: called exactly once after each `eglSwapBuffers`.
         let buffer = unsafe { self.surface().lock_front_buffer() }.context("locking the front buffer")?;
         let framebuffer = self.framebuffer(&buffer)?;
-        self.fill(&request, 2, framebuffer, self.ui_size, 0.0)?;
-        if video_off && let Some(video) = self.link.planes.iter().find(|p| p.handle == self.link.primary) {
+        self.fill(&request, &self.link.ui, self.layered().then_some(3), framebuffer, self.ui_size, 0.0)?;
+        if video_off
+            && self.layered()
+            && let Some(video) = self.link.planes.iter().find(|p| p.handle == self.link.primary)
+        {
             request.set(video.handle, &video.properties, "FB_ID", 0)?;
             request.set(video.handle, &video.properties, "CRTC_ID", 0)?;
         }
@@ -726,13 +758,21 @@ impl Output {
 
     /// Names the screen in a frame that may move nothing: the kernel refuses a flip that names none.
     pub fn keep_ui(&self, request: &Request) -> Result<()> {
-        let ui = &self.link.overlays[2];
+        let ui = &self.link.ui;
         request.set(ui.handle, &ui.properties, "CRTC_ID", self.crtc().into())
     }
 
     /// Puts a framebuffer on one of our planes, over the whole screen; `zoom` cuts its edges off.
-    fn fill(&self, request: &Request, overlay: usize, framebuffer: framebuffer::Handle, size: (u32, u32), zoom: f64) -> Result<()> {
-        let plane = &self.link.overlays[overlay];
+    /// `depth` is for overlays: the primary is at 0.
+    fn fill(
+        &self,
+        request: &Request,
+        plane: &Plane,
+        depth: Option<u64>,
+        framebuffer: framebuffer::Handle,
+        size: (u32, u32),
+        zoom: f64,
+    ) -> Result<()> {
         // Source sizes are in 16.16 fixed point.
         let part = |side: u32| (f64::from(side) / (1.0 + zoom) * 65536.0) as u64;
         let edge = |side: u32| ((u64::from(side) << 16) - part(side)) / 2;
@@ -747,12 +787,10 @@ impl Output {
             ("CRTC_Y", 0),
             ("CRTC_W", self.link.mode.width.into()),
             ("CRTC_H", self.link.mode.height.into()),
-            // The primary is at 0.
-            ("zpos", overlay as u64 + 1),
         ] {
             request.set(plane.handle, &plane.properties, name, value)?;
         }
-        Ok(())
+        depth.map_or(Ok(()), |depth| request.set(plane.handle, &plane.properties, "zpos", depth))
     }
 
     /// Copies pixels where the display can read them.
@@ -767,7 +805,7 @@ impl Output {
                 to[..row].copy_from_slice(from);
             }
         }
-        let framebuffer = self.card.add_planar_framebuffer(&Rgb(&buffer), FbCmd2Flags::empty()).context("framebuffer for a picture")?;
+        let framebuffer = self.card.add_planar_framebuffer(&Plain(&buffer), FbCmd2Flags::empty()).context("framebuffer for a picture")?;
         Ok(Picture { buffer, framebuffer })
     }
 
@@ -776,16 +814,16 @@ impl Output {
         let _ = self.card.destroy_dumb_buffer(picture.buffer);
     }
 
-    /// Puts a picture on the backdrop's plane `overlay`, 0 or 1, or empties it.
-    pub fn place(&self, request: &Request, overlay: usize, picture: Option<&Picture>, alpha: f64, zoom: f64) -> Result<()> {
-        let plane = &self.link.overlays[overlay];
+    /// Puts a picture on the backdrop's plane `layer`, 0 or 1, or empties it.
+    pub fn place(&self, request: &Request, layer: usize, picture: Option<&Picture>, alpha: f64, zoom: f64) -> Result<()> {
+        let Some(plane) = self.link.backdrop.as_ref().map(|planes| &planes[layer]) else { return Ok(()) };
         // Its pixels are SDR and go to the display as they are: nothing shows rather than wrong colours.
         let Some(picture) = picture.filter(|_| self.signal().is_none()) else {
             request.set(plane.handle, &plane.properties, "FB_ID", 0)?;
             return request.set(plane.handle, &plane.properties, "CRTC_ID", 0);
         };
         request.set(plane.handle, &plane.properties, "alpha", (alpha * 65535.0) as u64)?;
-        self.fill(request, overlay, picture.framebuffer, picture.buffer.size(), zoom)
+        self.fill(request, plane, Some(layer as u64 + 1), picture.framebuffer, picture.buffer.size(), zoom)
     }
 
     /// Whether the display would take this change, asked without making it.
@@ -851,11 +889,13 @@ impl Output {
         if let Some(&framebuffer) = self.framebuffers.get(&key) {
             return Ok(framebuffer);
         }
-        let flags = match PlanarBuffer::modifier(buffer) {
-            Some(m) if m != drm::buffer::DrmModifier::Invalid => FbCmd2Flags::MODIFIERS,
-            _ => FbCmd2Flags::empty(),
-        };
-        let framebuffer = self.card.add_planar_framebuffer(buffer, flags).context("framebuffer for the UI")?;
+        // Old Radeon cards and virtual ones refuse modifiers, and find the layout by themselves.
+        let takes = self.card.get_driver_capability(DriverCapability::AddFB2Modifiers).is_ok_and(|on| on == 1);
+        let framebuffer = match PlanarBuffer::modifier(buffer) {
+            Some(m) if m != DrmModifier::Invalid && takes => self.card.add_planar_framebuffer(buffer, FbCmd2Flags::MODIFIERS),
+            _ => self.card.add_planar_framebuffer(&Plain(buffer), FbCmd2Flags::empty()),
+        }
+        .context("framebuffer for the UI")?;
         self.framebuffers.insert(key, framebuffer);
         Ok(framebuffer)
     }
@@ -890,7 +930,8 @@ impl Output {
     pub fn leftovers_off(&self, request: &Request) -> Result<()> {
         for plane in &self.link.planes {
             let ours = self.card.get_plane(plane.handle).context("DRM plane")?.crtc() == Some(self.link.crtc);
-            if ours && self.link.overlays.iter().all(|o| o.handle != plane.handle) {
+            let kept = self.link.backdrop.iter().flatten().chain([&self.link.ui]).any(|p| p.handle == plane.handle);
+            if ours && !kept {
                 request.set(plane.handle, &plane.properties, "FB_ID", 0)?;
                 request.set(plane.handle, &plane.properties, "CRTC_ID", 0)?;
             }

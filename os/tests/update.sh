@@ -471,6 +471,8 @@ part 8:4 data; ok "the same names on a second disk" '[ "$out" = /dev/sda7 ]'
 part 179:4 extra; ok "absent here, there on another disk" '[ $code != 0 ] && echo "$out" | grep -q "no single"'
 part 9:3 data; ok "there twice" '[ $code != 0 ] && echo "$out" | grep -q "no single"'
 part 7:4 data; ok "/ on a USB disk: nothing is its own" '[ $code != 0 ] && echo "$out" | grep -q "not on the card"'
+echo disk=any > "$t/pc-fliks-device"; mkdir "$t/pc"; mv "$t/pc-fliks-device" "$t/pc/fliks-device"
+export FLIKS_ETC="$t/pc"; part 7:4 data; ok "/ on a USB disk of a PC" '[ "$out" = /dev/sdc7 ]'; export FLIKS_ETC="$t/etc"
 # As read on a real Pi 4: boot-mode 1, partition 3, tryboot 0, / 179:5.
 reset; dt partition 3
 boot() {

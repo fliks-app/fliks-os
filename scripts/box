@@ -176,7 +176,7 @@ built() { echo "$("$repo/scripts/cross-cache.sh" target)/aarch64-unknown-linux-g
 build() {
     local profile=$1 flags=$2
     shift 2
-    PROFILE=$profile RUSTFLAGS=$flags $(command -v fliks-heavy || true) "$repo/scripts/build-pi.sh" "$@"
+    PROFILE=$profile RUSTFLAGS=$flags $(command -v fliks-heavy || true) "$repo/scripts/build-app.sh" "$@"
 }
 
 press() {

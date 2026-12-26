@@ -31,18 +31,20 @@ impl Egl {
         let display = unsafe { api.get_display(output.gbm.as_raw() as *mut c_void) }.ok_or_else(|| error("no EGL display"))?;
         api.initialize(display).context("EGL initialise")?;
         api.bind_api(egl::OPENGL_ES_API).context("EGL bind GLES")?;
+        let format = output.format();
+        let alpha = if format == gbm::Format::Argb8888 { 8 } else { 0 };
         #[rustfmt::skip]
         let wanted = [
             egl::SURFACE_TYPE, egl::WINDOW_BIT, egl::RENDERABLE_TYPE, egl::OPENGL_ES2_BIT,
-            egl::RED_SIZE, 8, egl::GREEN_SIZE, 8, egl::BLUE_SIZE, 8, egl::ALPHA_SIZE, 8, egl::STENCIL_SIZE, 8,
+            egl::RED_SIZE, 8, egl::GREEN_SIZE, 8, egl::BLUE_SIZE, 8, egl::ALPHA_SIZE, alpha, egl::STENCIL_SIZE, 8,
             egl::NONE,
         ];
         let mut configs = Vec::with_capacity(64);
         api.choose_config(display, &wanted, &mut configs).context("EGL configs")?;
         let config = configs
             .into_iter()
-            .find(|&c| api.get_config_attrib(display, c, egl::NATIVE_VISUAL_ID) == Ok(gbm::Format::Argb8888 as i32))
-            .ok_or_else(|| error("no EGL config for ARGB8888 with a stencil"))?;
+            .find(|&c| api.get_config_attrib(display, c, egl::NATIVE_VISUAL_ID) == Ok(format as i32))
+            .ok_or_else(|| error(format!("no EGL config for {format:?} with a stencil")))?;
         // ES 3, else 2: VideoCore IV stops at 2.
         let context_of = |version| api.create_context(display, config, None, &[egl::CONTEXT_CLIENT_VERSION, version, egl::NONE]);
         let context = context_of(3).or_else(|_| context_of(2)).context("OpenGL ES context")?;

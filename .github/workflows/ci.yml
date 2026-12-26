@@ -18,7 +18,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
-  RUSTUP_TOOLCHAIN: '1.100' # the version of scripts/pi.Dockerfile
+  RUSTUP_TOOLCHAIN: '1.100' # the version of scripts/app.Dockerfile
 
 jobs:
   commitlint:
@@ -149,9 +149,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/fliks-os/cross
-          key: cross-${{ hashFiles('Cargo.lock', 'scripts/pi.Dockerfile') }}
-          restore-keys: cross-
-      - run: scripts/build-pi.sh
+          key: cross-aarch64-${{ hashFiles('Cargo.lock', 'scripts/app.Dockerfile') }}
+          restore-keys: cross-aarch64-
+      - run: scripts/build-app.sh
       - run: scripts/check-release-app.sh "$(scripts/cross-cache.sh target)/aarch64-unknown-linux-gnu/release/fliks-tv"
       - if: github.event_name == 'push' && steps.cross.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -204,6 +204,7 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends squashfs-tools mtools dosfstools
       - run: scripts/tests/box.sh
       - run: os/tests/update.sh
+      - run: os/tests/grub-slots.sh
       - run: os/tests/server-update.sh
       - run: os/tests/reset.sh
       - run: os/tests/usb.sh

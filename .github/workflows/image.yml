@@ -1,4 +1,4 @@
-# The Raspberry Pi release image, checked by os/tests/release.sh, with Buildroot's licence list. No secret here:
+# The release images, one for the Raspberry Pi and one for PCs, checked by os/tests/release.sh, with Buildroot's licence list. No secret here:
 # the image is signed by release.yml. Outside a release it is built with keys made for the run.
 name: Image
 
@@ -23,10 +23,18 @@ concurrency:
 
 jobs:
   image:
+    name: image (${{ matrix.image }})
     runs-on: ubuntu-24.04
     timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        # Not released for PCs until one has run it.
+        image: ${{ fromJSON(inputs.tag && '["rpi"]' || '["rpi", "x86"]') }}
     env:
       TAG: ${{ inputs.tag }}
+      IMAGE: ${{ matrix.image }}
+      BOX_ARCH: ${{ matrix.image == 'x86' && 'x86_64' || 'aarch64' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,18 +70,27 @@ jobs:
             echo "FLIKS_UPDATE_SPARE_PUBKEY=$keys/update-spare.pub"
             echo "BR=$HOME/.cache/fliks-os/buildroot"
           } >> "$GITHUB_ENV"
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Saved by ci.yml, for the Raspberry Pi only.
+      - if: matrix.image == 'rpi'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/fliks-os/cross
-          key: cross-${{ hashFiles('Cargo.lock', 'scripts/pi.Dockerfile') }}
-          restore-keys: cross-
+          key: cross-aarch64-${{ hashFiles('Cargo.lock', 'scripts/app.Dockerfile') }}
+          restore-keys: cross-aarch64-
+      # The app of a PC is only built here.
+      - if: matrix.image == 'x86'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/fliks-os/cross
+          key: cross-x86_64-${{ hashFiles('Cargo.lock', 'scripts/app.Dockerfile') }}
+          restore-keys: cross-x86_64-
       # All that is not ours, built: an hour and a half, only when one of these files changes.
       # No rootfs: hashFiles fails on its symlinks, which only resolve on the box.
       - id: base
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/fliks-os/buildroot/output-rpi-release
-          key: base-rpi-${{ hashFiles('os/configs/common.fragment', 'os/configs/rpi_defconfig', 'os/board/**', '!os/board/*/rootfs/**', '!os/board/*/post-*.sh', '!os/board/*/genimage.cfg*', '!os/board/*/cmdline.txt', 'os/package/*/*.mk', 'os/package/*/Config.in', 'os/package/noto-thai/**', 'os/*.*', '!os/*.md', '!os/build.sh', 'os/Dockerfile', 'os/scripts/slim-base.sh', 'scripts/mpv-source.sh') }}
+          path: ~/.cache/fliks-os/buildroot/output-${{ matrix.image }}-release
+          key: base-${{ matrix.image }}-${{ hashFiles('os/configs/common.fragment', format('os/configs/{0}_defconfig', matrix.image), 'os/board/common/**', format('os/board/{0}/**', matrix.image), '!os/board/*/rootfs/**', '!os/board/*/post-*.sh', '!os/board/*/genimage.cfg*', '!os/board/*/cmdline.txt', 'os/package/*/*.mk', 'os/package/*/Config.in', 'os/package/noto-thai/**', 'os/*.*', '!os/*.md', '!os/build.sh', 'os/Dockerfile', 'os/scripts/slim-base.sh', 'scripts/mpv-source.sh') }}
       - if: steps.base.outputs.cache-hit != 'true'
         id: br
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -81,20 +98,22 @@ jobs:
           path: |
             ~/.cache/fliks-os/buildroot/dl
             ~/.cache/fliks-os/buildroot/ccache
-          key: buildroot-${{ github.run_id }}
-          restore-keys: buildroot-
+          key: buildroot-${{ matrix.image }}-${{ github.run_id }}
+          restore-keys: buildroot-${{ matrix.image }}-
       - name: Base of the system
         if: steps.base.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$BR/ccache"
           echo 'max_size = 1G' > "$BR/ccache/ccache.conf"
-          os/build.sh rpi release base
-          os/scripts/slim-base.sh "$BR/output-rpi-release"
+          os/build.sh "$IMAGE" release base
+          os/scripts/slim-base.sh "$BR/output-$IMAGE-release"
+          # Not released: nobody is owed its sources, and GitHub keeps 10 GB of caches in all.
+          [ "$IMAGE" = rpi ] || rm -rf "$BR/output-$IMAGE-release/legal-info/sources"
           rm -rf "$BR/dl"
       - if: steps.base.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/fliks-os/buildroot/output-rpi-release
+          path: ~/.cache/fliks-os/buildroot/output-${{ matrix.image }}-release
           key: ${{ steps.base.outputs.cache-primary-key }}
       # A failed build keeps what it did.
       - if: always() && steps.br.outcome == 'success'
@@ -105,7 +124,8 @@ jobs:
             ~/.cache/fliks-os/buildroot/ccache
           key: ${{ steps.br.outputs.cache-primary-key }}
       # The test kernel is named after its sources and options: a stale one is never booted.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - if: matrix.image == 'rpi'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/fliks-os/buildroot/qemu/Image-[0-9]*
           key: qemu-${{ hashFiles('os/tests/qemu.sh', 'os/configs/**', 'os/board/common/linux-hardening.fragment') }}
@@ -114,10 +134,10 @@ jobs:
           tool: cargo-about@0.9.3
       - name: App, and the licence file of the box
         run: |
-          .github/scripts/licenses.py "$FLIKS_VERSION" "$BR/output-rpi-release/legal-info" > "$RUNNER_TEMP/licenses.txt" & licenses=$!
-          scripts/build-pi.sh
+          .github/scripts/licenses.py "$FLIKS_VERSION" "$BR/output-$IMAGE-release/legal-info" > "$RUNNER_TEMP/licenses.txt" & licenses=$!
+          scripts/build-app.sh
           wait $licenses
-          bin=$(scripts/cross-cache.sh target)/aarch64-unknown-linux-gnu/release
+          bin=$(scripts/cross-cache.sh target)/$BOX_ARCH-unknown-linux-gnu/release
           {
             echo "FLIKS_LICENSES=$RUNNER_TEMP/licenses.txt"
             echo "FLIKS_APP_BINARY=$bin/fliks-tv"
@@ -126,24 +146,25 @@ jobs:
             echo "FLIKS_FIND_BINARY=$bin/fliks-find"
           } >> "$GITHUB_ENV"
       - name: Image
-        run: os/build.sh rpi release all
+        run: os/build.sh "$IMAGE" release all
       - name: Package licences
         run: |
-          legal=$BR/output-rpi-release/legal-info
+          legal=$BR/output-$IMAGE-release/legal-info
           mkdir out
-          tar -C "$legal" --exclude=./sources --exclude=./host-sources -czf out/fliks-os-rpi-licenses.tar.gz .
-          tar -C "$legal" -cf out/fliks-os-rpi-sources.tar sources
-          cp "$FLIKS_LICENSES" out/fliks-os-rpi-licenses.txt
+          tar -C "$legal" --exclude=./sources --exclude=./host-sources -czf "out/fliks-os-$IMAGE-licenses.tar.gz" .
+          [ ! -d "$legal/sources" ] || tar -C "$legal" -cf "out/fliks-os-$IMAGE-sources.tar" sources
+          cp "$FLIKS_LICENSES" "out/fliks-os-$IMAGE-licenses.txt"
           ls -l out
       - name: A bundle can be made from the image
         if: env.TAG == ''
         run: |
-          FLIKS_KEY_PASS='' os/scripts/make-update.sh "$BR/output-rpi-release/images" "$FLIKS_VERSION" \
+          FLIKS_KEY_PASS='' os/scripts/make-update.sh "$BR/output-$IMAGE-release/images" "$FLIKS_VERSION" \
             "$RUNNER_TEMP/keys/update.key" "$RUNNER_TEMP/update.tar" https://example.invalid/update.tar
           ls -l "$RUNNER_TEMP/update.tar"
       - name: No development access in the image
-        run: os/tests/release.sh "$BR/output-rpi-release/images" "$FLIKS_UPDATE_PUBKEY" "$FLIKS_UPDATE_SPARE_PUBKEY"
+        run: os/tests/release.sh "$BR/output-$IMAGE-release/images" "$FLIKS_UPDATE_PUBKEY" "$FLIKS_UPDATE_SPARE_PUBKEY"
       - name: Kernel of the virtual machine
+        if: matrix.image == 'rpi'
         run: |
           mkdir -p "$BR/dl/linux"
           ln -f "$BR"/output-rpi-release/legal-info/sources/linux-*/*.tar.gz "$BR/dl/linux/"
@@ -151,31 +172,34 @@ jobs:
       - name: What the boot tests need
         run: |
           mkdir card
-          ln "$BR"/output-rpi-release/images/{sdcard.img,select.vfat,cmdline-a.txt} "$BR"/qemu/Image-* card/
+          ln "$BR/output-$IMAGE-release/images/sdcard.img" card/
+          # A PC starts by itself in the machine; the Raspberry Pi's firmware is not in it.
+          [ "$IMAGE" = x86 ] || ln "$BR/output-$IMAGE-release/images/"{select.vfat,cmdline-a.txt} "$BR"/qemu/Image-* card/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: card
+          name: card-${{ matrix.image }}
           retention-days: 1
           compression-level: 1
           path: card/
       - name: Compress the card image
-        run: xz -T0 -c "$BR/output-rpi-release/images/sdcard.img" > out/fliks-os-rpi-sdcard.img.xz
+        run: xz -T0 -c "$BR/output-$IMAGE-release/images/sdcard.img" > "out/fliks-os-$IMAGE-sdcard.img.xz"
       # server.yml starts a server file on this image before signing it.
-      - run: cp "$BR"/qemu/Image-[0-9]* out/fliks-os-rpi-test-kernel
+      - if: matrix.image == 'rpi'
+        run: cp "$BR"/qemu/Image-[0-9]* out/fliks-os-rpi-test-kernel
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: images
+          name: ${{ matrix.image == 'rpi' && 'images' || format('images-{0}', matrix.image) }}
           retention-days: 7
           compression-level: 1
           path: |
-            ~/.cache/fliks-os/buildroot/output-rpi-release/images/boot-a.vfat
-            ~/.cache/fliks-os/buildroot/output-rpi-release/images/boot-b.vfat
-            ~/.cache/fliks-os/buildroot/output-rpi-release/images/rootfs.squashfs
-            ~/.cache/fliks-os/buildroot/output-rpi-release/images/fliks-device
-            ~/.cache/fliks-os/buildroot/output-rpi-release/images/release
+            ~/.cache/fliks-os/buildroot/output-${{ matrix.image }}-release/images/boot-a.vfat
+            ~/.cache/fliks-os/buildroot/output-${{ matrix.image }}-release/images/boot-b.vfat
+            ~/.cache/fliks-os/buildroot/output-${{ matrix.image }}-release/images/rootfs.squashfs
+            ~/.cache/fliks-os/buildroot/output-${{ matrix.image }}-release/images/fliks-device
+            ~/.cache/fliks-os/buildroot/output-${{ matrix.image }}-release/images/release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: downloads
+          name: ${{ matrix.image == 'rpi' && 'downloads' || format('downloads-{0}', matrix.image) }}
           retention-days: 7
           compression-level: 0
           path: out/
@@ -199,7 +223,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: '{card,images}'
+          pattern: '{card-rpi,images}'
           path: images
           merge-multiple: true
       - if: matrix.suite == 'hybrid'
@@ -209,3 +233,29 @@ jobs:
           SUITE: ${{ matrix.suite }}
         run: |
           QEMU_KERNEL=$(echo "$IMAGES"/Image-*) os/tests/qemu.sh rpi "$SUITE"
+
+  # Its own GRUB, kernel and app, then a system on trial: reset, broken, kept.
+  boot-x86:
+    needs: image
+    if: ${{ !inputs.tag }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: card-x86
+          path: images
+      - run: |
+          sudo chmod 666 /dev/kvm
+          os/tests/pc.sh "$PWD/images"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pc-screen
+          retention-days: 7
+          path: |
+            ~/.cache/fliks-os/buildroot/qemu/pc.png
+            ~/.cache/fliks-os/buildroot/qemu/pc.log
