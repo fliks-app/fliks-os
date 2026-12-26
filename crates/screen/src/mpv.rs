@@ -441,6 +441,8 @@ pub(crate) struct Planes {
     pub connector: u32,
     pub request: *mut *mut c_void,
     pub size: (u32, u32),
+    /// Where VA-API decodes.
+    pub gpu: Option<c_int>,
 }
 
 const FRAMEBUFFER_BINDING: u32 = 0x8CA6;
@@ -490,7 +492,7 @@ impl Render {
             crtc_id: p.crtc as c_int,
             connector_id: p.connector as c_int,
             request: p.request,
-            render_fd: -1,
+            render_fd: p.gpu.unwrap_or(-1),
         });
         let mut size = planes.as_ref().map(|p| SurfaceSize { width: p.size.0 as c_int, height: p.size.1 as c_int });
         let mut params = vec![

@@ -233,7 +233,7 @@ pub fn start(
             let _ = sound.send(display.hdmi.filter(|_| display.plugged));
         });
     }
-    window.global::<Ui>().set_backdrop_below(app.cx.screen.is_some());
+    window.global::<Ui>().set_backdrop_below(app.cx.screen.as_ref().is_some_and(fliks_screen::Screen::layered));
     app.behind(None);
     window.global::<Ui>().set_visit(app.visit.clone().into());
     app.start_clock();
@@ -1298,10 +1298,11 @@ impl App {
         }
     }
 
-    /// On the box, what the display shows behind the pages: a picture or the plain background.
-    fn behind(&self, picture: Option<slint::Image>) {
-        let Some(screen) = &self.cx.screen else { return };
+    /// What the display shows behind the pages, a picture or the plain background; false when the UI draws it.
+    fn behind(&self, picture: Option<slint::Image>) -> bool {
+        let Some(screen) = self.cx.screen.as_ref().filter(|s| s.layered()) else { return false };
         screen.set_backdrop(picture.and_then(|p| p.to_rgba8()).unwrap_or_else(crate::images::plain));
+        true
     }
 
     /// What goes behind the page: it changes as soon as another page is on its way.
@@ -1323,8 +1324,7 @@ impl App {
             return;
         }
         let Some(image) = self.cx.images.get(spec.clone()) else { return };
-        if self.cx.screen.is_some() {
-            self.behind(Some(image));
+        if self.behind(Some(image.clone())) {
             self.backdrop.spec = Some(spec);
             return;
         }

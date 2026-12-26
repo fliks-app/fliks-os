@@ -606,7 +606,7 @@ def play(args):
     print(f"{len(queue)} titles to play, {sum((t[0], t[1]) not in stands for t in queue)} of a new combination, {len(rows)} done")
     # Built before the box is taken: `box run` then only has to copy it.
     heavy = shutil.which("fliks-heavy")
-    subprocess.run([*([heavy] if heavy else []), str(BOX.parent / "build-pi.sh"), "-p", "fliks-tv", "--features", "dev"],
+    subprocess.run([*([heavy] if heavy else []), str(BOX.parent / "build-app.sh"), "-p", "fliks-tv", "--features", "dev"],
                    env=os.environ | {"PROFILE": "measure"}, check=True)
     link = []
     # A stop or a hang-up goes through the `finally` that gives the box back.

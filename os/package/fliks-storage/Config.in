@@ -2,5 +2,5 @@ config BR2_PACKAGE_FLIKS_STORAGE
 	bool "fliks-storage"
 	default y
 	help
-	  Mounts USB disks and network folders for the box's own server, and finds them, from the aarch64
+	  Mounts USB disks and network folders for the box's own server, and finds them, from the
 	  binaries named by FLIKS_STORAGE_BINARY and FLIKS_FIND_BINARY.

@@ -1,0 +1,52 @@
+#!/bin/sh
+# PC boot slots (GRUB, its grubenv): booted | default | on-trial | set-default SLOT | try-once SLOT
+# on-trial: 0 yes, 1 no, 2 cannot tell.
+set -eu
+fpart=${FLIKS_PART:-/usr/libexec/fliks-part}
+cmdline=${FLIKS_CMDLINE:-/proc/cmdline}
+sys=${FLIKS_SYS:-/sys}
+reboot=${FLIKS_REBOOT:-systemctl reboot}
+
+die() { echo "fliks-boot: $*" >&2; exit 1; }
+# What GRUB says of this start on the kernel's command line.
+said() { tr ' ' '\n' < "$cmdline" | sed -n "s/^fliks\.$1=//p" | tail -n 1; }
+slot() { case $1 in a | b) echo "$1" ;; *) die "unknown slot '$1'" ;; esac; }
+env_at() { grep -abo -m1 '^fliks_slot=[ab]$' "$select" | cut -d: -f1; }
+booted() {
+	"$fpart" select >/dev/null || die "/ is not on the box's disk"
+	# Every disk written with one image has the same identifiers: the kernel may have taken / from the other.
+	id=$(tr ' ' '\n' < "$cmdline" | sed -n 's/^root=//p')
+	[ "$(cat "$sys"/class/block/*/uevent 2>/dev/null | grep -cixF "$id")" -lt 2 ] || die "two disks hold this system"
+	slot "$(said slot)"
+}
+default() {
+	select=$("$fpart" select) || return 1
+	at=$(env_at)
+	[ -n "$at" ] || die "grubenv not found"
+	slot "$(dd if="$select" bs=1 skip="$((at + 11))" count=1 2>/dev/null)"
+}
+# Same length whatever it says, in the first sector of the file: one in-place write, no filesystem metadata touched.
+write() {
+	select=$("$fpart" select)
+	at=$(env_at)
+	[ -n "$at" ] || die "grubenv not found"
+	printf 'fliks_slot=%s\nfliks_try=%s\n' "$1" "$2" | dd of="$select" bs=1 seek="$at" conv=notrunc,fsync 2>/dev/null
+}
+
+case ${1:-} in
+booted) booted ;;
+default) default ;;
+on-trial)
+	[ "$(said trial)" = 1 ] || exit 1
+	now=$(booted) && kept=$(default) || exit 2
+	[ "$now" != "$kept" ] ;;
+set-default)
+	to=$(slot "${2:-}")
+	write "$to" - ;;
+try-once)
+	to=$(slot "${2:-}")
+	kept=$(default)
+	write "$kept" "$to"
+	$reboot ;;
+*) die "usage: fliks-boot booted|default|on-trial|set-default|try-once" ;;
+esac

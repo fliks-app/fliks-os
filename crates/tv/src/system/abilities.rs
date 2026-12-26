@@ -66,7 +66,9 @@ impl Abilities {
     pub fn of_box() -> Self {
         let file = fs::read_to_string("/etc/fliks-device").unwrap_or_default();
         let board = fs::read_to_string("/proc/device-tree/compatible").unwrap_or_default();
-        Self::from(&file, &board, memory_mib(), has_hevc_decoder()).overridden()
+        // ponytail: taken for granted on a PC; an old one with no HEVC decoder drops images in 4K. Ask VA-API if that matters.
+        let pc = cfg!(target_arch = "x86_64");
+        Self { h264_4k: pc, ..Self::from(&file, &board, memory_mib(), pc || has_hevc_decoder()) }.overridden()
     }
 
     /// `FLIKS_TV_DEVICE`, "key=value;...", wins over the file: one board plays another for measures.

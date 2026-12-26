@@ -241,20 +241,31 @@ impl Video {
             ("demuxer-lavf-o", &net),
             ("stream-lavf-o", &net),
         ];
-        if screen.is_some() {
+        if screen.as_ref().is_some_and(Screen::layered) {
             options.extend([
                 ("hwdec", "drm,v4l2m2m"),
                 ("gpu-hwdec-interop", "drmprime-overlay"),
                 ("drm-drmprime-video-plane", "primary"),
                 // mpv calls every Dolby Vision picture PQ; the plane shows its base layer, HLG on an iPhone.
                 ("vf", "format:dolbyvision=no"),
+            ]);
+        } else if screen.is_some() {
+            options.extend([
+                ("hwdec", "vaapi,vaapi-copy"),
+                ("gpu-hwdec-interop", "vaapi"),
+                // The GPU also brings HDR down to SDR, which the simple way of drawing cannot.
+                ("gpu-dumb-mode", "auto"),
+            ]);
+        } else {
+            options.push(("hwdec", "auto-safe"));
+        }
+        if screen.is_some() {
+            options.extend([
                 ("gpu-shader-cache", "no"),
                 // mpv's default keeps 200 MiB of stream.
                 ("demuxer-max-bytes", demuxer.0),
                 ("demuxer-max-back-bytes", demuxer.1),
             ]);
-        } else {
-            options.push(("hwdec", "auto-safe"));
         }
         #[cfg(feature = "dev")]
         let socket = std::env::var("FLIKS_TV_MPV_SOCKET").ok();
@@ -306,10 +317,10 @@ impl Video {
     /// Leaves a film for good: the screen's rate goes back at once, and nothing waits for mpv.
     pub fn close(&mut self) {
         self.release();
-        if self.screen.is_some() || !self.surface.active.get() {
+        if self.layered() || !self.surface.active.get() {
             return self.halt();
         }
-        // A window draws the film itself: it stays, paused, under the page as it arrives.
+        // The film is drawn with the UI: it stays, paused, under the page as it arrives.
         self.pause(true);
         self.forget();
         let (mpv, surface) = (self.mpv.clone(), self.surface.clone());
@@ -487,6 +498,10 @@ impl Video {
         (self.mpv.ask("hwdec-current")? == "v4l2m2m").then_some(())?;
         let number = |name| self.mpv.ask(name)?.parse::<f64>().ok();
         Some(number("video-params/w")? * number("video-params/h")? * number("container-fps")?)
+    }
+
+    fn layered(&self) -> bool {
+        self.screen.as_ref().is_some_and(Screen::layered)
     }
 
     pub fn on_box(&self) -> bool {
@@ -791,7 +806,7 @@ impl Player for Video {
                     let number = |name| self.mpv.ask(name).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
                     let size = (number("video-params/w") as u32, number("video-params/h") as u32);
                     let turn = turn(number("video-params/rotate"), size);
-                    if let Some(screen) = self.screen.as_ref().filter(|_| turn != Turn::Plane) {
+                    if let Some(screen) = self.screen.as_ref().filter(|s| s.layered() && turn != Turn::Plane) {
                         if turn == Turn::Never {
                             self.mpv.command(&["stop"]);
                             (self.current, self.ready) = (false, false);

@@ -11,15 +11,15 @@ about = subprocess.run(
     cwd=repo, check=True, stdout=subprocess.PIPE, text=True).stdout
 
 rows = list(csv.DictReader((legal / "manifest.csv").open())) if legal else []
-toolchain = next((r["VERSION"] for r in rows if r["PACKAGE"] == "toolchain-external-bootlin"), "")
+toolchain = next((r["SOURCE ARCHIVE"] for r in rows if r["PACKAGE"] == "toolchain-external-bootlin"), "")
 
 print(f"""Fliks Box {version}
 
 This device runs free software. The licence texts are below.
 Sources of this version: https://github.com/fliks-app/fliks-os/releases/tag/v{version}
-C library and compiler runtime: Bootlin toolchain aarch64 glibc bleeding-edge {toolchain}
+C library and compiler runtime: Bootlin toolchain {toolchain}
 Their sources: https://toolchains.bootlin.com/downloads/releases/sources/
-The Raspberry Pi and Wi-Fi firmware are not free software; their terms are below.
+The firmware of the chips is not free software; its terms are below.
 
 === Fliks TV (AGPL-3.0) ===
 """)

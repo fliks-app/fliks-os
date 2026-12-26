@@ -1,8 +1,11 @@
 # fliks-os
 
 The system of Fliks devices, built with Buildroot: power on, logo, app. No console, no login, no
-desktop. One image today, `rpi`: the Fliks Box on a Raspberry Pi 4 (4B, 400, CM4), and the
-Raspberry Pi 3 (3B, 3B+). The Pi 3 is not supported: the image has never run on a real one.
+desktop. Two images:
+
+- `rpi`: the Fliks Box on a Raspberry Pi 4 (4B, 400, CM4), and the Raspberry Pi 3 (3B, 3B+). The Pi 3 is
+  not supported: the image has never run on a real one.
+- `x86`: 64-bit PCs that start with UEFI, Intel or AMD. Not released: it has only run in a virtual machine.
 
 ## Build
 
@@ -36,7 +39,7 @@ os/build.sh rpi release
 
 ## Layout of the tree
 
-An image serves every board that shares a processor type and a way to start: `rpi` is one. It finds out at
+An image serves every board that shares a processor type and a way to start. It finds out at
 start which board it runs on, and nothing is chosen when the card is written.
 
 - `os/board/common/`, `os/configs/common.fragment`: what every image has: root filesystem, services, updater,
@@ -49,7 +52,14 @@ To add a board to `rpi`: its kernel settings in `linux/<board>.fragment`, that f
 `rpi_defconfig`, its part of `config.txt` (`[pi3]`, `[pi4]`). What the app does differently comes from the
 hardware it finds (`crates/tv/src/system/abilities.rs`), never from a list of models.
 
-A board with another processor type or another way to start needs an image of its own.
+To add a maker's machines to `x86`: a kernel file in `linux/`, its drivers and firmware in `x86_defconfig`.
+
+A board with another processor type or another way to start needs an image of its own: a `_defconfig` and a
+folder with the files above. The updater, the services and the app stay the same: `fliks-boot` is all they
+know of the way it starts. Without three planes of its own for the film, the backdrop and the UI, the app has
+the GPU draw them on one (`Screen::layered`).
+
+`BOX_ARCH=x86_64 scripts/build-app.sh` builds the app for `x86`; without it, for `rpi`.
 
 The build stops when something a kernel fragment turns off (`=n`) ends up on: a recipe of Buildroot may turn it
 back on, as systemd's did with user namespaces.
@@ -61,6 +71,9 @@ Check the device name twice, then:
 ```sh
 sudo dd if=sdcard.img of=/dev/sdX bs=4M oflag=direct conv=fsync status=progress
 ```
+
+On a PC: write it to a USB disk or stick and start from it, or to the internal disk from another system, which
+erases that disk. Secure Boot must be off: GRUB is not signed.
 
 ## Dev variant
 
@@ -88,12 +101,19 @@ Never give a dev image to anyone.
 | 6 | spare | empty, 64 MB |
 | 7 | data | ext4, grown to the card at first boot |
 
+On `x86`: `select` (32 MB) is the EFI partition, with GRUB and its `grubenv`, which names the slot; bootA and
+bootB hold the kernel and its options, `args.cfg`; rootA and rootB have 1 GB each.
+
 These sizes never change once a box has left.
 
 The box only touches the disk it started from: the kernel names the root by its number on the card
 (`/dev/mmcblk0p4` or `p5`), and `/usr/libexec/fliks-part NAME` finds the others on the disk that
 holds `/`. A USB disk with the same names is left alone, and if `/` is on a USB or NVMe disk, or the
 kernel did not come from the card, the box neither updates nor confirms.
+
+A PC may start from any disk, USB included (`disk=any` in `/etc/fliks-device`). GRUB names the root by the
+identifier of its partition, which is the same on every disk written with one image: with two of them in a PC,
+it neither updates nor confirms.
 
 `/data` holds the session (`fliks/`), networks (`nm/`), Bluetooth pairings, the last known time
 and downloaded updates. It is repaired at boot. If it cannot be, it is left as it is: the box runs
@@ -339,6 +359,9 @@ Both take an image, `rpi` by default.
   a damaged `/data` stay on the card.
 - `os/tests/qemu.sh rpi storage`: disks unplugged while they are read, wrong password, a NAS that goes silent.
 - `os/tests/qemu.sh rpi trial-data`: a system on trial whose `/data` does not mount restarts and writes nothing.
+- `os/tests/pc.sh`: the `x86` image started by its own GRUB and kernel, the app's first page on screen, then a
+  system on trial: reset, broken, kept. A minute or two with KVM.
+- `os/tests/grub-slots.sh`: the boot slots of a PC, with a file standing in for the partition.
 - `os/tests/hybrid.sh`: the MBR lists the three partitions a Pi starts from, and growing `/data` keeps it (after a
   release build).
 - `os/tests/media/make-clips.sh`: short clips in many formats (ffmpeg), in `~/.cache/fliks-os/media/bench`.
@@ -359,6 +382,12 @@ growing `/data` keeps (`os/tests/hybrid.sh`). Try first:
 2. After an update whose app never starts, does it come back to the old system?
 
 Then Ethernet, sound, video decoding, display, Wi-Fi, Bluetooth and CEC.
+
+## Not proven on a real PC
+
+Everything but the start, the updates' slots and the app's pages, which a virtual machine showed. Try first:
+films in H.264 and HEVC up to 4K (VA-API), HDMI sound and its compressed formats, Wi-Fi, Bluetooth. No CEC: a
+PC's HDMI does not carry it. HDR films are shown in SDR.
 
 ## To check on the real board
 

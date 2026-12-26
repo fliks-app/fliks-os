@@ -76,6 +76,6 @@ find "$t/lib/modules" -name modules.dep -size +0 | grep -q . || { echo "modules.
 
 # Every library named by a binary must be in the image (the app is built elsewhere).
 have=$(find "$t/usr/lib" "$t/lib" -name '*.so*' -printf '%f\n' | sort -u)
-missing=$(find "$t/usr/bin" "$t/usr/sbin" "$t/usr/lib" "$t/usr/libexec" -type f -exec "${TARGET_READELF:-$HOST_DIR/bin/aarch64-linux-readelf}" -d {} + 2>/dev/null |
+missing=$(find "$t/usr/bin" "$t/usr/sbin" "$t/usr/lib" "$t/usr/libexec" -type f -exec "${TARGET_READELF:-readelf}" -d {} + 2>/dev/null |
 	sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | sort -u | grep -vxF "$have" || true)
 [ -z "$missing" ] || { echo "missing libraries: $missing" >&2; exit 1; }

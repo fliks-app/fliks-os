@@ -5,8 +5,9 @@ sys=${FLIKS_SYS:-/sys}
 root=$(awk '$5 == "/" { d = $3 } END { print d }' "${FLIKS_MOUNTS:-/proc/self/mountinfo}")
 part=$(readlink -f "$sys/dev/block/$root") || part=
 [ -e "$part/partition" ] || { echo "fliks-part: / is not on a partition" >&2; exit 1; }
-# A USB or NVMe disk is never the box's own, whatever root= says.
-case $part in */usb[0-9]* | */nvme*) echo "fliks-part: / is not on the card" >&2; exit 1 ;; esac
+# A box with a card slot never owns a USB or NVMe disk, whatever root= says; a PC (disk=any) starts from any.
+grep -qsx disk=any "${FLIKS_ETC:-/etc}/fliks-device" ||
+	case $part in */usb[0-9]* | */nvme*) echo "fliks-part: / is not on the card" >&2; exit 1 ;; esac
 found=$(grep -lxF "PARTNAME=$1" "${part%/*}"/*/uevent) || found=
 [ "$(printf '%s' "$found" | grep -c .)" = 1 ] || { echo "fliks-part: no single '$1' on ${part%/*}" >&2; exit 1; }
 found=${found%/uevent}
