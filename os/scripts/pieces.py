@@ -9,8 +9,8 @@ BR, OS = pathlib.Path("/buildroot"), pathlib.Path("/repo/os")
 STATE = out / "pieces.json"
 # What only the assembly of the image reads: the rest of the configuration counts for every package.
 LATE = re.compile(r"BR2_(PACKAGE_|LINUX_KERNEL|ROOTFS_|SYSTEM_|DEFCONFIG|TARGET_(ROOTFS|GENERIC|GRUB2|ENABLE_ROOT|TZ|LOCALTIME))")
-# Files a package puts in images/, a folder all share.
-IMAGES = {"linux": ["Image", "bzImage", "*.dtb"], "rpi-firmware": ["rpi-firmware"], "grub2": ["efi-part"]}
+# Files a package puts in images/, a folder all share. The image takes linux-firmware from its root file system only.
+IMAGES = {"linux": ["Image", "bzImage", "*.dtb"], "rpi-firmware": ["rpi-firmware"], "grub2": ["efi-part"], "linux-firmware": []}
 
 
 def ours(name):
