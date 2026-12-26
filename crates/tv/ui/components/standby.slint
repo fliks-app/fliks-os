@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
 import { Ui } from "../ui.slint";
 import { Label } from "basics.slint";
 
@@ -16,9 +17,12 @@ export global StandbyData {
 }
 
 export component SleepNotice inherits Rectangle {
-    if StandbyData.warning: Rectangle {
+    Rectangle {
         x: (parent.width - self.width) / 2;
-        y: 80px;
+        y: StandbyData.warning ? 80px : 80px - Motion.shift;
+        opacity: StandbyData.warning ? 1 : 0;
+        visible: self.opacity > 0;
+        animate y, opacity { duration: Motion.base; easing: Motion.enter; }
         width: message.preferred-width + 80px;
         height: 72px;
         border-radius: self.height / 2;
