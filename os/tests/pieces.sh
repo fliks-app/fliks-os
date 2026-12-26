@@ -3,6 +3,7 @@
 set -eu
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 shared=${BR_CACHE:-$HOME/.cache/fliks-os/buildroot}
+mkdir -p "$HOME/.cache"
 tmp=$(mktemp -d "$HOME/.cache/pieces-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' INT TERM
