@@ -36,6 +36,30 @@ pub enum Menu {
     Chapters,
     Versions,
     Report,
+    /// The ones the gear of their list opens.
+    AudioSettings,
+    SubtitleSettings,
+}
+
+impl Menu {
+    /// What the gear over this list opens.
+    pub fn settings(self) -> Option<Self> {
+        match self {
+            Self::Audio => Some(Self::AudioSettings),
+            Self::Subtitles => Some(Self::SubtitleSettings),
+            _ => None,
+        }
+    }
+
+    /// Where Back returns to.
+    pub fn parent(self) -> Option<Self> {
+        match self {
+            Self::Speed | Self::Chapters | Self::Versions | Self::Report => Some(Self::More),
+            Self::AudioSettings => Some(Self::Audio),
+            Self::SubtitleSettings => Some(Self::Subtitles),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -65,7 +89,7 @@ pub struct Context {
     pub next: bool,
     /// A lower quality is offered.
     pub lower: bool,
-    /// The open list ends with settings, which Up from its first row goes round to.
+    /// The open list has a gear over it: the row after its last.
     pub settings: bool,
 }
 
@@ -182,21 +206,19 @@ impl Controls {
 
     /// `rows`: how many the open menu has.
     pub fn key(&mut self, key: Key, at: Instant, cx: Context, rows: usize) -> Option<Action> {
-        let before = self.used.replace(at);
+        self.used = Some(at);
         if let Some((menu, row)) = self.menu {
+            let gear = cx.settings && row >= rows;
             match key {
-                Key::Up => {
-                    // A new press only: a held Up would otherwise never stop.
-                    let round = cx.settings && before.is_none_or(|then| at - then >= HELD);
-                    let up = row.checked_sub(1).or_else(|| round.then(|| rows.saturating_sub(1)));
-                    self.menu = Some((menu, up.unwrap_or(0)));
-                }
+                Key::Up if gear => {}
+                Key::Up => self.menu = Some((menu, row.checked_sub(1).unwrap_or(if cx.settings { rows } else { 0 }))),
+                Key::Down if gear => self.menu = Some((menu, 0)),
                 Key::Down => self.menu = Some((menu, (row + 1).min(rows.saturating_sub(1)))),
                 Key::Back => {
-                    let nested = matches!(menu, Menu::Speed | Menu::Chapters | Menu::Versions | Menu::Report);
-                    self.menu = nested.then_some((Menu::More, 0));
-                    return nested.then_some(Action::Open(Menu::More));
+                    self.menu = None;
+                    return menu.parent().and_then(|parent| self.open(parent));
                 }
+                Key::Ok if gear => return menu.settings().and_then(|pane| self.open(pane)),
                 Key::Ok => {
                     self.menu = None;
                     return Some(Action::Choose(menu, row));
@@ -367,20 +389,30 @@ mod tests {
     #[test]
     fn a_menu_row_is_adjusted_sideways_and_stays_open() {
         let (mut c, start) = (Controls::default(), Instant::now());
-        c.menu = Some((Menu::Subtitles, 3));
-        assert_eq!(c.key(Key::Left, start, CX, 4), Some(Action::Adjust(Menu::Subtitles, 3, -1)));
-        assert_eq!(c.key(Key::Right, start, CX, 4), Some(Action::Adjust(Menu::Subtitles, 3, 1)));
+        c.menu = Some((Menu::SubtitleSettings, 3));
+        assert_eq!(c.key(Key::Left, start, CX, 4), Some(Action::Adjust(Menu::SubtitleSettings, 3, -1)));
+        assert_eq!(c.key(Key::Right, start, CX, 4), Some(Action::Adjust(Menu::SubtitleSettings, 3, 1)));
         assert!(c.menu.is_some());
-        let first = Some((Menu::Subtitles, 0));
+    }
+
+    #[test]
+    fn the_gear_is_over_the_list_and_back_returns_to_it() {
+        let (mut c, start) = (Controls::default(), Instant::now());
         let cx = Context { settings: true, ..CX };
-        c.menu = first;
-        c.key(Key::Up, ms(start, 500), cx, 4);
-        assert_eq!(c.menu, Some((Menu::Subtitles, 3)), "a new press goes round");
-        c.menu = first;
-        c.key(Key::Up, ms(start, 625), cx, 4);
-        assert_eq!(c.menu, first, "a held one stops at the top");
-        c.key(Key::Up, ms(start, 1500), CX, 4);
-        assert_eq!(c.menu, first, "a list without settings does not go round");
+        c.menu = Some((Menu::Subtitles, 3));
+        c.key(Key::Down, start, cx, 4);
+        assert_eq!(c.menu, Some((Menu::Subtitles, 3)), "not after the last track");
+        (0..9).for_each(|_| {
+            c.key(Key::Up, start, cx, 4);
+        });
+        assert_eq!(c.menu, Some((Menu::Subtitles, 4)), "a held Up ends on the gear");
+        c.key(Key::Down, start, cx, 4);
+        assert_eq!(c.menu, Some((Menu::Subtitles, 0)));
+        c.key(Key::Up, start, CX, 4);
+        assert_eq!(c.menu, Some((Menu::Subtitles, 0)), "no settings, no gear");
+        c.key(Key::Up, start, cx, 4);
+        assert_eq!(c.key(Key::Ok, start, cx, 4), Some(Action::Open(Menu::SubtitleSettings)));
+        assert_eq!(c.key(Key::Back, start, CX, 7), Some(Action::Open(Menu::Subtitles)));
     }
 
     #[test]
