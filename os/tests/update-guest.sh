@@ -32,6 +32,6 @@ update_check() {
 		echo "kept: $(tr "\n" " " < work/state)default=$(/usr/libexec/fliks-boot default)"
 	)
 	echo "$update"
-	case $update in *"timed out: REBOOT"*"gone back: result=returned version=0.2.0 tries=1 default=a"*) ;; *) fail "a failed update did not go back" ;; esac
+	case $update in *"timed out: REBOOT"*"gone back: result=returned version=0.2.0 tries=1 why=app default=a"*) ;; *) fail "a failed update did not go back" ;; esac
 	case $update in *"kept: result=ok version=0.1.0 tries=0 default=b"*) ;; *) fail "the update was not kept" ;; esac
 }

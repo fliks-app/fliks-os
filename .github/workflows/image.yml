@@ -83,7 +83,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/fliks-os/buildroot/qemu/Image-[0-9]*
-          key: qemu-${{ hashFiles('os/tests/qemu.sh', 'os/configs/**') }}
+          key: qemu-${{ hashFiles('os/tests/qemu.sh', 'os/configs/**', 'os/board/common/linux-hardening.fragment') }}
       - name: App
         run: scripts/build-pi.sh
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7

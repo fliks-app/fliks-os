@@ -1,0 +1,6 @@
+# Every box, and the virtual machine's kernel of the tests (qemu.sh).
+# Nothing here needs them, and each is a usual way from a taken app to root.
+CONFIG_USER_NS=n
+CONFIG_KGDB=n
+CONFIG_DEVMEM=n
+CONFIG_SECURITY_DMESG_RESTRICT=y
