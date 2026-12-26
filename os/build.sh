@@ -4,6 +4,7 @@
 #   FLIKS_UPDATE_SPARE_PUBKEY=update.pub (release)  FLIKS_SSH_KEY=key.pub (dev)
 #   FLIKS_FETCH_BINARY=binary (the update fetcher)  FLIKS_STORAGE_BINARY=binary (disks and network folders)  FLIKS_FIND_BINARY=binary (finds them)
 # The target `sbom` prints the CycloneDX list of what the image holds.
+# The target `base` builds all but our own packages and the file system.
 # A release image needs the app, the fetcher, the storage helper, both keys and the version.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
