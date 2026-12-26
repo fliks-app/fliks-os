@@ -6,7 +6,8 @@ import csv, hashlib, json, os, pathlib, re, shutil, subprocess, sys, time
 
 out = pathlib.Path(sys.argv[1])
 BR, OS = pathlib.Path("/buildroot"), pathlib.Path("/repo/os")
-STATE = out / "pieces.json"
+# A file for each package, so that packages built on two machines can be put in one folder.
+STATE = out / "pieces"
 # What only the assembly of the image reads: the rest of the configuration counts for every package.
 LATE = re.compile(r"BR2_(PACKAGE_|LINUX_KERNEL|ROOTFS_|SYSTEM_|DEFCONFIG|TARGET_(ROOTFS|GENERIC|GRUB2|ENABLE_ROOT|TZ|LOCALTIME))")
 # Files a package puts in images/, a folder all share. The image takes linux-firmware from its root file system only.
@@ -94,14 +95,17 @@ def wanted():
 
 
 def drop():
-    state = json.loads(STATE.read_text()) if STATE.exists() else {}
-    old = state.get("packages", {})
+    STATE.mkdir(exist_ok=True)
+    old = {f.stem: json.loads(f.read_text()) for f in STATE.glob("*.json")}
+    seen = STATE / "inputs"
     inputs = digest(BR, OS / "package", OS / "board", OS / "external.mk", OS / "Dockerfile", OS / "scripts/pieces.py", out / ".config",
                     skip=["docs/", r"\w+/rootfs/"])
-    new = old if state.get("inputs") == inputs else wanted()
-    kept = {n for n in new if n in old and old[n]["key"] == new[n]["key"] and (out / "build" / new[n]["dir"]).is_dir()}
+    new = old if seen.exists() and seen.read_text() == inputs else wanted()
+    kept = {n for n in new if old.get(n) == new[n] and (out / "build" / new[n]["dir"]).is_dir()}
+    lost = sorted(new.keys() - kept)
     # Out of the list first: an interrupted run must not leave half a package in it.
-    STATE.write_text(json.dumps({"packages": {n: new[n] for n in kept}}))
+    for n in [*(old.keys() - kept), "inputs"]:
+        (STATE / (n if n == "inputs" else f"{n}.json")).unlink(missing_ok=True)
     dirs = {new[n]["dir"] for n in kept}
     gone = [d for d in (out / "build").glob("*/") if d.name not in dirs and d.name != "buildroot-config"]
     gone += [d for d in (out / "per-package").glob("*/") if d.name not in kept]
@@ -119,8 +123,11 @@ def drop():
         for f, t in times.items():
             t += now - max(times.values())
             os.utime(f, ns=(t, t))
-    STATE.write_text(json.dumps({"inputs": inputs, "packages": new}, indent=1, sort_keys=True))
-    lost = sorted(new.keys() - kept)
+        # CI keeps the kernel without the tools it was built with.
+        (out / "per-package" / n / "host").mkdir(parents=True, exist_ok=True)
+    for n in new:
+        (STATE / f"{n}.json").write_text(json.dumps(new[n]))
+    seen.write_text(inputs)
     print(f"pieces: {len(kept)} packages kept, {len(lost)} to build" + (f": {' '.join(lost)}" if lost and kept else ""), flush=True)
 
 

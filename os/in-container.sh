@@ -19,11 +19,13 @@ case ${1:-} in
 # In the container: show-info names files under /repo and /buildroot.
 sbom) mk -s --no-print-directory show-info | /buildroot/utils/generate-cyclonedx ;;
 # All but our packages and the file system: CI keeps it, and an image then takes minutes.
-base)
+base | base-but-kernel)
+	[ "$1" = base ] && skip= || skip=linux
 	# By name, those only our packages need too.
 	# shellcheck disable=SC2046
-	mk -j"$BR2_JLEVEL" $(python3 -c 'import json, sys; print(*json.load(open(sys.argv[1]))["packages"])' "$out/pieces.json")
+	mk -j"$BR2_JLEVEL" $(cd "$out/pieces" && ls -- *.json | sed 's/\.json$//' | grep -vxF "$skip")
 	/repo/os/scripts/pieces.py "$out" legal ;;
+kernel) mk -j"$BR2_JLEVEL" linux ;;
 '') mk -j"$BR2_JLEVEL"; echo "image: output-$device-$variant/images/sdcard.img" ;;
 *) mk "$@" ;;
 esac

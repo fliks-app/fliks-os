@@ -21,6 +21,15 @@ permissions:
 concurrency:
   group: image-${{ github.ref }}
 
+env:
+  OUT: ~/.cache/fliks-os/buildroot/output-rpi-release
+  KERNEL: |
+    ~/.cache/fliks-os/buildroot/output-rpi-release/pieces/linux.json
+    ~/.cache/fliks-os/buildroot/output-rpi-release/build/linux-[0-9c]*
+    ~/.cache/fliks-os/buildroot/output-rpi-release/per-package/linux/target
+    ~/.cache/fliks-os/buildroot/output-rpi-release/images/Image
+    ~/.cache/fliks-os/buildroot/output-rpi-release/images/*.dtb
+
 jobs:
   app:
     runs-on: ubuntu-24.04
@@ -45,12 +54,17 @@ jobs:
           compression-level: 1
           path: app/
 
-  # Everything but our own packages, kept from one run to the next.
+  # Everything but our own packages, kept from one run to the next. The kernel, a third of the work, has its own machine.
   base:
+    name: base (${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [kernel, others]
     outputs:
-      key: ${{ steps.base.outputs.cache-primary-key }}
+      key: ${{ steps.key.outputs.key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,34 +72,48 @@ jobs:
       # Behind the other steps: the space is only needed late in the build.
       - name: Free disk space
         run: sudo nohup rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL > /dev/null 2>&1 &
-      # The packages of the last build. The key only tells when to keep new ones: os/scripts/pieces.py compares
-      # them with this tree, here and in the job below. No rootfs: hashFiles fails on its symlinks.
-      - id: base
+      # The key only tells when to keep new packages: os/scripts/pieces.py compares those of the last build
+      # with this tree, here and in the job below. No rootfs: hashFiles fails on its symlinks.
+      - id: key
+        env:
+          HASH: ${{ hashFiles('os/configs/common.fragment', 'os/configs/rpi_defconfig', 'os/board/**', '!os/board/*/rootfs/**', '!os/board/*/post-*.sh', '!os/board/*/genimage.cfg*', '!os/board/*/cmdline.txt', 'os/package/*/*.mk', 'os/package/*/Config.in', 'os/package/noto-thai/**', 'os/*.*', '!os/*.md', 'os/Dockerfile', 'os/scripts/*.*', 'scripts/mpv-source.sh') }}
+        run: echo "key=rpi-$HASH" >> "$GITHUB_OUTPUT"
+      - id: others
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/fliks-os/buildroot/output-rpi-release
-          key: pieces-rpi-${{ hashFiles('os/configs/common.fragment', 'os/configs/rpi_defconfig', 'os/board/**', '!os/board/*/rootfs/**', '!os/board/*/post-*.sh', '!os/board/*/genimage.cfg*', '!os/board/*/cmdline.txt', 'os/package/*/*.mk', 'os/package/*/Config.in', 'os/package/noto-thai/**', 'os/*.*', '!os/*.md', 'os/Dockerfile', 'os/scripts/*.*', 'scripts/mpv-source.sh') }}
-          restore-keys: pieces-rpi-
-      - if: steps.base.outputs.cache-hit != 'true'
+          path: ${{ env.OUT }}
+          key: others-${{ steps.key.outputs.key }}
+          restore-keys: others-rpi-
+      # Over the others, for the tools it is built with.
+      - id: kernel
+        if: matrix.part == 'kernel'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.KERNEL }}
+          key: kernel-${{ steps.key.outputs.key }}
+          restore-keys: kernel-rpi-
+      - if: steps[matrix.part].outputs.cache-hit != 'true'
         id: ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/fliks-os/buildroot/ccache
-          key: ccache-rpi-${{ github.run_id }}
-          restore-keys: ccache-rpi-
+          key: ccache-${{ matrix.part }}-rpi-${{ github.run_id }}
+          restore-keys: ccache-${{ matrix.part }}-rpi-
       - name: Base of the system
-        if: steps.base.outputs.cache-hit != 'true'
+        if: steps[matrix.part].outputs.cache-hit != 'true'
+        env:
+          TARGET: ${{ matrix.part == 'kernel' && 'kernel' || 'base-but-kernel' }}
         run: |
           mkdir -p "$HOME/.cache/fliks-os/buildroot/ccache"
           echo 'max_size = 1G' > "$HOME/.cache/fliks-os/buildroot/ccache/ccache.conf"
-          os/build.sh rpi release base
-      - if: steps.base.outputs.cache-hit != 'true'
+          os/build.sh rpi release "$TARGET"
+      - if: steps[matrix.part].outputs.cache-hit != 'true'
         run: os/scripts/slim-base.sh "$HOME/.cache/fliks-os/buildroot/output-rpi-release"
-      - if: steps.base.outputs.cache-hit != 'true'
+      - if: steps[matrix.part].outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/fliks-os/buildroot/output-rpi-release
-          key: ${{ steps.base.outputs.cache-primary-key }}
+          path: ${{ matrix.part == 'kernel' && env.KERNEL || env.OUT }}
+          key: ${{ matrix.part }}-${{ steps.key.outputs.key }}
       # A failed build keeps what it did.
       - if: always() && steps.ccache.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -159,8 +187,13 @@ jobs:
           } >> "$GITHUB_ENV"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/fliks-os/buildroot/output-rpi-release
-          key: ${{ needs.base.outputs.key }}
+          path: ${{ env.OUT }}
+          key: others-${{ needs.base.outputs.key }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.KERNEL }}
+          key: kernel-${{ needs.base.outputs.key }}
           fail-on-cache-miss: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
