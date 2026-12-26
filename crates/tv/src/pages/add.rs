@@ -4,7 +4,7 @@ use std::sync::mpsc::channel;
 use std::time::Duration;
 
 use fliks_core::focus::Key;
-use fliks_system::bluetooth::{self as bt, Device, Step};
+use fliks_system::bluetooth::{self as bt, Device, Kind, Step};
 use slint::{Timer, TimerMode};
 
 use super::bluetooth::icon;
@@ -108,7 +108,7 @@ impl AddPage {
                 page.polling = false;
                 match state {
                     Ok(state) if page.target.is_none() => {
-                        // Found ones keep their place in the list.
+                        // Found ones keep their place in their group.
                         page.found.retain(|f| state.devices.iter().any(|d| d.address == f.address && !d.paired));
                         for d in state.devices.iter().filter(|d| !d.paired).cloned() {
                             match page.found.iter_mut().find(|f| f.address == d.address) {
@@ -116,6 +116,7 @@ impl AddPage {
                                 None => page.found.push(d),
                             }
                         }
+                        wanted_first(&mut page.found, page.headset);
                         page.note = note(&state, page.failed, page.found.is_empty());
                         page.buttons();
                     }
@@ -187,6 +188,15 @@ impl AddPage {
             self.search(cx);
         }
     }
+}
+
+/// Neighbours' lamps and TVs often fill the list. Within a group, the order of discovery stays.
+fn wanted_first(found: &mut [Device], headset: bool) {
+    found.sort_by_key(|d| match d.kind {
+        Kind::Headphones => !headset as u8,
+        Kind::Other => 2,
+        _ => headset as u8,
+    });
 }
 
 /// The line under a running or ended search.
@@ -285,6 +295,30 @@ mod tests {
         assert_eq!(note(&state(None), Note::None, true), Note::BluetoothMissing);
         assert_eq!(note(&state(Some(true)), Note::Failed, true), Note::Failed);
         assert_eq!(note(&state(Some(true)), Note::None, true), Note::NoDevice);
+    }
+
+    #[test]
+    fn what_the_page_is_for_comes_before_the_neighbours() {
+        let device = |(name, kind): (&str, Kind)| Device {
+            address: name.into(),
+            name: name.into(),
+            kind,
+            paired: false,
+            connected: false,
+            battery: None,
+            ready: false,
+            seen: true,
+            near: false,
+        };
+        let sorted = |headset| {
+            let kinds =
+                [("lamp", Kind::Other), ("tv", Kind::Headphones), ("bulb", Kind::Other), ("pad", Kind::Gamepad), ("remote", Kind::Remote)];
+            let mut found = kinds.map(device);
+            wanted_first(&mut found, headset);
+            found.map(|d| d.name)
+        };
+        assert_eq!(sorted(false), ["pad", "remote", "tv", "lamp", "bulb"]);
+        assert_eq!(sorted(true), ["tv", "pad", "remote", "lamp", "bulb"]);
     }
 
     #[test]
