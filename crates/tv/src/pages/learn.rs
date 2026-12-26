@@ -360,7 +360,7 @@ mod tests {
 
     #[test]
     fn only_a_press_nobody_knows_opens_it() {
-        let press = |code, key, action| Event::Button { device: REMOTE, code, key, action, headset: false };
+        let press = |code, key, action| Event::Button { device: REMOTE, code, key, action, headset: false, cec: false };
         assert!(unknown(&press(400, None, Action::Press)));
         assert!(!unknown(&press(POWER_ON, None, Action::Press)), "a TV coming on");
         assert!(!unknown(&press(103, Some(Key::Up), Action::Press)) && !unknown(&press(400, None, Action::Release)));

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use fliks_core::models::{Media, Person};
 use fliks_core::music::queue::Song;
 use fliks_core::music::{Artist, Entry, Playlist, by};
-use fliks_system::webos::TvApp;
+use fliks_system::tvs::TvApp;
 use slint::VecModel;
 
 use crate::draw::{self, sync};

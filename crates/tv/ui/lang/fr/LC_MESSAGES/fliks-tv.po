@@ -1809,8 +1809,8 @@ msgstr "Aucun disque réseau trouvé"
 msgid "TV apps"
 msgstr "Applications de la TV"
 
-msgid "Open Netflix, YouTube… from Fliks. LG TVs only"
-msgstr "Ouvrir Netflix, YouTube… depuis Fliks. TV LG uniquement"
+msgid "Open Netflix, YouTube… from Fliks. LG TVs, and Samsung TVs since 2023"
+msgstr "Ouvrir Netflix, YouTube… depuis Fliks. TV LG, et Samsung depuis 2023"
 
 msgid "Disconnect the TV"
 msgstr "Déconnecter la TV"
@@ -1824,8 +1824,11 @@ msgstr "Refusé sur la TV"
 msgid "The TV is not answering"
 msgstr "La TV ne répond pas"
 
-msgid "No LG TV found. It must be on the same network"
-msgstr "Aucune TV LG trouvée. Elle doit être sur le même réseau"
+msgid "This TV can't open its apps from Fliks"
+msgstr "Cette TV ne peut pas ouvrir ses applications depuis Fliks"
+
+msgid "No LG or Samsung TV found. It must be on the same network"
+msgstr "Aucune TV LG ou Samsung trouvée. Elle doit être sur le même réseau"
 
 msgid "Opening on the TV…"
 msgstr "Ouverture sur la TV…"

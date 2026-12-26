@@ -1002,11 +1002,18 @@ impl App {
         {
             session.forget_cursor();
         }
-        let input::Event::Button { device, code, key, action, headset } = event else { return };
+        let input::Event::Button { device, code, key, action, headset, cec } = event else { return };
         self.typist.note(device, code, action);
         // A keyboard's Backspace deletes while typing.
         let back = key == Some(Key::Back) && !(code == 14 && self.typing());
         self.hold_back((device, code), back, action);
+        if cec {
+            self.tv_shows_box();
+            // Ours, come back through the cable while the app opens.
+            if self.on_tv_app() {
+                return;
+            }
+        }
         if self.stirs(device, code, key, action, headset) {
             return;
         }

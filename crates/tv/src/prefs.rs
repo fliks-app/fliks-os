@@ -9,7 +9,7 @@ use fliks_core::api::Client;
 use fliks_core::{memory, tracks};
 use fliks_system::audio;
 use fliks_system::remotes::UserMaps;
-use fliks_system::webos::{Tv, TvApp};
+use fliks_system::tvs::{Tv, TvApp};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -56,7 +56,7 @@ pub struct Settings {
     pub other: serde_json::Map<String, Value>,
 }
 
-/// The LG TV connected to the box, and those of its apps the home page shows.
+/// The TV connected to the box, and those of its apps the home page shows.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TvApps {

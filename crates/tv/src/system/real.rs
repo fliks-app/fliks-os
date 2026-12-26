@@ -12,8 +12,8 @@ use fliks_system::network::{self as net, Address, Link, Nearby, Network, Securit
 use fliks_system::power;
 use fliks_system::remotes::UserMaps;
 use fliks_system::storage::Storage;
+use fliks_system::tvs::{self, Relay, Tv, TvApp};
 use fliks_system::updates::Updates;
-use fliks_system::webos::{self, Relay, Tv, TvApp};
 use fliks_system::{cec, clock, device, health, hosting};
 
 use super::{Abilities, System};
@@ -222,23 +222,23 @@ impl System for Real {
     }
 
     fn find_tvs(&self) -> Vec<Tv> {
-        webos::find()
+        tvs::find()
     }
 
-    fn pair_tv(&self, tv: &Tv, wanted: &dyn Fn() -> bool) -> webos::Result<(Tv, Vec<TvApp>)> {
-        webos::pair(tv, wanted)
+    fn pair_tv(&self, tv: &Tv, wanted: &dyn Fn() -> bool) -> tvs::Result<(Tv, Vec<TvApp>)> {
+        tvs::pair(tv, wanted)
     }
 
-    fn tv_apps(&self, tv: &Tv) -> webos::Result<(Tv, Vec<TvApp>)> {
-        webos::apps(tv)
+    fn tv_apps(&self, tv: &Tv) -> tvs::Result<(Tv, Vec<TvApp>)> {
+        tvs::apps(tv)
     }
 
     fn tv_icon(&self, tv: &Tv, app: &TvApp) -> Option<Vec<u8>> {
-        webos::icon(tv, app)
+        tvs::icon(tv, app)
     }
 
-    fn open_tv_app(&self, tv: &Tv, app: &str, ended: Box<dyn FnOnce() + Send>) -> webos::Result<Relay> {
-        webos::open(tv, app, ended)
+    fn open_tv_app(&self, tv: &Tv, app: &str, ended: Box<dyn FnOnce() + Send>) -> tvs::Result<Relay> {
+        tvs::open(tv, app, ended)
     }
 
     fn powered_on(&self) -> bool {

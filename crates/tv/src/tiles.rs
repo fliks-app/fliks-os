@@ -4,7 +4,7 @@ use std::fs;
 use std::io::{self, Cursor};
 use std::path::PathBuf;
 
-use fliks_system::webos::TvApp;
+use fliks_system::tvs::TvApp;
 use image::imageops;
 use image::{ImageFormat, Rgba, RgbaImage};
 

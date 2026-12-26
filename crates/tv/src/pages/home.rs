@@ -8,7 +8,7 @@ use fliks_core::focus::{Focus, Key, Vertical};
 use fliks_core::models::{ContinueItem, Kind, Library, List, Media};
 use fliks_core::spoiler;
 use fliks_screen::mpv::redact;
-use fliks_system::webos::TvApp;
+use fliks_system::tvs::TvApp;
 use serde::Deserialize;
 use slint::{ComponentHandle, ModelRc, VecModel};
 

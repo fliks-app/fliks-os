@@ -58,6 +58,8 @@ pub enum Event {
         action: Action,
         /// From a headset: neither a way to control the box nor a reason to wake it.
         headset: bool,
+        /// Through HDMI: the TV sends it only while it shows the box.
+        cec: bool,
     },
     /// A direction was held for too long: its release is taken for lost, and what it was doing for unwanted.
     Lost,
@@ -285,7 +287,7 @@ fn read(mut file: impl Read, device: Device, ranges: [(i32, i32); 4], maps: &RwL
             if device.cec && key.is_none() && action == Action::Press && unknown.insert(code) {
                 eprintln!("cec: unknown button {code}");
             }
-            let event = Event::Button { device: device.id, code, key, action, headset: device.headset };
+            let event = Event::Button { device: device.id, code, key, action, headset: device.headset, cec: device.cec };
             if tx.send(event).is_err() {
                 return;
             }
@@ -293,7 +295,7 @@ fn read(mut file: impl Read, device: Device, ranges: [(i32, i32); 4], maps: &RwL
     }
     // A device that vanishes never releases its buttons.
     for (code, key) in held {
-        let _ = tx.send(Event::Button { device: device.id, code, key, action: Action::Release, headset: device.headset });
+        let _ = tx.send(Event::Button { device: device.id, code, key, action: Action::Release, headset: device.headset, cec: device.cec });
     }
     let _ = tx.send(Event::Removed(device));
 }
@@ -460,8 +462,14 @@ mod tests {
     fn a_held_direction_of_a_gamepad_repeats() {
         let (out, events) = channel();
         let tx = repeated(out);
-        let button =
-            |action| Event::Button { device: DeviceId { vendor: 1, product: 1 }, code: 547, key: Some(Key::Right), action, headset: false };
+        let button = |action| Event::Button {
+            device: DeviceId { vendor: 1, product: 1 },
+            code: 547,
+            key: Some(Key::Right),
+            action,
+            headset: false,
+            cec: false,
+        };
         tx.send(button(Action::Press)).unwrap();
         thread::sleep(Duration::from_millis(750));
         tx.send(button(Action::Release)).unwrap();
@@ -478,7 +486,7 @@ mod tests {
         let (out, events) = channel();
         let tx = repeated_until(out, Duration::from_millis(600));
         let device = DeviceId { vendor: 1, product: 1 };
-        tx.send(Event::Button { device, code: 547, key: Some(Key::Right), action: Action::Press, headset: false }).unwrap();
+        tx.send(Event::Button { device, code: 547, key: Some(Key::Right), action: Action::Press, headset: false, cec: false }).unwrap();
         thread::sleep(Duration::from_millis(900));
         assert_eq!(events.try_iter().last(), Some(Event::Lost), "the app is told");
         thread::sleep(Duration::from_millis(400));
@@ -554,7 +562,7 @@ mod tests {
         for (kind, code, value) in [(4, 4, 7), (1, 403, 1), (0, 0, 0), (1, 403, 2), (1, 403, 0), (1, 240, 1)] {
             pipe.write_all(&record(kind, code, value)).unwrap();
         }
-        let button = |code, key, action| Event::Button { device: id, code, key, action, headset: false };
+        let button = |code, key, action| Event::Button { device: id, code, key, action, headset: false, cec: false };
         assert_eq!(next(), button(403, Some(Key::Rewind), Action::Press));
         assert_eq!(next(), button(403, Some(Key::Rewind), Action::Repeat));
         assert_eq!(next(), button(403, Some(Key::Rewind), Action::Release));
