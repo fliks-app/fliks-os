@@ -41,7 +41,7 @@ export enum Title {
     next-episode, skip-intro, skip-credits, still-watching,
     replay-subtitles, hide-spoilers,
     // power
-    off, screen-saver, sleep-idle, pause-with-tv, wake-tv, tv-volume, tv-apps,
+    off, screen-saver, sleep-idle, pause-with-tv, wake-tv, home-takes-tv, tv-volume, tv-apps,
     // system
     time-zone, fan, no-fan, check-now, update-now, try-again, automatic-updates, channel, box-restarts,
     up-to-date, update-available, update-checking, update-ready, update-refused, update-no-source,
@@ -220,6 +220,7 @@ export global TitleText {
             : title == Title.sleep-idle ? @tr("Turn off when idle")
             : title == Title.pause-with-tv ? @tr("Pause when the TV turns off")
             : title == Title.wake-tv ? @tr("Turn the TV on and off with the box")
+            : title == Title.home-takes-tv ? @tr("Home button returns to Fliks")
             : title == Title.tv-volume ? @tr("Control the TV's volume")
             : title == Title.tv-apps ? @tr("TV apps")
             // system
@@ -292,6 +293,7 @@ export global RowHint {
             : title == Title.sleep-idle ? @tr("The box sleeps when nothing plays and nobody presses anything")
             : title == Title.pause-with-tv ? @tr("Also when you switch input. With the TV off, the box sleeps too")
             : title == Title.wake-tv ? @tr("When you wake the box and when you put it to sleep")
+            : title == Title.home-takes-tv ? @tr("When the TV shows another input or a cast")
             : title == Title.tv-volume ? @tr("The volume buttons act on the TV, no longer on the box")
             : title == Title.tv-apps ? @tr("Open Netflix, YouTube… from Fliks. LG TVs, and Samsung TVs since 2023")
             : title == Title.fan ? @tr("Select the pin used by the fan")

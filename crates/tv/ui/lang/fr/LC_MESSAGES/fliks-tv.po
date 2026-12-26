@@ -1388,6 +1388,9 @@ msgstr "Même désactivés, ils s’affichent après un retour de 30 s au plus"
 msgid "Hide spoilers"
 msgstr "Masquer les spoilers"
 
+msgid "Home button returns to Fliks"
+msgstr "Le bouton Accueil revient sur Fliks"
+
 msgid "For films and episodes not watched yet, on all your devices"
 msgstr "Pour les films et épisodes pas encore vus, sur tous vos appareils"
 
@@ -1583,6 +1586,9 @@ msgstr "Quand personne ne touche à rien. Jamais pendant un film"
 
 msgid "When the sound is not in the subtitle language"
 msgstr "Quand le son n’est pas dans la langue des sous-titres"
+
+msgid "When the TV shows another input or a cast"
+msgstr "Quand la TV affiche une autre entrée ou un cast"
 
 msgid "When to show them"
 msgstr "Quand les afficher"
