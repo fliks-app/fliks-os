@@ -72,7 +72,8 @@ def wanted():
 
     config = (o / ".config").read_text().splitlines()
     salt = digest(BR, skip=[r"(package|boot|toolchain|board)/[^/]+/", r"(linux|configs|docs)/"])
-    salt += digest(OS / "external.mk", OS / "Dockerfile")
+    container = OS / "board" / os.environ["FLIKS_IMAGE"] / "container"
+    salt += digest(OS / "external.mk", OS / "Dockerfile", *([container] if container.exists() else []))
     salt += "\n".join(l for l in config if l.startswith("BR2_") and not LATE.match(l))
     patches = re.search(r'^BR2_GLOBAL_PATCH_DIR="(.*)"', "\n".join(config), re.M)[1]
     patches = [BR / d.replace("$(BR2_EXTERNAL_FLIKS_OS_PATH)", str(OS)) for d in patches.split()]
