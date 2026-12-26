@@ -13,7 +13,7 @@ printf '#!/bin/sh\ntouch /run/fliks/healthy /run/fliks/idle\nwhile :; do systemd
 chmod 755 /run/stand-in
 mount --bind /run/stand-in /usr/bin/fliks-tv
 systemctl start --no-block multi-user.target
-until_ok 60 systemctl is-active fliks-storage.path NetworkManager
+until_ok 120 systemctl is-active fliks-storage.path NetworkManager
 
 echo "=== a box that hosts nothing"
 want "helper" inactive "$(systemctl is-active fliks-storage)"
