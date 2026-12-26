@@ -6,7 +6,7 @@ Raspberry Pi 3 (3B, 3B+). The Pi 3 is not supported: the image has never run on 
 
 ## Build
 
-Needs Docker, about 30 GB of disk and one to three hours for the first build. Everything goes to
+Needs Docker, about 30 GB of disk and an hour for the first build; the next ones take minutes (see "Try a change"). Everything goes to
 `~/.cache/fliks-os/buildroot` (`BR_CACHE` changes it).
 
 ```sh
@@ -29,10 +29,28 @@ os/build.sh rpi release
 - The Licences page is the file `FLIKS_LICENSES` names, made by `.github/scripts/licenses.py`
   from `os/build.sh rpi release legal-info`. Without it `os/tests/release.sh` refuses the image.
 - Extra arguments are make targets (`linux-menuconfig`, `mpv-dirclean all`, ...).
-- The target `base` builds all but our own packages. CI keeps it (`os/scripts/slim-base.sh`) until a package, the kernel or a
-  configuration changes: an image takes minutes, and an hour and a half after such a change.
+- The target `base` builds all but our own packages and collects the licences. CI keeps it (`os/scripts/slim-base.sh`).
 - mpv is our fork, pinned in `scripts/mpv-source.sh`; a new pin needs its tarball hash in
   `os/board/common/pins.sh`.
+
+## Try a change
+
+Run the same `os/build.sh` again, from any worktree: they share the output folder. `os/scripts/pieces.py` compares each
+package with the last build (recipe, options, patches, files, dependencies) and says what it builds again. The rest is kept.
+
+| Change | Built again |
+|---|---|
+| `board/*/rootfs`, a service, a script of `package/fliks-*`, the app | the image only |
+| an option or a patch of a package | that package and those that use it |
+| a kernel fragment | the kernel |
+| the Buildroot version, the toolchain, `os/Dockerfile`, `os/external.mk` | everything |
+
+- The first `dev` image starts from the packages of the `release` one, and the other way round.
+- The app alone needs no image: `scripts/box run` puts it on the dev box.
+- In the virtual machine: `os/tests/qemu.sh rpi guest` after a release build.
+- Two builds of the same image at once: give one its own `BR_CACHE`.
+- A package kept from another output folder has no sources left: `linux-dirclean linux-menuconfig`, not `linux-menuconfig`.
+- In doubt, remove the output folder: the next build starts from nothing.
 
 ## Layout of the tree
 
