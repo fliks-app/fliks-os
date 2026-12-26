@@ -27,11 +27,12 @@ elif [ "$board" != pi3 ]; then
 	# The archive the build under test names, never another one lying around.
 	tarball=$(sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION=.*\/\([^\/"]*\)"$/\1/p' "$cache/output-pi4-release/.config")
 	[ -f "$cache/dl/linux/$tarball" ] || { echo "no kernel archive of this build: $tarball"; exit 1; }
-	kernel=Image-$(echo "$options $tarball" | cksum | cut -d' ' -f1)
+	kernel=Image-$({ cat "$os/board/common/linux-hardening.fragment"; echo "$options $tarball"; } | cksum | cut -d' ' -f1)
 	find "$q" -maxdepth 1 -name 'Image-[0-9]*' ! -name "$kernel" -delete
 fi
 if [ -n "$kernel" ] && [ ! -f "$q/$kernel" ]; then
-	docker run --rm -e options="$options" -e kernel="$kernel" -e tarball="$tarball" --user "$(id -u):$(id -g)" -v "$cache:/cache" fliks-os-buildroot:trixie nice -n 19 sh -ec '
+	docker run --rm -e options="$options" -e kernel="$kernel" -e tarball="$tarball" --user "$(id -u):$(id -g)" -v "$cache:/cache" \
+		-v "$os/board/common:/common:ro" fliks-os-buildroot:trixie nice -n 19 sh -ec '
 		rm -rf /cache/qemu/linux && mkdir -p /cache/qemu/linux
 		tar -xf "/cache/dl/linux/$tarball" -C /cache/qemu/linux --strip-components=1
 		cd /cache/qemu/linux
@@ -41,7 +42,10 @@ if [ -n "$kernel" ] && [ ! -f "$q/$kernel" ]; then
 		make() { command make HOSTCC="gcc -I$h/include -L$h/lib -Wl,-rpath,$h/lib" "$@"; }
 		make defconfig virt.config >/dev/null
 		scripts/config $options
+		# As the box is hardened, so that its services are tried without what it leaves out.
+		scripts/kconfig/merge_config.sh -m .config /common/linux-hardening.fragment >/dev/null
 		make olddefconfig >/dev/null
+		/common/check-linux-config.sh .config /common/linux-hardening.fragment
 		make -j4 Image >/dev/null
 		cp arch/arm64/boot/Image "/cache/qemu/$kernel"
 		cd / && rm -rf /cache/qemu/linux'

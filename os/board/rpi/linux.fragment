@@ -58,12 +58,6 @@ CONFIG_NFS_V4_1=y
 CONFIG_NFS_V4_2=y
 CONFIG_NFS_SWAP=n
 
-# Nothing here needs them, and each is a usual way from a taken app to root.
-CONFIG_USER_NS=n
-CONFIG_KGDB=n
-CONFIG_DEVMEM=n
-CONFIG_SECURITY_DMESG_RESTRICT=y
-
 # Not in this box
 CONFIG_MEDIA_USB_SUPPORT=n
 CONFIG_NETFILTER=n
