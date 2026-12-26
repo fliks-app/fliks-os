@@ -54,50 +54,132 @@ jobs:
           if [ -n "$BASE_REF" ]; then range="origin/$BASE_REF..$HEAD"; else range="$HEAD~1..$HEAD"; fi
           node .github/scripts/check-commit-parse.mjs "$range"
 
+  # What a pull request cannot break is not run for it. Anything unexpected here runs everything.
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
+    outputs:
+      rust: ${{ steps.paths.outputs.rust }}
+      os: ${{ steps.paths.outputs.os }}
+    steps:
+      - id: paths
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')
+          # Whether a file is left once those that cannot matter are taken out.
+          left() { if grep -qvE "$1" <<< "$files"; then echo true; else echo false; fi; }
+          {
+            echo "rust=$(left '^os/|\.md$')"
+            echo "os=$(left '^(crates|vendor)/|^Cargo\.|\.md$')"
+          } | tee -a "$GITHUB_OUTPUT"
+
   rust:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    name: rust (${{ matrix.job }})
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        # Both ways: the app that ships has no `dev` feature.
+        job: [lint, test, test-dev]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -c clippy,rustfmt
-      - run: cargo fmt --check
+      - if: matrix.job == 'lint'
+        run: cargo fmt --check
+      # A slow mirror takes longer than the tests.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/debs
+          key: debs-${{ hashFiles('.github/workflows/ci.yml') }}
+          restore-keys: debs-
       # A mirror that hangs is cut off and asked once more.
       - timeout-minutes: 8
         run: |
           sudo timeout 3m apt-get update -q || sudo timeout 3m apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends libmpv-dev libdrm-dev libgbm-dev libegl-dev libfontconfig-dev
+          mkdir -p ~/.cache/debs/partial
+          sudo apt-get install -y -q --no-install-recommends -o Dir::Cache::archives="$HOME/.cache/debs" \
+            libmpv-dev libdrm-dev libgbm-dev libegl-dev libfontconfig-dev
+          sudo rm -rf ~/.cache/debs/partial ~/.cache/debs/lock
+          sudo chown -R "$USER" ~/.cache/debs
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # Both ways: the app that ships has no `dev` feature.
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo clippy --workspace --all-targets --features fliks-tv/dev --locked -- -D warnings
-      - run: cargo test --workspace --locked
-      - run: cargo test --workspace --features fliks-tv/dev --locked
+        with:
+          shared-key: ${{ matrix.job == 'lint' && 'lint' || 'test' }}
+          # GitHub keeps 10 GB in all: a copy per pull request pushes out the image's compiler cache.
+          save-if: ${{ github.event_name == 'push' && matrix.job != 'test-dev' }}
+      - if: matrix.job == 'lint'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - if: matrix.job == 'lint'
+        run: cargo clippy --workspace --all-targets --features fliks-tv/dev --locked -- -D warnings
+      - if: matrix.job == 'test'
+        run: cargo test --workspace --locked
       # The vendored renderer is not a member of the workspace.
-      - run: cargo test -p i-slint-renderer-femtovg --lib --locked
-      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+      - if: matrix.job == 'test'
+        run: cargo test -p i-slint-renderer-femtovg --lib --locked
+      - if: matrix.job == 'test-dev'
+        run: cargo test --workspace --features fliks-tv/dev --locked
+      - if: matrix.job == 'lint'
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-about@0.9.3
+      - if: matrix.job == 'lint'
+        run: vendor/slint-femtovg.patches/check.sh
       # A licence the app may not ship with fails here, not at the release.
-      - run: .github/scripts/licenses.py 0.0.0 > /dev/null
+      - if: matrix.job == 'lint'
+        run: .github/scripts/licenses.py 0.0.0 > /dev/null
 
   arm64:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: cross
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/fliks-os/cross
           key: cross-${{ hashFiles('Cargo.lock', 'scripts/pi.Dockerfile') }}
           restore-keys: cross-
       - run: scripts/build-pi.sh
       - run: scripts/check-release-app.sh "$(scripts/cross-cache.sh target)/aarch64-unknown-linux-gnu/release/fliks-tv"
+      - if: github.event_name == 'push' && steps.cross.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/fliks-os/cross
+          key: ${{ steps.cross.outputs.cache-primary-key }}
+
+  # It builds mpv from a pinned commit: what passed once for these files is not built again.
+  mpv-seek:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.os != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: passed
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: mpv-seek.passed
+          key: mpv-seek-${{ hashFiles('scripts/mpv-source.sh', 'os/tests/mpv-seek.sh', 'os/tests/mpv-seek/**') }}
+      - if: steps.passed.outputs.cache-hit != 'true'
+        run: os/tests/mpv-seek.sh && date > mpv-seek.passed
 
   os:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.os != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -127,21 +209,18 @@ jobs:
       - run: os/tests/usb.sh
       - run: os/tests/release-test.sh
       - run: os/tests/linux-config.sh
-      - run: vendor/slint-femtovg.patches/check.sh
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/fliks-os/buildroot/dl/ffmpeg
           key: ffmpeg-${{ hashFiles('os/board/rpi/pins.sh') }}
       - run: os/tests/ffmpeg-patches.sh
       - run: os/tests/ffmpeg-skip.sh
-      - timeout-minutes: 10
-        run: os/tests/mpv-seek.sh
       - run: .github/scripts/pointer.test.sh
       - run: .github/scripts/cve-report.test.sh
 
   ci-ok:
     if: always()
-    needs: [commitlint, release-parser, rust, arm64, os]
+    needs: [commitlint, release-parser, changes, rust, arm64, mpv-seek, os]
     runs-on: ubuntu-24.04
     steps:
       - env:

@@ -29,6 +29,8 @@ os/build.sh rpi release
 - The Licences page is the file `FLIKS_LICENSES` names, made by `.github/scripts/licenses.py`
   from `os/build.sh rpi release legal-info`. Without it `os/tests/release.sh` refuses the image.
 - Extra arguments are make targets (`linux-menuconfig`, `mpv-dirclean all`, ...).
+- The target `base` builds all but our own packages. CI keeps it (`os/scripts/slim-base.sh`) until a package, the kernel or a
+  configuration changes: an image takes minutes, and an hour and a half after such a change.
 - mpv is our fork, pinned in `scripts/mpv-source.sh`; a new pin needs its tarball hash in
   `os/board/common/pins.sh`.
 

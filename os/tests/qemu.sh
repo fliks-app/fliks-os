@@ -6,6 +6,7 @@
 # own-disk: tests/own-disk-guest.sh, the card as an SD card and its twin on USB;
 # own-disk-first: the same on the partitions of the first cards.
 # trial-data: a system on trial whose /data does not mount restarts without touching it.
+# kernel: only builds the generic kernel of the other suites, which needs the build folder; they do not.
 # raspi3b: the guest suite with the image's own kernel on QEMU's Pi 3, the others use a generic one, built from the
 # build's kernel archive or named by QEMU_KERNEL. Not a test of the hardware:
 # no firmware, display, Wi-Fi or Bluetooth here.
@@ -51,6 +52,7 @@ if [ -n "$kernel" ] && [ ! -f "$q/$kernel" ]; then
 		cp arch/arm64/boot/Image "/cache/qemu/$kernel"
 		cd / && rm -rf /cache/qemu/linux'
 fi
+[ "$suite" != kernel ] || exit 0
 cp "$images/sdcard.img" "$q/disk.img"
 truncate -s 4G "$q/disk.img"   # a bigger card: the data partition must grow
 # The guest script, after the lines given.
