@@ -38,8 +38,19 @@ fi
 image=fliks-os-buildroot:trixie
 docker build -q -t "$image" - < "$here/Dockerfile" >/dev/null
 
+name=fliks-os-buildroot${BR_CACHE:+-$(basename "$BR_CACHE")}
+out=$cache/output-$device-$variant
+mkdir -p "$out"
+# A first build starts from the packages of the other variant.
+for o in "$cache/output-$device-"*; do
+	[ ! -f "$out/pieces.json" ] && [ -f "$o/pieces.json" ] && [ -z "$(docker ps -q -f "name=^$name-${o##*/output-}$")" ] || continue
+	echo "starting from ${o##*/}"
+	"$here/scripts/slim-base.sh" "$o" "$out"
+done
+
 set -- "$device" "$variant" "$@"
-mounts="-v $repo:/repo:ro -v $src:/buildroot -v $cache:/cache"
+# The same path for every output folder: programs keep it, and are moved from one to the other.
+mounts="-v $repo:/repo:ro -v $src:/buildroot -v $cache:/cache -v $out:/out"
 env="-e FLIKS_VERSION=${FLIKS_VERSION:-}"
 for v in FLIKS_APP_BINARY FLIKS_FETCH_BINARY FLIKS_STORAGE_BINARY FLIKS_FIND_BINARY FLIKS_UPDATE_PUBKEY FLIKS_UPDATE_SPARE_PUBKEY FLIKS_SSH_KEY FLIKS_LICENSES; do
 	eval "f=\${$v:-}"
@@ -48,7 +59,7 @@ for v in FLIKS_APP_BINARY FLIKS_FETCH_BINARY FLIKS_STORAGE_BINARY FLIKS_FIND_BIN
 	env="$env -e $v=/input/$v"
 done
 # shellcheck disable=SC2086
-exec docker run --rm --name "fliks-os-buildroot-$device-$variant${BR_CACHE:+-$(basename "$BR_CACHE")}" --user "$(id -u):$(id -g)" \
+exec docker run --rm --name "$name-$device-$variant" --user "$(id -u):$(id -g)" \
 	-e HOME=/cache/home -e BR2_DL_DIR=/cache/dl -e BR2_CCACHE_DIR=/cache/ccache \
 	-e BR2_JLEVEL="${BR2_JLEVEL:-4}" $env $mounts "$image" \
 	nice -n 19 sh /repo/os/in-container.sh "$@"
