@@ -37,8 +37,6 @@ jobs:
       - run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends squashfs-tools mtools
-      # Newer than the cached base, they would have the kernel built again.
-      - run: find os/board os/configs -type f -exec touch -d 2020-01-01 {} +
       - name: Version and update keys
         run: |
           cargo=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
@@ -67,43 +65,39 @@ jobs:
           path: ~/.cache/fliks-os/cross
           key: cross-${{ hashFiles('Cargo.lock', 'scripts/pi.Dockerfile') }}
           restore-keys: cross-
-      # All that is not ours, built: an hour and a half, only when one of these files changes.
-      # No rootfs: hashFiles fails on its symlinks, which only resolve on the box.
+      # The packages of the last build. os/scripts/pieces.py drops those that changed, whatever the key says:
+      # the key only tells when to keep a new one. No rootfs: hashFiles fails on its symlinks.
       - id: base
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/fliks-os/buildroot/output-rpi-release
-          key: base-rpi-${{ hashFiles('os/configs/common.fragment', 'os/configs/rpi_defconfig', 'os/board/**', '!os/board/*/rootfs/**', '!os/board/*/post-*.sh', '!os/board/*/genimage.cfg*', '!os/board/*/cmdline.txt', 'os/package/*/*.mk', 'os/package/*/Config.in', 'os/package/noto-thai/**', 'os/*.*', '!os/*.md', '!os/build.sh', 'os/Dockerfile', 'os/scripts/slim-base.sh', 'scripts/mpv-source.sh') }}
+          key: pieces-rpi-${{ hashFiles('os/configs/common.fragment', 'os/configs/rpi_defconfig', 'os/board/**', '!os/board/*/rootfs/**', '!os/board/*/post-*.sh', '!os/board/*/genimage.cfg*', '!os/board/*/cmdline.txt', 'os/package/*/*.mk', 'os/package/*/Config.in', 'os/package/noto-thai/**', 'os/*.*', '!os/*.md', 'os/Dockerfile', 'os/scripts/slim-base.sh', 'scripts/mpv-source.sh') }}
+          restore-keys: pieces-rpi-
       - if: steps.base.outputs.cache-hit != 'true'
-        id: br
+        id: ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cache/fliks-os/buildroot/dl
-            ~/.cache/fliks-os/buildroot/ccache
-          key: buildroot-${{ github.run_id }}
-          restore-keys: buildroot-
+          path: ~/.cache/fliks-os/buildroot/ccache
+          key: ccache-rpi-${{ github.run_id }}
+          restore-keys: ccache-rpi-
       - name: Base of the system
-        if: steps.base.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$BR/ccache"
           echo 'max_size = 1G' > "$BR/ccache/ccache.conf"
           os/build.sh rpi release base
-          os/scripts/slim-base.sh "$BR/output-rpi-release"
-          rm -rf "$BR/dl"
+      - if: steps.base.outputs.cache-hit != 'true'
+        run: os/scripts/slim-base.sh "$BR/output-rpi-release"
       - if: steps.base.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/fliks-os/buildroot/output-rpi-release
           key: ${{ steps.base.outputs.cache-primary-key }}
       # A failed build keeps what it did.
-      - if: always() && steps.br.outcome == 'success'
+      - if: always() && steps.ccache.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cache/fliks-os/buildroot/dl
-            ~/.cache/fliks-os/buildroot/ccache
-          key: ${{ steps.br.outputs.cache-primary-key }}
+          path: ~/.cache/fliks-os/buildroot/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
       # The test kernel is named after its sources and options: a stale one is never booted.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
