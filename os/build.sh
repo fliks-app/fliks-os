@@ -48,7 +48,7 @@ for v in FLIKS_APP_BINARY FLIKS_FETCH_BINARY FLIKS_STORAGE_BINARY FLIKS_FIND_BIN
 	env="$env -e $v=/input/$v"
 done
 # shellcheck disable=SC2086
-exec docker run --rm --name "fliks-os-buildroot-$device-$variant" --user "$(id -u):$(id -g)" \
+exec docker run --rm --name "fliks-os-buildroot-$device-$variant${BR_CACHE:+-$(basename "$BR_CACHE")}" --user "$(id -u):$(id -g)" \
 	-e HOME=/cache/home -e BR2_DL_DIR=/cache/dl -e BR2_CCACHE_DIR=/cache/ccache \
 	-e BR2_JLEVEL="${BR2_JLEVEL:-4}" $env $mounts "$image" \
 	nice -n 19 sh /repo/os/in-container.sh "$@"

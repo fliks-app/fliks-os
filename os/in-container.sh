@@ -13,16 +13,16 @@ dev) cat /repo/os/configs/dev.fragment >> "$out/defconfig.in" ;;
 *) echo "variant: release or dev" >&2; exit 1 ;;
 esac
 mk BR2_DEFCONFIG="$out/defconfig.in" defconfig >/dev/null
-# Local packages are only copied once: redo ours, their sources change.
-rm -rf "$out"/build/fliks-*
+# Ours are always built again: their sources change.
+[ "${1:-}" = sbom ] || /repo/os/scripts/pieces.py "$out"
 case ${1:-} in
 # In the container: show-info names files under /repo and /buildroot.
 sbom) mk -s --no-print-directory show-info | /buildroot/utils/generate-cyclonedx ;;
-# All that is not ours, what ours need included: it rarely changes, CI keeps it, and an image then takes minutes.
+# All that is not ours, which rarely changes: CI keeps it, and an image then takes minutes.
 base)
 	# shellcheck disable=SC2046
-	mk $(mk -s --no-print-directory show-targets | tr ' ' '\n' | sed '/^rootfs-/d; s/^fliks-.*/&-depends/') host-fakeroot
-	mk legal-info ;;
-'') mk; echo "image: $out/images/sdcard.img" ;;
+	mk -j"$BR2_JLEVEL" $(mk -s --no-print-directory show-targets | tr ' ' '\n' | grep -vE '^(fliks|rootfs)-') host-fakeroot
+	/repo/os/scripts/pieces.py "$out" legal ;;
+'') mk -j"$BR2_JLEVEL"; echo "image: $out/images/sdcard.img" ;;
 *) mk "$@" ;;
 esac

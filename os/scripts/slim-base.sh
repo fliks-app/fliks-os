@@ -7,4 +7,5 @@ cd "$1"
 find build -mindepth 2 ! -type d ! -name '.stamp_*' ! -name '.config' ! -path 'build/buildroot-config/*' \
 	! \( -path 'build/linux-[0-9c]*' \( -name 'Makefile*' -o -path '*/scripts/*' -o -path '*/include/config/*' \) \) -delete
 find build -mindepth 1 -type d -empty -delete
-rm -rf legal-info/host-sources
+# Put together again from per-package by each build.
+rm -rf host target
