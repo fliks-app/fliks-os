@@ -17,7 +17,7 @@ on:
 permissions:
   contents: read
 
-# A newer push waits: the build in progress takes hours and is let finish.
+# A newer push waits: the build in progress is let finish, and keeps its packages for the next.
 concurrency:
   group: image-${{ github.ref }}
 
