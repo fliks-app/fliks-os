@@ -1,10 +1,10 @@
-//! "TV apps": connects an LG TV, then says which of its apps the home page shows.
+//! "TV apps": connects a TV, then says which of its apps the home page shows.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use fliks_core::focus::Key;
-use fliks_system::webos::{Problem, Tv, TvApp};
+use fliks_system::tvs::{Problem, Tv, TvApp};
 use slint::{Timer, TimerMode};
 
 use super::list::{Head, ListView};
@@ -103,6 +103,7 @@ impl TvAppsPage {
                 cx.save_prefs();
                 Note::None
             }
+            Err(Problem::Unsupported) => Note::TvUnsupported,
             Err(_) => Note::TvAway,
         };
         self.place(cx);

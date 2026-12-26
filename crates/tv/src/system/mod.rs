@@ -23,8 +23,8 @@ use fliks_system::input;
 use fliks_system::network::{self as net, Address, Link, Nearby, Security};
 use fliks_system::remotes::{DeviceId, UserMaps};
 use fliks_system::storage::Storage;
+use fliks_system::tvs::{self, Relay, Tv, TvApp};
 use fliks_system::updates::Updates;
-use fliks_system::webos::{self, Relay, Tv, TvApp};
 
 pub trait System: Send + Sync {
     fn network(&self) -> Result<net::State, net::Error>;
@@ -77,22 +77,22 @@ pub trait System: Send + Sync {
 
     /// The HDMI-CEC bus to the TV.
     fn cec(&self) -> Arc<dyn cec::Adapter>;
-    /// The LG TVs on the network. Takes a few seconds.
+    /// The TVs on the network whose apps the box can open. Takes a few seconds.
     fn find_tvs(&self) -> Vec<Tv> {
         Vec::new()
     }
     /// Waits until someone accepts it on the TV, a minute at most and while `wanted`. The others wait on the network.
-    fn pair_tv(&self, _tv: &Tv, _wanted: &dyn Fn() -> bool) -> webos::Result<(Tv, Vec<TvApp>)> {
-        Err(webos::Problem::Unreachable)
+    fn pair_tv(&self, _tv: &Tv, _wanted: &dyn Fn() -> bool) -> tvs::Result<(Tv, Vec<TvApp>)> {
+        Err(tvs::Problem::Unreachable)
     }
-    fn tv_apps(&self, _tv: &Tv) -> webos::Result<(Tv, Vec<TvApp>)> {
-        Err(webos::Problem::Unreachable)
+    fn tv_apps(&self, _tv: &Tv) -> tvs::Result<(Tv, Vec<TvApp>)> {
+        Err(tvs::Problem::Unreachable)
     }
     fn tv_icon(&self, _tv: &Tv, _app: &TvApp) -> Option<Vec<u8>> {
         None
     }
-    fn open_tv_app(&self, _tv: &Tv, _app: &str, _ended: Box<dyn FnOnce() + Send>) -> webos::Result<Relay> {
-        Err(webos::Problem::Unreachable)
+    fn open_tv_app(&self, _tv: &Tv, _app: &str, _ended: Box<dyn FnOnce() + Send>) -> tvs::Result<Relay> {
+        Err(tvs::Problem::Unreachable)
     }
     /// Restarts the box; false when it could not be asked.
     fn restart(&self) -> bool;

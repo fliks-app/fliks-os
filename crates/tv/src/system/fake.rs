@@ -17,7 +17,7 @@ use fliks_system::network::{self as net, Address, Connected, Ethernet, Ip, Link,
 use fliks_system::remotes::{DeviceId, UserMaps};
 use fliks_system::storage::Storage;
 use fliks_system::updates::Updates;
-use fliks_system::{cec, webos};
+use fliks_system::{cec, tvs};
 
 use super::{Abilities, System};
 
@@ -188,7 +188,7 @@ impl Fake {
         use input::Action;
         let actions = [Action::Press].into_iter().chain(std::iter::repeat_n(Action::Repeat, repeats)).chain([Action::Release]);
         for action in actions {
-            let _ = tx.send(input::Event::Button { device: FIRE_TV, code, key, action, headset: false });
+            let _ = tx.send(input::Event::Button { device: FIRE_TV, code, key, action, headset: false, cec: false });
         }
     }
 }
@@ -532,18 +532,18 @@ impl System for Fake {
         Arc::new(Tv)
     }
 
-    fn find_tvs(&self) -> Vec<webos::Tv> {
+    fn find_tvs(&self) -> Vec<tvs::Tv> {
         thread::sleep(self.delay);
-        vec![webos::Tv { id: "fake".into(), name: "LG OLED48".into(), address: "192.0.2.8".into(), ..webos::Tv::default() }]
+        vec![tvs::Tv { id: "fake".into(), name: "LG OLED48".into(), address: "192.0.2.8".into(), ..tvs::Tv::default() }]
     }
 
-    fn pair_tv(&self, tv: &webos::Tv, _wanted: &dyn Fn() -> bool) -> webos::Result<(webos::Tv, Vec<webos::TvApp>)> {
+    fn pair_tv(&self, tv: &tvs::Tv, _wanted: &dyn Fn() -> bool) -> tvs::Result<(tvs::Tv, Vec<tvs::TvApp>)> {
         thread::sleep(self.delay);
-        self.tv_apps(&webos::Tv { key: "fake".into(), ..tv.clone() })
+        self.tv_apps(&tvs::Tv { key: "fake".into(), ..tv.clone() })
     }
 
-    fn tv_apps(&self, tv: &webos::Tv) -> webos::Result<(webos::Tv, Vec<webos::TvApp>)> {
-        let app = |(n, title): (u32, &str)| webos::TvApp {
+    fn tv_apps(&self, tv: &tvs::Tv) -> tvs::Result<(tvs::Tv, Vec<tvs::TvApp>)> {
+        let app = |(n, title): (u32, &str)| tvs::TvApp {
             id: format!("fake.{n}"),
             title: title.into(),
             color: format!("#{:06x}", 0x33_55_77 * n),
@@ -552,7 +552,7 @@ impl System for Fake {
         Ok((tv.clone(), (1..).zip(["Channels", "Films", "Replay", "Sport", "Kids", "Radio", "News"]).map(app).collect()))
     }
 
-    fn tv_icon(&self, _tv: &webos::Tv, _app: &webos::TvApp) -> Option<Vec<u8>> {
+    fn tv_icon(&self, _tv: &tvs::Tv, _app: &tvs::TvApp) -> Option<Vec<u8>> {
         let mut icon = std::io::Cursor::new(Vec::new());
         let dot = image::RgbaImage::from_fn(130, 130, |x, y| {
             let inside = (x as i32 - 65).pow(2) + (y as i32 - 65).pow(2) < 2500;

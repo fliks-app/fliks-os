@@ -1,7 +1,7 @@
 //! An app of the TV, opened from here: the box's remote drives it until Home, or until the TV shows the box again.
 
 use fliks_core::focus::Key;
-use fliks_system::webos::{Problem, Relay};
+use fliks_system::tvs::{Problem, Relay};
 
 use super::{App, with};
 use crate::Message;
@@ -50,7 +50,7 @@ impl App {
                 self.show_toast(match problem {
                     Problem::Refused => Message::TvRefused,
                     Problem::Unreachable => Message::TvSilent,
-                    Problem::Failed => Message::Failed,
+                    Problem::Failed | Problem::Unsupported => Message::Failed,
                 });
             }
         }
@@ -59,6 +59,13 @@ impl App {
     fn tv_app_ended(&mut self, number: u64) {
         if number == self.tv_screen.number {
             self.used();
+            self.drop_tv_app();
+        }
+    }
+
+    /// The TV said over HDMI that it shows the box.
+    pub(super) fn tv_shows_box(&mut self) {
+        if self.tv_screen.relay.as_ref().is_some_and(Relay::shows_box) {
             self.drop_tv_app();
         }
     }

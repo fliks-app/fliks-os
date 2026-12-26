@@ -8,7 +8,7 @@ export enum Note {
     searching, pairing, passkey, trusting, linking, waiting-input, ready, no-input, connect-failed, pairing-refused,
     busy, last-control, no-device, bluetooth-missing, saved, reset-again, cable, sign-in-page, black-screen, no-press,
     please-wait, share-denied, share-not-found, share-unreachable, share-unsupported, share-taken, disk-busy, disk-ejected, no-machine,
-    accept-on-tv, refused-on-tv, tv-away, no-tv, pair-headset, server-off, not-admin, too-many, starting, updating, not-answering, no-account, already-used,
+    accept-on-tv, refused-on-tv, tv-away, tv-unsupported, no-tv, pair-headset, server-off, not-admin, too-many, starting, updating, not-answering, no-account, already-used,
 }
 
 export component StatusLine inherits Label {
@@ -74,7 +74,8 @@ export component StatusLine inherits Label {
         : note == Note.accept-on-tv ? @tr("Accept on the TV, with its own remote")
         : note == Note.refused-on-tv ? @tr("Not accepted on the TV")
         : note == Note.tv-away ? @tr("The TV is not answering")
-        : note == Note.no-tv ? @tr("No LG TV found. It must be on the same network")
+        : note == Note.tv-unsupported ? @tr("This TV can't open its apps from Fliks")
+        : note == Note.no-tv ? @tr("No LG or Samsung TV found. It must be on the same network")
         : note == Note.pair-headset ? @tr("Put the headset in pairing mode")
         : note == Note.sign-in-page ? @tr("This Wi-Fi asks for a web page. Share your phone's connection")
         : "";

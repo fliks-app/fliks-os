@@ -14,5 +14,7 @@ pub mod network;
 pub mod power;
 pub mod remotes;
 pub mod storage;
+mod tizen;
+pub mod tvs;
 pub mod updates;
-pub mod webos;
+mod webos;
