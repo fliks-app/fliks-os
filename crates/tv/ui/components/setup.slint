@@ -1,4 +1,4 @@
-// What every page of the first setup is made of: the logo, a title and a line about it on the left, the rest on the right.
+// What every page of the first setup is made of: a title and a line about it on the left, the rest on the right.
 import { Theme } from "../theme.slint";
 import { Heading, Icon, Label } from "basics.slint";
 import { Reveal } from "reveal.slint";
@@ -13,7 +13,6 @@ export component Setup inherits Rectangle {
     out property <length> side: 924px;
     out property <length> side-width: 900px;
     out property <length> top: 240px;
-    Image { x: Theme.page-margin; y: 84px; width: 74px; height: 81px; source: @image-url("../fliks.png"); }
     VerticalLayout {
         x: Theme.page-margin;
         y: root.top;

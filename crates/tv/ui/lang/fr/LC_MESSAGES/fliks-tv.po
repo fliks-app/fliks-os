@@ -1920,8 +1920,8 @@ msgstr "Ou ouvrez Fliks sur votre téléphone"
 msgid "Open Fliks on your phone"
 msgstr "Ouvrez Fliks sur votre téléphone"
 
-msgid "Settings, then “Add a Fliks device”"
-msgstr "Paramètres, puis « Ajouter un appareil Fliks »"
+msgid "“This device” menu, then “Add a Fliks device”"
+msgstr "Menu « Cet appareil », puis « Ajouter un appareil Fliks »"
 
 msgid "Bluetooth code"
 msgstr "Code Bluetooth"
@@ -1953,8 +1953,8 @@ msgstr "Acceptez dans l’app Fliks, avec ce code :"
 msgid "Keep your phone close"
 msgstr "Gardez votre téléphone à proximité"
 
-msgid "Use the remote"
-msgstr "Utiliser la télécommande"
+msgid "Continue on this device"
+msgstr "Continuer sur cet appareil"
 
 msgid "Not approved in time"
 msgstr "Pas accepté à temps"
@@ -2013,8 +2013,8 @@ msgstr "Comment voulez-vous continuer ?"
 msgid "With a phone"
 msgstr "Avec un téléphone"
 
-msgid "With the remote"
-msgstr "Avec la télécommande"
+msgid "On this device"
+msgstr "Sur cet appareil"
 
 msgid "Choose your Wi-Fi"
 msgstr "Choisissez votre Wi-Fi"
