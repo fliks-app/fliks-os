@@ -8,8 +8,8 @@ out = pathlib.Path(sys.argv[1])
 BR, OS = pathlib.Path("/buildroot"), pathlib.Path("/repo/os")
 # A file for each package, so that packages built on two machines can be put in one folder.
 STATE = out / "pieces"
-# What only the assembly of the image reads: the rest of the configuration counts for every package.
-LATE = re.compile(r"BR2_(PACKAGE_|LINUX_KERNEL|ROOTFS_|SYSTEM_|DEFCONFIG|TARGET_(ROOTFS|GENERIC|GRUB2|ENABLE_ROOT|TZ|LOCALTIME))")
+# What only the assembly of the image reads, or the commit: the rest of the configuration counts for every package.
+LATE = re.compile(r"BR2_(EXTERNAL_|PACKAGE_|LINUX_KERNEL|ROOTFS_|SYSTEM_|DEFCONFIG|TARGET_(ROOTFS|GENERIC|GRUB2|ENABLE_ROOT|TZ|LOCALTIME))")
 # Files a package puts in images/, a folder all share. The image takes linux-firmware from its root file system only.
 IMAGES = {"linux": ["Image", "bzImage", "*.dtb"], "rpi-firmware": ["rpi-firmware"], "grub2": ["efi-part"], "linux-firmware": []}
 
@@ -99,7 +99,7 @@ def drop():
     STATE.mkdir(exist_ok=True)
     old = {f.stem: json.loads(f.read_text()) for f in STATE.glob("*.json")}
     seen = STATE / "inputs"
-    inputs = digest(BR, OS / "package", OS / "board", OS / "external.mk", OS / "Dockerfile", OS / "scripts/pieces.py", out / ".config",
+    inputs = digest(BR, OS / "package", OS / "board", OS / "external.mk", OS / "Dockerfile", OS / "scripts/pieces.py", out / "defconfig.in",
                     skip=["docs/", r"\w+/rootfs/"])
     new = old if seen.exists() and seen.read_text() == inputs else wanted()
     kept = {n for n in new if old.get(n) == new[n] and (out / "build" / new[n]["dir"]).is_dir()}
@@ -130,7 +130,8 @@ def drop():
     for n in new:
         (STATE / f"{n}.json").write_text(json.dumps(new[n]))
     seen.write_text(inputs)
-    print(f"pieces: {len(kept)} packages kept, {len(lost)} to build" + (f": {' '.join(lost)}" if lost and kept else ""), flush=True)
+    names = f": {' '.join(lost) if kept else 'everything'}" if lost and old else ""
+    print(f"pieces: {len(kept)} packages kept, {len(lost)} to build{names}", flush=True)
 
 
 def legal():

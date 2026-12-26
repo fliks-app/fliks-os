@@ -20,7 +20,12 @@ for f in (out / "pieces").glob("*.json"):
     (out / "build" / p["dir"]).mkdir(parents=True, exist_ok=True)
     (out / "per-package" / n).mkdir(parents=True, exist_ok=True)' "$tmp/cache-$1/output-${2:-rpi}-release"
 }
-tree() { mkdir -p "$tmp/$1/scripts" && cp -a "$repo/os" "$tmp/$1/" && cp "$repo/scripts/mpv-source.sh" "$tmp/$1/scripts/"; }
+# Each copy is another commit.
+tree() {
+	mkdir -p "$tmp/$1/scripts" && cp -a "$repo/os" "$tmp/$1/" && cp "$repo/scripts/mpv-source.sh" "$tmp/$1/scripts/"
+	git -C "$tmp/$1" init -q && git -C "$tmp/$1" add -A
+	git -C "$tmp/$1" -c user.name=test -c user.email=test@example.invalid commit -q -m "$1"
+}
 tree none
 build none
 
