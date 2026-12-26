@@ -94,11 +94,14 @@ def wanted():
 
 
 def drop():
-    new = wanted()
-    old = json.loads(STATE.read_text()) if STATE.exists() else {}
-    kept = {n for n in new if n in old and old[n]["key"] == new[n]["key"]}
+    state = json.loads(STATE.read_text()) if STATE.exists() else {}
+    old = state.get("packages", {})
+    inputs = digest(BR, OS / "package", OS / "board", OS / "external.mk", OS / "Dockerfile", OS / "scripts/pieces.py", out / ".config",
+                    skip=["docs/", r"\w+/rootfs/"])
+    new = old if state.get("inputs") == inputs else wanted()
+    kept = {n for n in new if n in old and old[n]["key"] == new[n]["key"] and (out / "build" / new[n]["dir"]).is_dir()}
     # Out of the list first: an interrupted run must not leave half a package in it.
-    STATE.write_text(json.dumps({n: new[n] for n in sorted(kept)}, indent=1))
+    STATE.write_text(json.dumps({"packages": {n: new[n] for n in kept}}))
     dirs = {new[n]["dir"] for n in kept}
     gone = [d for d in (out / "build").glob("*/") if d.name not in dirs and d.name != "buildroot-config"]
     gone += [d for d in (out / "per-package").glob("*/") if d.name not in kept]
@@ -116,7 +119,7 @@ def drop():
         for f, t in times.items():
             t += now - max(times.values())
             os.utime(f, ns=(t, t))
-    STATE.write_text(json.dumps(new, indent=1, sort_keys=True))
+    STATE.write_text(json.dumps({"inputs": inputs, "packages": new}, indent=1, sort_keys=True))
     lost = sorted(new.keys() - kept)
     print(f"pieces: {len(kept)} packages kept, {len(lost)} to build" + (f": {' '.join(lost)}" if lost and kept else ""), flush=True)
 
