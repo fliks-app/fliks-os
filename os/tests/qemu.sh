@@ -128,7 +128,8 @@ if [ "${suite%-first}" = own-disk ]; then
 	truncate -s 4G "$q/disk.img" # a power of two, as QEMU wants of an SD card
 	# The image's own root=, which no other suite tries.
 	root=$(grep -o 'root=[^ ]*' "$images/cmdline-a.txt")
-	cmd=$(printf %s "$cmd" | sed "s|^root=[^ ]*|$root|")" usb-storage.delay_use=0"
+	# Its script waits for what it needs, and the machine starts three times.
+	cmd=$(printf %s "$cmd" | sed "s|^root=[^ ]*|$root|; s|sleep 45|sleep 5|")" usb-storage.delay_use=0"
 	set -- -M virt -cpu cortex-a72 -smp 4 -m 2048 -kernel "/q/$kernel" -nic none \
 		-device sdhci-pci -drive if=none,file=/q/disk.img,format=raw,id=d0 -device sd-card,drive=d0 \
 		-drive if=none,file=/q/guest.sh,format=raw,id=d1,readonly=on -device virtio-blk-device,drive=d1 \
