@@ -240,9 +240,11 @@ jobs:
           tool: cargo-about@0.9.3
       - name: The licence file of the box
         run: |
+          .github/scripts/licenses.py rust > "$RUNNER_TEMP/rust.txt" &
           # Nothing to build here, but the sources of our own packages change without a new base.
           os/build.sh "$IMAGE" release base
-          .github/scripts/licenses.py "$FLIKS_VERSION" "$BR/output-$IMAGE-release/legal-info" > "$RUNNER_TEMP/licenses.txt"
+          wait $!
+          .github/scripts/licenses.py "$FLIKS_VERSION" "$BR/output-$IMAGE-release/legal-info" "$RUNNER_TEMP/rust.txt" > "$RUNNER_TEMP/licenses.txt"
           chmod +x app/*
           {
             echo "FLIKS_LICENSES=$RUNNER_TEMP/licenses.txt"
