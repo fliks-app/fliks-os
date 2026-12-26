@@ -30,12 +30,13 @@ pub struct Power {
     pub sleep_idle: u32,
     pub pause_with_tv: bool,
     pub wake_tv: bool,
+    pub home_takes_tv: bool,
     pub tv_volume: bool,
 }
 
 impl Default for Power {
     fn default() -> Self {
-        Self { saver: 5, sleep_idle: 120, pause_with_tv: true, wake_tv: true, tv_volume: true }
+        Self { saver: 5, sleep_idle: 120, pause_with_tv: true, wake_tv: true, home_takes_tv: true, tv_volume: true }
     }
 }
 
@@ -186,6 +187,11 @@ fn warning(since: Option<Instant>, due: bool, now: Instant) -> (Option<Instant>,
 /// Power or Sleep under the notice or the saver sends the box to sleep instead of waking it.
 fn asks_sleep(asleep: bool, key: Option<Key>, code: u16) -> bool {
     !asleep && (key == Some(Key::Power) || code == SLEEP)
+}
+
+/// Home also brings back a TV that shows something else. A sleeping box takes it by waking.
+fn takes_tv(on: bool, asleep: bool, key: Option<Key>, action: Action) -> bool {
+    on && !asleep && key == Some(Key::Home) && action == Action::Press
 }
 
 /// "Sleep", which a TV also sends as "power off", and a headset left connected.
@@ -453,6 +459,13 @@ impl App {
         }
     }
 
+    /// Before `stirs`, which spends the button on the saver: it is often there by the time a cast ends.
+    pub(super) fn take_tv(&self, key: Option<Key>, action: Action) {
+        if takes_tv(self.cx.prefs.settings.power.home_takes_tv, self.standby.asleep, key, action) {
+            self.standby.cec.take();
+        }
+    }
+
     /// Takes the buttons that only wake the box.
     pub(super) fn stirs(&mut self, device: DeviceId, code: u16, key: Option<Key>, action: Action, headset: bool) -> bool {
         if self.standby.asleep && never_wakes(headset, code) {
@@ -632,6 +645,16 @@ mod tests {
         assert!(saver_due(5, false, minutes(5)));
         assert!(!saver_due(5, true, minutes(60)), "never over a film that plays");
         assert!(!saver_due(0, false, minutes(60)));
+    }
+
+    #[test]
+    fn home_takes_the_tv_back_unless_asleep_or_turned_off() {
+        let home = Some(Key::Home);
+        assert!(Power::default().home_takes_tv);
+        assert!(takes_tv(true, false, home, Action::Press));
+        assert!(!takes_tv(false, false, home, Action::Press), "turned off");
+        assert!(!takes_tv(true, true, home, Action::Press), "waking has its own setting");
+        assert!(!takes_tv(true, false, home, Action::Repeat) && !takes_tv(true, false, Some(Key::Ok), Action::Press));
     }
 
     #[test]

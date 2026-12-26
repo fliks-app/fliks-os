@@ -1024,6 +1024,8 @@ impl App {
             if self.on_tv_app() {
                 return;
             }
+        } else if !self.on_tv_app() {
+            self.take_tv(key, action);
         }
         if self.stirs(device, code, key, action, headset) {
             return;
