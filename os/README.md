@@ -128,6 +128,15 @@ The time is asked from two public servers of two operators, PTB and Netnod (`tim
   in, and the app is started again after 10 minutes. The third time, its settings are renamed to `*.json.aside`
   (sign-ins and Wi-Fi stay); after a day of that, the screen says the card has to be written again.
 
+## Fan
+
+A Raspberry Pi can drive a fan with a command wire (3 wires, or a transistor) on any of GPIO 4 to 27: Settings > System > Fan.
+The app writes the number in `/data/fliks/fan`; `fliks-fan` hands the kernel the matching overlay of
+`/usr/lib/fliks-fan`, at once and at each start. Nothing is written to the boot partitions.
+
+The fan starts at 55 °C and goes faster at 60, 67.5 and 75 °C (`os/package/fliks-fan/fan.dts`). A factory reset
+forgets the pin. A dev image has its console on GPIO 14, the pin many cases use: move the wire to another one there.
+
 ## Disks and network folders
 
 For a box that hosts its own server: nothing is mounted until `/data/server` exists.

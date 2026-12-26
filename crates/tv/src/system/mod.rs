@@ -16,6 +16,7 @@ use fliks_system::audio;
 use fliks_system::bluetooth::{self as bt, Step};
 use fliks_system::cec;
 use fliks_system::device;
+use fliks_system::fan::Fan;
 use fliks_system::health::Current;
 use fliks_system::hosting::{Disk, Folder, Machine, NewShare, Own, Problem, Share};
 use fliks_system::input;
@@ -100,6 +101,9 @@ pub trait System: Send + Sync {
         false
     }
     fn storage(&self) -> Storage;
+    fn fan(&self) -> Fan {
+        Fan::default()
+    }
     fn updates(&self) -> Updates;
     /// The box's own server; `None` where there can be none. Waits on the bus.
     fn own_server(&self) -> Option<Own> {

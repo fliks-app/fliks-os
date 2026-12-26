@@ -1,0 +1,27 @@
+#!/bin/sh
+# Puts the fan on the pin the app wrote, a GPIO number; anything else is no fan. The kernel does the rest.
+set -eu
+file=${FLIKS_FAN:-/data/fliks/fan}
+all=/usr/lib/fliks-fan
+overlays=/sys/kernel/config/device-tree/overlays
+
+pin=$(head -c 2 "$file" 2>/dev/null | tr -cd 0-9) || pin=
+[ -e "$all/$pin.dtbo" ] || pin=
+now=
+for o in "$overlays"/fliks-fan-*; do [ ! -d "$o" ] || now=${o##*-}; done
+[ "$pin" != "$now" ] || exit 0
+
+# The kernel reads the temperature steps only when the driver of the sensor starts.
+sensor=
+for s in /sys/bus/platform/drivers/bcm2*_thermal/*thermal; do [ ! -e "$s" ] || sensor=$s; done
+[ -n "$sensor" ] || { echo "fliks-fan: no temperature sensor" >&2; exit 1; }
+driver=${sensor%/*}
+trap 'echo "${sensor##*/}" > "$driver/bind"' EXIT
+echo "${sensor##*/}" > "$driver/unbind"
+[ -z "$now" ] || rmdir "$overlays/fliks-fan-$now"
+[ -n "$pin" ] || { echo "fliks-fan: none"; exit 0; }
+o=$overlays/fliks-fan-$pin
+mkdir "$o"
+cat "$all/$pin.dtbo" > "$o/dtbo" || true
+[ "$(cat "$o/status")" = applied ] || { rmdir "$o"; echo "fliks-fan: GPIO $pin refused" >&2; exit 1; }
+echo "fliks-fan: GPIO $pin"

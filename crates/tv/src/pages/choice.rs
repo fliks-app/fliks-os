@@ -6,7 +6,7 @@ use super::list::{Head, ListView};
 use super::{Cmd, Cx, Page};
 use crate::cursor::Cursor;
 use crate::sheet::{Sheet, row};
-use crate::{AppWindow, Note, Row, Screen, Title};
+use crate::{AppWindow, Board, Note, Row, Screen, Title};
 
 /// The row that opens a `ChoicePage`: it shows the checked option.
 pub fn choice(title: Title, options: &[Row]) -> Row {
@@ -22,6 +22,9 @@ pub struct ChoicePage {
     offset: f32,
     note: Note,
     subtitle: String,
+    /// The board drawn beside the options, and the pin each one is.
+    board: Board,
+    pins: Vec<u8>,
     view: ListView,
 }
 
@@ -30,7 +33,17 @@ impl ChoicePage {
         let mut cursor = Cursor::default();
         cursor.set((0..options.len()).collect(), Vec::new());
         cursor.focus(&options.iter().position(|o| o.check).unwrap_or(0));
-        Self { title, options, cursor, offset: 0.0, note: Note::None, subtitle: String::new(), view: ListView::default() }
+        Self {
+            title,
+            options,
+            cursor,
+            offset: 0.0,
+            note: Note::None,
+            subtitle: String::new(),
+            board: Board::None,
+            pins: Vec::new(),
+            view: ListView::default(),
+        }
     }
 
     pub fn with_subtitle(self, subtitle: String) -> Self {
@@ -45,6 +58,11 @@ impl ChoicePage {
     /// A line under the list.
     pub fn with_note(self, note: Note) -> Self {
         Self { note, ..self }
+    }
+
+    /// `pins`: numbers on the header, one per option, 0 for none.
+    pub fn with_board(self, board: Board, pins: Vec<u8>) -> Self {
+        Self { board, pins, ..self }
     }
 }
 
@@ -64,11 +82,16 @@ impl Page for ChoicePage {
     }
 
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
-        let mut sheet = Sheet::new(ListView::WIDTH);
+        let mut sheet = Sheet::new(if self.board == Board::None { ListView::WIDTH } else { ListView::BESIDE });
         let focus = self.cursor.current().copied().filter(|_| cx.focused);
         sheet.list(self.options.clone(), focus, 6, &mut self.offset);
+        let pin = self.cursor.current().and_then(|&i| self.pins.get(i)).copied().unwrap_or(0);
         // A list still to fill: its note is in the middle.
         let empty = self.options.is_empty();
-        self.view.draw(window, Head { title: self.title, subtitle: &self.subtitle, note: self.note, empty, ..Head::default() }, sheet);
+        self.view.draw(
+            window,
+            Head { title: self.title, subtitle: &self.subtitle, note: self.note, empty, board: self.board, pin, ..Head::default() },
+            sheet,
+        );
     }
 }

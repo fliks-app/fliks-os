@@ -1,0 +1,14 @@
+[Unit]
+Description=Fan on a pin of the header
+After=fliks-data.service sys-kernel-config.mount
+Requires=fliks-data.service
+# Someone looking for the right pin tries several in a row.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/fliks-fan
+TimeoutStartSec=30
+
+[Install]
+WantedBy=multi-user.target

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use fliks_system::audio;
 use fliks_system::bluetooth::{self as bt, Device, Kind, Step};
+use fliks_system::fan::Fan;
 use fliks_system::hosting::{Disk, Folder, Machine, NewShare, Own, Problem, Share};
 use fliks_system::input;
 use fliks_system::network::{self as net, Address, Connected, Ethernet, Ip, Link, Nearby, Security, Wifi};
@@ -59,6 +60,11 @@ fn folder(damaged: bool) -> PathBuf {
     let _ = fs::create_dir_all(&folder);
     let _ = fs::write(folder.join("release"), "VERSION=1.0.0\n");
     let _ = fs::write(folder.join("status"), "state=idle\nversion=1.1.0\n");
+    let _ = fs::create_dir_all(folder.join("pins"));
+    for pin in 4..=27 {
+        let _ = fs::write(folder.join(format!("pins/{pin}.dtbo")), "");
+    }
+    let _ = fs::write(folder.join("model"), "Raspberry Pi 4 Model B Rev 1.4\0");
     if damaged {
         let _ = fs::write(folder.join("state"), "state=damaged\n");
     }
@@ -409,6 +415,10 @@ impl System for Fake {
 
     fn storage(&self) -> Storage {
         Storage { data: self.folder.clone(), state: self.folder.join("state") }
+    }
+
+    fn fan(&self) -> Fan {
+        Fan { pins: self.folder.join("pins"), file: self.folder.join("fan"), model: self.folder.join("model") }
     }
 
     fn updates(&self) -> Updates {

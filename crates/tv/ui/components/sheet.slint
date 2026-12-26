@@ -43,7 +43,7 @@ export enum Title {
     // power
     off, screen-saver, sleep-idle, pause-with-tv, wake-tv, tv-volume, tv-apps,
     // system
-    time-zone, check-now, update-now, try-again, automatic-updates, channel, box-restarts,
+    time-zone, fan, no-fan, check-now, update-now, try-again, automatic-updates, channel, box-restarts,
     up-to-date, update-available, update-checking, update-ready, update-refused, update-no-source,
     update-install-failed, update-server-old, update-server-away, update-no-space, update-download-failed,
     update-damaged, update-installing, update-after-playback, update-back-app, update-back-storage,
@@ -87,6 +87,8 @@ export global TitleText {
             : title == Title.account ? @tr("Account")
             : title == Title.network ? @tr("Network")
             : title == Title.device-name ? @tr("Box name")
+            : title == Title.fan ? @tr("Fan")
+            : title == Title.no-fan ? @tr("None")
             : title == Title.language ? @tr("Language")
             : title == Title.version ? @tr("Version")
             : title == Title.wired ? @tr("Network cable")
@@ -292,6 +294,7 @@ export global RowHint {
             : title == Title.wake-tv ? @tr("When you wake the box and when you put it to sleep")
             : title == Title.tv-volume ? @tr("The volume buttons act on the TV, no longer on the box")
             : title == Title.tv-apps ? @tr("Open Netflix, YouTube… from Fliks. LG TVs only")
+            : title == Title.fan ? @tr("Select the pin used by the fan")
             : title == Title.automatic-updates ? @tr("Installed once the box has not been used for 2 h")
             : title == Title.channel ? @tr("Less tested versions, sometimes with faults")
             : "";

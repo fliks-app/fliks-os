@@ -3,6 +3,7 @@ import { Theme } from "../theme.slint";
 import { Heading, Label } from "../components/basics.slint";
 import { Sheet, Row, SheetButton, Title, TitleText } from "../components/sheet.slint";
 import { StatusLine, Note } from "../components/status.slint";
+import { Board, BoardView } from "../components/board.slint";
 import { Spinner } from "../components/spinner.slint";
 
 export global ListData {
@@ -18,17 +19,20 @@ export global ListData {
     in property <bool> empty;
     in property <string> code;
     in property <bool> logo;
+    // Drawn beside the rows, with this pin of its header shown.
+    in property <Board> board;
+    in property <int> pin;
 }
 
 export component ListPage inherits Rectangle {
     if ListData.logo: Image { x: Theme.page-margin; y: 84px; width: 74px; height: 81px; source: @image-url("../fliks.png"); }
     Heading {
-        x: 368px;
+        x: ListData.board != Board.none ? Theme.page-margin : 368px;
         y: 96px;
-        width: 1184px;
+        width: ListData.board != Board.none ? 620px : 1184px;
         height: 78px;
         font-size: Theme.title;
-        horizontal-alignment: center;
+        horizontal-alignment: ListData.board != Board.none ? left : center;
         overflow: elide;
         text: TitleText.of(ListData.title, ListData.name);
     }
@@ -44,13 +48,14 @@ export component ListPage inherits Rectangle {
         text: ListData.title == Title.library || ListData.title == Title.seasons ? @tr("Request “{}”", ListData.subtitle) : ListData.subtitle;
     }
     Sheet {
-        x: 368px;
+        x: ListData.board != Board.none ? Theme.page-margin : 368px;
         y: ListData.empty ? 560px : 250px;
         width: 1184px;
         rows: ListData.rows;
         buttons: ListData.buttons;
         buttons-y: ListData.buttons-y;
     }
+    if ListData.board != Board.none: BoardView { x: 1000px; y: 124px; board: ListData.board; pin: ListData.pin; }
     if ListData.waiting: Spinner { x: (parent.width - self.width) / 2; y: 504px; }
     StatusLine { x: 368px; y: ListData.empty ? 480px : 980px; width: 1184px; horizontal-alignment: center; note: ListData.note; code: ListData.code; }
 }
