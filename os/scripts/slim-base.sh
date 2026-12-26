@@ -1,10 +1,24 @@
 #!/bin/sh
-# Leaves of a finished `base` what an image still needs, a tenth of it: slim-base.sh OUTPUT_DIR. Not for a build to work on.
+# Leaves of a finished `base` what an image still needs, a tenth of it: slim-base.sh OUTPUT_DIR [NEW_DIR]
+# With NEW_DIR, copies it there and changes nothing. The sources are gone: PACKAGE-dirclean brings them back.
 set -eu
 cd "$1"
-[ -f legal-info/manifest.csv ] || { echo "$1: no finished base" >&2; exit 1; }
 # The stamps say what is built. The kernel is asked its version again, which takes its makefiles.
-find build -mindepth 2 ! -type d ! -name '.stamp_*' ! -name '.config' ! -path 'build/buildroot-config/*' \
-	! \( -path 'build/linux-[0-9c]*' \( -name 'Makefile*' -o -path '*/scripts/*' -o -path '*/include/config/*' \) \) -delete
+set -- "${2:-}" \( -name '.stamp_*' -o -name .config -o -path 'build/buildroot-config/*' \
+	-o -path 'build/linux-[0-9c]*' \( -name 'Makefile*' -o -path '*/scripts/*' -o -path '*/include/config/*' \) \)
+new=$1
+shift
+if [ -n "$new" ]; then
+	mkdir -p "$new"
+	rm -rf "$new/build" "$new/per-package" "$new/legal-info" "$new/images"
+	# Only finished packages: the others need their sources.
+	for d in build/*/.stamp_installed; do find "${d%/*}" ! -type d "$@" -print0; done | tar -c --null -T - | tar -x -C "$new"
+	for d in per-package legal-info images; do [ ! -d $d ] || cp -a $d "$new/"; done
+	cp pieces.json "$new/"
+	exit
+fi
+[ -f legal-info/manifest.csv ] || { echo "$PWD: no finished base" >&2; exit 1; }
+find build -mindepth 2 ! -type d ! "$@" -delete
 find build -mindepth 1 -type d -empty -delete
-rm -rf legal-info/host-sources
+# Put together again from per-package by each build.
+rm -rf host target

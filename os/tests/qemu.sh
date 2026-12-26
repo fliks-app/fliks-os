@@ -6,7 +6,7 @@
 # own-disk: tests/own-disk-guest.sh, the card as an SD card and its twin on USB;
 # own-disk-first: the same on the partitions of the first cards.
 # trial-data: a system on trial whose /data does not mount restarts without touching it.
-# kernel: only builds the generic kernel of the other suites, which needs the build folder; they do not.
+# kernel: only builds the generic kernel of the other suites.
 # raspi3b: the guest suite with the image's own kernel on QEMU's Pi 3, the others use a generic one, built from the
 # build's kernel archive or named by QEMU_KERNEL. Not a test of the hardware:
 # no firmware, display, Wi-Fi or Bluetooth here.
@@ -27,21 +27,23 @@ if [ -n "${QEMU_KERNEL:-}" ]; then
 	cp "$QEMU_KERNEL" "$q/$kernel"
 elif [ $machine = virt ]; then
 	# The archive the build under test names, never another one lying around.
-	tarball=$(sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION=.*\/\([^\/"]*\)"$/\1/p' "$cache/output-rpi-release/.config")
-	[ -f "$cache/dl/linux/$tarball" ] || { echo "no kernel archive of this build: $tarball"; exit 1; }
+	tarball=$(sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION=.*\/\([^\/"]*\)"$/\1/p' "$os/configs/rpi_defconfig")
 	kernel=Image-$({ cat "$os/board/common/linux-hardening.fragment"; echo "$options $tarball"; } | cksum | cut -d' ' -f1)
 	find "$q" -maxdepth 1 -name 'Image-[0-9]*' ! -name "$kernel" -delete
 fi
 if [ -n "$kernel" ] && [ ! -f "$q/$kernel" ]; then
+	[ -f "$cache/dl/linux/$tarball" ] || "$os/build.sh" rpi release linux-source
+	docker build -q -t fliks-os-test-kernel:trixie - >/dev/null <<-'DOCKER'
+		FROM debian:trixie-slim
+		RUN apt-get update && apt-get install -y --no-install-recommends bc bison build-essential flex \
+			gcc-aarch64-linux-gnu libssl-dev python3 && rm -rf /var/lib/apt/lists/*
+	DOCKER
 	docker run --rm -e options="$options" -e kernel="$kernel" -e tarball="$tarball" --user "$(id -u):$(id -g)" -v "$cache:/cache" \
-		-v "$os/board/common:/common:ro" fliks-os-buildroot:trixie nice -n 19 sh -ec '
+		-v "$os/board/common:/common:ro" fliks-os-test-kernel:trixie nice -n 19 sh -ec '
 		rm -rf /cache/qemu/linux && mkdir -p /cache/qemu/linux
 		tar -xf "/cache/dl/linux/$tarball" -C /cache/qemu/linux --strip-components=1
 		cd /cache/qemu/linux
-		h=/cache/output-rpi-release/host
-		export ARCH=arm64 CROSS_COMPILE=aarch64-linux- PATH=$h/bin:$PATH
-		# The build image has no OpenSSL headers: borrow the ones Buildroot built.
-		make() { command make HOSTCC="gcc -I$h/include -L$h/lib -Wl,-rpath,$h/lib" "$@"; }
+		export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
 		make defconfig virt.config >/dev/null
 		scripts/config $options
 		# As the box is hardened, so that its services are tried without what it leaves out.
