@@ -20,8 +20,9 @@ case ${1:-} in
 sbom) mk -s --no-print-directory show-info | /buildroot/utils/generate-cyclonedx ;;
 # All but our packages and the file system: CI keeps it, and an image then takes minutes.
 base)
+	# By name, those only our packages need too.
 	# shellcheck disable=SC2046
-	mk -j"$BR2_JLEVEL" $(mk -s --no-print-directory show-targets | tr ' ' '\n' | grep -vE '^(fliks|rootfs)-') host-fakeroot
+	mk -j"$BR2_JLEVEL" $(python3 -c 'import json, sys; print(*json.load(open(sys.argv[1]))["packages"])' "$out/pieces.json")
 	/repo/os/scripts/pieces.py "$out" legal ;;
 '') mk -j"$BR2_JLEVEL"; echo "image: output-$device-$variant/images/sdcard.img" ;;
 *) mk "$@" ;;
