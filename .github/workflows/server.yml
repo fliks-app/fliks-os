@@ -97,9 +97,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release download "$GITHUB_REF_NAME" -D images -p fliks-os-pi4-sdcard.img.xz -p fliks-os-pi4-test-kernel
-          xz -d images/fliks-os-pi4-sdcard.img.xz
-          mv images/fliks-os-pi4-sdcard.img images/sdcard.img
+          gh release download "$GITHUB_REF_NAME" -D images -p fliks-os-rpi-sdcard.img.xz -p fliks-os-rpi-test-kernel
+          xz -d images/fliks-os-rpi-sdcard.img.xz
+          mv images/fliks-os-rpi-sdcard.img images/sdcard.img
           read -r start size < <(sfdisk -d images/sdcard.img | sed -n 's/.*start= *\([0-9]*\), size= *\([0-9]*\),.*name="rootA".*/\1 \2/p')
           dd if=images/sdcard.img of=images/rootfs.squashfs bs=512 skip="$start" count="$size"
       - name: It serves a box
@@ -107,8 +107,8 @@ jobs:
           # Seconds the emulated box may run: under the job's limit, which also covers the downloads.
           QEMU_TIMEOUT: 4500
         run: |
-          FLIKS_SERVER_FILE=file/server.squashfs IMAGES=$PWD/images QEMU_KERNEL=images/fliks-os-pi4-test-kernel \
-            BR_CACHE=$RUNNER_TEMP/br os/tests/qemu.sh pi4 hosting
+          FLIKS_SERVER_FILE=file/server.squashfs IMAGES=$PWD/images QEMU_KERNEL=images/fliks-os-rpi-test-kernel \
+            BR_CACHE=$RUNNER_TEMP/br os/tests/qemu.sh rpi hosting
 
   # The only job that sees the key. It runs the packaging script and nothing from the file it signs.
   sign:

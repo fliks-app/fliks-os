@@ -16,7 +16,8 @@ if (!range) {
 const git = (...args) =>
   execFileSync('git', args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
 
-const shas = git('log', '--format=%H', range).split('\n').filter(Boolean);
+// A merge announces nothing of its own: its commits are read one by one.
+const shas = git('log', '--no-merges', '--format=%H', range).split('\n').filter(Boolean);
 let failed = 0;
 
 for (const sha of shas) {

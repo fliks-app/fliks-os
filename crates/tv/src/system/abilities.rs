@@ -1,4 +1,4 @@
-//! What this device can do, from its device file and the hardware found. Nothing else decides by model.
+//! What this device can do, from its device file and the hardware found. Nothing else decides by board.
 
 use std::fs;
 
@@ -62,10 +62,11 @@ impl Default for Abilities {
 }
 
 impl Abilities {
-    /// What a box has: `/etc/fliks-device`, its memory and its video decoders.
+    /// What a box has: `/etc/fliks-device`, its board, its memory and its video decoders.
     pub fn of_box() -> Self {
         let file = fs::read_to_string("/etc/fliks-device").unwrap_or_default();
-        Self::from(&file, memory_mib(), has_hevc_decoder()).overridden()
+        let board = fs::read_to_string("/proc/device-tree/compatible").unwrap_or_default();
+        Self::from(&file, &board, memory_mib(), has_hevc_decoder()).overridden()
     }
 
     /// `FLIKS_TV_DEVICE`, "key=value;...", wins over the file: one board plays another for measures.
@@ -76,8 +77,9 @@ impl Abilities {
         }
     }
 
-    fn from(file: &str, memory_mib: u64, hevc: bool) -> Self {
-        let mut all = Self { hevc, ..Self::default() };
+    fn from(file: &str, board: &str, memory_mib: u64, hevc: bool) -> Self {
+        // The Pi 3's chip: its GPU is too slow for full-screen fades.
+        let mut all = Self { hevc, calm: board.contains("brcm,bcm2837"), ..Self::default() };
         if memory_mib > 0 && memory_mib < LOW_MEMORY_MIB {
             all.low_memory();
         }
@@ -132,12 +134,12 @@ mod tests {
 
     #[test]
     fn a_2_gb_board_keeps_everything() {
-        assert_eq!(Abilities::from("model=pi4\nname=Box\n", 1845, true), Abilities::default());
+        assert_eq!(Abilities::from("model=rpi\nname=Box\n", "raspberrypi,4-model-b\0brcm,bcm2711\0", 1845, true), Abilities::default());
     }
 
     #[test]
-    fn a_small_board_gets_small_budgets_and_what_its_file_asks() {
-        let small = Abilities::from("model=pi3\nmotion=calm\n", 920, false);
+    fn a_pi_3_gets_small_budgets_and_calm_motion() {
+        let small = Abilities::from("model=rpi\nname=Box\n", "raspberrypi,3-model-b\0brcm,bcm2837\0", 920, false);
         assert!(small.calm && !small.hevc);
         assert_eq!(small.ui_lines, 720);
         assert_eq!((small.picture_workers, small.picture_bytes), (2, 48 * MIB));

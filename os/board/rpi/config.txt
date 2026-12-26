@@ -7,7 +7,13 @@ initial_turbo=30
 # Keeps the firmware from adding its own video= mode to the command line
 disable_fw_kms_setup=1
 max_framebuffers=2
+kernel_watchdog_timeout=60
+[pi3]
 # The video decoder's firmware needs it
 gpu_mem=100
 dtoverlay=vc4-kms-v3d,cma-256
-kernel_watchdog_timeout=60
+[pi4]
+hdmi_enable_4kp60=1
+dtoverlay=vc4-kms-v3d,cma-512
+# Last: the build adds lines for every board
+[all]
