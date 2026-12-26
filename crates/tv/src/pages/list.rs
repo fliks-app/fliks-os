@@ -21,7 +21,8 @@ pub struct Head<'a> {
     pub subtitle: &'a str,
     pub note: Note,
     pub code: &'a str,
-    pub logo: bool,
+    /// A step of the first setup: the title on the left, the rows `SETUP` wide.
+    pub setup: bool,
     pub waiting: bool,
     /// Nothing found: the note goes to the middle.
     pub empty: bool,
@@ -32,6 +33,7 @@ pub struct Head<'a> {
 
 impl ListView {
     pub const WIDTH: f32 = 1184.0;
+    pub const SETUP: f32 = 900.0;
     pub const BESIDE: f32 = 620.0;
 
     pub fn draw(&self, window: &AppWindow, head: Head, sheet: Sheet) {
@@ -41,7 +43,7 @@ impl ListView {
         data.set_subtitle(head.subtitle.into());
         data.set_note(head.note);
         data.set_code(head.code.into());
-        data.set_logo(head.logo);
+        data.set_setup(head.setup);
         data.set_waiting(head.waiting);
         data.set_empty(head.empty);
         data.set_board(head.board);

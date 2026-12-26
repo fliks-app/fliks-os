@@ -3,11 +3,12 @@
 use std::time::Duration;
 
 use fliks_system::remotes::DeviceId;
+use fliks_system::tvs::Tv;
 use slint::Timer;
 
 use super::{App, with};
 use crate::first_start::{self, Facts, Step};
-use crate::pages::{AddressPage, CodePage, LanguagePage, NetworkStep, Page, PhonePage, PlacePage, WelcomePage, known_remote};
+use crate::pages::{AddressPage, CodePage, LanguagePage, NetworkStep, Page, PhonePage, TvAppsPage, WaysPage, WelcomePage, known_remote};
 use crate::system::controls;
 use crate::{Screen, Transition};
 
@@ -50,7 +51,7 @@ impl App {
                 with(move |a| {
                     let waiting = |s| matches!(s, Screen::Welcome | Screen::Phone);
                     if a.playing.is_none() && a.confirm.is_none() && a.nav.top().is_some_and(|e| !waiting(e.page.screen())) {
-                        a.open(Box::new(WelcomePage::again(paired)), Transition::Forward);
+                        a.open(Box::new(WelcomePage::new(paired)), Transition::Forward);
                     }
                 });
             });
@@ -64,8 +65,12 @@ impl App {
         }
         let (sys, client, heard) = (self.cx.sys.clone(), self.cx.client.clone(), self.cx.heard.clone());
         let language = self.cx.prefs.settings.language.is_some();
+        let kept = &self.cx.prefs.settings.tv_apps;
+        let offers = !kept.offered && kept.tv.is_none();
         std::thread::spawn(move || {
             let devices = sys.bluetooth().map(|s| s.devices).unwrap_or_default();
+            let signed_in = client.signed_in();
+            let tvs = if offers && signed_in { sys.find_tvs() } else { Vec::new() };
             let facts = Facts {
                 phone: sys.phone_offered(),
                 control: !controls(&devices, &sys.inputs(), &heard).is_empty(),
@@ -73,22 +78,24 @@ impl App {
                 online: sys.network().is_ok_and(|n| n.active.is_some()),
                 host: sys.own_server().is_some(),
                 server: client.server().is_some(),
-                signed_in: client.signed_in(),
+                signed_in,
+                tv: !tvs.is_empty(),
             };
-            let _ = slint::invoke_from_event_loop(move || with(|a| a.step(after, facts)));
+            let _ = slint::invoke_from_event_loop(move || with(|a| a.step(after, facts, tvs)));
         });
     }
 
-    pub(super) fn step(&mut self, after: Option<Step>, facts: Facts) {
+    pub(super) fn step(&mut self, after: Option<Step>, facts: Facts, tvs: Vec<Tv>) {
         self.advancing = false;
         let page: Box<dyn Page> = match first_start::next(after, facts) {
-            Some(Step::Choose) => Box::new(PhonePage::new(&mut self.cx)),
-            Some(Step::Remote) => Box::new(WelcomePage::default()),
+            Some(Step::Remote) => Box::new(PhonePage::new(Step::Remote, &mut self.cx)),
+            Some(Step::Choose) => Box::new(WaysPage::new(Step::Choose)),
             Some(Step::Language) => Box::new(LanguagePage::default()),
             Some(Step::Network) => Box::new(NetworkStep::new(true)),
             Some(step @ (Step::Place | Step::Server)) => {
-                let page =
-                    || -> Box<dyn Page> { if step == Step::Place { Box::<PlacePage>::default() } else { Box::new(AddressPage::new("")) } };
+                let page = || -> Box<dyn Page> {
+                    if step == Step::Place { Box::new(WaysPage::new(Step::Place)) } else { Box::new(AddressPage::new("")) }
+                };
                 // The network step was skipped: it goes underneath, so that Back leads to it.
                 if !matches!(after, Some(Step::Network | Step::Place)) {
                     let network = Box::new(NetworkStep::new(true));
@@ -102,13 +109,25 @@ impl App {
                 page()
             }
             Some(Step::SignIn) => Box::new(CodePage::default()),
-            None => return self.go_home(),
+            // Nothing to go back to: the box is set up.
+            Some(Step::TvApps) => return self.reset(Box::new(TvAppsPage::setup(tvs))),
+            None => {
+                self.offered_tv_apps();
+                return self.go_home();
+            }
         };
         // The first one replaces the wait, so that Back has nowhere to fall to.
         if after.is_none() {
             self.reset(page);
         } else {
             self.open(page, Transition::Forward);
+        }
+    }
+
+    /// Once: found or not, the settings have them from now on.
+    fn offered_tv_apps(&mut self) {
+        if !std::mem::replace(&mut self.cx.prefs.settings.tv_apps.offered, true) {
+            self.cx.save_prefs();
         }
     }
 

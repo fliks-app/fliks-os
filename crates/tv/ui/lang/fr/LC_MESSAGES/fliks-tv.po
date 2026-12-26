@@ -201,9 +201,6 @@ msgstr "Renommer"
 msgid "Network name"
 msgstr "Nom du réseau"
 
-msgid "Password for “{}”"
-msgstr "Mot de passe de « {} »"
-
 msgid "Forget “{}”?"
 msgstr "Oublier « {} » ?"
 
@@ -362,32 +359,8 @@ msgstr "Afficher"
 msgid "Save"
 msgstr "Enregistrer"
 
-msgid "Set up your {}"
-msgstr "Configurez votre {}"
-
-msgid "Open Fliks on your phone."
-msgstr "Ouvrez Fliks sur votre téléphone."
-
-msgid "In Settings, tap “Add a Fliks device”."
-msgstr "Dans Paramètres, touchez « Ajouter un appareil Fliks »."
-
-msgid "Continue with the remote"
-msgstr "Continuer avec la télécommande"
-
-msgid "Enter this code on your phone"
-msgstr "Saisissez ce code sur votre téléphone"
-
-msgid "Setting up “{}”"
-msgstr "Configuration de « {} »"
-
 msgid "Your account"
 msgstr "Votre compte"
-
-msgid "Fix it on your phone."
-msgstr "Corrigez-le sur votre téléphone."
-
-msgid "Keep your phone close."
-msgstr "Gardez votre téléphone à proximité."
 
 msgid "Bluetooth devices"
 msgstr "Appareils Bluetooth"
@@ -446,9 +419,6 @@ msgstr "Veille"
 msgid "Press the “{}” button"
 msgstr "Appuyez sur la touche « {} »"
 
-msgid "Bring the remote close to the TV."
-msgstr "Rapprochez la télécommande de la TV."
-
 msgid "{} of {}"
 msgstr "{} sur {}"
 
@@ -472,21 +442,6 @@ msgstr "Connecté à « {} »"
 
 msgid "Network cable"
 msgstr "Câble réseau"
-
-msgid "Number: {}"
-msgstr "Nombre : {}"
-
-msgid "“{}” is ready"
-msgstr "« {} » est prête"
-
-msgid "Phone setup stopped"
-msgstr "Configuration arrêtée"
-
-msgid "Set up with the remote"
-msgstr "Configurez avec la télécommande"
-
-msgid "Start again"
-msgstr "Recommencer"
 
 msgid "Off"
 msgstr "Aucun"
@@ -1178,44 +1133,8 @@ msgstr "Pas de connexion. Choisissez votre réseau"
 msgid "Choose Wi-Fi"
 msgstr "Choisir le Wi-Fi"
 
-msgid "Your Fliks address"
-msgstr "Adresse de votre Fliks"
-
-msgid "Ask whoever runs your Fliks"
-msgstr "Demandez à la personne qui gère votre Fliks"
-
-msgid "Fliks is not answering at this address"
-msgstr "Fliks ne répond pas à cette adresse"
-
-msgid "Set up with a phone"
-msgstr "Configurer avec un téléphone"
-
-msgid "Link your account"
-msgstr "Reliez votre compte"
-
-msgid "On a phone signed in to Fliks: Sign-in requests, then this code"
-msgstr "Sur un téléphone connecté à Fliks : Demandes de connexion, puis ce code"
-
-msgid "Or ask a relative to approve this code from your account"
-msgstr "Ou demandez à un proche de valider ce code depuis votre compte"
-
-msgid "Connect your remote"
-msgstr "Connectez votre télécommande"
-
-msgid "Hold its pairing button (often Home, 10 s)."
-msgstr "Maintenez sa touche de connexion (souvent Accueil, 10 s)."
-
 msgid "Or press OK on the TV’s remote"
-msgstr "Ou appuyez sur OK sur celle de la TV"
-
-msgid "TV remote not answering? Turn on Anynet+, Simplink or Bravia Sync"
-msgstr "La télécommande de la TV ne répond pas ? Activez Anynet+, Simplink ou Bravia Sync"
-
-msgid "Remote: hold Home (or its pairing button)"
-msgstr "Télécommande : maintenez Accueil (ou sa touche de connexion)"
-
-msgid "Enter this number on the phone"
-msgstr "Saisissez ce nombre sur le téléphone"
+msgstr "Ou appuyez sur OK sur la télécommande de la TV"
 
 msgid "Press a button on your remote"
 msgstr "Appuyez sur une touche de votre télécommande"
@@ -1253,12 +1172,6 @@ msgstr "Patientez, connexion en cours"
 msgid "OK again: back to the original buttons"
 msgstr "Encore OK : revenir aux touches d’origine"
 
-msgid "Or plug a network cable into the box"
-msgstr "Ou branchez un câble réseau à la box"
-
-msgid "Account not linked"
-msgstr "Compte non relié"
-
 msgid "Too many tries"
 msgstr "Trop d’essais"
 
@@ -1273,9 +1186,6 @@ msgstr "Répond"
 
 msgid "Not answering"
 msgstr "Ne répond pas"
-
-msgid "Hidden network"
-msgstr "Réseau masqué"
 
 msgid "Original buttons"
 msgstr "Touches d’origine"
@@ -1623,15 +1533,6 @@ msgstr "« {} » n’aurait plus aucune touche"
 msgid "Set on a remote that is off"
 msgstr "Réglée sur une télécommande éteinte"
 
-msgid "Your Fliks server"
-msgstr "Votre serveur Fliks"
-
-msgid "I already have one"
-msgstr "J’en ai déjà un"
-
-msgid "Install it on this box"
-msgstr "L’installer sur cette box"
-
 msgid "Not possible on this box"
 msgstr "Impossible sur cette box"
 
@@ -1640,9 +1541,6 @@ msgstr "Mettez d’abord la box à jour"
 
 msgid "No Internet, or no server for this box"
 msgstr "Pas d’Internet, ou pas de serveur pour cette box"
-
-msgid "It does not start"
-msgstr "Il ne démarre pas"
 
 msgid "Downloading your server"
 msgstr "Téléchargement de votre serveur"
@@ -1677,14 +1575,8 @@ msgstr "Votre serveur n’est pas prêt"
 msgid "Create your account"
 msgstr "Créez votre compte"
 
-msgid "Scan with your phone, or open in a browser:"
-msgstr "Scannez avec votre téléphone, ou ouvrez dans un navigateur :"
-
 msgid "Then enter this code:"
 msgstr "Puis saisissez ce code :"
-
-msgid "On the same network as the box"
-msgstr "Sur le même réseau que la box"
 
 msgid "Your server on the web"
 msgstr "Votre serveur sur le web"
@@ -2009,3 +1901,153 @@ msgstr "Broche {}"
 
 msgid "Ground"
 msgstr "Masse"
+
+msgid "Connect a remote"
+msgstr "Connectez une télécommande"
+
+msgid "Hold Home for 10 seconds, near the TV"
+msgstr "Maintenez Accueil 10 secondes, près de la TV"
+
+msgid "Or its pairing button"
+msgstr "Ou sa touche d’association"
+
+msgid "No effect? Turn on Anynet+, Simplink or Bravia Sync on the TV"
+msgstr "Sans effet ? Activez Anynet+, Simplink ou Bravia Sync sur la TV"
+
+msgid "Or open Fliks on your phone"
+msgstr "Ou ouvrez Fliks sur votre téléphone"
+
+msgid "Open Fliks on your phone"
+msgstr "Ouvrez Fliks sur votre téléphone"
+
+msgid "Settings, then “Add a Fliks device”"
+msgstr "Paramètres, puis « Ajouter un appareil Fliks »"
+
+msgid "Bluetooth code"
+msgstr "Code Bluetooth"
+
+msgid "Enter it in your phone's Bluetooth window"
+msgstr "À saisir dans la fenêtre Bluetooth du téléphone"
+
+msgid "Fliks code"
+msgstr "Code Fliks"
+
+msgid "Enter it in the Fliks app"
+msgstr "À saisir dans l’app Fliks"
+
+msgid "Setting up"
+msgstr "Configuration en cours"
+
+msgid "All set"
+msgstr "Tout est prêt"
+
+msgid "Setup stopped"
+msgstr "Configuration interrompue"
+
+msgid "Try again on your phone"
+msgstr "Réessayez sur votre téléphone"
+
+msgid "Approve in the Fliks app, with this code:"
+msgstr "Acceptez dans l’app Fliks, avec ce code :"
+
+msgid "Keep your phone close"
+msgstr "Gardez votre téléphone à proximité"
+
+msgid "Use the remote"
+msgstr "Utiliser la télécommande"
+
+msgid "Not approved in time"
+msgstr "Pas accepté à temps"
+
+msgid "The server does not start"
+msgstr "Le serveur ne démarre pas"
+
+msgid "Sign in"
+msgstr "Connectez-vous"
+
+msgid "On a phone or computer already signed in to Fliks"
+msgstr "Sur un téléphone ou un ordinateur déjà connecté à Fliks"
+
+msgid "Open “Sign-in requests”"
+msgstr "Ouvrez « Demandes de connexion »"
+
+msgid "Enter this code"
+msgstr "Saisissez ce code"
+
+msgid "This device: {}"
+msgstr "Cet appareil : {}"
+
+msgid "Server address"
+msgstr "Adresse du serveur"
+
+msgid "The same as in your browser"
+msgstr "La même que dans votre navigateur"
+
+msgid "No Fliks server at this address"
+msgstr "Aucun serveur Fliks à cette adresse"
+
+msgid "For “{}”"
+msgstr "Pour « {} »"
+
+msgid "It holds your films and series"
+msgstr "Il contient vos films et vos séries"
+
+msgid "Netflix, YouTube… on the Fliks home page"
+msgstr "Netflix, YouTube… sur l’accueil Fliks"
+
+msgid "With the TV’s own remote"
+msgstr "Avec la télécommande de la TV"
+
+msgid "You can change this in the settings"
+msgstr "Modifiable dans les réglages"
+
+msgid "With a phone or computer on the same network"
+msgstr "Avec un téléphone ou un ordinateur du même réseau"
+
+msgid "Scan this picture, or open this address:"
+msgstr "Scannez l’image, ou ouvrez cette adresse :"
+
+msgid "How do you want to continue?"
+msgstr "Comment voulez-vous continuer ?"
+
+msgid "With a phone"
+msgstr "Avec un téléphone"
+
+msgid "With the remote"
+msgstr "Avec la télécommande"
+
+msgid "Choose your Wi-Fi"
+msgstr "Choisissez votre Wi-Fi"
+
+msgid "Add your TV’s apps?"
+msgstr "Ajouter les applications de votre TV ?"
+
+msgid "Accept on the TV"
+msgstr "Acceptez sur la TV"
+
+msgid "Choose the apps"
+msgstr "Choisissez les applications"
+
+msgid "Where is your Fliks server?"
+msgstr "Où est votre serveur Fliks ?"
+
+msgid "On another device"
+msgstr "Sur un autre appareil"
+
+msgid "Install it here"
+msgstr "L’installer ici"
+
+msgid "The fastest way"
+msgstr "Le plus rapide"
+
+msgid "Computer, NAS…"
+msgstr "Ordinateur, NAS…"
+
+msgid "With a USB or network disk"
+msgstr "Avec un disque USB ou réseau"
+
+msgid "Other network…"
+msgstr "Autre réseau…"
+
+msgid "Or plug in a network cable"
+msgstr "Ou branchez un câble réseau"

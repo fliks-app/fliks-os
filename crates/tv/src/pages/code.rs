@@ -18,10 +18,6 @@ pub struct CodePage {
     busy: bool,
     poll: Timer,
     digits: Rc<VecModel<SharedString>>,
-    /// The focused button, when there are two.
-    at: usize,
-    /// Whether a phone can set the box up.
-    phone: bool,
 }
 
 impl CodePage {
@@ -86,8 +82,6 @@ impl Page for CodePage {
 
     fn load(&mut self, cx: &mut Cx) {
         self.ask(cx);
-        let sys = cx.sys.clone();
-        cx.run(move || sys.phone_offered(), |page: &mut Self, _, offered| page.phone = offered);
         let id = cx.id;
         // Nobody reads a code in the dark: nothing is asked in standby.
         self.poll.start(TimerMode::Repeated, Duration::from_secs(2), move || {
@@ -105,10 +99,6 @@ impl Page for CodePage {
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
         match key {
-            Key::Left => self.at = 0,
-            Key::Right if self.phone => self.at = 1,
-            // The phone first: a stray OK must not forget the server.
-            Key::Ok if self.phone && self.at == 0 => cx.cmds.push(Cmd::PhoneSetup),
             Key::Ok => cx.cmds.push(Cmd::ChangeServer),
             Key::Back => cx.cmds.push(Cmd::Back),
             _ => {}
@@ -120,8 +110,6 @@ impl Page for CodePage {
         let code = self.code().unwrap_or_default();
         sync(&self.digits, code.chars().map(|d| d.to_string().into()).collect());
         data.set_digits(self.digits.clone().into());
-        data.set_phone(self.phone);
-        data.set_at(self.at as i32);
         data.set_name(cx.prefs.name().into());
     }
 

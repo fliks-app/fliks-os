@@ -1,4 +1,4 @@
-//! "TV apps": connects a TV, then says which of its apps the home page shows.
+//! "TV apps": connects a TV, then says which of its apps the home page shows. Also the last step of the setup.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,6 +10,7 @@ use slint::{Timer, TimerMode};
 use super::list::{Head, ListView};
 use super::{Cmd, Cx, Page};
 use crate::cursor::Cursor;
+use crate::first_start::Step;
 use crate::sheet::{Sheet, row};
 use crate::{AppWindow, Btn, Note, Row, RowIcon, Screen, Title, tiles};
 
@@ -18,6 +19,8 @@ enum Item {
     Tv(String),
     App(String),
     Forget,
+    /// Leaves the setup step, with or without apps.
+    Done,
 }
 
 #[derive(Default)]
@@ -35,9 +38,15 @@ pub struct TvAppsPage {
     offset: f32,
     timer: Timer,
     view: ListView,
+    /// The step of the first setup.
+    setup: bool,
 }
 
 impl TvAppsPage {
+    pub fn setup(tvs: Vec<Tv>) -> Self {
+        Self { tvs, setup: true, ..Self::default() }
+    }
+
     fn search(&mut self, cx: &mut Cx) {
         if self.searching || self.asking.is_some() || cx.id != cx.top || cx.prefs.settings.tv_apps.tv.is_some() {
             return;
@@ -132,9 +141,11 @@ impl TvAppsPage {
 
     fn place(&mut self, cx: &Cx) {
         let (list, buttons) = if cx.prefs.settings.tv_apps.tv.is_some() {
-            (self.listed(cx).iter().map(|a| Item::App(a.id.clone())).collect(), vec![Item::Forget])
+            let button = if self.setup { Item::Done } else { Item::Forget };
+            (self.listed(cx).iter().map(|a| Item::App(a.id.clone())).collect(), vec![button])
         } else {
-            (self.tvs.iter().map(|t| Item::Tv(t.id.clone())).collect(), Vec::new())
+            let later = self.setup.then_some(Item::Done);
+            (self.tvs.iter().map(|t| Item::Tv(t.id.clone())).chain(later).collect(), Vec::new())
         };
         self.cursor.set(list, buttons);
     }
@@ -146,7 +157,32 @@ impl TvAppsPage {
             return self.listed(cx).iter().map(|a| Row { text: a.title.as_str().into(), switch: true, on: on(a), ..row() }).collect();
         }
         let tv = |t: &Tv| Row { icon: RowIcon::Screen, text: t.name.as_str().into(), chevron: true, ..row() };
-        self.tvs.iter().map(tv).collect()
+        let later = self.setup.then(|| Row { title: Title::Later, ..row() });
+        self.tvs.iter().map(tv).chain(later).collect()
+    }
+}
+
+impl TvAppsPage {
+    fn render_setup(&mut self, window: &AppWindow, paired: Option<String>, rows: Vec<Row>, focus: Option<usize>, done: bool) {
+        let asking = self.asking.is_some();
+        let mut sheet = Sheet::new(ListView::SETUP);
+        if !asking {
+            sheet.list(rows, focus, 5, &mut self.offset);
+        }
+        if paired.is_some() {
+            sheet.gap();
+            sheet.buttons(&[Btn::Done], done.then_some(Btn::Done));
+        }
+        let title = if paired.is_some() {
+            Title::PickTvApps
+        } else if asking {
+            Title::AcceptOnTv
+        } else {
+            Title::AddTvApps
+        };
+        let note = if asking { Note::None } else { self.note };
+        let waiting = asking || paired.is_some() && self.apps.is_none() && note == Note::None;
+        self.view.draw(window, Head { title, note, waiting, setup: true, ..Head::default() }, sheet);
     }
 }
 
@@ -164,6 +200,7 @@ impl Page for TvAppsPage {
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
         match (key, self.cursor.current().cloned()) {
+            (Key::Back, _) | (Key::Ok, Some(Item::Done)) if self.setup => cx.cmds.push(Cmd::Next(Step::TvApps)),
             (Key::Back, _) => cx.cmds.push(Cmd::Back),
             _ if self.asking.is_some() => {}
             (Key::Ok, Some(Item::Tv(id))) => {
@@ -173,8 +210,9 @@ impl Page for TvAppsPage {
             }
             (Key::Ok, Some(Item::App(id))) => self.toggle(&id, cx),
             (Key::Ok, Some(Item::Forget)) => {
-                let kept = std::mem::take(&mut cx.prefs.settings.tv_apps);
-                kept.shown.iter().for_each(tiles::forget);
+                let kept = &mut cx.prefs.settings.tv_apps;
+                kept.tv = None;
+                std::mem::take(&mut kept.shown).iter().for_each(tiles::forget);
                 cx.save_prefs();
                 *self = Self { timer: std::mem::take(&mut self.timer), view: std::mem::take(&mut self.view), ..Self::default() };
                 self.search(cx);
@@ -191,6 +229,9 @@ impl Page for TvAppsPage {
         let rows = self.rows(cx);
         let nothing = rows.is_empty() && paired.is_none() && self.searched;
         let waiting = self.note == Note::None && if paired.is_some() { self.apps.is_none() } else { rows.is_empty() && !nothing };
+        if self.setup {
+            return self.render_setup(window, paired, rows, focus, current == Some(&Item::Done));
+        }
         let mut sheet = Sheet::new(ListView::WIDTH);
         sheet.list(rows, focus, 5, &mut self.offset);
         if paired.is_some() {

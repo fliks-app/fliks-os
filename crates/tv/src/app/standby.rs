@@ -539,6 +539,7 @@ impl App {
                 self.used();
             }
             Event::Asked => {}
+            Event::Language(language) => self.cx.prefs.tv_speaks(language),
             Event::Taken(key) => {
                 self.keep_tv_takes_volume(true);
                 self.show_volume_sent(key);

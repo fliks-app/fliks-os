@@ -1,23 +1,18 @@
-//! Pairing the first remote: the search runs by itself.
+//! A box already set up without its remote: the search runs by itself.
 
 use std::time::{Duration, Instant};
 
 use fliks_core::focus::Key;
-use fliks_system::input::Event;
 use slint::{ComponentHandle, Timer, TimerMode};
 
-use super::learn::teach_unknown;
 use super::remote_search::{RemoteSearch, Searches};
 use super::{Cmd, Cx, Page};
-use crate::first_start::Step as Start;
 use crate::{AppWindow, Note, RemoteKey, Screen, WelcomeData};
 
 #[derive(Default)]
 pub struct WelcomePage {
     search: RemoteSearch,
     timer: Timer,
-    /// On a box already set up: it goes away by itself once a remote is back.
-    again: bool,
     /// A remote is already paired and nobody asked for more: only a button press is asked for.
     paired: bool,
     since: Option<Instant>,
@@ -28,27 +23,23 @@ const SEARCH: Duration = Duration::from_secs(600);
 const ASKED: Duration = Duration::from_secs(120);
 
 impl WelcomePage {
-    pub fn again(paired: bool) -> Self {
-        let mut page = Self { again: true, paired, ..Self::default() };
+    pub fn new(paired: bool) -> Self {
+        let mut page = Self { paired, ..Self::default() };
         page.search.unattended = true;
         page
     }
 
-    fn done(&self) -> Cmd {
-        if self.again { Cmd::Back } else { Cmd::Next(Start::Remote) }
-    }
-
-    /// What is left of the search, and nothing on a first setup, which has no end.
+    /// What is left of the search.
     fn left(&self) -> Option<Duration> {
         let limit = if self.search.unattended { SEARCH } else { ASKED };
-        self.since.filter(|_| self.again).map(|at| limit.saturating_sub(at.elapsed()))
+        self.since.map(|at| limit.saturating_sub(at.elapsed()))
     }
 
     fn poll(&mut self, cx: &mut Cx) {
         if cx.id == cx.top {
             // No note: the last look found a remote that works.
             let over = self.left().is_some_and(|left| left.is_zero());
-            if self.again && (over || self.search.note == Note::None) {
+            if over || self.search.note == Note::None {
                 return cx.cmds.push(Cmd::Back);
             }
             self.search.poll::<Self>(cx);
@@ -62,7 +53,7 @@ impl Searches for WelcomePage {
     }
 
     fn paired(&mut self, cx: &mut Cx) {
-        cx.cmds.push(self.done());
+        cx.cmds.push(Cmd::Back);
     }
 }
 
@@ -73,15 +64,9 @@ impl Page for WelcomePage {
 
     fn load(&mut self, cx: &mut Cx) {
         self.search.note = Note::Searching;
-        self.search.keyboards = true;
         self.since = Some(Instant::now());
         cx.after(&self.timer, TimerMode::Repeated, Duration::from_secs(1), Self::poll);
         self.poll(cx);
-    }
-
-    fn input(&mut self, event: &Event, cx: &mut Cx) -> bool {
-        // Not on the lost remote page, where any button is meant to close it.
-        !self.again && teach_unknown(event, cx)
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
@@ -91,8 +76,7 @@ impl Page for WelcomePage {
                 (self.paired, self.search.unattended, self.since) = (false, false, Some(Instant::now()));
             }
             // A key that arrives proves a control works.
-            Key::Ok => cx.cmds.push(self.done()),
-            Key::Back => cx.cmds.push(Cmd::Back),
+            Key::Ok | Key::Back => cx.cmds.push(Cmd::Back),
             _ => {}
         }
     }

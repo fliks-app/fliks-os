@@ -17,6 +17,8 @@ const TV: u8 = 0;
 const AUDIO: u8 = 5;
 const BROADCAST: u8 = 15;
 
+const GET_MENU_LANGUAGE: u8 = 0x91;
+const SET_MENU_LANGUAGE: u8 = 0x32;
 const GIVE_OSD_NAME: u8 = 0x46;
 const SET_OSD_NAME: u8 = 0x47;
 const DEVICE_VENDOR_ID: u8 = 0x87;
@@ -41,8 +43,20 @@ const AUDIO_STATUS: u8 = 0x7a;
 const GIVE_SYSTEM_AUDIO_MODE_STATUS: u8 = 0x7d;
 const SYSTEM_AUDIO_MODE_STATUS: u8 = 0x7e;
 /// Said to the box and needing no answer; anything else directed at it is turned down.
-const TAKEN: [u8; 11] =
-    [FEATURE_ABORT, STANDBY, KEY_PRESSED, KEY_RELEASED, 0x47, 0x72, AUDIO_STATUS, SYSTEM_AUDIO_MODE_STATUS, POWER_STATUS, 0x9e, 0x84];
+const TAKEN: [u8; 12] = [
+    FEATURE_ABORT,
+    STANDBY,
+    SET_MENU_LANGUAGE,
+    KEY_PRESSED,
+    KEY_RELEASED,
+    0x47,
+    0x72,
+    AUDIO_STATUS,
+    SYSTEM_AUDIO_MODE_STATUS,
+    POWER_STATUS,
+    0x9e,
+    0x84,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -54,6 +68,8 @@ pub enum Event {
     Left,
     /// The TV asks who is on screen: it is on again, on whatever input.
     Asked,
+    /// The language of the TV's menus, in ISO 639-2.
+    Language([u8; 3]),
     /// Nobody took this volume button.
     Refused(Key),
     /// The TV or its amplifier took this volume button.
@@ -288,7 +304,7 @@ fn wake(bus: &dyn Adapter) -> bool {
 /// The answers are logged as they come.
 fn introduce(bus: &dyn Adapter) {
     let Some((own, _)) = bus.address() else { return };
-    for question in [GIVE_DEVICE_VENDOR_ID, GIVE_OSD_NAME] {
+    for question in [GIVE_DEVICE_VENDOR_ID, GIVE_OSD_NAME, GET_MENU_LANGUAGE] {
         bus.transmit(&[own << 4 | TV, question]);
     }
 }
@@ -397,6 +413,7 @@ fn event(message: &[u8], physical: u16) -> Option<Event> {
     match *message {
         [header, STANDBY] if header >> 4 == TV => Some(Event::Standby),
         [header, REQUEST_ACTIVE_SOURCE] if header >> 4 == TV => Some(Event::Asked),
+        [header, SET_MENU_LANGUAGE, a, b, c] if header >> 4 == TV => Some(Event::Language([a, b, c])),
         _ if message.get(1) != Some(&ACTIVE_SOURCE) && switched(message, physical) == Some(true) => Some(Event::Selected),
         _ => None,
     }
@@ -610,6 +627,7 @@ mod tests {
         assert_eq!(event(&[0x0f, 0x80, 0x10, 0x00, 0x20, 0x00], 0x2000), Some(Event::Selected));
         assert_eq!(event(&[0x0f, 0x86, 0x10, 0x00], 0x2000), None, "another input");
         assert_eq!(event(&[0x0f, 0x85], 0x2000), Some(Event::Asked));
+        assert_eq!(event(&[0x0f, 0x32, b'f', b'r', b'e'], 0x2000), Some(Event::Language(*b"fre")));
         assert_eq!(event(&[0x0f, 0x82, 0x20, 0x00], 0x2000), None);
     }
 

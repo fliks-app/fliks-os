@@ -130,7 +130,7 @@ impl System for Real {
     }
 
     fn phone_offered(&self) -> bool {
-        self.bt().is_ok_and(|b| b.state().is_ok())
+        self.bt().and_then(|b| b.state()).is_ok_and(|s| s.powered.is_some())
     }
 
     fn phone_setup(&self, client: Arc<Client>) -> Result<(Setup, Receiver<Status>), Fault> {

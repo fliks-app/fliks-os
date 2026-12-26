@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::thread;
@@ -50,6 +50,8 @@ pub struct Fake {
     cancels: AtomicU64,
     /// No window to take keys from: read the input devices.
     pub real_input: bool,
+    french_tv: bool,
+    phone: bool,
     /// Stands for `/data` and `/run`.
     folder: PathBuf,
 }
@@ -71,8 +73,10 @@ fn folder(damaged: bool) -> PathBuf {
     folder
 }
 
-/// A TV on CEC that turns the volume buttons down.
-struct Tv;
+/// A TV on CEC that turns the volume buttons down, and says once that its menus are in French when asked to.
+struct Tv {
+    french: AtomicBool,
+}
 
 impl cec::Adapter for Tv {
     fn address(&self) -> Option<(u8, u16)> {
@@ -89,6 +93,10 @@ impl cec::Adapter for Tv {
     }
 
     fn receive(&self) -> Option<Vec<u8>> {
+        if self.french.swap(false, Ordering::SeqCst) {
+            thread::sleep(Duration::from_secs(1));
+            return Some(b"\x0f\x32fre".to_vec());
+        }
         thread::sleep(Duration::from_secs(3600));
         None
     }
@@ -113,7 +121,7 @@ fn device(address: &str, name: &str, kind: Kind, paired: bool) -> Device {
 }
 
 impl Fake {
-    /// `scenario`: any of `cable`, `offline`, `noremote`, `stale` (Salon's saved password changed).
+    /// `scenario`: any of `cable`, `offline`, `noremote`, `phone` (offers the choice), `frenchtv`, `stale` (Salon's saved password changed).
     pub fn new(scenario: &str, delay: Duration) -> Self {
         let has = |word| scenario.split(',').any(|w| w.trim() == word);
         let online = !has("offline");
@@ -159,6 +167,8 @@ impl Fake {
             stale: has("stale"),
             cancels: AtomicU64::new(0),
             real_input: false,
+            french_tv: has("frenchtv"),
+            phone: has("phone"),
             folder: folder(has("damaged")),
         }
     }
@@ -528,8 +538,12 @@ impl System for Fake {
         (1..=80).map(|i| format!("Dec 24 10:{:02} box fliks-tv[412]: line {i} of an invented log", i % 60)).collect()
     }
 
+    fn phone_offered(&self) -> bool {
+        self.phone
+    }
+
     fn cec(&self) -> Arc<dyn cec::Adapter> {
-        Arc::new(Tv)
+        Arc::new(Tv { french: self.french_tv.into() })
     }
 
     fn find_tvs(&self) -> Vec<tvs::Tv> {

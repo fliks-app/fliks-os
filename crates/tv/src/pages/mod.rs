@@ -23,7 +23,6 @@ mod learn;
 mod list;
 mod network;
 mod phone;
-mod place;
 pub mod player;
 mod playing;
 mod proof;
@@ -38,6 +37,7 @@ mod steps;
 mod text;
 mod title_state;
 mod tv_apps;
+mod ways;
 mod welcome;
 mod who;
 
@@ -69,7 +69,6 @@ pub use grid::GridPage;
 pub use home::HomePage;
 pub use host::HostPage;
 pub use phone::PhonePage;
-pub use place::PlacePage;
 pub use playing::PlayingPage;
 pub use proof::{ProofPage, proof_for, watch_server};
 pub use remote_search::known as known_remote;
@@ -79,6 +78,7 @@ pub use shares::SharesPage;
 pub use steps::{LanguagePage, NetworkStep};
 pub use text::TextPage;
 pub use tv_apps::TvAppsPage;
+pub use ways::WaysPage;
 pub use welcome::WelcomePage;
 pub use who::WhoPage;
 
@@ -156,9 +156,11 @@ pub enum Cmd {
     Partial,
     /// The first start's next step.
     Next(Step),
+    /// The first start again, for what is still missing.
+    Setup,
     /// A server was chosen: pair with it.
     Pair,
-    /// Setup from a phone, asked for again.
+    /// Setup from a phone.
     PhoneSetup,
     /// What the entry page on top typed, for the page below.
     Entered(String),

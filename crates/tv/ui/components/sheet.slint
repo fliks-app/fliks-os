@@ -14,6 +14,7 @@ export enum Sub {
     reachable, unreachable, auto, fixed, going-back, replay, hides-spoilers, set-on, asks-then-sleeps, asks-then-stops,
     ready, starting, updating, free, unreadable, denied, nas, computer, already-added, no-folder,
     encrypted, damaged, bad-format, folder-gone, other-device, for-password, out-of-range,
+    fastest, other-machine, from-disks,
 }
 export enum Title {
     none, server, account, network, device-name, language, version, wired, wifi, address, gateway, dns, mode,
@@ -25,6 +26,7 @@ export enum Title {
     library, seasons, first-season, all-seasons,
     problem, problem-picture, problem-sound, problem-subtitles, problem-playback, problem-other,
     // the box's own server
+    choose, with-phone, with-remote, choose-network, add-tv-apps, accept-on-tv, pick-tv-apps, later,
     place, place-existing, place-here, host-unavailable, host-box-old, host-no-internet, host-not-starting,
     web-page, disk, disk-writable, disk-eject, network-folder, share-add, share-type, share-accept, share-remove, share-host, share-path, share-user, share-password, server-delete, admin-name, server-sees, other-account, ask-password,
     // One block per settings section: add under its own comment.
@@ -98,10 +100,18 @@ export global TitleText {
             : title == Title.dns ? "DNS"
             : title == Title.mode ? @tr("Addressing")
             : title == Title.addressing ? @tr("Advanced")
-            : title == Title.choose-language ? "Langue · Language"
-            : title == Title.place ? @tr("Your Fliks server")
-            : title == Title.place-existing ? @tr("I already have one")
-            : title == Title.place-here ? @tr("Install it on this box")
+            : title == Title.choose-language ? @tr("Language")
+            : title == Title.choose ? @tr("How do you want to continue?")
+            : title == Title.with-phone ? @tr("With a phone")
+            : title == Title.with-remote ? @tr("With the remote")
+            : title == Title.choose-network ? @tr("Choose your Wi-Fi")
+            : title == Title.add-tv-apps ? @tr("Add your TV’s apps?")
+            : title == Title.accept-on-tv ? @tr("Accept on the TV")
+            : title == Title.pick-tv-apps ? @tr("Choose the apps")
+            : title == Title.later ? @tr("Later")
+            : title == Title.place ? @tr("Where is your Fliks server?")
+            : title == Title.place-existing ? @tr("On another device")
+            : title == Title.place-here ? @tr("Install it here")
             : title == Title.web-page ? @tr("Open on the web")
             : title == Title.disk ? @tr("Disk")
             : title == Title.disk-writable ? @tr("Allow changes")
@@ -122,7 +132,7 @@ export global TitleText {
             : title == Title.host-unavailable ? @tr("Not possible on this box")
             : title == Title.host-box-old ? @tr("Update the box first")
             : title == Title.host-no-internet ? @tr("No Internet, or no server for this box")
-            : title == Title.host-not-starting ? @tr("It does not start")
+            : title == Title.host-not-starting ? @tr("The server does not start")
             : title == Title.add-device ? @tr("Add a device")
             : title == Title.buttons ? @tr("Set up buttons")
             : title == Title.rename ? @tr("Rename")
@@ -142,7 +152,7 @@ export global TitleText {
             : title == Title.artists ? @tr("Artists")
             : title == Title.songs ? @tr("Songs")
             : title == Title.playlists ? @tr("Playlists")
-            : title == Title.password-of ? @tr("Password for “{}”", text)
+            : title == Title.password-of ? @tr("Password")
             : title == Title.forget ? @tr("Forget “{}”?", text)
             // picture
             : title == Title.resolution ? @tr("Resolution")
@@ -340,6 +350,9 @@ export component RowView inherits Rectangle {
         : data.sub == Sub.bad-format ? @tr("Format not supported")
         : data.sub == Sub.folder-gone ? @tr("Folder not found")
         : data.sub == Sub.other-device ? @tr("Another device answers at this address")
+        : data.sub == Sub.fastest ? @tr("The fastest way")
+        : data.sub == Sub.other-machine ? @tr("Computer, NAS…")
+        : data.sub == Sub.from-disks ? @tr("With a USB or network disk")
         : data.sub == Sub.out-of-range ? @tr("Out of range")
         : data.sub == Sub.for-password ? @tr("To delete, turn off, reset or write on a disk")
         : data.sub == Sub.going-back ? @tr("Going back in {} s", data.text)
@@ -537,7 +550,7 @@ export component Sheet inherits Rectangle {
                 : button.label == Btn.rename ? @tr("Rename")
                 : button.label == Btn.cancel ? @tr("Cancel")
                 : button.label == Btn.leaves ? @tr("What leaves your home")
-                : button.label == Btn.other-network ? @tr("Hidden network")
+                : button.label == Btn.other-network ? @tr("Other network…")
                 : button.label == Btn.advanced ? @tr("Advanced")
                 : button.label == Btn.add-network ? @tr("Add another Wi-Fi")
                 : button.label == Btn.add-device ? @tr("Add")

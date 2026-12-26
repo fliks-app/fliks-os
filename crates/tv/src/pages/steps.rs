@@ -16,6 +16,8 @@ use crate::{AppWindow, Btn, Note, Row, RowIcon, Screen, Title};
 #[derive(Default)]
 pub struct LanguagePage {
     cursor: Cursor<&'static str>,
+    /// The person pressed a key: the TV's language no longer moves the focus.
+    moved: bool,
     view: ListView,
 }
 
@@ -24,12 +26,12 @@ impl Page for LanguagePage {
         Screen::List
     }
 
-    fn load(&mut self, cx: &mut Cx) {
+    fn load(&mut self, _cx: &mut Cx) {
         self.cursor.set(vec!["fr", "en"], Vec::new());
-        self.cursor.focus(if cx.prefs.french() { &"fr" } else { &"en" });
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
+        self.moved = true;
         match key {
             Key::Back => cx.cmds.push(Cmd::Back),
             Key::Ok => {
@@ -44,12 +46,15 @@ impl Page for LanguagePage {
         }
     }
 
-    fn render(&mut self, window: &AppWindow, _cx: &mut Cx) {
+    fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
+        if !self.moved {
+            self.cursor.focus(if cx.prefs.french() { &"fr" } else { &"en" });
+        }
         let rows = ["Français", "English"].map(|name| Row { icon: RowIcon::Language, text: name.into(), ..row() });
-        let mut sheet = Sheet::new(ListView::WIDTH);
+        let mut sheet = Sheet::new(ListView::SETUP);
         let focus = usize::from(self.cursor.current() == Some(&"en"));
         sheet.list(rows.into(), Some(focus), 2, &mut 0.0);
-        self.view.draw(window, Head { title: Title::ChooseLanguage, logo: true, ..Head::default() }, sheet);
+        self.view.draw(window, Head { title: Title::ChooseLanguage, setup: true, ..Head::default() }, sheet);
     }
 }
 
@@ -91,8 +96,8 @@ impl NetworkStep {
 
     fn buttons_for(online: Option<bool>) -> &'static [(Item, Btn)] {
         match online {
-            Some(true) => &[(Item::Other, Btn::OtherNetwork), (Item::Save, Btn::AddNetwork), (Item::Continue, Btn::Continue)],
-            _ => &[(Item::Other, Btn::OtherNetwork), (Item::Save, Btn::AddNetwork)],
+            Some(true) => &[(Item::Other, Btn::OtherNetwork), (Item::Continue, Btn::Continue)],
+            _ => &[(Item::Other, Btn::OtherNetwork)],
         }
     }
 
@@ -172,14 +177,14 @@ impl Page for NetworkStep {
     }
 
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
-        let mut sheet = Sheet::new(ListView::WIDTH);
+        let mut sheet = Sheet::new(ListView::SETUP);
         let mut note = self.pane.draw(&mut sheet, false, cx.focused, 5);
         if note == Note::None && self.pane.online() == Some(false) {
             note = Note::Cable;
         }
         self.pane.buttons(&mut sheet, self.buttons(), cx.focused);
         let waiting = self.pane.waiting();
-        self.view.draw(window, Head { title: Title::Network, note, logo: true, waiting, ..Head::default() }, sheet);
+        self.view.draw(window, Head { title: Title::ChooseNetwork, note, setup: true, waiting, ..Head::default() }, sheet);
     }
 }
 
@@ -204,6 +209,6 @@ mod tests {
         page.show(Snapshot { state: Err(net::Error::Unavailable), nearby: Vec::new() });
         page.pane.cursor.press(Key::Right);
         page.pane.cursor.press(Key::Down);
-        assert!(page.pane.cursor.current() == Some(&Item::Save));
+        assert!(page.pane.cursor.current() == Some(&Item::Other));
     }
 }
