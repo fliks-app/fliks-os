@@ -6,20 +6,22 @@ use std::time::{Duration, Instant};
 
 use fliks_core::focus::Key;
 use fliks_core::models::Media;
-use fliks_core::playback::Player;
+use fliks_core::playback::{self, Player};
 use fliks_core::profile::DeviceCaps;
 use fliks_core::remote::{Asked, Load};
 use fliks_core::tracks::Prefs;
+use fliks_core::watch_queue;
 use slint::{ComponentHandle, Timer, TimerMode};
 
 use super::controls::Watching;
 use super::preview::Sheet;
 use super::view;
-use super::{Leave, Queue, Session, Target};
+use super::{AGAIN, Leave, Queue, Session, Target};
 use crate::app::{self, App};
+use crate::pages::Cmd;
 use crate::pages::report::{self, Report};
 use crate::prefs;
-use crate::{PlayerData, Screen, StageState, Transition, Ui};
+use crate::{Message, PlayerData, Screen, StageState, Transition, Ui};
 
 const TICK: Duration = Duration::from_millis(250);
 /// Presses further apart than this are over: what they moved is written.
@@ -68,6 +70,7 @@ impl App {
             self.nav.back(Transition::Back);
         }
         if self.playing.is_some() {
+            self.playing.iter_mut().for_each(|p| p.put_by(target));
             return self.replace(target, asked, load, queue);
         }
         self.adopt_choices();
@@ -75,6 +78,7 @@ impl App {
         let id = self.players;
         let mut session = Session::new(id, target);
         (session.asked, session.queue) = (asked, queue);
+        session.ahead = self.cx.queue().cloned();
         session.likely_file = self.nav.top().and_then(|e| e.page.likely_file(target));
         session.timer.start(TimerMode::Repeated, TICK, || app::with(App::player_tick));
         self.video.set_subtitle_delay(0.0);
@@ -232,22 +236,27 @@ impl App {
         self.players += 1;
         let id = self.players;
         let kept = carried(old.kept, again, given, old.position.seconds);
-        let playback = old.take();
-        self.cx.sought.give_up(old.asked.take());
         let mut session = Session::new(id, target);
         (session.asked, session.kept) = (asked, kept);
         session.released = old.released;
         let known = old.target.media == target.media;
-        self.video.set_subtitle_delay(0.0);
-        session.title = old.title.take().filter(|_| known);
+        // It reads the old one whole: before its playback and title are taken.
         session.continues(old);
+        session.ahead = self.cx.queue().cloned();
+        session.title = old.title.take().filter(|_| known);
+        let (playback, left) = (old.take(), old.left.take());
+        self.cx.sought.give_up(old.asked.take());
+        self.video.set_subtitle_delay(0.0);
         if queue.is_some() {
-            session.queue = queue;
+            (session.queue, session.aside) = (queue, None);
         }
         if session.asked.is_some() {
             session.watching = Watching::new(Instant::now());
         }
         session.timer.start(TimerMode::Repeated, TICK, || app::with(App::player_tick));
+        if let Some(left) = session.unresolved() {
+            self.find_resume(id, left, target);
+        }
         self.playing = Some(session);
         if !known {
             self.describe(id, target.media);
@@ -259,19 +268,63 @@ impl App {
                 p.start(a.cx.client.clone(), caps, prefs, &a.cx.prefs.settings.playback, &a.memory, status, load);
             }
         };
+        let client = self.cx.client.clone();
+        // After the last position: the server would else still hold the row.
+        let drop_row = move || {
+            if let Some((list, row)) = left
+                && let Err(e) = watch_queue::remove(&client, list, row)
+            {
+                eprintln!("player: still queued: {e:?}");
+            }
+        };
         match playback {
             Some(playback) => {
                 self.closing.retain(|h| !h.is_finished());
-                self.closing.push(release(|| playback.shutdown(), start));
+                // Aside: the next title does not wait for it.
+                let end = move || {
+                    playback.shutdown();
+                    std::thread::spawn(drop_row);
+                };
+                self.closing.push(release(end, start));
             }
-            None => self.after_closing(start),
+            None => {
+                std::thread::spawn(drop_row);
+                self.after_closing(start);
+            }
         }
+    }
+
+    /// The next episode of `left`, a show a queued title was sent over before it said what follows.
+    fn find_resume(&self, id: u64, left: Target, playing: Target) {
+        let (client, Some(episode)) = (self.cx.client.clone(), left.episode) else { return };
+        let playing = (left.media == playing.media).then_some(playing.episode).flatten();
+        std::thread::spawn(move || {
+            // A minute of tries: one failed request does not lose the show.
+            let ask = |_| playback::resume_after(&client, left.media, episode, playing).inspect_err(|_| std::thread::sleep(AGAIN)).ok();
+            let Some(found) = (0..12).find_map(ask) else { return };
+            let _ = slint::invoke_from_event_loop(move || {
+                app::with(|a| {
+                    if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
+                        p.resolve(found);
+                    }
+                });
+            });
+        });
     }
 
     pub(crate) fn leave(&mut self, leave: Option<Leave>) {
         match leave {
             Some(Leave::Close) => self.close_player(),
-            Some(Leave::Next(target)) => self.replace(target, None, Load::default(), None),
+            Some(Leave::Next(target)) => {
+                self.playing.iter_mut().for_each(|p| p.pass(target));
+                self.replace(target, None, Load::default(), None);
+            }
+            Some(Leave::Missing(target)) => {
+                if self.playing.as_ref().is_some_and(Session::is_queued) {
+                    self.cx.cmds.push(Cmd::Toast(Message::NextUnavailable));
+                }
+                self.replace(target, None, Load::default(), None);
+            }
             Some(Leave::Version(file)) => {
                 if let Some(target) = self.playing.as_ref().map(|p| p.target) {
                     self.replace(target, None, Load { file: Some(file), ..Load::default() }, None);

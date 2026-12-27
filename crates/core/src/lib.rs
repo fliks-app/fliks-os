@@ -13,6 +13,7 @@ pub mod redact;
 pub mod remote;
 pub mod spoiler;
 pub mod tracks;
+pub mod watch_queue;
 
 /// Where a box asks for its updates.
 pub const UPDATE_SITE: &str = "https://fliksos-ota-manifest.fliks.media";

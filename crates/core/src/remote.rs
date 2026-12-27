@@ -112,6 +112,8 @@ pub enum Event {
     },
     /// Another device took this playback session over.
     Superseded(String),
+    /// The account's queue may no longer be what was read.
+    QueueChanged,
     /// The server answers again after it could not be reached.
     Reachable,
 }
@@ -309,7 +311,11 @@ fn turn(client: &Arc<Client>, name: &RwLock<String>, registered: &mut (u64, Stri
     let mine = (account, name.read().map(|n| n.clone()).unwrap_or_default());
     if client.target().is_none() || *registered != mine {
         match register(client, &mine.1) {
-            Ok(()) => *registered = mine,
+            // Also the sign-in and the account change: what they left unsaid is read.
+            Ok(()) => {
+                *registered = mine;
+                each(Event::QueueChanged);
+            }
             Err(_) => *lost = true,
         }
     }
@@ -356,6 +362,7 @@ fn read(client: &Client, turn: u64, event: &Value, each: &impl Fn(Event)) {
     let id = || Asked { id: text("cmdId"), turn };
     match event["type"].as_str() {
         Some("session.superseded") => each(Event::Superseded(text("sessionId"))),
+        Some("playlist.changed") => each(Event::QueueChanged),
         Some("remote.command") => match action(event) {
             Ok(action) => each(Event::Command { id: id(), action }),
             Err(reason) => acknowledge(client, &Answer { id: id(), refused: Some(reason) }),
@@ -422,7 +429,7 @@ mod tests {
         *away.lock().unwrap() = false;
         turn(&c, &name, &mut registered, &mut lost, &each);
         turn(&c, &name, &mut registered, &mut lost, &each);
-        assert_eq!(*events.lock().unwrap(), [Event::Reachable]);
+        assert_eq!(*events.lock().unwrap(), [Event::QueueChanged, Event::Reachable]);
         cleanup(&c);
     }
 
@@ -443,7 +450,8 @@ mod tests {
                     200,
                     r#"[{"type":"remote.command","cmdId":"c1","action":"pause"},{"type":"new"},
                         {"type":"remote.command","cmdId":"c2","action":"karaoke"},
-                        {"type":"session.superseded","sessionId":"s1"}]"#
+                        {"type":"session.superseded","sessionId":"s1"},
+                        {"type":"playlist.changed","playlistId":9}]"#
                         .into(),
                 ),
                 _ => (204, String::new()),
@@ -456,7 +464,7 @@ mod tests {
         let each = |e| events.lock().unwrap().push(e);
         turn(&c, &name, &mut registered, &mut false, &each);
         let pause = Event::Command { id: Asked { id: "c1".into(), turn: c.turn() }, action: Action::Pause };
-        assert_eq!(*events.lock().unwrap(), [pause, Event::Superseded("s1".into())]);
+        assert_eq!(*events.lock().unwrap(), [Event::QueueChanged, pause, Event::Superseded("s1".into()), Event::QueueChanged]);
         assert_eq!(count(r#""cmdId":"c2","refused":"unsupported_action""#), 1);
 
         turn(&c, &name, &mut registered, &mut false, &each);
@@ -553,7 +561,7 @@ mod tests {
             let each = |e| events.lock().unwrap().push(e);
             assert_eq!(turn(&c, &name, &mut Default::default(), &mut false, &each), at_once, "{then}");
             assert_eq!(log.lock().unwrap()[1], "GET /api/remote/commands?targetId=box&wait=15");
-            assert_eq!(events.lock().unwrap().len(), usize::from(at_once), "a phone's command wakes through this");
+            assert_eq!(events.lock().unwrap().len(), 1 + usize::from(at_once), "a phone's command wakes through this");
             cleanup(&c);
         }
     }
@@ -599,10 +607,10 @@ mod tests {
         turn(&c, &name, &mut registered, &mut lost, &each);
         *status.lock().unwrap() = 502;
         assert!(!turn(&c, &name, &mut registered, &mut lost, &each), "no tight loop on a dead line");
-        assert!(events.lock().unwrap().is_empty() && lost, "nothing to show");
+        assert!(*events.lock().unwrap() == [Event::QueueChanged] && lost, "nothing new to show");
         *status.lock().unwrap() = 200;
         turn(&c, &name, &mut registered, &mut lost, &each);
-        assert_eq!(*events.lock().unwrap(), [Event::Reachable]);
+        assert_eq!(*events.lock().unwrap(), [Event::QueueChanged, Event::Reachable]);
         turn(&c, &name, &mut registered, &mut lost, &each);
         let log = log.lock().unwrap();
         let held: Vec<_> = log.iter().filter(|t| t.starts_with("GET")).map(|t| t.ends_with("&wait=15")).collect();

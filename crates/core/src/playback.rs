@@ -423,6 +423,7 @@ enum Command {
         position: Option<Position>,
     },
     Status(Status),
+    Queued(Option<bool>),
     Rate(f64),
     TakenOver(String),
     Queue(Value),
@@ -742,6 +743,11 @@ impl Playback {
         self.send(Command::Status(status));
     }
 
+    /// [`Request::queued`] again: the queue changed under this session.
+    pub fn set_queued(&self, queued: Option<bool>) {
+        self.send(Command::Queued(queued));
+    }
+
     /// Another device took the server session `sid`: nothing happens when it is not this one.
     pub fn taken_over(&self, sid: String) {
         self.send(Command::TakenOver(sid));
@@ -793,6 +799,8 @@ struct File {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Title {
+    #[serde(default)]
+    title: String,
     original_language: Option<String>,
     files: List<File>,
     seasons: Option<List<Season>>,
@@ -877,6 +885,19 @@ fn next_episode(title: &Title, current: i64) -> Option<NextEpisode> {
         title: e.title.clone(),
         still_url: e.still_url.clone(),
     })
+}
+
+/// The show's name and what follows `left` in it; `None` when `playing` is already past `left`.
+pub fn resume_after(
+    client: &Client,
+    media: i64,
+    left: i64,
+    playing: Option<i64>,
+) -> crate::api::Result<Option<(String, Option<NextEpisode>)>> {
+    let title: Title = client.get(&format!("/api/media/{media}"))?;
+    let next = next_episode(&title, left);
+    let mut later = std::iter::successors(next.clone(), |n| next_episode(&title, n.episode_id));
+    Ok((!later.any(|n| Some(n.episode_id) == playing)).then_some((title.title, next)))
 }
 
 // ---- the session, driven by a clock it is given ----
@@ -1277,6 +1298,10 @@ impl Machine {
             Command::Status(status) => {
                 self.request.status = status;
                 self.due = true;
+            }
+            Command::Queued(queued) => {
+                self.due |= queued != self.request.queued;
+                self.request.queued = queued;
             }
             Command::TakenOver(sid) if self.sid.as_ref() == Some(&sid) => self.superseded(),
             Command::TakenOver(_) => {}

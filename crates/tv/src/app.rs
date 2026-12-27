@@ -166,6 +166,7 @@ pub fn start(
         plays: false,
         music: None,
         sought: Sought::default(),
+        queue: None,
         sys,
         cec,
         screen: screen.clone(),
@@ -204,6 +205,7 @@ pub fn start(
         memory: Memory::open(crate::config_dir().join("choices.json")),
         playing: None,
         players: 0,
+        queue_reads: 0,
         closing: Vec::new(),
         approval: None,
         visit: Rc::new(VecModel::default()),
@@ -375,6 +377,8 @@ pub struct App {
     pub playing: Option<player::Session>,
     /// Numbers the players, so a late answer finds only its own.
     pub players: u64,
+    /// Numbers the reads of the queue, so only the latest is kept.
+    queue_reads: u64,
     /// Sessions being released.
     pub closing: Vec<JoinHandle<()>>,
     /// An account approved during a playback, for when that one is over.
@@ -596,7 +600,13 @@ impl App {
                 }
                 return self.show_toast(Message::Failed);
             }
-            Ask::Unresume | Ask::UnresumeShow | Ask::DeleteServer | Ask::RequestFilm | Ask::RequestShow | Ask::Dismiss => {
+            Ask::Unresume
+            | Ask::UnresumeShow
+            | Ask::DeleteServer
+            | Ask::RequestFilm
+            | Ask::RequestShow
+            | Ask::Dismiss
+            | Ask::ClearQueue => {
                 return self.chosen(0);
             }
             // The box erases and restarts by itself.
@@ -936,6 +946,7 @@ impl App {
                     Cmd::Standby => self.sleep_by_choice(),
                     Cmd::Saver => self.start_saver(Instant::now()),
                     Cmd::AskRestart => self.confirm = Some(Question::new(Ask::Restart)),
+                    Cmd::AskClearQueue => self.confirm = Some(Question::new(Ask::ClearQueue)),
                     Cmd::AskDismiss { name } => self.confirm = Some(Question { title: name, ..Question::new(Ask::Dismiss) }),
                     Cmd::AskRequest { name, series } => {
                         let ask = if series { Ask::RequestShow } else { Ask::RequestFilm };
