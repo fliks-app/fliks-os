@@ -19,6 +19,7 @@ export global FilmData {
     in property <int> report-button: -1;
     in property <int> unresume-button: -1;
     in property <int> queue-button: -1;
+    in property <bool> queued;
     in property <bool> liked;
     in property <bool> watched;
     // OK once more marks it watched.
@@ -97,7 +98,7 @@ export component FilmPage inherits Rectangle {
                         icon-color: FilmData.watched ? Theme.ok : self.focused ? Theme.bg : Theme.tx;
                     }
                     if FilmData.playable && FilmData.resume-seconds > 0: RestartButton { focused: FilmData.button == parent.first + 2; }
-                    if FilmData.queue-button >= 0: QueueButton { focused: FilmData.button == FilmData.queue-button; }
+                    if FilmData.queue-button >= 0: QueueButton { queued: FilmData.queued; focused: FilmData.button == FilmData.queue-button; }
                     if FilmData.unresume-button >= 0: UnresumeButton { focused: FilmData.button == FilmData.unresume-button; }
                     if FilmData.cast-button >= 0: CastButton { focused: FilmData.button == FilmData.cast-button; }
                     if FilmData.report-button >= 0: ReportButton { focused: FilmData.button == FilmData.report-button; }

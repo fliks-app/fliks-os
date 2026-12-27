@@ -89,9 +89,10 @@ export component RestartButton inherits Button {
 }
 
 export component QueueButton inherits Button {
+    in property <bool> queued;
     has-icon: true;
-    icon: @image-url("../icons/plus.svg");
-    hint: @tr("Add to queue");
+    icon: queued ? @image-url("../icons/minus.svg") : @image-url("../icons/plus.svg");
+    hint: queued ? @tr("Remove from queue") : @tr("Add to queue");
 }
 
 export component LikeButton inherits Button {

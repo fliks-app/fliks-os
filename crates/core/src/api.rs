@@ -374,6 +374,11 @@ impl Client {
         *lock(&self.no_queue) != Some(self.turn())
     }
 
+    /// The server is back or shows a queue: it may have been updated since it refused one.
+    pub fn accept_queue(&self) {
+        *lock(&self.no_queue) = None;
+    }
+
     pub(crate) fn refuse_queue(&self, turn: u64) {
         *lock(&self.no_queue) = Some(turn);
     }

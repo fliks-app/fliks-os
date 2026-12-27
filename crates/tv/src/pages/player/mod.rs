@@ -19,7 +19,7 @@ use fliks_core::api::Client;
 use fliks_core::focus::Key;
 use fliks_core::memory::{self, Memory, Picks};
 use fliks_core::models::Media;
-use fliks_core::playback::{Info, Marker, Notice, Playback, PlaybackError, Player, Position, Quality, Request, Status};
+use fliks_core::playback::{Info, Marker, NextEpisode, Notice, Playback, PlaybackError, Player, Position, Quality, Request, Status};
 use fliks_core::profile::DeviceCaps;
 use fliks_core::remote::{self, Asked, Load};
 use fliks_core::tracks::{remembered_audio, remembered_subtitle};
@@ -34,6 +34,7 @@ use crate::{PlayerChoice, StatLine};
 use controls::{Action, Context, Controls, Menu, Watching, seek_step};
 use freeze::Freeze;
 use preview::Sheet;
+use queue::Aside;
 pub use queue::{Ahead, Queue, Queued};
 use stalls::Stalls;
 
@@ -78,8 +79,6 @@ enum More {
     Stats,
 }
 
-/// How long before the credits the queue is read again.
-const LOOK_AHEAD: f64 = 60.0;
 /// A list stops at this many items in a row without a file.
 const MISSING_IN_A_ROW: u8 = 3;
 /// A lower quality offered and left alone goes after this.
@@ -186,12 +185,11 @@ pub struct Session {
     /// The account's queue, which goes before what the playlist or the show would play.
     pub ahead: Option<Rc<Ahead>>,
     /// While a queued title plays, what follows in the show or playlist it came before.
-    aside: Option<Option<Queued>>,
-    /// Passed for want of a file: not offered again.
-    gone: Vec<Target>,
+    aside: Option<Aside>,
+    /// Queue rows skipped or without a file: not offered again in this sitting.
+    gone: Vec<i64>,
     /// The queue row to remove once this session is released.
     pub left: Option<(i64, i64)>,
-    looked: bool,
     /// Items without a file passed to get here; `None` when this one was picked by hand.
     passed: Option<u8>,
     /// The file the page under the player expects this to be.
@@ -256,7 +254,6 @@ impl Session {
             aside: None,
             gone: Vec::new(),
             left: None,
-            looked: false,
             passed: None,
             likely_file: None,
             reportable: false,
@@ -268,29 +265,28 @@ impl Session {
     /// Takes over what the previous session of the same sitting had.
     pub fn continues(&mut self, old: &Session) {
         (self.speed, self.zoom, self.watching, self.stats) = (old.speed, old.zoom, old.watching, old.stats);
-        (self.ahead, self.gone) = (old.ahead.clone(), old.gone.clone());
-        if let (Some((_, left)), Some(ahead)) = (old.left, &mut self.ahead) {
-            Rc::make_mut(ahead).rows.retain(|(row, _)| *row != left);
-        }
+        self.gone = old.gone.clone();
         let again = old.target == self.target;
         let listed = old.queue.as_ref().is_some_and(|q| q.items.iter().any(|i| i.target == self.target));
         let show = |q: &Queued| q.target.media == self.target.media;
         let same_show = old.queue.is_none()
             && self.target.episode.is_some()
             && match &old.aside {
-                Some(next) => next.as_ref().is_some_and(show),
+                Some(Aside::Next(next)) => next.as_ref().is_some_and(show),
+                Some(Aside::After(left)) => left.media == self.target.media,
                 None => old.target.media == self.target.media,
             };
-        let queued = old.ahead.as_ref().is_some_and(|a| a.row_of(self.target).is_some());
+        let queued = old.ahead.as_ref().and_then(|a| a.rows.iter().map(|(_, q)| q).find(|q| q.target == self.target));
         let context = old.aside.is_some() || old.queue.is_some() || old.target.episode.is_some();
-        // In the list or the show: it follows. A queued title leaves it waiting. Anything else drops it.
+        // A queued title leaves the list or the show waiting, unless it is further on in it.
         if again {
             (self.queue, self.aside) = (old.queue.clone(), old.aside.clone());
+        } else if context && queued.is_some_and(|q| !old.moves_on_to(q)) {
+            (self.queue, self.aside) = (old.queue.clone(), Some(old.set_aside()));
         } else if listed || same_show {
             self.queue = old.queue.clone();
-        } else if queued && context {
-            (self.queue, self.aside) = (old.queue.clone(), Some(old.context_next().map(Cow::into_owned)));
         }
+        let queued = queued.is_some();
         let followed = old.next() == Some(self.target) && (old.queue.is_some() || queued);
         self.passed =
             if again { old.passed } else { followed.then(|| old.passed.filter(|_| old.picture_since.is_none()).map_or(0, |n| n + 1)) };
@@ -375,17 +371,53 @@ impl Session {
 
     /// What the playlist or the show plays after this, the queue aside.
     fn context_next(&self) -> Option<Cow<'_, Queued>> {
-        if let Some(aside) = &self.aside {
-            return aside.as_ref().map(Cow::Borrowed);
+        match &self.aside {
+            Some(Aside::Next(next)) => return next.as_ref().map(Cow::Borrowed),
+            Some(Aside::After(_)) => return None,
+            None => {}
         }
         if let Some(queue) = &self.queue {
             return queue.after(self.target).map(Cow::Borrowed);
         }
         let next = self.playback.as_ref()?.info().next.as_ref()?;
-        let target = Target { media: self.target.media, episode: Some(next.episode_id) };
         let name = self.title.as_ref().map_or_else(String::new, |t| t.title.clone());
-        let episode = Some((next.season_number, next.episode_number, next.title.clone()));
-        Some(Cow::Owned(Queued { target, name, episode }))
+        Some(Cow::Owned(Queued::episode(self.target.media, name, next)))
+    }
+
+    /// Whether the queued title is further on in what this was going through.
+    fn moves_on_to(&self, queued: &Queued) -> bool {
+        let number = |q: &Queued| q.episode.as_ref().map(|&(season, number, _)| (season, number));
+        self.context_next().is_some_and(|next| {
+            let later = next.target.media == queued.target.media && number(queued) > number(&next);
+            next.target == queued.target || self.queue.is_none() && later
+        })
+    }
+
+    fn set_aside(&self) -> Aside {
+        match (self.context_next(), &self.aside) {
+            (Some(next), _) => Aside::Next(Some(next.into_owned())),
+            (None, Some(aside)) => aside.clone(),
+            (None, None) => {
+                let loading = !self.playback.as_ref().is_some_and(|p| p.info().file_id > 0);
+                let unknown = loading && self.queue.is_none() && self.target.episode.is_some();
+                if unknown { Aside::After(self.target) } else { Aside::Next(None) }
+            }
+        }
+    }
+
+    /// The episode a queued title came before, when its next one is still to be found.
+    pub fn unresolved(&self) -> Option<Target> {
+        match self.aside {
+            Some(Aside::After(left)) => Some(left),
+            _ => None,
+        }
+    }
+
+    /// What follows [`Session::unresolved`]; `None` when what plays is already past it.
+    pub fn resolve(&mut self, found: Option<(String, Option<NextEpisode>)>) {
+        let Some(left) = self.unresolved() else { return };
+        self.aside = found.map(|(name, next)| Aside::Next(next.map(|n| Queued::episode(left.media, name, &n))));
+        self.tell_queued();
     }
 
     fn queued_next(&self) -> Option<&Queued> {
@@ -403,7 +435,7 @@ impl Session {
 
     /// Whether something follows, for the server; `None` leaves it to the show's episodes.
     fn has_next_known(&self) -> Option<bool> {
-        let listed = self.queued_next().is_some() || self.aside.is_some() || self.queue.is_some();
+        let listed = self.queued_next().is_some() || matches!(self.aside, Some(Aside::Next(_))) || self.queue.is_some();
         listed.then(|| self.next().is_some())
     }
 
@@ -422,31 +454,35 @@ impl Session {
         self.queued_next().is_some() || self.queue.as_ref().map_or(self.habits.next_episode, |q| q.autoplay)
     }
 
+    /// The queue row of what plays.
+    fn row(&self) -> Option<(i64, i64)> {
+        let ahead = self.ahead.as_ref()?;
+        Some((ahead.list, ahead.row_of(self.target)?))
+    }
+
+    pub fn is_queued(&self) -> bool {
+        self.row().is_some()
+    }
+
     /// The viewer moves on from a queued title: it leaves the queue.
     pub fn pass(&mut self, next: Target) {
-        if next != self.target {
-            self.left = self.ahead.as_ref().and_then(|a| Some((a.list, a.row_of(self.target)?)));
+        if next != self.target
+            && let Some((list, row)) = self.row()
+        {
+            self.left = Some((list, row));
+            self.gone.push(row);
         }
     }
 
-    /// The queue as just read, `None` when the account has none.
+    /// The account's queue as just read, `None` when it has none.
     pub fn read_ahead(&mut self, ahead: Option<Rc<Ahead>>) {
         self.ahead = ahead;
-        let queued = self.has_next_known();
-        self.playback.iter().for_each(|p| p.set_queued(queued));
+        self.tell_queued();
     }
 
-    /// Once as the end comes near: the queue is read again, another device may have changed it.
-    pub fn nears_end(&mut self) -> bool {
-        if self.picture_since.is_none() {
-            return false;
-        }
-        let outro = self.playback.as_ref().and_then(|p| p.info().markers.outro);
-        let cx = self.context();
-        let near = cx.duration > 0.0 && cx.position >= credits_start(outro, cx.duration) - LOOK_AHEAD;
-        let first = near && !self.looked;
-        self.looked = near;
-        first
+    fn tell_queued(&self) {
+        let queued = self.has_next_known();
+        self.playback.iter().for_each(|p| p.set_queued(queued));
     }
 
     fn chains(&self) -> bool {
@@ -527,7 +563,8 @@ impl Session {
                 Notice::Failed(PlaybackError::SignedOut) => return Some(Leave::SignIn),
                 Notice::Failed(e) => match self.skips(&e) {
                     Some(next) => {
-                        self.gone.push(self.target);
+                        let row = self.row().map(|(_, row)| row);
+                        self.gone.extend(row);
                         return Some(Leave::Missing(next));
                     }
                     None => self.failed(Trouble::Failed(e)),
@@ -1350,6 +1387,7 @@ mod tests {
             old.pass(next);
             let mut session = Session::new(2, next);
             session.continues(old);
+            session.ahead = old.ahead.clone();
             session
         };
 
@@ -1372,13 +1410,48 @@ mod tests {
         let mut alone = Session::new(3, film(5).target);
         assert_eq!(alone.has_next_known(), None, "left to the show's episodes");
         alone.ahead = ahead(&[(40, film(8)), (41, film(9))]);
-        alone.gone = vec![film(8).target];
+        alone.gone = vec![40];
         assert_eq!(alone.next(), Some(film(9).target), "a row without a file is not offered again");
         assert_eq!(after(&mut alone).next(), None, "a film leaves nothing waiting");
 
         let mut queued_film = Session::new(4, film(8).target);
-        queued_film.aside = Some(Some(item(7, Some(71))));
+        queued_film.aside = Some(Aside::Next(Some(item(7, Some(71)))));
         let episode = after(&mut queued_film);
         assert!(episode.target == item(7, Some(71)).target && episode.aside.is_none(), "the show goes on");
+    }
+
+    #[test]
+    fn a_queued_episode_moves_the_show_forward_only() {
+        let numbered = |episode, number| {
+            let target = Target { media: 7, episode: Some(episode) };
+            Queued { target, name: String::new(), episode: Some((1, number, None)) }
+        };
+        let ahead = |queued: &Queued| Some(Rc::new(Ahead { list: 9, rows: vec![(40, queued.clone())] }));
+        let after = |queued: &Queued| {
+            let mut old = Session::new(1, numbered(50, 5).target);
+            (old.aside, old.ahead) = (Some(Aside::Next(Some(numbered(60, 6)))), ahead(queued));
+            let mut session = Session::new(2, queued.target);
+            session.continues(&old);
+            session.context_next().map(|q| q.target)
+        };
+        assert_eq!(after(&numbered(10, 1)), Some(numbered(60, 6).target), "an earlier one leaves the show where it was");
+        assert_eq!(after(&numbered(80, 8)), None, "further on: the show follows what it loads");
+
+        let mut playlist = Session::new(1, numbered(50, 5).target);
+        playlist.queue = Some(Rc::new(Queue { items: vec![numbered(50, 5), numbered(60, 6), numbered(80, 8)], autoplay: true }));
+        playlist.ahead = ahead(&numbered(80, 8));
+        let mut queued = Session::new(2, numbered(80, 8).target);
+        queued.continues(&playlist);
+        assert_eq!(queued.context_next().map(|q| q.target), Some(numbered(60, 6).target), "a playlist row leaves the list in place");
+
+        let mut loading = Session::new(1, numbered(50, 5).target);
+        let film = Queued { target: Target { media: 8, episode: None }, name: String::new(), episode: None };
+        loading.ahead = ahead(&film);
+        let mut queued = Session::new(2, film.target);
+        queued.continues(&loading);
+        assert_eq!(queued.unresolved(), Some(numbered(50, 5).target), "the show is kept while its next one is unknown");
+        let next = NextEpisode { episode_id: 60, season_number: 1, episode_number: 6, title: None, still_url: None };
+        queued.resolve(Some(("Show".into(), Some(next))));
+        assert_eq!(queued.next(), Some(numbered(60, 6).target));
     }
 }

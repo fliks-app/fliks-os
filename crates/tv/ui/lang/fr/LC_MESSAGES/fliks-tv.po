@@ -2153,6 +2153,18 @@ msgstr "Ajouté à la file"
 msgid "Already in queue"
 msgstr "Déjà dans la file"
 
+msgid "Remove from queue"
+msgstr "Retirer de la file"
+
+msgid "Removed from queue"
+msgstr "Retiré de la file"
+
+msgid "Server too old for the queue"
+msgstr "Serveur trop ancien pour la file"
+
+msgid "Next item unavailable"
+msgstr "Élément suivant indisponible"
+
 msgid "Clear queue"
 msgstr "Vider la file"
 

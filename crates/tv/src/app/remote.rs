@@ -1,15 +1,18 @@
 //! Commands from the other Fliks apps, applied as the same actions a remote control takes.
 
+use std::rc::Rc;
+
 use fliks_core::keyboard;
 use fliks_core::models::{Kind, Media};
 use fliks_core::music;
 use fliks_core::music::player::Start;
 use fliks_core::playback::Status;
 use fliks_core::remote::{self, Action, Answer, Asked, Event, Listen, Load, ScreenState, TypedField};
+use fliks_core::watch_queue;
 
 use super::volume::Level;
 use super::{App, with};
-use crate::pages::player::{Leave, Target};
+use crate::pages::player::{Ahead, Leave, Target};
 use crate::pages::{Field, title};
 use crate::{Failure, Screen, Transition};
 
@@ -33,7 +36,10 @@ impl App {
                 self.cx.music.iter().for_each(|m| m.music.taken_over(&sid));
                 return self.playing.iter().for_each(|p| p.taken_over(&sid));
             }
+            Event::QueueChanged => return self.read_queue(),
             Event::Reachable => {
+                self.cx.client.accept_queue();
+                self.read_queue();
                 self.cx.images.retry_failed();
                 return self.ask_again(std::time::Duration::ZERO);
             }
@@ -99,6 +105,27 @@ impl App {
                 self.settle(id, refused);
             }
         }
+    }
+
+    /// Reads the account's queue again, for the pages and the player; a failure keeps what was read.
+    fn read_queue(&mut self) {
+        self.queue_reads += 1;
+        let (read, client) = (self.queue_reads, self.cx.client.clone());
+        std::thread::spawn(move || {
+            let turn = client.turn();
+            let Ok(queue) = watch_queue::read(&client) else { return };
+            let _ = slint::invoke_from_event_loop(move || {
+                with(|a| {
+                    // A later read is on its way.
+                    if a.queue_reads != read {
+                        return;
+                    }
+                    let queue = queue.map(|q| Rc::new(Ahead::of(q)));
+                    a.cx.queue = queue.clone().map(|q| (turn, q));
+                    a.playing.iter_mut().for_each(|p| p.read_ahead(queue.clone()));
+                });
+            });
+        });
     }
 
     /// The text field on screen and its id.
