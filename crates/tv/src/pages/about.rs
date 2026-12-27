@@ -13,7 +13,7 @@ use crate::system::System;
 use crate::{AppWindow, Head, Row, RowKind, Screen, Title};
 
 /// Rows on screen.
-const SHOWN: usize = 6;
+const SHOWN: usize = 7;
 
 #[derive(Default)]
 pub struct AboutPage {

@@ -3,8 +3,14 @@
 use crate::{Btn, Head, Row, RowKind, SheetButton};
 
 const PITCH: f32 = 112.0;
+/// A row without the gap under it.
+const BODY: f32 = 104.0;
 /// Above a header that follows rows: it belongs to those under it.
 const SECTION: f32 = 28.0;
+/// What shows, at least, of the row a list goes on with.
+const PEEK: f32 = 56.0;
+/// What is cut from it, at least.
+const CUT: f32 = 16.0;
 
 #[derive(Default)]
 pub struct Sheet {
@@ -50,6 +56,7 @@ impl Sheet {
     }
 
     /// Focusable rows and their headers, `visible` rows high; `offset` follows the focused one.
+    /// Where the list goes on, up or down, its next row is cut and fades out.
     pub fn list(&mut self, rows: Vec<Row>, focus: Option<usize>, visible: usize, offset: &mut f32) {
         let tall = |row: &Row| if row.kind == RowKind::Header { 52.0 } else { PITCH };
         let mut total = 0.0;
@@ -63,17 +70,33 @@ impl Sheet {
         }
         let height = total.min(visible as f32 * PITCH);
         *offset = offset.min(total - height).max(0.0);
-        if let Some(focus) = focus.filter(|&f| f < rows.len()) {
-            // Its header comes along.
-            let above = if focus > 0 && rows[focus - 1].kind == RowKind::Header { focus - 1 } else { focus };
-            *offset = offset.min(tops[above]).max(tops[focus] + PITCH - height);
+        // Only a row is cut, never a header.
+        let items: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].kind != RowKind::Header).collect();
+        let focus = focus.filter(|&f| f < rows.len());
+        if let Some(focus) = focus {
+            let before = items.iter().rfind(|&&i| i < focus).map_or(0.0, |&i| tops[i] + BODY - PEEK);
+            let after = items.iter().find(|&&i| i > focus).map_or(total, |&i| tops[i] + PEEK);
+            *offset = offset.min(before).max(after - height).min(tops[focus]).min(total - height).max(0.0);
+        }
+        let (mut start, mut end) = (*offset, *offset + height);
+        if let Some(&i) = items.iter().find(|&&i| tops[i] + BODY - PEEK >= start).filter(|_| start > 0.0) {
+            start = start.max(tops[i] + CUT);
+        }
+        if let Some(&i) = items.iter().rfind(|&&i| tops[i] + PEEK <= end).filter(|_| end < total - (PITCH - BODY)) {
+            end = end.min(tops[i] + BODY - CUT);
+        }
+        // A list too short for both keeps the focused row whole.
+        if let Some(focus) = focus {
+            (start, end) = (start.min(tops[focus]), end.max(tops[focus] + BODY));
         }
         let top = self.y;
         for (i, row) in rows.into_iter().enumerate() {
             let at = tops[i] - *offset;
-            let shown = at > -1.0 && at + tall(&row) < height + 1.0;
+            let body = if row.kind == RowKind::Header { 36.0 } else { BODY };
+            let (above, below) = ((start - tops[i]).clamp(0.0, body), (tops[i] + body - end).clamp(0.0, body));
+            let shown = above < body && below < body;
             let kind = if matches!(row.kind, RowKind::Header | RowKind::Plain) { row.kind } else { RowKind::Item };
-            let row = Row { kind, focused: focus == Some(i), shown, ..row };
+            let row = Row { kind, focused: focus == Some(i), shown, above, below, ..row };
             self.place(row, 0.0, top + at, self.width);
         }
         self.y = top + height;
@@ -110,5 +133,37 @@ mod tests {
         let tops: Vec<f32> = sheet.rows.iter().map(|r| r.y).collect();
         assert_eq!(tops, [0.0, 52.0, 52.0 + PITCH + SECTION, 104.0 + PITCH + SECTION]);
         assert_eq!(sheet.height(), 104.0 + 2.0 * PITCH + SECTION);
+    }
+
+    #[test]
+    fn a_list_that_goes_on_shows_a_part_of_its_next_row() {
+        let header = || Row { kind: RowKind::Header, ..row() };
+        for sections in [1, 2, 3, 12] {
+            let rows: Vec<Row> = (0..12).flat_map(|i| (i % sections == 0).then(header).into_iter().chain([row()])).collect();
+            let stops: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].kind != RowKind::Header).collect();
+            for visible in 4..8 {
+                let mut offset = 0.0;
+                for &focus in stops.iter().chain(stops.iter().rev()) {
+                    let mut sheet = Sheet::new(100.0);
+                    sheet.list(rows.clone(), Some(focus), visible, &mut offset);
+                    let shown: Vec<&Row> = sheet.rows.iter().filter(|r| r.shown).collect();
+                    let (first, last) = (shown[0], shown[shown.len() - 1]);
+                    let on = &sheet.rows[focus];
+                    assert!(on.shown && on.above == 0.0 && on.below == 0.0, "the focused row is whole");
+                    assert_eq!(first.above > 0.0, !sheet.rows[0].shown || sheet.rows[0].above > 0.0);
+                    assert_eq!(last.below > 0.0, focus != stops[11] && !sheet.rows.last().is_some_and(|r| r.shown && r.below == 0.0));
+                    assert!(shown.iter().all(|r| r.kind != RowKind::Header || r.above + r.below == 0.0), "a header is whole");
+                    assert!(shown.iter().all(|r| BODY - r.above - r.below >= PEEK), "enough of a row to see it");
+                    assert!(shown.iter().all(|r| r.y + r.above >= 0.0 && r.y - r.below + 36.0 <= sheet.height()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_list_that_fits_is_whole() {
+        let mut sheet = Sheet::new(100.0);
+        sheet.list(vec![row(), row(), row()], Some(2), 3, &mut 0.0);
+        assert!(sheet.rows.iter().all(|r| r.shown && r.above == 0.0 && r.below == 0.0));
     }
 }

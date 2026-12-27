@@ -60,6 +60,8 @@ export struct Row {
     value: Title, value-text: string, switch: bool, on: bool, stepper: bool,
     // Names the row in place of a title.
     key: RemoteKey,
+    // Cut from it where the list goes on: it fades out there.
+    above: length, below: length,
 }
 
 export enum Btn { none, connect, forget, rename, cancel, other-network, advanced, sign-out, done, search-again, continue, apply, reset-buttons, undo, standby, restart, yes, no, disconnect-tv, add-network }
@@ -501,7 +503,7 @@ export component RowView inherits Rectangle {
                 width: 72px;
                 height: 40px;
                 border-radius: 20px;
-                background: data.on ? Theme.ok : Theme.track;
+                background: data.on ? Theme.pr : Theme.track;
                 Rectangle {
                     x: data.on ? parent.width - self.width - 4px : 4px;
                     y: 4px;
@@ -526,15 +528,36 @@ export component Sheet inherits Rectangle {
     in property <[Row]> rows;
     in property <[SheetButton]> buttons;
     in property <length> buttons-y;
-    for row in root.rows: RowView {
+    /// What is behind the rows: they fade into it.
+    in property <color> ground: Theme.bg;
+    for row in root.rows: line := Rectangle {
+        private property <length> top: row.y;
+        private property <length> above: row.above;
+        private property <length> below: row.below;
+        private property <length> body: row.kind == RowKind.header ? 36px : 104px;
         x: row.x;
-        y: row.y;
+        y: self.top + self.above;
         width: row.w;
-        height: row.kind == RowKind.header ? 36px : 104px;
-        data: row;
+        height: max(0px, self.body - self.above - self.below);
+        clip: self.above + self.below > 0;
         opacity: row.shown ? 1 : 0;
         visible: self.opacity > 0;
-        animate y, opacity { duration: Motion.base; easing: Motion.enter; }
+        animate top, above, below, opacity { duration: Motion.base; easing: Motion.enter; }
+        RowView {
+            x: 0;
+            y: -line.above;
+            width: line.width;
+            height: line.body;
+            data: row;
+        }
+        if line.above > 0: Rectangle {
+            opacity: min(1, line.above / 16px);
+            background: @linear-gradient(0deg, root.ground.transparentize(1) 0%, root.ground 100%);
+        }
+        if line.below > 0: Rectangle {
+            opacity: min(1, line.below / 16px);
+            background: @linear-gradient(180deg, root.ground.transparentize(1) 0%, root.ground 100%);
+        }
     }
     HorizontalLayout {
         x: 0;
