@@ -162,8 +162,8 @@ impl Storage {
         self.server.join("writable").join(disk)
     }
 
-    /// Lets go of the disks that left and mounts the ones that came.
-    fn scan(&self) {
+    /// Lets go of the disks that left and mounts the ones that came. Says whether the box hosts a server.
+    fn scan(&self) -> bool {
         let _work = lock(&self.usb.work);
         let (disks, hosting) = (disks::all(), self.server.is_dir());
         for old in mount::under(&self.usb.folder) {
@@ -174,7 +174,7 @@ impl Storage {
         }
         lock(&self.usb.problems).retain(|name, _| disks.iter().any(|disk| disk.name == *name));
         if !hosting {
-            return;
+            return false;
         }
         for disk in disks.iter().filter(|disk| disk.unreadable().is_none()) {
             // A damaged disk is tried once each time it is plugged in.
@@ -193,6 +193,7 @@ impl Storage {
                 }
             }
         }
+        true
     }
 
     /// Tries the folders that are not there and follows those whose machine moved. Says whether some are still awaited.
@@ -345,7 +346,7 @@ impl Storage {
     /// Everything on that disk, not only this part of it: it can be unplugged afterwards.
     fn eject(&self, name: &str) -> Result<(), Error> {
         // One part in use: the others, already let go, are mounted again.
-        self.let_go(name).inspect_err(|_| self.scan())
+        self.let_go(name).inspect_err(|_| _ = self.scan())
     }
 
     fn let_go(&self, name: &str) -> Result<(), Error> {
@@ -580,11 +581,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut before = storage.disk_states();
     loop {
-        storage.scan();
+        // Not asked again below: a folder made since then has had no disk mounted yet.
+        let hosting = storage.scan();
         changed(&bus, &mut before, storage.disk_states());
         let since = Instant::now();
         // The server's folder has no event: looked at now and then until it is there.
-        let hosting = storage.server.is_dir();
         let wait = Timespec { tv_sec: if hosting { 3600 } else { 5 }, tv_nsec: 0 };
         let _ = poll(&mut [PollFd::new(&events, PollFlags::IN)], Some(&wait));
         // The parts of a disk come one by one.
