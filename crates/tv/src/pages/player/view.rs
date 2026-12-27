@@ -169,20 +169,16 @@ impl Session {
     }
 
     /// Season, number and name of what follows, as the card says it; a film's season is -1.
-    fn upcoming<'a>(&'a self, account: Option<&User>) -> Option<(i32, i32, &'a str)> {
-        let Some(queue) = &self.queue else {
-            let n = self.playback.as_ref()?.info().next.as_ref()?;
-            // Whether it was seen is not known here: an account that hides titles hides this one.
-            return Some((n.season_number, n.episode_number, next_title(n.title.as_deref(), account)));
-        };
-        let after = queue.after(self.target)?;
+    fn upcoming(&self, account: Option<&User>) -> Option<(i32, i32, String)> {
+        let after = self.upnext()?;
         Some(match &after.episode {
+            // Whether it was seen is not known here: an account that hides titles hides this one.
             Some((season, number, name)) if after.target.media == self.target.media => {
-                (*season, *number, next_title(name.as_deref(), account))
+                (*season, *number, next_title(name.as_deref(), account).into())
             }
             // Of another show, its name says more than the episode's.
-            Some((season, number, _)) => (*season, *number, &after.name),
-            None => (-1, 0, &after.name),
+            Some((season, number, _)) => (*season, *number, after.name.clone()),
+            None => (-1, 0, after.name.clone()),
         })
     }
 
@@ -296,6 +292,7 @@ impl Session {
             ..PlayerChoice::default()
         }));
         data.set_has_next(cx.next);
+        data.set_next_queued(self.queued_next().is_some());
         data.set_audio(self.current(Menu::Audio));
         data.set_subtitle(self.current(Menu::Subtitles));
         let preview = self.controls.cursor.and_then(|at| {

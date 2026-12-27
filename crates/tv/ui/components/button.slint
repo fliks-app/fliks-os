@@ -88,6 +88,12 @@ export component RestartButton inherits Button {
     hint: @tr("From the start");
 }
 
+export component QueueButton inherits Button {
+    has-icon: true;
+    icon: @image-url("../icons/plus.svg");
+    hint: @tr("Add to queue");
+}
+
 export component LikeButton inherits Button {
     in property <bool> liked;
     has-icon: true;

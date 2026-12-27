@@ -286,6 +286,8 @@ pub struct Client {
     registrations: std::sync::atomic::AtomicU64,
     /// The session turn whose server knows nothing of boxes.
     refused: Mutex<Option<u64>>,
+    /// The session turn whose server knows nothing of the video queue.
+    no_queue: Mutex<Option<u64>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -329,6 +331,7 @@ impl Client {
             target: Mutex::new(None),
             registrations: Default::default(),
             refused: Mutex::new(None),
+            no_queue: Mutex::new(None),
         };
         // Written whole at once: the next reader finds a sound file and takes no new copy.
         if damaged && let Err(e) = client.update(|_| {}) {
@@ -364,6 +367,15 @@ impl Client {
 
     pub(crate) fn refuse(&self, turn: u64) {
         *lock(&self.refused) = Some(turn);
+    }
+
+    /// False once a server refused to make one: nothing of the queue is offered then.
+    pub fn has_queue(&self) -> bool {
+        *lock(&self.no_queue) != Some(self.turn())
+    }
+
+    pub(crate) fn refuse_queue(&self, turn: u64) {
+        *lock(&self.no_queue) = Some(turn);
     }
 
     pub(crate) fn device_id(&self) -> String {

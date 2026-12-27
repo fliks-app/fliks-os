@@ -423,6 +423,7 @@ enum Command {
         position: Option<Position>,
     },
     Status(Status),
+    Queued(Option<bool>),
     Rate(f64),
     TakenOver(String),
     Queue(Value),
@@ -740,6 +741,11 @@ impl Playback {
 
     pub fn report(&self, status: Status) {
         self.send(Command::Status(status));
+    }
+
+    /// [`Request::queued`] again: the queue changed under this session.
+    pub fn set_queued(&self, queued: Option<bool>) {
+        self.send(Command::Queued(queued));
     }
 
     /// Another device took the server session `sid`: nothing happens when it is not this one.
@@ -1277,6 +1283,10 @@ impl Machine {
             Command::Status(status) => {
                 self.request.status = status;
                 self.due = true;
+            }
+            Command::Queued(queued) => {
+                self.due |= queued != self.request.queued;
+                self.request.queued = queued;
             }
             Command::TakenOver(sid) if self.sid.as_ref() == Some(&sid) => self.superseded(),
             Command::TakenOver(_) => {}

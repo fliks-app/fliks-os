@@ -596,7 +596,13 @@ impl App {
                 }
                 return self.show_toast(Message::Failed);
             }
-            Ask::Unresume | Ask::UnresumeShow | Ask::DeleteServer | Ask::RequestFilm | Ask::RequestShow | Ask::Dismiss => {
+            Ask::Unresume
+            | Ask::UnresumeShow
+            | Ask::DeleteServer
+            | Ask::RequestFilm
+            | Ask::RequestShow
+            | Ask::Dismiss
+            | Ask::ClearQueue => {
                 return self.chosen(0);
             }
             // The box erases and restarts by itself.
@@ -936,6 +942,7 @@ impl App {
                     Cmd::Standby => self.sleep_by_choice(),
                     Cmd::Saver => self.start_saver(Instant::now()),
                     Cmd::AskRestart => self.confirm = Some(Question::new(Ask::Restart)),
+                    Cmd::AskClearQueue => self.confirm = Some(Question::new(Ask::ClearQueue)),
                     Cmd::AskDismiss { name } => self.confirm = Some(Question { title: name, ..Question::new(Ask::Dismiss) }),
                     Cmd::AskRequest { name, series } => {
                         let ask = if series { Ask::RequestShow } else { Ask::RequestFilm };

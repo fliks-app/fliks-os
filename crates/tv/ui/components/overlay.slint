@@ -22,7 +22,7 @@ export component Dialog inherits Rectangle {
         opacity: root.open ? 1 : 0;
         animate y, opacity { duration: root.open ? Motion.slow : Motion.quick; easing: root.open ? Motion.enter : Motion.leave; }
         width: root.wide ? 920px : 800px;
-        height: Ui.ask == Ask.sign-out || Ui.ask == Ask.restart || Ui.ask == Ask.unresume || Ui.ask == Ask.request-film || Ui.ask == Ask.dismiss || Ui.ask == Ask.delete-server ? 300px : 360px;
+        height: Ui.ask == Ask.sign-out || Ui.ask == Ask.restart || Ui.ask == Ask.unresume || Ui.ask == Ask.request-film || Ui.ask == Ask.dismiss || Ui.ask == Ask.delete-server || Ui.ask == Ask.clear-queue ? 300px : 360px;
         border-radius: Theme.radius-field;
         background: Theme.s1;
         Label {
@@ -36,10 +36,10 @@ export component Dialog inherits Rectangle {
             overflow: elide;
             text: Ui.ask == Ask.reset || Ui.ask == Ask.reset-server ? @tr("Reset the box?") : Ui.ask == Ask.erase ? @tr("Storage damaged") : Ui.ask == Ask.replace ? @tr("Replace the card")
                 : Ui.ask == Ask.reset-again ? @tr("Reset not finished") : Ui.ask == Ask.update ? @tr("Update the box?") : Ui.ask == Ask.card ? @tr("Memory card problem") : Ui.ask == Ask.restart ? @tr("Restart the box?") : Ui.ask == Ask.delete-server ? @tr("Delete the server?") : root.unresume ? @tr("Remove from Continue watching?")
-                : Ui.ask == Ask.dismiss ? @tr("Remove this suggestion?") : Ui.ask == Ask.request-film ? @tr("Request this film?") : Ui.ask == Ask.request-show ? @tr("Request this show?")
+                : Ui.ask == Ask.clear-queue ? @tr("Clear the queue?") : Ui.ask == Ask.dismiss ? @tr("Remove this suggestion?") : Ui.ask == Ask.request-film ? @tr("Request this film?") : Ui.ask == Ask.request-show ? @tr("Request this show?")
                 : !Ui.confirm-remove ? @tr("Sign out?") : Ui.confirm-name != "" ? @tr("Remove {}?", Ui.confirm-name) : @tr("Remove this account?");
         }
-        if Ui.confirm-remove || (Ui.ask != Ask.sign-out && Ui.ask != Ask.restart && !root.named): Label {
+        if Ui.confirm-remove || (Ui.ask != Ask.sign-out && Ui.ask != Ask.restart && Ui.ask != Ask.clear-queue && !root.named): Label {
             x: 40px;
             y: Ui.ask == Ask.sign-out || root.wide ? 100px : 130px;
             width: parent.width - 80px;
@@ -92,7 +92,7 @@ export component Dialog inherits Rectangle {
             Button { text: Ui.ask == Ask.update || Ui.ask == Ask.card ? @tr("Later") : @tr("Cancel"); focused: Ui.confirm == 0; }
             Button {
                 text: Ui.confirm-remove ? @tr("Remove") : Ui.ask == Ask.sign-out ? @tr("Sign out") : Ui.ask == Ask.reset || Ui.ask == Ask.reset-server ? @tr("Reset") : Ui.ask == Ask.erase ? @tr("Erase")
-                    : Ui.ask == Ask.replace ? @tr("OK") : Ui.ask == Ask.reset-again ? @tr("Try again") : Ui.ask == Ask.update ? @tr("Update") : Ui.ask == Ask.delete-server ? @tr("Delete") : root.unresume || Ui.ask == Ask.dismiss ? @tr("Remove") : root.request ? @tr("Request") : @tr("Restart");
+                    : Ui.ask == Ask.clear-queue ? @tr("Clear queue") : Ui.ask == Ask.replace ? @tr("OK") : Ui.ask == Ask.reset-again ? @tr("Try again") : Ui.ask == Ask.update ? @tr("Update") : Ui.ask == Ask.delete-server ? @tr("Delete") : root.unresume || Ui.ask == Ask.dismiss ? @tr("Remove") : root.request ? @tr("Request") : @tr("Restart");
                 focused: Ui.confirm == 1;
             }
         }
@@ -119,7 +119,7 @@ export component Toast inherits Rectangle {
                 : Ui.toast == Message.battery-low ? @tr("Remote battery low") : Ui.toast == Message.amplifier ? @tr("The amplifier sets the volume") : Ui.toast == Message.weak-power ? @tr("Not enough current: plug in the disk's power supply")
                 : Ui.toast == Message.disks-gone ? @tr("USB disks no longer answer") : Ui.toast == Message.tv-opening ? @tr("Opening on the TV…") : Ui.toast == Message.tv-silent ? @tr("The TV is not answering")
                 : Ui.toast == Message.tv-refused ? @tr("Connect the TV again in the settings") : Ui.toast == Message.updating ? @tr("The box restarts when it is ready")
-                : Ui.toast == Message.reported ? @tr("Report sent") : Ui.toast == Message.already-reported ? @tr("Already reported") : Ui.toast == Message.too-many-reports ? @tr("Too many open reports") : Ui.toast == Message.requested ? @tr("Request sent") : Ui.toast == Message.already-requested ? @tr("Already requested") : Ui.toast == Message.request-limit ? @tr("Request limit reached") : Ui.toast == Message.added ? @tr("Added") : @tr("It failed. Try again");
+                : Ui.toast == Message.reported ? @tr("Report sent") : Ui.toast == Message.already-reported ? @tr("Already reported") : Ui.toast == Message.too-many-reports ? @tr("Too many open reports") : Ui.toast == Message.requested ? @tr("Request sent") : Ui.toast == Message.already-requested ? @tr("Already requested") : Ui.toast == Message.request-limit ? @tr("Request limit reached") : Ui.toast == Message.added ? @tr("Added") : Ui.toast == Message.queued ? @tr("Added to queue") : Ui.toast == Message.already-queued ? @tr("Already in queue") : @tr("It failed. Try again");
         }
     }
 }

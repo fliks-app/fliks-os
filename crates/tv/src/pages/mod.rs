@@ -90,7 +90,7 @@ use crate::first_start::Step;
 use crate::images::{Images, Spec};
 use crate::prefs::Prefs;
 use crate::system::System;
-use crate::{AppWindow, Failure, Message, Motion, RemoteKey, Screen, Theme, tiles};
+use crate::{AppWindow, Failure, Message, Motion, RemoteKey, Screen, Theme, Title, TitleText, tiles};
 
 /// Where the top bar leads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,6 +194,8 @@ pub enum Cmd {
     AskDismiss {
         name: String,
     },
+    /// Asks before the queue is emptied: the page on top is told with `chosen`.
+    AskClearQueue,
     /// Asks before a title is requested: the page on top is told with `chosen`.
     AskRequest {
         name: String,
@@ -377,6 +379,12 @@ impl Cx {
             Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
             Err(_) => cx.cmds.push(Cmd::ActionFailed),
         });
+    }
+
+    /// A title in the box's language, for what Rust writes itself.
+    pub fn title_text(&self, title: Title) -> String {
+        let text = |w: AppWindow| w.global::<TitleText>().invoke_of(title, "".into()).to_string();
+        self.window.upgrade().map(text).unwrap_or_default()
     }
 
     /// The size the pages have: 1920x1080, or longer on one side.
@@ -606,9 +614,18 @@ impl Cx {
         body: serde_json::Value,
         done: impl FnOnce(&mut P, &mut Cx, Result<()>) + Send + 'static,
     ) {
+        self.changing(move |c| c.call(method, &path, &body), done);
+    }
+
+    /// `change` for more than one request.
+    pub fn changing<P: Page, T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Client) -> Result<T> + Send + 'static,
+        done: impl FnOnce(&mut P, &mut Cx, Result<T>) + Send + 'static,
+    ) {
         let (id, client) = (self.id, self.client.clone());
         std::thread::spawn(move || {
-            let answer = client.call(method, &path, &body);
+            let answer = work(&client);
             let _ = slint::invoke_from_event_loop(move || {
                 app::with(|app| {
                     if answer.is_ok() {
