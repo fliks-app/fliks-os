@@ -363,7 +363,7 @@ impl HomePage {
     /// Shows what has answered, without moving the focus off its card.
     fn lay(&mut self, cx: &mut Cx) {
         let rows = self.parts.iter().map_while(Option::clone).filter(|r| !r.items.is_empty()).collect();
-        let rows = with_apps(rows, &cx.prefs.settings.tv_apps.shown);
+        let rows = with_apps(rows, &cx.tv_tiles());
         self.focus = refocus(&self.rows, &self.focus, &rows);
         self.rows = rows;
         self.loaded = !self.rows.is_empty() || self.parts.iter().all(Option::is_some);
@@ -512,7 +512,7 @@ impl Page for HomePage {
             self.load(cx);
         }
         let shown = self.rows.iter().find(|r| r.key.0 == Source::Apps).map_or(&[][..], |r| &r.apps);
-        if self.loaded && shown != cx.prefs.settings.tv_apps.shown {
+        if self.loaded && shown != cx.tv_tiles() {
             self.lay(cx);
         }
     }

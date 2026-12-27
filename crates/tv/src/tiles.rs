@@ -10,6 +10,8 @@ use image::{ImageFormat, Rgba, RgbaImage};
 
 const SIDE: u32 = 220;
 const SCHEME: &str = "tv-app:";
+/// The id of the tile of the TV's own channels, among those of its apps.
+pub const CHANNELS: &str = "fliks channels";
 /// An icon takes this much of its tile, never enlarged.
 const ICON: u32 = 132;
 
@@ -20,7 +22,10 @@ pub fn url(app: &TvApp) -> String {
 
 /// The file behind an address of `url`.
 pub fn read(url: &str) -> Option<io::Result<Vec<u8>>> {
-    url.strip_prefix(SCHEME).map(|id| fs::read(file(id)))
+    url.strip_prefix(SCHEME).map(|id| match id {
+        CHANNELS => Ok(include_bytes!("../ui/icons/channels.png").to_vec()),
+        _ => fs::read(file(id)),
+    })
 }
 
 /// The TV names its apps: letters, digits and dots, anything else could lead out of the folder.

@@ -35,6 +35,18 @@ impl App {
         self.show_toast(Message::TvOpening);
     }
 
+    /// Has the TV show its own channels; Home brings it back.
+    pub(super) fn show_channels(&mut self) {
+        let Some(way) = self.cx.channels() else { return self.show_toast(Message::Failed) };
+        let cec = self.cx.cec.clone();
+        std::thread::spawn(move || {
+            if !cec.tuner(way) {
+                let _ = slint::invoke_from_event_loop(|| with(|a| a.show_toast(Message::TvSilent)));
+            }
+        });
+        self.show_toast(Message::TvOpening);
+    }
+
     fn tv_app_opened(&mut self, number: u64, opened: Result<Relay, Problem>) {
         self.tv_screen.opening = false;
         match opened {
@@ -80,7 +92,7 @@ impl App {
     pub(super) fn back_from_tv_app(&mut self) {
         if let Some(relay) = self.tv_screen.relay.take() {
             relay.back();
-            self.standby.cec.claim();
+            self.cx.cec.claim();
         }
     }
 
