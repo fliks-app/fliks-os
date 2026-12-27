@@ -176,8 +176,9 @@ for u in fliks-server fliks-db fliks-announce fliks-server-watch run-hosting.mou
 want "no process left" 0 "$(owned)"
 case $(tail -3 /data/server/db/log/*.log) in *"shut down"*) echo "ok   the database was closed properly" ;; *) fail "the database was cut"; tail -5 /data/server/db/log/*.log ;; esac
 systemctl start fliks-server; want "stays off at the next start of the box" inactive "$(systemctl is-active fliks-server fliks-db | sort -u)"
+left=$(ls /data/fliks/server 2>/dev/null) # by the checks made while it was on
 as fliks 'mkdir -p /data/fliks/server && touch /data/fliks/server/now' || fail "no request"
-until_ok 60 '[ ! -e /data/fliks/server/now ]' && want "no update while off" "" "$(ls /data/fliks/server)" || fail "the request stays"
+until_ok 60 '[ ! -e /data/fliks/server/now ]' && want "no update while off" "$left" "$(ls /data/fliks/server)" || fail "the request stays"
 start=$(up); want "turned on again" "" "$(call SetServer b true)"
 ready 300 && echo "later start: $(($(up) - start)) s" || { fail "not back"; logs 30; }
 case $(wget -q -O - $json --post-data '{"username":"admin","password":"for-this-test-1"}' $server/auth/login) in *oken*) echo "ok   the library is still there" ;; *) fail "the account is gone" ;; esac
