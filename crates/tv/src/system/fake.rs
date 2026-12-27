@@ -54,6 +54,7 @@ pub struct Fake {
     pub real_input: bool,
     french_tv: bool,
     phone: bool,
+    cec: bool,
     /// Stands for `/data` and `/run`.
     folder: PathBuf,
 }
@@ -123,7 +124,7 @@ fn device(address: &str, name: &str, kind: Kind, paired: bool) -> Device {
 }
 
 impl Fake {
-    /// `scenario`: any of `cable`, `nowifi`, `nobluetooth`, `offline`, `noremote`, `phone` (offers the choice), `frenchtv`, `stale` (Salon's saved password changed).
+    /// `scenario`: any of `cable`, `nowifi`, `nobluetooth`, `nocec`, `offline`, `noremote`, `phone` (offers the choice), `frenchtv`, `stale` (Salon's saved password changed).
     pub fn new(scenario: &str, delay: Duration) -> Self {
         let has = |word| scenario.split(',').any(|w| w.trim() == word);
         let online = !has("offline");
@@ -173,6 +174,7 @@ impl Fake {
             real_input: false,
             french_tv: has("frenchtv"),
             phone: has("phone"),
+            cec: !has("nocec"),
             folder: folder(has("damaged")),
         }
     }
@@ -554,6 +556,10 @@ impl System for Fake {
 
     fn cec(&self) -> Arc<dyn cec::Adapter> {
         Arc::new(Tv { french: self.french_tv.into() })
+    }
+
+    fn has_cec(&self) -> bool {
+        self.cec
     }
 
     fn find_tvs(&self) -> Vec<tvs::Tv> {

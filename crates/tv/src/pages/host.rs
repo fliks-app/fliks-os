@@ -1,4 +1,4 @@
-//! Making this box a server: brought, started, then its first account created from a phone.
+//! Making this box a server: what it takes, then brought, started, and its first account created from a phone.
 
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
@@ -39,12 +39,19 @@ impl Seen {
     }
 }
 
+/// Nothing is downloaded before someone has read what it takes; what is on its way needs no second yes.
+fn explains(own: Option<&Own>, brought: State, asked: bool) -> bool {
+    let coming = matches!(brought, State::Checking | State::Downloading(_) | State::Ready | State::Installing);
+    !asked && !coming && own.is_some_and(|own| !own.installed)
+}
+
 fn reason(phase: Phase) -> Title {
     match phase {
         Phase::Unavailable => Title::HostUnavailable,
         Phase::NotBrought(Reason::Space) => Title::UpdateNoSpace,
         Phase::NotBrought(Reason::SystemOld) => Title::HostBoxOld,
         Phase::NotBrought(Reason::NoSource) => Title::HostNoInternet,
+        Phase::NotBrought(Reason::Unpublished) => Title::HostUnpublished,
         Phase::NotBrought(_) => Title::UpdateDownloadFailed,
         _ => Title::None,
     }
@@ -64,6 +71,11 @@ pub struct HostPage {
     since: Option<Instant>,
     /// Opened from the settings: it shows where the server is, and changes nothing else.
     settings: bool,
+    /// What it takes is on screen, with "Install" and "Cancel".
+    explains: bool,
+    on_cancel: bool,
+    /// "Install" was pressed.
+    asked: bool,
     /// Turned on by this page.
     started: bool,
     /// It should have started long ago.
@@ -88,6 +100,14 @@ impl HostPage {
         );
     }
 
+    fn bring(&mut self, cx: &mut Cx) {
+        (self.asked, self.explains, self.phase) = (true, false, Some(Phase::Downloading(0)));
+        self.look(cx, |sys| {
+            let _ = sys.server_updates().retry();
+            let _ = sys.server_updates().install_now();
+        });
+    }
+
     fn poll(&mut self, cx: &mut Cx) {
         if !self.busy && cx.id == cx.top {
             self.look(cx, |_| {});
@@ -96,6 +116,7 @@ impl HostPage {
 
     fn seen(&mut self, cx: &mut Cx, seen: Seen) {
         self.busy = false;
+        self.explains = explains(seen.own.as_ref(), seen.brought, self.asked);
         let mut now = hosting::phase(seen.own.as_ref(), seen.brought, seen.awaits);
         if now == Phase::Off {
             self.started = true;
@@ -142,11 +163,7 @@ impl Page for HostPage {
 
     fn load(&mut self, cx: &mut Cx) {
         cx.after(&self.timer, TimerMode::Repeated, Duration::from_secs(2), Self::poll);
-        self.look(cx, |sys| {
-            if sys.own_server().is_some_and(|own| !own.installed) {
-                let _ = sys.server_updates().install_now();
-            }
-        });
+        self.look(cx, |_| {});
     }
 
     /// Back from the sign-in, which this page would open again.
@@ -159,6 +176,9 @@ impl Page for HostPage {
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
         match (key, self.phase) {
+            (Key::Left | Key::Right, _) if self.explains => self.on_cancel = key == Key::Right,
+            (Key::Ok, _) if self.explains && self.on_cancel => cx.cmds.push(Cmd::Back),
+            (Key::Ok, _) if self.explains => self.bring(cx),
             (Key::Back, _) => {
                 // Nobody took it: it does not stay on for nothing. What is still being prepared goes on behind.
                 if self.started && !self.settings && self.phase == Some(Phase::Ready) {
@@ -167,19 +187,14 @@ impl Page for HostPage {
                 }
                 cx.cmds.push(Cmd::Back);
             }
-            (Key::Ok, Some(phase)) if !self.busy && (self.late || reason(phase) != Title::None) => {
-                (self.phase, self.since, self.late) = (None, None, false);
-                self.look(cx, |sys| match sys.own_server() {
-                    Some(own) if own.installed => {
-                        sys.host(false);
-                        sys.host(true);
-                    }
-                    _ => {
-                        let _ = sys.server_updates().retry();
-                        let _ = sys.server_updates().install_now();
-                    }
+            (Key::Ok, Some(_)) if !self.busy && self.late => {
+                (self.phase, self.since, self.late) = (Some(Phase::Starting), None, false);
+                self.look(cx, |sys| {
+                    sys.host(false);
+                    sys.host(true);
                 });
             }
+            (Key::Ok, Some(phase)) if !self.busy && reason(phase) != Title::None => self.bring(cx),
             _ => {}
         }
     }
@@ -188,7 +203,8 @@ impl Page for HostPage {
         let data = window.global::<HostData>();
         let (view, percent, reason) = match self.phase {
             _ if self.late => (HostView::Failed, 0, Title::HostNotStarting),
-            None => (HostView::Downloading, 0, Title::None),
+            None => (HostView::Looking, 0, Title::None),
+            _ if self.explains => (HostView::Explains, 0, Title::None),
             Some(Phase::Downloading(percent)) => (HostView::Downloading, percent, Title::None),
             Some(Phase::Installing) => (HostView::Installing, 0, Title::None),
             Some(Phase::Known) if self.settings => (HostView::Address, 0, Title::None),
@@ -203,6 +219,7 @@ impl Page for HostPage {
             self.drawn = self.address.clone();
         }
         data.set_view(view);
+        data.set_on_cancel(self.on_cancel);
         data.set_percent(percent.into());
         data.set_reason(reason);
         data.set_address(self.address.as_str().into());
@@ -214,6 +231,15 @@ impl Page for HostPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_is_brought_before_a_yes() {
+        let own = Own::default();
+        assert!(explains(Some(&own), State::Unknown, false) && explains(Some(&own), State::Failed(Reason::NoSource), false));
+        assert!(!explains(Some(&own), State::Failed(Reason::NoSource), true), "asked: the failure is shown");
+        assert!(!explains(Some(&own), State::Downloading(3), false), "back while it comes");
+        assert!(!explains(Some(&Own { installed: true, ..own }), State::Current, false) && !explains(None, State::Unknown, false));
+    }
 
     #[test]
     fn the_address_becomes_a_picture() {

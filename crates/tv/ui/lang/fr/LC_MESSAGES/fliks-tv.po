@@ -936,9 +936,6 @@ msgstr "stéréo"
 msgid "Screen saver"
 msgstr "Écran de veille"
 
-msgid "Turn off when idle"
-msgstr "Éteindre si inutilisée"
-
 msgid "Sleep now"
 msgstr "Mettre en veille"
 
@@ -1075,9 +1072,6 @@ msgstr "À propos"
 
 msgid "Licences"
 msgstr "Licences"
-
-msgid "What leaves your home"
-msgstr "Ce qui sort de chez vous"
 
 msgid "Factory reset"
 msgstr "Réinitialiser la box"
@@ -1283,9 +1277,6 @@ msgstr "Retour : fermer"
 msgid "Hide spoilers"
 msgstr "Masquer les spoilers"
 
-msgid "Home button returns to Fliks"
-msgstr "Le bouton Accueil revient sur Fliks"
-
 msgid "For films and episodes not watched yet, on all your devices"
 msgstr "Pour les films et épisodes pas encore vus, sur tous vos appareils"
 
@@ -1310,9 +1301,6 @@ msgstr "Après 3 épisodes ou 4 h sans rien toucher. Sans réponse, la lecture s
 
 msgid "After 3 episodes or 4 h without a button. With no answer, the box turns off later"
 msgstr "Après 3 épisodes ou 4 h sans rien toucher. Sans réponse, la box s’éteint plus tard"
-
-msgid "Also when you switch input. With the TV off, the box sleeps too"
-msgstr "Aussi quand vous changez de source. TV éteinte, la box se met en veille"
 
 msgid "As soon as they start, when Fliks has found them"
 msgstr "Dès qu’elles commencent, quand Fliks les a repérées"
@@ -1393,7 +1381,7 @@ msgid "Original Dolby and DTS"
 msgstr "Dolby et DTS d’origine"
 
 msgid "Pause when the TV turns off"
-msgstr "Pause quand la TV s’éteint"
+msgstr "Mettre en pause quand la TV s’éteint"
 
 msgid "Play the next episode by itself"
 msgstr "Enchaîner les épisodes"
@@ -1416,9 +1404,6 @@ msgstr "Serveur utilisé"
 msgid "Set on “{}”"
 msgstr "Réglée sur « {} »"
 
-msgid "Set up buttons"
-msgstr "Régler les touches"
-
 msgid "Skip end credits"
 msgstr "Passer les génériques de fin"
 
@@ -1434,14 +1419,8 @@ msgstr "Langue des sous-titres"
 msgid "Subtitles for the hard of hearing"
 msgstr "Sous-titres pour malentendants"
 
-msgid "The box sleeps when nothing plays and nobody presses anything"
-msgstr "La box se met en veille si rien ne joue et si personne ne touche à rien"
-
 msgid "The language it was filmed in, else the first"
 msgstr "La langue du tournage, sinon la première"
-
-msgid "The volume buttons act on the TV, no longer on the box"
-msgstr "Les touches de volume agissent sur la TV et non plus sur la box"
 
 msgid "They also describe noises and music"
 msgstr "Ils décrivent aussi les bruits et la musique"
@@ -1473,20 +1452,11 @@ msgstr "Annuler"
 msgid "What should the button do?"
 msgstr "Que doit faire la touche ?"
 
-msgid "When nobody presses anything. Never while a film plays"
-msgstr "Quand personne ne touche à rien. Jamais pendant un film"
-
 msgid "When the sound is not in the subtitle language"
 msgstr "Quand le son n’est pas dans la langue des sous-titres"
 
-msgid "When the TV shows another input or a cast"
-msgstr "Quand la TV affiche une autre entrée ou un cast"
-
 msgid "When to show them"
 msgstr "Quand les afficher"
-
-msgid "When you wake the box and when you put it to sleep"
-msgstr "Quand vous réveillez la box et quand vous la mettez en veille"
 
 msgid "Your only remote: add another first"
 msgstr "C’est votre seule télécommande : ajoutez-en d’abord une autre"
@@ -1520,9 +1490,6 @@ msgstr "Impossible sur cette box"
 
 msgid "Update the box first"
 msgstr "Mettez d’abord la box à jour"
-
-msgid "No Internet, or no server for this box"
-msgstr "Pas d’Internet, ou pas de serveur pour cette box"
 
 msgid "Downloading your server"
 msgstr "Téléchargement de votre serveur"
@@ -1689,9 +1656,6 @@ msgstr "Aucun disque réseau trouvé"
 msgid "TV apps"
 msgstr "Applications de la TV"
 
-msgid "Open Netflix, YouTube… from Fliks. LG TVs, and Samsung TVs since 2023"
-msgstr "Ouvrir Netflix, YouTube… depuis Fliks. TV LG, et Samsung depuis 2023"
-
 msgid "Disconnect the TV"
 msgstr "Déconnecter la TV"
 
@@ -1781,9 +1745,6 @@ msgstr "Trop d'essais. Patientez"
 
 msgid "Add another Wi-Fi"
 msgstr "Ajouter un autre Wi-Fi"
-
-msgid "Your server also sees the box's health"
-msgstr "Votre serveur voit aussi l'état de la box"
 
 msgid "Sent"
 msgstr "Envoyé"
@@ -2043,8 +2004,107 @@ msgstr "Ou branchez un câble réseau"
 msgid "Plug in a network cable"
 msgstr "Branchez un câble réseau"
 
-msgid "Remotes"
-msgstr "Télécommandes"
-
 msgid "A voice describes what is on screen, for blind viewers"
 msgstr "Une voix décrit les images, pour les malvoyants"
+
+msgid "Customize the buttons"
+msgstr "Personnaliser les touches"
+
+msgid "Remote"
+msgstr "Télécommande"
+
+msgid "Privacy"
+msgstr "Confidentialité"
+
+msgid "Hardware"
+msgstr "Matériel"
+
+msgid "Software"
+msgstr "Logiciel"
+
+msgid "IP address"
+msgstr "Adresse IP"
+
+msgid "On for"
+msgstr "Allumée depuis"
+
+msgid "Model"
+msgstr "Modèle"
+
+msgid "Processor"
+msgstr "Processeur"
+
+msgid "Memory (RAM)"
+msgstr "Mémoire vive (RAM)"
+
+msgid "Storage"
+msgstr "Stockage"
+
+msgid "Linux kernel"
+msgstr "Noyau Linux"
+
+msgid "The download site is not answering. Check the Internet connection"
+msgstr "Le site de téléchargement ne répond pas. Vérifiez la connexion Internet"
+
+msgid "Not available for this box yet"
+msgstr "Pas encore disponible pour cette box"
+
+msgid "Installation not possible"
+msgstr "Installation impossible"
+
+msgid "Automatic sleep"
+msgstr "Mise en veille automatique"
+
+msgid "Return to Fliks with the Home button"
+msgstr "Revenir à Fliks avec le bouton Accueil"
+
+msgid "After a time without activity"
+msgstr "Après une période d’inactivité"
+
+msgid "And when it switches to another input"
+msgstr "Et quand elle passe sur une autre source"
+
+msgid "When the TV shows another input"
+msgstr "Quand la TV affiche une autre source"
+
+msgid "With the volume buttons of the remote"
+msgstr "Avec les touches de volume de la télécommande"
+
+msgid "Netflix, YouTube… on LG TVs and Samsung TVs from 2023"
+msgstr "Netflix, YouTube… sur les TV LG et Samsung (à partir de 2023)"
+
+msgid "Install the Fliks server on this box"
+msgstr "Installer le serveur Fliks sur cette box"
+
+msgid "It organizes your films and series, and plays them on all your devices."
+msgstr "Il organise vos films et séries, et les diffuse sur tous vos appareils."
+
+msgid "A disk with your films"
+msgstr "Un disque avec vos films"
+
+msgid "USB or NAS"
+msgstr "USB ou NAS"
+
+msgid "An Internet connection"
+msgstr "Une connexion Internet"
+
+msgid "The download takes a few minutes"
+msgstr "Le téléchargement prend quelques minutes"
+
+msgid "A phone or a computer"
+msgstr "Un téléphone ou un ordinateur"
+
+msgid "To create your account"
+msgstr "Pour créer votre compte"
+
+msgid "Keep the box plugged in"
+msgstr "Laissez la box branchée"
+
+msgid "The server keeps running while it sleeps"
+msgstr "Le serveur continue de fonctionner en veille"
+
+msgid "Install"
+msgstr "Installer"
+
+msgid "Install the Fliks server"
+msgstr "Installer le serveur Fliks"

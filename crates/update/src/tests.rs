@@ -313,7 +313,7 @@ fn takes_the_spare_key_and_the_beta_channel() {
     b.route("/v1/pi4/beta/manifest.sig", Answer::Body(sig));
     b.route("/bundle", Answer::Body(bundle));
     b.step();
-    assert_eq!(b.status(), "state=error\nreason=no_source\n");
+    assert_eq!(b.status(), "state=error\nreason=unpublished\n");
     assert!(!probe(&b.cfg));
     fs::write(b.cfg.data.join("update/channel"), "beta\n").unwrap();
     b.flag("check");

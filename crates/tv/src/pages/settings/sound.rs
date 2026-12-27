@@ -12,6 +12,7 @@ use crate::{Note, Row, RowIcon, Title};
 enum Item {
     Output,
     AddHeadset,
+    TvVolume,
     Channels,
     Passthrough,
     Night,
@@ -30,10 +31,11 @@ pub struct Sound {
     listed: Vec<String>,
 }
 
-fn items(outputs: usize, headset: bool, passthrough: bool) -> Vec<Item> {
+fn items(outputs: usize, headset: bool, cec: bool, passthrough: bool) -> Vec<Item> {
     let all = [
         (Item::Output, outputs > 1),
         (Item::AddHeadset, headset),
+        (Item::TvVolume, cec),
         (Item::Channels, true),
         (Item::Passthrough, passthrough),
         (Item::Night, true),
@@ -47,6 +49,7 @@ fn setting_row(item: &Item, cx: &Cx) -> Row {
     let choice = &cx.prefs.settings.sound;
     let switch = |title, on| Row { title, switch: true, on, ..row() };
     match item {
+        Item::TvVolume => switch(Title::TvVolume, cx.prefs.settings.power.tv_volume),
         Item::Passthrough => switch(Title::Passthrough, choice.passthrough),
         Item::Night => switch(Title::Night, choice.night),
         Item::Voices => switch(Title::Voices, choice.voices),
@@ -89,7 +92,7 @@ fn output_row(output: &Output, current: bool) -> Row {
 impl Sound {
     /// Outputs come and go, and so does what each one offers.
     fn follow(&mut self, cx: &Cx) {
-        let items = items(cx.sound.outputs().len(), !self.no_bluetooth, cx.sound.passes_through());
+        let items = items(cx.sound.outputs().len(), !self.no_bluetooth, cx.sys.has_cec(), cx.sound.passes_through());
         self.cursor.set(items, Vec::new());
     }
 
@@ -131,6 +134,10 @@ impl Pane for Sound {
                 self.choose(Item::Output, Title::Output, outputs(cx), cx);
             }
             Some(Item::Channels) => self.choose(Item::Channels, Title::Speakers, options(cx), cx),
+            Some(Item::TvVolume) => {
+                cx.prefs.settings.power.tv_volume ^= true;
+                cx.save_prefs();
+            }
             Some(Item::Passthrough) => {
                 choice.passthrough ^= true;
                 Self::changed(cx);
@@ -185,7 +192,7 @@ mod tests {
     #[test]
     fn a_row_is_there_only_when_it_can_do_something() {
         use Item::*;
-        assert!(items(1, false, false) == [Channels, Night, Voices, Level], "one output is no choice");
-        assert!(items(2, true, true) == [Output, AddHeadset, Channels, Passthrough, Night, Voices, Level]);
+        assert!(items(1, false, false, false) == [Channels, Night, Voices, Level], "one output is no choice");
+        assert!(items(2, true, true, true) == [Output, AddHeadset, TvVolume, Channels, Passthrough, Night, Voices, Level]);
     }
 }

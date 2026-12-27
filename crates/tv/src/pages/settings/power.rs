@@ -17,13 +17,18 @@ enum Item {
     PauseWithTv,
     WakeTv,
     HomeTakesTv,
-    TvVolume,
     TvApps,
     Standby,
     Restart,
 }
 
-const LIST: [Item; 7] = [Item::Saver, Item::Idle, Item::PauseWithTv, Item::WakeTv, Item::HomeTakesTv, Item::TvVolume, Item::TvApps];
+const LIST: [Item; 6] = [Item::Saver, Item::Idle, Item::PauseWithTv, Item::WakeTv, Item::HomeTakesTv, Item::TvApps];
+const BUTTONS: [Item; 2] = [Item::Standby, Item::Restart];
+
+/// Without CEC the box hears nothing of the TV; its apps go by the network.
+fn items(cec: bool) -> Vec<Item> {
+    LIST.into_iter().filter(|i| cec || !matches!(i, Item::PauseWithTv | Item::WakeTv | Item::HomeTakesTv)).collect()
+}
 
 pub struct Power {
     cursor: Cursor<Item>,
@@ -35,7 +40,7 @@ pub struct Power {
 impl Default for Power {
     fn default() -> Self {
         let mut cursor = Cursor::default();
-        cursor.set(LIST.to_vec(), vec![Item::Standby, Item::Restart]);
+        cursor.set(items(true), BUTTONS.into());
         Self { cursor, choosing: Item::Saver, offset: 0.0 }
     }
 }
@@ -68,6 +73,10 @@ fn title(item: Item) -> Title {
 }
 
 impl Pane for Power {
+    fn refresh(&mut self, _tick: u32, cx: &mut Cx) {
+        self.cursor.set(items(cx.sys.has_cec()), BUTTONS.into());
+    }
+
     fn key(&mut self, key: Key, cx: &mut Cx) -> bool {
         if key != Key::Ok {
             return self.cursor.press(key);
@@ -89,7 +98,6 @@ impl Pane for Power {
             Item::PauseWithTv => power.pause_with_tv = !power.pause_with_tv,
             Item::WakeTv => power.wake_tv = !power.wake_tv,
             Item::HomeTakesTv => power.home_takes_tv = !power.home_takes_tv,
-            Item::TvVolume => power.tv_volume = !power.tv_volume,
         }
         if LIST.contains(&item) {
             cx.save_prefs();
@@ -113,17 +121,19 @@ impl Pane for Power {
         let current = self.cursor.current().copied().filter(|_| focused);
         let power = cx.prefs.settings.power;
         let on = |title, on| Row { title, switch: true, on, ..row() };
-        let mut rows = vec![
-            choice(Title::ScreenSaver, &options(Item::Saver, cx)),
-            choice(Title::SleepIdle, &options(Item::Idle, cx)),
-            on(Title::PauseWithTv, power.pause_with_tv),
-            on(Title::WakeTv, power.wake_tv),
-            on(Title::HomeTakesTv, power.home_takes_tv),
-            on(Title::TvVolume, power.tv_volume),
-            Row { title: Title::TvApps, chevron: true, ..row() },
-        ];
+        let items = self.cursor.list();
+        let mut rows: Vec<Row> = items
+            .iter()
+            .map(|item| match item {
+                Item::PauseWithTv => on(Title::PauseWithTv, power.pause_with_tv),
+                Item::WakeTv => on(Title::WakeTv, power.wake_tv),
+                Item::HomeTakesTv => on(Title::HomeTakesTv, power.home_takes_tv),
+                Item::TvApps => Row { title: Title::TvApps, chevron: true, ..row() },
+                &item => choice(title(item), &options(item, cx)),
+            })
+            .collect();
         rows.insert(2, Row { kind: RowKind::Header, head: Head::Tv, ..row() });
-        let focus = LIST.iter().position(|&i| current == Some(i)).map(|i| if i < 2 { i } else { i + 1 });
+        let focus = items.iter().position(|&i| current == Some(i)).map(|i| if i < 2 { i } else { i + 1 });
         sheet.list(rows, focus, 7, &mut self.offset);
         let button = match current {
             Some(Item::Standby) => Some(Btn::Standby),
@@ -132,5 +142,16 @@ impl Pane for Power {
         };
         sheet.buttons(&[Btn::Standby, Btn::Restart], button);
         Note::None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_cec_only_the_apps_of_the_tv_are_left() {
+        assert!(items(false) == [Item::Saver, Item::Idle, Item::TvApps]);
+        assert!(items(true) == LIST);
     }
 }

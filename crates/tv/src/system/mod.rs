@@ -77,6 +77,10 @@ pub trait System: Send + Sync {
 
     /// The HDMI-CEC bus to the TV.
     fn cec(&self) -> Arc<dyn cec::Adapter>;
+    /// Without it, nothing can be asked of the TV.
+    fn has_cec(&self) -> bool {
+        true
+    }
     /// The TVs on the network whose apps the box can open. Takes a few seconds.
     fn find_tvs(&self) -> Vec<Tv> {
         Vec::new()

@@ -1,15 +1,17 @@
-// This box becomes a server: the wait, then how to create its first account.
+// This box becomes a server: what it takes, the wait, then how to create its first account.
 import { Theme } from "../theme.slint";
 import { Label } from "../components/basics.slint";
-import { Button } from "../components/button.slint";
-import { Setup } from "../components/setup.slint";
+import { Button, ButtonRow } from "../components/button.slint";
+import { Setup, Todo } from "../components/setup.slint";
 import { Spinner } from "../components/spinner.slint";
 import { Title, TitleText } from "../components/sheet.slint";
 
-export enum HostView { downloading, installing, creating, writing, starting, ready, address, failed }
+export enum HostView { looking, explains, downloading, installing, creating, writing, starting, ready, address, failed }
 
 export global HostData {
     in property <HostView> view;
+    // On "Cancel", in place of "Install".
+    in property <bool> on-cancel;
     in property <int> percent;
     in property <Title> reason;
     in property <string> address;
@@ -25,15 +27,37 @@ export component HostPage inherits Rectangle {
     private property <bool> waiting: root.preparing || view == HostView.downloading || view == HostView.installing || view == HostView.starting;
     private property <bool> open: view == HostView.ready || view == HostView.address;
     setup := Setup {
-        title: view == HostView.downloading ? @tr("Downloading your server")
+        title: view == HostView.looking ? ""
+            : view == HostView.explains ? @tr("Install the Fliks server on this box")
+            : view == HostView.downloading ? @tr("Downloading your server")
             : view == HostView.installing ? @tr("Installing your server")
             : root.preparing ? @tr("Preparing your server")
             : view == HostView.starting ? @tr("Starting your server")
-            : view == HostView.failed ? @tr("Your server is not ready")
+            : view == HostView.failed ? (HostData.reason == Title.host-not-starting ? @tr("Your server is not ready") : @tr("Installation not possible"))
             : view == HostView.ready ? @tr("Create your account") : @tr("Your server on the web");
-        text: root.preparing ? @tr("Several minutes on a slow card. You can leave this page.")
+        text: view == HostView.explains ? @tr("It organizes your films and series, and plays them on all your devices.")
+            : root.preparing ? @tr("Several minutes on a slow card. You can leave this page.")
             : view == HostView.installing || view == HostView.starting ? @tr("A few minutes")
             : root.open ? @tr("With a phone or computer on the same network") : "";
+    }
+    if view == HostView.explains: VerticalLayout {
+        x: setup.side;
+        y: setup.top;
+        width: setup.side-width;
+        height: self.preferred-height;
+        spacing: 36px;
+        Todo { icon: @image-url("../icons/disc.svg"); text: @tr("A disk with your films"); hint: @tr("USB or NAS"); }
+        Todo { icon: @image-url("../icons/network.svg"); text: @tr("An Internet connection"); hint: @tr("The download takes a few minutes"); }
+        Todo { icon: @image-url("../icons/user.svg"); text: @tr("A phone or a computer"); hint: @tr("To create your account"); }
+        Todo { icon: @image-url("../icons/power.svg"); text: @tr("Keep the box plugged in"); hint: @tr("The server keeps running while it sleeps"); }
+        Rectangle { height: 12px; }
+        HorizontalLayout {
+            alignment: start;
+            ButtonRow {
+                Button { text: @tr("Install"); focused: !HostData.on-cancel; }
+                Button { text: @tr("Cancel"); focused: HostData.on-cancel; }
+            }
+        }
     }
     if root.waiting && !root.measured: Spinner { x: setup.side; y: setup.top; }
     if root.preparing: Label { x: setup.side + 100px; y: setup.top; height: 64px; font-size: Theme.lead; text: view == HostView.creating ? @tr("Creating your library") : @tr("Writing to the card"); }

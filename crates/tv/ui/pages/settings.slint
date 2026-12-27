@@ -29,7 +29,7 @@ export component SettingsPage inherits Rectangle {
     Heading { x: Theme.page-margin; y: Theme.page-top; height: 64px; font-size: Theme.display; text: @tr("Settings"); }
     for id[i] in SettingsData.sections: Rectangle {
         property <string> name: id == 0 ? @tr("Network")
-            : id == 1 ? (SettingsData.bluetooth ? @tr("Bluetooth devices") : @tr("Remotes"))
+            : id == 1 ? (SettingsData.bluetooth ? @tr("Bluetooth devices") : @tr("Remote"))
             : id == 2 ? @tr("Picture")
             : id == 3 ? @tr("Sound")
             : id == 4 ? @tr("Playback")
@@ -49,7 +49,7 @@ export component SettingsPage inherits Rectangle {
             y: 23px;
             size: 34px;
             source: id == 0 ? @image-url("../icons/network.svg")
-                : id == 1 ? (SettingsData.bluetooth ? @image-url("../icons/bluetooth.svg") : @image-url("../icons/tv.svg"))
+                : id == 1 ? (SettingsData.bluetooth ? @image-url("../icons/bluetooth.svg") : @image-url("../icons/remote.svg"))
                 : id == 2 ? @image-url("../icons/monitor.svg")
                 : id == 3 ? @image-url("../icons/volume-2.svg")
                 : id == 4 ? @image-url("../icons/play.svg")

@@ -10,7 +10,7 @@ use super::buttons::ButtonsPage;
 use super::{Cmd, Cx};
 use crate::cursor::Cursor;
 use crate::sheet::{Sheet, row};
-use crate::{Btn, Head, Note, Row, RowIcon, RowKind, Sub, notes};
+use crate::{Head, Note, Row, RowIcon, RowKind, Sub, Title, notes};
 
 #[derive(Clone, PartialEq)]
 enum Item {
@@ -51,9 +51,9 @@ impl BluetoothPane {
     pub fn update(&mut self, state: Result<bt::State, bt::Error>, inputs: Vec<input::Device>) {
         self.state = Some(state);
         self.learnable = !inputs.is_empty();
-        let devices = self.paired().iter().map(|d| Item::Device(d.address.clone())).collect();
-        let buttons = self.buttons().into_iter().map(|b| b.0).collect();
-        self.cursor.set(devices, buttons);
+        let devices = self.paired().into_iter().map(|d| Item::Device(d.address.clone()));
+        let all = devices.chain(self.actions().into_iter().map(|a| a.0)).collect();
+        self.cursor.set(all, Vec::new());
     }
 
     /// No Bluetooth here: nothing to add, but a remote may still have buttons to set.
@@ -61,9 +61,10 @@ impl BluetoothPane {
         self.state.as_ref().is_some_and(bt::missing)
     }
 
-    fn buttons(&self) -> Vec<(Item, Btn)> {
-        let add = (!self.missing()).then_some((Item::Add, Btn::AddDevice));
-        add.into_iter().chain(self.learnable.then_some((Item::Learn, Btn::Learn))).collect()
+    /// What can be done, under the devices.
+    fn actions(&self) -> Vec<(Item, Title)> {
+        let add = (!self.missing()).then_some((Item::Add, Title::AddDevice));
+        add.into_iter().chain(self.learnable.then_some((Item::Learn, Title::Buttons))).collect()
     }
 
     pub fn waiting(&self) -> bool {
@@ -114,13 +115,13 @@ impl BluetoothPane {
             }
         }
         let empty = rows.is_empty();
-        sheet.list(rows, focus, 6, &mut self.offset);
-        if !empty {
-            sheet.gap();
+        for (item, title) in self.actions() {
+            if current == Some(&item) {
+                focus = Some(rows.len());
+            }
+            rows.push(Row { title, chevron: true, ..row() });
         }
-        let buttons = self.buttons();
-        let labels: Vec<Btn> = buttons.iter().map(|b| b.1).collect();
-        sheet.buttons(&labels, buttons.iter().find(|b| current == Some(&b.0)).map(|b| b.1));
+        sheet.list(rows, focus, 7, &mut self.offset);
         match &self.state {
             _ if self.missing() => Note::None,
             Some(Err(e)) => notes::bluetooth(e),
@@ -155,7 +156,7 @@ mod tests {
             assert!(pane.cursor.current() == Some(&Item::Learn));
             let mut sheet = Sheet::new(728.0);
             assert!(pane.draw(&mut sheet, true) == Note::None);
-            assert_eq!(sheet.buttons.iter().map(|b| b.label).collect::<Vec<_>>(), [Btn::Learn]);
+            assert!(sheet.rows.len() == 1 && sheet.rows[0].title == Title::Buttons && sheet.rows[0].focused);
         }
     }
 }

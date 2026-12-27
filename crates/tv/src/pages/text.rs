@@ -72,7 +72,7 @@ fn wrap(text: &str) -> Vec<String> {
     lines
 }
 
-fn since(french: bool, up: Duration) -> String {
+pub(super) fn since(french: bool, up: Duration) -> String {
     let (days, hours, minutes) = (up.as_secs() / 86400, up.as_secs() / 3600 % 24, up.as_secs() / 60 % 60);
     match (days, hours) {
         (0, 0) => format!("{minutes} min"),
@@ -158,41 +158,39 @@ fn report(french: bool, sys: &dyn System) -> Vec<String> {
 /// Every address the box calls by itself: a new one is added here.
 fn leaves(french: bool) -> &'static str {
     if french {
-        "L'heure : ptbtime1.ptb.de (Allemagne) et ntp.netnod.se (Suède).
-Nécessaire aux connexions sécurisées, sans réglage pour le couper.
+        "La box contacte ces services sur Internet. Chacun voit votre adresse IP.
 
-Les mises à jour : os.fliks.media, puis GitHub pour les télécharger.
-Vérifiées toutes les 6 heures environ, même avec les mises à jour automatiques coupées.
-La demande indique le modèle de la box, et stable ou bêta.
+Heure : ptbtime1.ptb.de (Allemagne) et ntp.netnod.se (Suède).
+Obligatoire pour les connexions sécurisées.
 
-Les pages de connexion d'hôtel : nmcheck.gnome.org.
-À l'installation, et quand une page ne charge pas en Wi-Fi.
+Mises à jour : os.fliks.media, puis GitHub pour le téléchargement.
+Recherche toutes les 6 heures environ, même si les mises à jour automatiques sont désactivées.
+La box envoie son modèle et le type de version choisi (stable ou bêta).
 
-Votre serveur Fliks : ce que vous lisez, pour le diffuser et le reprendre,
-l'état de la box, et un rapport de problème quand vous l'envoyez.
-Une box qui héberge le serveur appelle aussi les services d'affiches, de résumés,
-de paroles et de sous-titres, et ceux des notifications.
+Portails Wi-Fi (hôtels, gares) : nmcheck.gnome.org.
+Pendant la configuration, et quand une page ne se charge pas en Wi-Fi.
 
-Chaque adresse appelée voit l'adresse Internet de chez vous.
-Sans serveur hébergé, la box n'en appelle pas d'autre d'elle-même."
+Votre serveur Fliks : ce que vous regardez, pour la lecture et la reprise,
+l'état de la box, et les rapports de problème que vous envoyez.
+Installé sur la box, il contacte aussi des services d'affiches, de résumés,
+de paroles, de sous-titres et de notifications."
     } else {
-        "The time: ptbtime1.ptb.de (Germany) and ntp.netnod.se (Sweden).
-Needed for secure connections, with no setting to turn it off.
+        "The box contacts these services on the Internet. Each one sees your IP address.
 
-Updates: os.fliks.media, then GitHub to download them.
-Asked about every 6 hours, even with automatic updates off.
-The request names the box's model, and stable or beta.
+Time: ptbtime1.ptb.de (Germany) and ntp.netnod.se (Sweden).
+Required for secure connections.
 
-Hotel sign-in pages: nmcheck.gnome.org.
+Updates: os.fliks.media, then GitHub for the download.
+Checked about every 6 hours, even when automatic updates are off.
+The box sends its model and the kind of version chosen (stable or beta).
+
+Wi-Fi sign-in pages (hotels, stations): nmcheck.gnome.org.
 During setup, and when a page does not load on Wi-Fi.
 
-Your Fliks server: what you play, to stream and resume it,
-the box's health, and a problem report when you send it.
-A box that hosts the server also calls the services for posters, summaries,
-lyrics and subtitles, and those of the notifications.
-
-Each address called sees your home's Internet address.
-With no server hosted, the box calls no other one by itself."
+Your Fliks server: what you watch, for playback and resuming,
+the box's health, and the problem reports you send.
+Installed on the box, it also contacts services for posters, summaries,
+lyrics, subtitles and notifications."
     }
 }
 

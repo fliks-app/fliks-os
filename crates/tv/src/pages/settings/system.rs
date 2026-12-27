@@ -97,7 +97,7 @@ fn said(update: &Update, plays: bool) -> (Title, String) {
         State::Installing => Title::UpdateInstalling,
         State::Failed(reason) => match reason {
             Reason::Refused => Title::UpdateRefused,
-            Reason::NoSource => Title::UpdateNoSource,
+            Reason::NoSource | Reason::Unpublished => Title::UpdateNoSource,
             Reason::Install => Title::UpdateInstallFailed,
             Reason::ServerOld => Title::UpdateServerOld,
             Reason::ServerAway => Title::UpdateServerAway,

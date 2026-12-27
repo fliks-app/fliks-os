@@ -221,6 +221,10 @@ impl System for Real {
         Arc::new(cec::Device::default())
     }
 
+    fn has_cec(&self) -> bool {
+        cec::present()
+    }
+
     fn find_tvs(&self) -> Vec<Tv> {
         tvs::find()
     }

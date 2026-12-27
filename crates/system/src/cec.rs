@@ -454,6 +454,11 @@ const RX_FEATURE_ABORT: u8 = 4;
 /// The longest a TV takes to answer.
 const REPLY_MS: u32 = 1000;
 
+/// Whether this machine can speak to a TV at all, be one plugged in or not.
+pub fn present() -> bool {
+    (0..4).any(|n| std::path::Path::new(&format!("/dev/cec{n}")).exists())
+}
+
 /// The first `/dev/cec*` whose cable leads to a TV; the Pi 4 has one per HDMI port.
 #[derive(Default)]
 pub struct Device(Mutex<Option<Arc<File>>>);
