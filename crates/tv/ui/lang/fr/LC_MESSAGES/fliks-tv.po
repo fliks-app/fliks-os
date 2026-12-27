@@ -2096,3 +2096,6 @@ msgstr "Installer"
 
 msgid "Install the Fliks server"
 msgstr "Installer le serveur Fliks"
+
+msgid "Subtitle style"
+msgstr "Style des sous-titres"

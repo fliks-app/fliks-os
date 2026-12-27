@@ -8,9 +8,10 @@ mod playback;
 mod power;
 mod server;
 mod sound;
+mod style;
 mod system;
 
-pub(super) use playback::{BACKGROUNDS, COLORS, EDGES, SIZES, raised};
+pub(super) use style::{BACKGROUNDS, COLORS, EDGES, SIZES, raised};
 
 use std::any::Any;
 use std::rc::Rc;

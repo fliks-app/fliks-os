@@ -35,7 +35,7 @@ export enum Title {
     // sound
     output, tv-screen, speakers, sound-auto, stereo, surround, passthrough, night, voices, level, connect-headset,
     // playback
-    audio-language, subtitle-mode, subtitle-language, hearing, sub-size, sub-color, sub-background, sub-height,
+    audio-language, subtitle-mode, subtitle-language, hearing, sub-style, sub-size, sub-color, sub-background, sub-height,
     language-code, audio-default, audio-original, first-track, not-chosen, audio-description,
     never, forced-only, when-needed, always, avoid, either, prefer,
     very-small, small, medium, large, very-large, huge, largest, white, yellow, green, cyan, no-background, translucent, black,
@@ -184,6 +184,7 @@ export global TitleText {
             : title == Title.subtitle-language ? @tr("Subtitle language")
             : title == Title.subtitle-mode ? @tr("When to show them")
             : title == Title.hearing ? @tr("Subtitles for the hard of hearing")
+            : title == Title.sub-style ? @tr("Subtitle style")
             : title == Title.sub-size ? @tr("Size")
             : title == Title.sub-color ? @tr("Color")
             : title == Title.sub-background ? @tr("Background")
