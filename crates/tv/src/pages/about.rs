@@ -12,9 +12,6 @@ use crate::sheet::{Sheet, row};
 use crate::system::System;
 use crate::{AppWindow, Head, Row, RowKind, Screen, Title};
 
-/// Rows on screen.
-const SHOWN: usize = 7;
-
 #[derive(Default)]
 pub struct AboutPage {
     addresses: String,
@@ -106,7 +103,7 @@ impl Page for AboutPage {
         let stops = stops(&rows);
         self.at = self.at.min(stops.len() - 1);
         let mut sheet = Sheet::new(ListView::WIDTH);
-        sheet.list(rows, cx.focused.then(|| stops[self.at]), SHOWN, &mut self.offset);
+        sheet.fill(rows, cx.focused.then(|| stops[self.at]), ListView::TOP, &mut self.offset);
         self.view.draw(window, PageHead { title: Title::About, ..PageHead::default() }, sheet);
     }
 }

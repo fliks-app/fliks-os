@@ -11,6 +11,9 @@ const SECTION: f32 = 28.0;
 const PEEK: f32 = 56.0;
 /// What is cut from it, at least.
 const CUT: f32 = 16.0;
+const SCREEN: f32 = 1080.0;
+/// Between the last row and the bottom of the screen.
+const MARGIN: f32 = 54.0;
 
 #[derive(Default)]
 pub struct Sheet {
@@ -58,6 +61,16 @@ impl Sheet {
     /// Focusable rows and their headers, `visible` rows high; `offset` follows the focused one.
     /// Where the list goes on, up or down, its next row is cut and fades out.
     pub fn list(&mut self, rows: Vec<Row>, focus: Option<usize>, visible: usize, offset: &mut f32) {
+        self.scroll(rows, focus, visible as f32 * PITCH, 0.0, offset);
+    }
+
+    /// A `list` with nothing under it: it goes on to the bottom of the screen. `top` is where the sheet starts.
+    pub fn fill(&mut self, rows: Vec<Row>, focus: Option<usize>, top: f32, offset: &mut f32) {
+        self.scroll(rows, focus, SCREEN - top - self.y, MARGIN - (PITCH - BODY), offset);
+    }
+
+    /// `rest` stays empty under the last row; without it, something follows the list.
+    fn scroll(&mut self, rows: Vec<Row>, focus: Option<usize>, room: f32, rest: f32, offset: &mut f32) {
         let tall = |row: &Row| if row.kind == RowKind::Header { 52.0 } else { PITCH };
         let mut total = 0.0;
         let mut tops = Vec::with_capacity(rows.len());
@@ -68,26 +81,31 @@ impl Sheet {
             tops.push(total);
             total += tall(row);
         }
-        let height = total.min(visible as f32 * PITCH);
-        *offset = offset.min(total - height).max(0.0);
+        let height = (total + rest).min(room);
+        let last = total + rest - height;
+        *offset = offset.min(last).max(0.0);
         // Only a row is cut, never a header.
         let items: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].kind != RowKind::Header).collect();
         let focus = focus.filter(|&f| f < rows.len());
         if let Some(focus) = focus {
             let before = items.iter().rfind(|&&i| i < focus).map_or(0.0, |&i| tops[i] + BODY - PEEK);
-            let after = items.iter().find(|&&i| i > focus).map_or(total, |&i| tops[i] + PEEK);
-            *offset = offset.min(before).max(after - height).min(tops[focus]).min(total - height).max(0.0);
+            let after = items.iter().find(|&&i| i > focus).map_or(total + rest, |&i| tops[i] + PEEK);
+            *offset = offset.min(before).max(after - height).min(tops[focus]).min(last).max(0.0);
         }
-        let (mut start, mut end) = (*offset, *offset + height);
-        if let Some(&i) = items.iter().find(|&&i| tops[i] + BODY - PEEK >= start).filter(|_| start > 0.0) {
-            start = start.max(tops[i] + CUT);
+        // The first row in sight touches the top: any room left goes to the bottom.
+        if let Some(&i) = items.iter().find(|&&i| tops[i] + BODY - PEEK >= *offset).filter(|_| *offset > 0.0) {
+            *offset = offset.max(tops[i] + CUT).min(focus.map_or(f32::MAX, |f| tops[f]));
         }
-        if let Some(&i) = items.iter().rfind(|&&i| tops[i] + PEEK <= end).filter(|_| end < total - (PITCH - BODY)) {
-            end = end.min(tops[i] + BODY - CUT);
+        let (start, mut end) = (*offset, *offset + height);
+        // The screen cuts anywhere; above something else, enough of the row has to show.
+        let peek = if rest > 0.0 { 0.0 } else { PEEK };
+        if let Some(&i) = items.iter().rfind(|&&i| tops[i] + peek <= end).filter(|_| end < total - (PITCH - BODY)) {
+            let header = rest > 0.0 && end > tops[i] + PITCH + SECTION;
+            end = if header { end } else { end.min(tops[i] + BODY - CUT) };
         }
         // A list too short for both keeps the focused row whole.
         if let Some(focus) = focus {
-            (start, end) = (start.min(tops[focus]), end.max(tops[focus] + BODY));
+            end = end.max(tops[focus] + BODY);
         }
         let top = self.y;
         for (i, row) in rows.into_iter().enumerate() {
@@ -150,12 +168,34 @@ mod tests {
                     let (first, last) = (shown[0], shown[shown.len() - 1]);
                     let on = &sheet.rows[focus];
                     assert!(on.shown && on.above == 0.0 && on.below == 0.0, "the focused row is whole");
+                    assert!(first.y + first.above < 1.0, "nothing empty at the top");
                     assert_eq!(first.above > 0.0, !sheet.rows[0].shown || sheet.rows[0].above > 0.0);
                     assert_eq!(last.below > 0.0, focus != stops[11] && !sheet.rows.last().is_some_and(|r| r.shown && r.below == 0.0));
                     assert!(shown.iter().all(|r| r.kind != RowKind::Header || r.above + r.below == 0.0), "a header is whole");
                     assert!(shown.iter().all(|r| BODY - r.above - r.below >= PEEK), "enough of a row to see it");
                     assert!(shown.iter().all(|r| r.y + r.above >= 0.0 && r.y - r.below + 36.0 <= sheet.height()));
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_list_with_nothing_under_it_reaches_the_bottom_of_the_screen() {
+        let header = || Row { kind: RowKind::Header, ..row() };
+        let rows: Vec<Row> = (0..12).flat_map(|i| (i % 3 == 0).then(header).into_iter().chain([row()])).collect();
+        let stops: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].kind != RowKind::Header).collect();
+        for top in [178.0, 250.0] {
+            let mut offset = 0.0;
+            for &focus in stops.iter().chain(stops.iter().rev()) {
+                let mut sheet = Sheet::new(100.0);
+                sheet.fill(rows.clone(), Some(focus), top, &mut offset);
+                let on = &sheet.rows[focus];
+                assert!(on.shown && on.above == 0.0 && on.below == 0.0, "the focused row is whole");
+                let last = sheet.rows.iter().rfind(|r| r.shown).unwrap();
+                let end = top + last.y + if last.kind == RowKind::Header { 36.0 } else { BODY } - last.below;
+                let done = sheet.rows.last().is_some_and(|r| r.shown && r.below == 0.0);
+                assert!(done || end >= SCREEN - (CUT + PITCH - BODY + SECTION), "focus {focus}: ends at {end}");
+                assert!(focus != stops[11] || done);
             }
         }
     }

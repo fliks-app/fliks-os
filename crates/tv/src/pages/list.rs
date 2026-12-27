@@ -35,6 +35,8 @@ impl ListView {
     pub const WIDTH: f32 = 1184.0;
     pub const SETUP: f32 = 900.0;
     pub const BESIDE: f32 = 620.0;
+    /// Where the rows start, outside the setup.
+    pub const TOP: f32 = 250.0;
 
     pub fn draw(&self, window: &AppWindow, head: Head, sheet: Sheet) {
         let data = window.global::<ListData>();

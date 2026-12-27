@@ -24,6 +24,9 @@ use crate::draw::sync;
 use crate::sheet::Sheet;
 use crate::{AppWindow, Note, Row, Screen, SettingsData, SheetButton};
 
+/// Where the rows of a section start.
+pub const TOP: f32 = 178.0;
+
 /// What one section does; `settings.slint` names them by their place in `SettingsPage::default`.
 pub trait Pane: Any {
     /// Hidden from the list while it has no row.

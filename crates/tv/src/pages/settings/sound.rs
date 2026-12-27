@@ -165,7 +165,7 @@ impl Pane for Sound {
         let items = self.cursor.list();
         let rows = items.iter().map(|item| setting_row(item, cx)).collect();
         let focus = items.iter().position(|item| current == Some(item));
-        sheet.list(rows, focus, 7, &mut self.offset);
+        sheet.fill(rows, focus, super::TOP, &mut self.offset);
         Note::None
     }
 

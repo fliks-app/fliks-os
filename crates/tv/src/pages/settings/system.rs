@@ -260,7 +260,7 @@ impl Pane for System {
             }
             rows.push(self.row(&item, cx));
         }
-        sheet.list(rows, focus, if self.weak_power { 6 } else { 7 }, &mut self.offset);
+        sheet.fill(rows, focus, super::TOP, &mut self.offset);
         Note::None
     }
 

@@ -27,7 +27,6 @@ pub(crate) const SIZES: [Title; 7] =
 pub(crate) const COLORS: [Title; 4] = [Title::White, Title::Yellow, Title::Green, Title::Cyan];
 pub(crate) const BACKGROUNDS: [Title; 3] = [Title::NoBackground, Title::Translucent, Title::Black];
 pub(crate) const EDGES: [Title; 4] = [Title::NoEdge, Title::DropShadow, Title::Outline, Title::Raised];
-const VISIBLE: usize = 7;
 
 /// A subtitle margin one press further, `way` being -1 or 1.
 pub(crate) fn raised(margin: u32, way: i32, max: u32) -> u32 {
@@ -293,7 +292,7 @@ impl Pane for Playback {
                 _ => choice(title, &choices),
             });
         }
-        sheet.list(rows, focus, VISIBLE, &mut self.offset);
+        sheet.fill(rows, focus, super::TOP, &mut self.offset);
         Note::None
     }
 
