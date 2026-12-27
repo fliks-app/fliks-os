@@ -16,7 +16,7 @@ use slint::{ComponentHandle, Timer, TimerMode};
 use super::controls::Watching;
 use super::preview::Sheet;
 use super::view;
-use super::{Leave, Queue, Session, Target};
+use super::{AGAIN, Leave, Queue, Session, Target};
 use crate::app::{self, App};
 use crate::pages::Cmd;
 use crate::pages::report::{self, Report};
@@ -70,6 +70,7 @@ impl App {
             self.nav.back(Transition::Back);
         }
         if self.playing.is_some() {
+            self.playing.iter_mut().for_each(|p| p.put_by(target));
             return self.replace(target, asked, load, queue);
         }
         self.adopt_choices();
@@ -298,7 +299,9 @@ impl App {
         let (client, Some(episode)) = (self.cx.client.clone(), left.episode) else { return };
         let playing = (left.media == playing.media).then_some(playing.episode).flatten();
         std::thread::spawn(move || {
-            let Ok(found) = playback::resume_after(&client, left.media, episode, playing) else { return };
+            // A minute of tries: one failed request does not lose the show.
+            let ask = |_| playback::resume_after(&client, left.media, episode, playing).inspect_err(|_| std::thread::sleep(AGAIN)).ok();
+            let Some(found) = (0..12).find_map(ask) else { return };
             let _ = slint::invoke_from_event_loop(move || {
                 app::with(|a| {
                     if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {

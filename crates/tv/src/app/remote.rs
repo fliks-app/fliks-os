@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use fliks_core::api::Error;
 use fliks_core::keyboard;
 use fliks_core::models::{Kind, Media};
 use fliks_core::music;
@@ -9,10 +10,11 @@ use fliks_core::music::player::Start;
 use fliks_core::playback::Status;
 use fliks_core::remote::{self, Action, Answer, Asked, Event, Listen, Load, ScreenState, TypedField};
 use fliks_core::watch_queue;
+use slint::Timer;
 
 use super::volume::Level;
 use super::{App, with};
-use crate::pages::player::{Ahead, Leave, Target};
+use crate::pages::player::{AGAIN, Ahead, Leave, Target};
 use crate::pages::{Field, title};
 use crate::{Failure, Screen, Transition};
 
@@ -113,14 +115,28 @@ impl App {
         let (read, client) = (self.queue_reads, self.cx.client.clone());
         std::thread::spawn(move || {
             let turn = client.turn();
-            let Ok(queue) = watch_queue::read(&client) else { return };
+            let queue = watch_queue::read(&client);
             let _ = slint::invoke_from_event_loop(move || {
                 with(|a| {
                     // A later read is on its way.
                     if a.queue_reads != read {
                         return;
                     }
-                    let queue = queue.map(|q| Rc::new(Ahead::of(q)));
+                    let queue = match queue {
+                        Ok(queue) => queue.map(|q| Rc::new(Ahead::of(q))),
+                        Err(Error::Offline(_) | Error::Status(500..)) => {
+                            return Timer::single_shot(AGAIN, move || {
+                                with(|a| {
+                                    if a.queue_reads == read {
+                                        a.read_queue()
+                                    }
+                                })
+                            });
+                        }
+                        Err(_) => return,
+                    };
+                    // A home left open shows it at its next rest.
+                    a.nav.due_again(0);
                     a.cx.queue = queue.clone().map(|q| (turn, q));
                     a.playing.iter_mut().for_each(|p| p.read_ahead(queue.clone()));
                 });
