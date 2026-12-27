@@ -1937,7 +1937,7 @@ msgstr "Connectez-vous"
 msgid "On a phone or computer already signed in to Fliks"
 msgstr "Sur un téléphone ou un ordinateur déjà connecté à Fliks"
 
-msgid "Open “Sign-in requests”"
+msgid "Open “Login requests”"
 msgstr "Ouvrez « Demandes de connexion »"
 
 msgid "Enter this code"

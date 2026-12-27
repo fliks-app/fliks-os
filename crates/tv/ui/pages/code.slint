@@ -19,7 +19,7 @@ export component CodePage inherits Rectangle {
         width: setup.side-width;
         height: self.preferred-height;
         spacing: 28px;
-        Todo { mark: "1"; text: @tr("Open “Sign-in requests”"); }
+        Todo { mark: "1"; text: @tr("Open “Login requests”"); }
         Todo { mark: "2"; text: @tr("Enter this code"); }
         Digits { digits: CodeData.digits; }
         Label { overflow: elide; color: Theme.mu; text: @tr("This device: {}", CodeData.name); }
