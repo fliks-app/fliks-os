@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use fliks_core::api::{Approval, Client};
 use fliks_core::focus::Key;
-use fliks_setup::{Code, Fault, Progress, Status, Step};
+use fliks_setup::{Fault, Progress, Status, Step};
 use fliks_system::input::Event;
 use slint::{ComponentHandle, Timer, TimerMode, VecModel};
 
@@ -30,7 +30,7 @@ pub type Started = Result<(Receiver<Status>, Option<Receiver<Approval>>), Fault>
 fn sample(which: &str) -> Status {
     use Fault as F;
     use Progress::{Done, Failed, Running, Waiting};
-    let code = |c: &str| Code(c.into());
+    let code = |c: &str| fliks_setup::Code(c.into());
     let mut s = Status { name: "Fliks Box 4F2A".into(), ethernet: which == "cable", wifi: Some("Maison".into()), ..blank() };
     (s.step, s.progress, s.error) = match which {
         "code" => (Step::PairingCode(code("305871"), Instant::now() + Duration::from_secs(30)), s.progress, None),
