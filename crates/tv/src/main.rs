@@ -5,6 +5,8 @@ mod draw;
 mod first_start;
 mod home_copy;
 mod images;
+#[cfg(test)]
+mod layers;
 mod nav;
 mod notes;
 mod pages;
