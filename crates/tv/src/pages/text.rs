@@ -202,6 +202,10 @@ impl TextPage {
         Self { title, lines: None, top: 0, send: Send::Not, report: None, note: Note::None, shown: Rc::default() }
     }
 
+    pub fn has_licences() -> bool {
+        std::fs::metadata(LICENCES).is_ok_and(|file| file.len() > 0)
+    }
+
     pub fn licences() -> Self {
         Self::new(Title::Licences)
     }

@@ -49,10 +49,12 @@ pub struct System {
     /// Those that can take a fan.
     pins: Vec<u8>,
     fan: Option<u8>,
+    /// Only a released image carries them.
+    licences: bool,
     offset: f32,
 }
 
-fn items(update: &Update, fan: bool) -> Vec<Item> {
+fn items(update: &Update, fan: bool, licences: bool) -> Vec<Item> {
     use Item::*;
     let mut all = vec![Language, Zone, Name];
     if fan {
@@ -65,7 +67,11 @@ fn items(update: &Update, fan: bool) -> Vec<Item> {
     if update.state == State::Failed(Reason::Install) {
         all.push(TryAgain);
     }
-    all.extend([Automatic, Channel, About, Licences, Report, Reset, Standby, Restart]);
+    all.extend([Automatic, Channel, About]);
+    if licences {
+        all.push(Licences);
+    }
+    all.extend([Report, Reset, Standby, Restart]);
     all
 }
 
@@ -176,7 +182,8 @@ impl Pane for System {
         self.weak_power = health::weak_power();
         self.pins = cx.sys.fan().pins();
         self.fan = cx.sys.fan().pin();
-        self.cursor.set_back(items(&self.update, !self.pins.is_empty()));
+        self.licences = TextPage::has_licences();
+        self.cursor.set_back(items(&self.update, !self.pins.is_empty(), self.licences));
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) -> bool {
@@ -254,7 +261,7 @@ impl Pane for System {
         }
         let mut rows = Vec::new();
         let mut focus = None;
-        for item in items(&self.update, !self.pins.is_empty()) {
+        for item in items(&self.update, !self.pins.is_empty(), self.licences) {
             let head = match item {
                 Item::Name => Some(Head::Device),
                 Item::CheckNow => Some(Head::Updates),
@@ -326,6 +333,12 @@ mod tests {
         // What is being done now comes first.
         let ready = Update { state: State::Ready, tried, ..Update::default() };
         assert!(said(&ready, false).0 == Title::UpdateReady);
+    }
+
+    #[test]
+    fn the_licences_show_only_when_the_image_has_them() {
+        assert!(items(&Update::default(), false, true).contains(&Item::Licences));
+        assert!(!items(&Update::default(), false, false).contains(&Item::Licences));
     }
 
     #[test]
