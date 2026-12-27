@@ -313,6 +313,7 @@ impl Session {
         {
             self.controls.menu = Some((parent, 0));
         }
+        let before = data.get_menu();
         data.set_menu(self.controls.menu.map_or(0, |(m, _)| m as i32 + 1));
         if let Some((menu, row)) = self.controls.menu {
             let mut rows = self.choices();
@@ -327,6 +328,9 @@ impl Session {
             let first = first_shown(data.get_menu_first().max(0) as usize, focus, rows.len(), visible);
             if pictures {
                 self.picture(first..first + visible, &mut rows);
+            }
+            if (before, data.get_menu_first()) != (menu as i32 + 1, first as i32) {
+                data.set_menu_moves(before != 0);
             }
             data.set_menu_list(menu as i32 + 1);
             data.set_has_settings(gear);
