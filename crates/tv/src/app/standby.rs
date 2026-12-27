@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 use fliks_core::api::{Client, VIDEOS};
 use fliks_core::focus::Key;
 use fliks_core::models::{Kind as Title, List, Media};
+use fliks_core::music::queue::random;
 use fliks_core::playback::{Player, Position};
 use fliks_system::audio::Kind;
 use fliks_system::cec::{self, Cec, Event};
@@ -80,7 +81,8 @@ pub struct Standby {
     waking: Option<(DeviceId, u16)>,
     /// The TV does not take the volume buttons.
     refused: bool,
-    place: i32,
+    /// Where the clock is, from 0 to 1 across and down the room it has.
+    place: (f32, f32),
     /// Films not seen, which the saver goes through; `None` until the server answers.
     films: Option<Vec<Media>>,
     /// The next one to show.
@@ -112,7 +114,7 @@ impl Standby {
         let idle_file = run.join("idle");
         // Kept from before: an app that crashes in a loop must still look idle.
         let _ = OpenOptions::new().write(true).create_new(true).open(&idle_file);
-        let (asleep, by_tv, saver, warned, waking, refused, place) = (false, false, false, None, None, false, 0);
+        let (asleep, by_tv, saver, warned, waking, refused, place) = (false, false, false, None, None, false, (chance(), chance()));
         let (lit, moved, clock_out) = (false, false, None);
         let (played, busy, told, turned) = (now, now, now, now);
         let (films, turn, on_screen) = (None, 0, None);
@@ -242,6 +244,17 @@ fn unseen(client: &Client) -> Vec<Media> {
     showable(client.get_of::<List<Media>>(VIDEOS, UNSEEN).map(|list| list.0).unwrap_or_default())
 }
 
+/// From 0 to 1.
+fn chance() -> f32 {
+    random(1000) as f32 / 1000.0
+}
+
+/// A quarter of the room away at least, both ways: the clock never lights the same place twice in a row.
+fn elsewhere((across, down): (f32, f32), a: f32, b: f32) -> (f32, f32) {
+    let jump = |from: f32, by: f32| (from + 0.25 + by / 2.0).fract();
+    (jump(across, a), jump(down, b))
+}
+
 /// A film left paused is covered too.
 fn saver_due(minutes: u32, film: bool, idle: Duration) -> bool {
     minutes > 0 && !film && idle >= Duration::from_secs(u64::from(minutes) * 60)
@@ -322,7 +335,7 @@ impl App {
                 if now.saturating_duration_since(out) < FADE {
                     return false;
                 }
-                (self.standby.clock_out, self.standby.place) = (None, (self.standby.place + 1) % 4);
+                (self.standby.clock_out, self.standby.place) = (None, elsewhere(self.standby.place, chance(), chance()));
                 return true;
             }
             if !self.standby.moved && since >= PICTURE / 2 {
@@ -676,7 +689,8 @@ impl App {
         let data = window.global::<StandbyData>();
         data.set_asleep(self.standby.asleep);
         data.set_saver(self.standby.saver && self.standby.lit);
-        data.set_place(self.standby.place);
+        data.set_across(self.standby.place.0);
+        data.set_down(self.standby.place.1);
         data.set_clock(self.cx.prefs.settings.power.saver_clock);
         data.set_clock_out(self.standby.clock_out.is_some());
         data.set_warning(self.standby.warned.is_some());
@@ -715,6 +729,16 @@ mod tests {
         assert!(saver_due(5, false, minutes(5)));
         assert!(!saver_due(5, true, minutes(60)), "never over a film that plays");
         assert!(!saver_due(0, false, minutes(60)));
+    }
+
+    #[test]
+    fn the_clock_goes_anywhere_but_where_it_was() {
+        for step in 0..=100 {
+            let (from, by) = (step as f32 / 101.0, step as f32 / 100.0);
+            let (across, down) = elsewhere((from, 0.9), by, 1.0 - by);
+            assert!((0.0..1.0).contains(&across) && (0.0..1.0).contains(&down));
+            assert!((across - from).abs() > 0.24 && (down - 0.9).abs() > 0.24);
+        }
     }
 
     #[test]

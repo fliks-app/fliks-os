@@ -16,13 +16,13 @@ enum Item {
     Saver,
     Background,
     Clock,
-    Start,
     Idle,
+    Start,
 }
 
 fn items(saver: bool) -> Vec<Item> {
     use Item::*;
-    if saver { vec![Saver, Background, Clock, Start, Idle] } else { vec![Saver, Idle] }
+    if saver { vec![Saver, Background, Clock, Idle, Start] } else { vec![Saver, Idle] }
 }
 
 pub struct Power {
