@@ -6,6 +6,8 @@ const PITCH: f32 = 112.0;
 /// A row without the gap under it.
 const BODY: f32 = 104.0;
 const GAP: f32 = PITCH - BODY;
+/// The second line of a `tall` row's hint.
+const LINE: f32 = 32.0;
 /// Above a header that follows rows: it belongs to those under it.
 const SECTION: f32 = 28.0;
 /// How far a list fades out where it goes on. The focused row stays clear of it.
@@ -59,7 +61,8 @@ impl Sheet {
 
     /// Focusable rows and their headers, `visible` rows high; `offset` follows the focused one.
     pub fn list(&mut self, rows: Vec<Row>, focus: Option<usize>, visible: usize, offset: &mut f32) {
-        self.scroll(rows, focus, visible as f32 * PITCH - GAP, offset);
+        let lines = rows.iter().filter(|r| r.tall).count() as f32 * LINE;
+        self.scroll(rows, focus, visible as f32 * PITCH - GAP + lines, offset);
     }
 
     /// A `list` with nothing under it, down to the page's margin. `top` is where the sheet starts.
@@ -76,14 +79,14 @@ impl Sheet {
                 total += SECTION;
             }
             tops.push(total);
-            total += if row.kind == RowKind::Header { 52.0 } else { PITCH };
+            total += if row.kind == RowKind::Header { 52.0 } else { body(row) + GAP };
         }
         let end = (total - GAP).max(0.0);
         let height = end.min(room);
         if let Some(focus) = focus.filter(|&f| f < rows.len()) {
             // Its header comes along.
             let first = if focus > 0 && rows[focus - 1].kind == RowKind::Header { focus - 1 } else { focus };
-            *offset = offset.min(tops[first] - FADE).max(tops[focus] + BODY + FADE - height);
+            *offset = offset.min(tops[first] - FADE).max(tops[focus] + body(&rows[focus]) + FADE - height);
         }
         *offset = offset.min(end - height).max(0.0);
         let (top, width) = (self.y, self.width);
@@ -112,6 +115,10 @@ impl Sheet {
         self.buttons_y = self.y + 12.0;
         self.buttons = labels.iter().map(|&label| SheetButton { label, focused: focus == Some(label) }).collect();
     }
+}
+
+fn body(row: &Row) -> f32 {
+    if row.tall { BODY + LINE } else { BODY }
 }
 
 /// A row without a place yet.
@@ -165,6 +172,13 @@ mod tests {
         let mut sheet = Sheet::new(100.0);
         sheet.fill(vec![row(); 12], Some(11), 178.0, &mut 0.0);
         assert_eq!(178.0 + sheet.rows[11].y + BODY, SCREEN - MARGIN);
+    }
+
+    #[test]
+    fn a_tall_row_moves_the_next_ones_down() {
+        let mut sheet = Sheet::new(100.0);
+        sheet.list(vec![Row { tall: true, ..row() }, row()], Some(1), 2, &mut 0.0);
+        assert!(sheet.rows.len() == 2 && sheet.rows[1].y == PITCH + LINE && sheet.height() == 2.0 * PITCH + LINE);
     }
 
     #[test]

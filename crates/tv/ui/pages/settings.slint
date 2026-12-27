@@ -9,7 +9,7 @@ import { Remote, RemoteKey, KeyName } from "../components/remote.slint";
 export global SettingsData {
     /// False while the top bar or a dialog has the focus.
     in property <bool> focused;
-    // 0 network, 1 Bluetooth, 2 picture, 3 sound, 4 playback, 5 power, 6 server, 7 system
+    // 0 network, 1 Bluetooth, 2 picture, 3 sound, 4 playback, 5 sleep, 6 TV, 7 server, 8 system
     in property <int> section;
     // The ones listed, in order.
     in property <[int]> sections;
@@ -33,20 +33,21 @@ export component SettingsPage inherits Rectangle {
             : id == 2 ? @tr("Picture")
             : id == 3 ? @tr("Sound")
             : id == 4 ? @tr("Playback")
-            : id == 5 ? @tr("Sleep and TV")
-            : id == 6 ? @tr("Server and account")
+            : id == 5 ? @tr("Sleep")
+            : id == 6 ? @tr("TV")
+            : id == 7 ? @tr("Server and account")
             : @tr("System");
         x: 68px;
-        y: Theme.page-top + 98px + i * 90px;
+        y: Theme.page-top + 98px + i * 80px;
         width: 480px;
-        height: 80px;
+        height: 72px;
         border-radius: Theme.radius-key;
         property <bool> lit: SettingsData.focused && !SettingsData.inside;
         background: SettingsData.section != id ? transparent : self.lit ? Theme.tx : Theme.s2;
         animate background { duration: Motion.quick; easing: Motion.enter; }
         Icon {
             x: 28px;
-            y: 23px;
+            y: 19px;
             size: 34px;
             source: id == 0 ? @image-url("../icons/network.svg")
                 : id == 1 ? (SettingsData.bluetooth ? @image-url("../icons/bluetooth.svg") : @image-url("../icons/remote.svg"))
@@ -54,7 +55,8 @@ export component SettingsPage inherits Rectangle {
                 : id == 3 ? @image-url("../icons/volume-2.svg")
                 : id == 4 ? @image-url("../icons/play.svg")
                 : id == 5 ? @image-url("../icons/power.svg")
-                : id == 6 ? @image-url("../icons/server.svg")
+                : id == 6 ? @image-url("../icons/tv.svg")
+                : id == 7 ? @image-url("../icons/server.svg")
                 : @image-url("../icons/settings.svg");
             colorize: SettingsData.section != id ? Theme.mu : parent.lit ? Theme.bg : Theme.tx;
         }

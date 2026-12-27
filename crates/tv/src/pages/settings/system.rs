@@ -25,6 +25,8 @@ enum Item {
     Licences,
     Report,
     Reset,
+    Standby,
+    Restart,
 }
 
 /// What the open choice page is choosing.
@@ -63,7 +65,7 @@ fn items(update: &Update, fan: bool) -> Vec<Item> {
     if update.state == State::Failed(Reason::Install) {
         all.push(TryAgain);
     }
-    all.extend([Automatic, Channel, About, Licences, Report, Reset]);
+    all.extend([Automatic, Channel, About, Licences, Report, Reset, Standby, Restart]);
     all
 }
 
@@ -157,6 +159,8 @@ impl System {
             Item::Licences => Row { chevron: true, ..plain(Title::Licences) },
             Item::Report => Row { chevron: true, ..plain(Title::Report) },
             Item::Reset => Row { chevron: true, ..plain(Title::Reset) },
+            Item::Standby => plain(Title::SleepNow),
+            Item::Restart => plain(Title::Restart),
         }
     }
 
@@ -227,6 +231,14 @@ impl Pane for System {
                 cx.cmds.push(Cmd::AskReset);
                 Ok(())
             }
+            Item::Standby => {
+                cx.cmds.push(Cmd::Standby);
+                Ok(())
+            }
+            Item::Restart => {
+                cx.cmds.push(Cmd::AskRestart);
+                Ok(())
+            }
         };
         if done.is_err() {
             cx.cmds.push(Cmd::ActionFailed);
@@ -247,6 +259,7 @@ impl Pane for System {
                 Item::Name => Some(Head::Device),
                 Item::CheckNow => Some(Head::Updates),
                 Item::About => Some(Head::Help),
+                Item::Standby => Some(Head::Power),
                 _ => None,
             };
             rows.extend(head.map(|head| Row { kind: RowKind::Header, head, ..row() }));

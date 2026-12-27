@@ -8,7 +8,7 @@ import { KeyName, RemoteKey } from "remote.slint";
 // `plain`: a row of a list that cannot be pressed.
 export enum RowKind { card, item, header, plain, fade-above, fade-below }
 export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, name, address, gateway, dns, mode, version, film, show, disc, song, playlist, screen, speaker, collection, heart, history, folder }
-export enum Head { none, connection, nearby, remotes, sound, others, server, device, genre, sort, audio-track, subtitles, tv, updates, help, episodes, actions, own-server, disks, folders, hardware, software }
+export enum Head { none, connection, nearby, remotes, sound, others, server, device, genre, sort, audio-track, subtitles, updates, help, power, episodes, actions, own-server, disks, folders, hardware, software }
 export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
     unreachable, auto, fixed, going-back, hides-spoilers, set-on, asks-then-sleeps, asks-then-stops,
@@ -45,7 +45,7 @@ export enum Title {
     // power
     off, screen-saver, sleep-idle, pause-with-tv, wake-tv, home-takes-tv, tv-volume, tv-apps,
     // system
-    time-zone, fan, no-fan, check-now, update-now, try-again, automatic-updates, channel, box-restarts,
+    time-zone, fan, no-fan, check-now, update-now, try-again, sleep-now, restart, automatic-updates, channel, box-restarts,
     up-to-date, update-available, update-checking, update-ready, update-refused, update-no-source,
     update-install-failed, update-server-old, update-server-away, update-no-space, update-download-failed,
     update-damaged, update-installing, update-after-playback, update-back-app, update-back-storage,
@@ -60,11 +60,13 @@ export struct Row {
     value: Title, value-text: string, switch: bool, on: bool, stepper: bool,
     // Names the row in place of a title.
     key: RemoteKey,
+    // Its hint takes two lines.
+    tall: bool,
     // Where its list starts and ends: nothing of it shows outside. `to` is 0 for a row of no list.
     from: length, to: length,
 }
 
-export enum Btn { none, connect, forget, rename, cancel, other-network, advanced, sign-out, done, search-again, continue, apply, reset-buttons, undo, standby, restart, yes, no, disconnect-tv, add-network }
+export enum Btn { none, connect, forget, rename, cancel, other-network, advanced, sign-out, done, search-again, continue, apply, reset-buttons, undo, yes, no, disconnect-tv, add-network }
 export struct SheetButton { label: Btn, focused: bool }
 
 // Static titles of rows and pages; `text` wins when it holds a name.
@@ -161,7 +163,7 @@ export global TitleText {
             // picture
             : title == Title.resolution ? @tr("Resolution")
             : title == Title.automatic ? @tr("Automatic")
-            : title == Title.match-rate ? @tr("Match the film's frame rate")
+            : title == Title.match-rate ? @tr("Reduce stutter")
             : title == Title.hdr ? "HDR"
             : title == Title.reduce-motion ? @tr("Reduce motion")
             : title == Title.contrast ? @tr("High contrast")
@@ -268,6 +270,8 @@ export global TitleText {
             : title == Title.leaves ? @tr("Privacy")
             : title == Title.report ? @tr("Troubleshooting details")
             : title == Title.reset ? @tr("Factory reset")
+            : title == Title.sleep-now ? @tr("Sleep now")
+            : title == Title.restart ? @tr("Restart")
             : title == Title.system-version ? @tr("System version")
             : title == Title.ip-address ? @tr("IP address")
             : title == Title.uptime ? @tr("On for")
@@ -287,7 +291,7 @@ export global TitleText {
 // The line under a row that needs one; `Row.sub` and `detail` come first.
 export global RowHint {
     public pure function of(title: Title) -> string {
-        return title == Title.match-rate ? @tr("Smoother movement. The screen may go black for a moment at the start")
+        return title == Title.match-rate ? @tr("Match the TV's refresh rate to the video that plays. The screen may be black at the start")
             : title == Title.hdr ? @tr("More light and contrast in HDR films")
             : title == Title.reduce-motion ? @tr("Fewer fades and zooms in the menus")
             : title == Title.contrast ? @tr("Brighter text, thicker selection")
@@ -324,7 +328,7 @@ export component RowView inherits Rectangle {
     /// The current choice of a list whose focus is elsewhere.
     in property <bool> selected;
     in property <brush> idle: Theme.s1;
-    private property <length> top: (self.height - 72px) / 2;
+    private property <length> top: (self.height - (data.tall ? 104px : 72px)) / 2;
     private property <color> fg: data.focused ? Theme.bg : Theme.tx;
     private property <color> mu: data.focused ? Theme.bg : Theme.mu;
     private property <string> sub-text: data.sub == Sub.connected ? @tr("Connected")
@@ -393,7 +397,7 @@ export component RowView inherits Rectangle {
             : data.head == Head.sort ? @tr("Sort by")
             : data.head == Head.audio-track ? @tr("Audio")
             : data.head == Head.subtitles ? @tr("Subtitles")
-            : data.head == Head.tv ? @tr("TV")
+            : data.head == Head.power ? @tr("Sleep and restart")
             : data.head == Head.updates ? @tr("Updates")
             : data.head == Head.help ? @tr("Help")
             : data.head == Head.hardware ? @tr("Hardware")
@@ -450,9 +454,10 @@ export component RowView inherits Rectangle {
             x: root.text-x;
             y: root.top + 40px;
             width: parent.width - self.x - tail.width - 40px;
-            height: 32px;
+            height: data.tall ? 64px : 32px;
             font-size: Theme.small;
             color: root.mu;
+            wrap: data.tall ? word-wrap : no-wrap;
             overflow: elide;
             text: root.second;
         }
@@ -531,7 +536,7 @@ export component Sheet inherits Rectangle {
     for row in root.rows: line := Rectangle {
         private property <length> top: row.y;
         private property <bool> fades: row.kind == RowKind.fade-above || row.kind == RowKind.fade-below;
-        private property <length> body: row.kind == RowKind.header ? 36px : self.fades ? 64px : 104px;
+        private property <length> body: row.kind == RowKind.header ? 36px : self.fades ? 64px : row.tall ? 136px : 104px;
         // From where the row is now: a fast scroll does not outrun them.
         private property <length> above: row.to > 0 ? clamp(row.from - self.top, 0px, self.body) : 0px;
         private property <length> below: row.to > 0 ? clamp(self.top + self.body - row.to, 0px, self.body) : 0px;
@@ -578,8 +583,6 @@ export component Sheet inherits Rectangle {
                 : button.label == Btn.apply ? @tr("Apply")
                 : button.label == Btn.reset-buttons ? @tr("Original buttons")
                 : button.label == Btn.undo ? @tr("Undo")
-                : button.label == Btn.standby ? @tr("Sleep now")
-                : button.label == Btn.restart ? @tr("Restart")
                 : button.label == Btn.yes ? @tr("Yes")
                 : button.label == Btn.no ? @tr("No")
                 : "";

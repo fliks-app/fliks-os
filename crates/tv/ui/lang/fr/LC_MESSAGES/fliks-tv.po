@@ -371,8 +371,11 @@ msgstr "Image"
 msgid "Playback"
 msgstr "Lecture"
 
-msgid "Sleep and TV"
-msgstr "Veille et TV"
+msgid "Sleep"
+msgstr "Veille"
+
+msgid "Sleep and restart"
+msgstr "Veille et redémarrage"
 
 msgid "System"
 msgstr "Système"
@@ -1235,8 +1238,8 @@ msgstr "Toute la série, jusqu’à la prochaine lecture"
 msgid "Resolution"
 msgstr "Résolution"
 
-msgid "Match the film's frame rate"
-msgstr "Adapter la TV au rythme du film"
+msgid "Reduce stutter"
+msgstr "Réduire les saccades"
 
 msgid "Does the picture look right?"
 msgstr "L’image s’affiche bien ?"
@@ -1392,8 +1395,8 @@ msgstr "Réglée sur « {} »"
 msgid "Skip end credits"
 msgstr "Passer les génériques de fin"
 
-msgid "Smoother movement. The screen may go black for a moment at the start"
-msgstr "Mouvements plus réguliers. L’écran peut devenir noir un instant au début"
+msgid "Match the TV's refresh rate to the video that plays. The screen may be black at the start"
+msgstr "Adapter la fréquence d’affichage de la télévision à celle de la vidéo lue. Un écran noir peut être visible au lancement"
 
 msgid "Straight to the next episode, or to the scene after them"
 msgstr "Pour aller droit à l’épisode suivant ou à la scène d’après"

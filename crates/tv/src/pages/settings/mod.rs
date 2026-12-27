@@ -10,6 +10,7 @@ mod server;
 mod sound;
 mod style;
 mod system;
+mod tv;
 
 pub(super) use style::{BACKGROUNDS, COLORS, EDGES, SIZES, raised};
 
@@ -70,7 +71,7 @@ pub fn run<P: Pane, T: Send + 'static>(
 const BLUETOOTH: usize = 1;
 
 pub struct SettingsPage {
-    panes: [Box<dyn Pane>; 8],
+    panes: [Box<dyn Pane>; 9],
     section: usize,
     inside: bool,
     timer: Timer,
@@ -90,6 +91,7 @@ impl Default for SettingsPage {
                 Box::new(sound::Sound::default()),
                 Box::new(playback::Playback::default()),
                 Box::new(power::Power::default()),
+                Box::new(tv::Tv::default()),
                 Box::new(server::Server::default()),
                 Box::new(system::System::default()),
             ],
