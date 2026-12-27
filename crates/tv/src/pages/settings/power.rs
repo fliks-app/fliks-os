@@ -10,19 +10,19 @@ use crate::{Note, Row, Title};
 /// Minutes; 0 is never.
 const SAVER: [u32; 5] = [0, 2, 5, 10, 30];
 const IDLE: [u32; 4] = [0, 60, 120, 240];
-const BACKGROUNDS: [Title; 2] = [Title::SaverPicture, Title::Black];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Item {
     Saver,
     Background,
     Clock,
+    Start,
     Idle,
 }
 
 fn items(saver: bool) -> Vec<Item> {
     use Item::*;
-    if saver { vec![Saver, Background, Clock, Idle] } else { vec![Saver, Idle] }
+    if saver { vec![Saver, Background, Clock, Start, Idle] } else { vec![Saver, Idle] }
 }
 
 pub struct Power {
@@ -53,11 +53,15 @@ fn minutes(all: &[u32], current: u32, none: Title) -> Vec<Row> {
         .collect()
 }
 
-/// None for a switch.
+/// None for a row that opens no choice.
 fn options(item: Item, cx: &Cx) -> Vec<Row> {
     match item {
-        Item::Background => checked(&BACKGROUNDS, cx.prefs.settings.power.saver_black.into()),
-        Item::Clock => Vec::new(),
+        Item::Background => {
+            // A calm board shows the picture of the page, not those of the films.
+            let picture = if cx.sys.abilities().calm { Title::SaverPicture } else { Title::SaverFilms };
+            checked(&[picture, Title::SaverBlack], cx.prefs.settings.power.saver_black.into())
+        }
+        Item::Clock | Item::Start => Vec::new(),
         Item::Idle => minutes(&IDLE, cx.prefs.settings.power.sleep_idle, Title::Never),
         Item::Saver => minutes(&SAVER, cx.prefs.settings.power.saver, Title::Off),
     }
@@ -69,6 +73,7 @@ fn title(item: Item) -> Title {
         Item::Saver => Title::ScreenSaver,
         Item::Background => Title::SaverBackground,
         Item::Clock => Title::SaverClock,
+        Item::Start => Title::SaverNow,
     }
 }
 
@@ -87,6 +92,7 @@ impl Pane for Power {
                 *clock = !*clock;
                 cx.save_prefs();
             }
+            Some(Item::Start) => cx.cmds.push(Cmd::Saver),
             Some(&item) => {
                 self.choosing = item;
                 cx.cmds.push(Cmd::Open(Box::new(ChoicePage::new(title(item), options(item, cx)))));
@@ -105,7 +111,7 @@ impl Pane for Power {
                 power.saver_black = index == 1;
                 return cx.save_prefs();
             }
-            Item::Clock => return,
+            Item::Clock | Item::Start => return,
         };
         if let Some(&m) = all.get(index) {
             *kept = m;
@@ -119,6 +125,7 @@ impl Pane for Power {
         let items = self.cursor.list();
         let rows = items.iter().map(|&item| match item {
             Item::Clock => Row { title: title(item), switch: true, on: cx.prefs.settings.power.saver_clock, ..row() },
+            Item::Start => Row { title: title(item), ..row() },
             _ => choice(title(item), &options(item, cx)),
         });
         let focus = items.iter().position(|i| current == Some(i));
@@ -134,7 +141,7 @@ mod tests {
     #[test]
     fn the_look_of_the_saver_shows_only_with_a_saver() {
         assert!(items(false) == [Item::Saver, Item::Idle]);
-        assert!(items(true).len() == 4);
+        assert!(items(true).len() == 5);
     }
 
     #[test]

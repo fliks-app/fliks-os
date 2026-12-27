@@ -931,6 +931,7 @@ impl App {
                     Cmd::ServerDeleted => self.go_sign_in(),
                     Cmd::Sound => self.apply_sound(),
                     Cmd::Standby => self.sleep_by_choice(),
+                    Cmd::Saver => self.start_saver(Instant::now()),
                     Cmd::AskRestart => self.confirm = Some(Question::new(Ask::Restart)),
                     Cmd::AskDismiss { name } => self.confirm = Some(Question { title: name, ..Question::new(Ask::Dismiss) }),
                     Cmd::AskRequest { name, series } => {

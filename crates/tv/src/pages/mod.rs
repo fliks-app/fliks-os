@@ -182,6 +182,8 @@ pub enum Cmd {
     /// The server in use is no more.
     ServerDeleted,
     Standby,
+    /// The screen saver, at once.
+    Saver,
     /// Opens this app on the TV.
     TvApp(String),
     AskRestart,

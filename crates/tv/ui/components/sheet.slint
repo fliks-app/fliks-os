@@ -43,7 +43,7 @@ export enum Title {
     next-episode, skip-intro, skip-credits, still-watching,
     hide-spoilers,
     // power
-    off, screen-saver, saver-background, saver-picture, saver-clock, sleep-idle, pause-with-tv, wake-tv, home-takes-tv, tv-volume, tv-apps,
+    off, screen-saver, saver-background, saver-films, saver-picture, saver-black, saver-clock, saver-now, sleep-idle, pause-with-tv, wake-tv, home-takes-tv, tv-volume, tv-apps,
     // system
     time-zone, fan, no-fan, check-now, update-now, try-again, sleep-now, restart, automatic-updates, channel, box-restarts,
     up-to-date, update-available, update-checking, update-ready, update-refused, update-no-source,
@@ -233,8 +233,11 @@ export global TitleText {
             : title == Title.off ? @tr("Off")
             : title == Title.screen-saver ? @tr("Screen saver")
             : title == Title.saver-background ? @tr("Screen saver background")
+            : title == Title.saver-films ? @tr("Pictures of your films")
             : title == Title.saver-picture ? @tr("Picture")
+            : title == Title.saver-black ? @tr("Black background")
             : title == Title.saver-clock ? @tr("Time on the screen saver")
+            : title == Title.saver-now ? @tr("Start the screen saver")
             : title == Title.sleep-idle ? @tr("Automatic sleep")
             : title == Title.pause-with-tv ? @tr("Pause when the TV turns off")
             : title == Title.wake-tv ? @tr("Turn the TV on and off with the box")
@@ -315,6 +318,7 @@ export global RowHint {
             : title == Title.skip-intro ? @tr("As soon as they start, when Fliks has found them")
             : title == Title.skip-credits ? @tr("Straight to the next episode, or to the scene after them")
             : title == Title.screen-saver ? @tr("After a time without activity")
+            : title == Title.saver-films ? @tr("Added recently to your Fliks server and not watched yet")
             : title == Title.pause-with-tv ? @tr("And when it switches to another input")
             : title == Title.home-takes-tv ? @tr("When the TV shows another input")
             : title == Title.tv-volume ? @tr("With the volume buttons of the remote")

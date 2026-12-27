@@ -301,10 +301,17 @@ impl App {
         standby.saver = covers && saver_due(self.cx.prefs.settings.power.saver, film, idle);
         let started = standby.saver;
         if started {
-            (standby.lit, standby.turned, standby.clock_out) = (false, now, None);
-            self.ask_films();
+            self.start_saver(now);
         }
         started
+    }
+
+    pub(super) fn start_saver(&mut self, now: Instant) {
+        let standby = &mut self.standby;
+        (standby.saver, standby.lit, standby.turned, standby.clock_out) = (true, false, now, None);
+        self.ask_films();
+        // At once when there is no picture to wait for.
+        self.turn_saver(now);
     }
 
     /// The next film, and the clock elsewhere half-way between two of them. True when something changed.

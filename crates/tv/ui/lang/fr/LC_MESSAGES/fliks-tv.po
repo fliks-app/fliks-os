@@ -942,6 +942,18 @@ msgstr "Écran de veille"
 msgid "Screen saver background"
 msgstr "Fond de l’écran de veille"
 
+msgid "Pictures of your films"
+msgstr "Images de vos films"
+
+msgid "Added recently to your Fliks server and not watched yet"
+msgstr "Ajoutés récemment sur votre serveur Fliks et pas encore vus"
+
+msgid "Black background"
+msgstr "Fond noir"
+
+msgid "Start the screen saver"
+msgstr "Lancer l’écran de veille"
+
 msgid "Time on the screen saver"
 msgstr "Heure sur l’écran de veille"
 
