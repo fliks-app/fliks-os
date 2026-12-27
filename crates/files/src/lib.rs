@@ -4,10 +4,10 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::net::Ipv4Addr;
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Component, Path};
 use std::time::Duration;
 
-use rustix::fs::{Mode, OFlags, ResolveFlags, open, openat2};
+use rustix::fs::{Mode, OFlags, open, openat};
 use serde_json::{Value, json};
 
 /// Asks `fliks-find`, which alone listens to what the network says.
@@ -26,12 +26,21 @@ pub fn resolve_local(name: &str) -> Option<Ipv4Addr> {
 }
 
 /// The start of a plain file under `folder`, through no link and without ever waiting.
+/// Folder by folder: `openat2` does not exist under a service's `RestrictSUIDSGID`.
 pub fn read_inside(folder: &Path, file: &str, most: u64) -> io::Result<String> {
-    let folder = open(folder, OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())?;
-    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let file = File::from(openat2(folder, file, flags, Mode::empty(), ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS)?);
+    let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
+    let name = |part| if let Component::Normal(name) = part { Ok(name) } else { Err(invalid()) };
+    let mut names = Path::new(file).components().map(name).collect::<io::Result<Vec<_>>>()?;
+    let last = names.pop().ok_or_else(invalid)?;
+    let step = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let mut at = open(folder, step, Mode::empty())?;
+    for name in names {
+        at = openat(&at, name, step | OFlags::NOFOLLOW, Mode::empty())?;
+    }
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let file = File::from(openat(&at, last, flags, Mode::empty())?);
     if !file.metadata()?.is_file() {
-        return Err(io::ErrorKind::InvalidInput.into());
+        return Err(invalid());
     }
     let mut text = String::new();
     file.take(most).read_to_string(&mut text)?;
@@ -72,7 +81,7 @@ mod tests {
         symlink("..", app.join("up")).unwrap();
         rustix::fs::mknodat(rustix::fs::CWD, app.join("conf/pipe"), rustix::fs::FileType::Fifo, Mode::RUSR, 0).unwrap();
         assert_eq!(read_inside(&app, "conf/code", 6).unwrap(), "123456");
-        for planted in ["conf/link", "up/secret", "../secret", "conf/pipe", "conf"] {
+        for planted in ["conf/link", "up/secret", "../secret", "conf/../../secret", "/etc/hostname", "conf/pipe", "conf", ""] {
             assert!(read_inside(&app, planted, 6).is_err(), "{planted}");
         }
         fs::remove_dir_all(dir).unwrap();
