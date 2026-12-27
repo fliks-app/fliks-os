@@ -105,7 +105,6 @@ pub struct State {
     pub v: u8,
     pub id: u32,
     pub step: Stage,
-    pub check: String,
     pub ethernet: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wifi: Option<String>,

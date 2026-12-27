@@ -23,7 +23,7 @@ fn main() {
         // The codes are what the TV displays: printed here, never logged by the box.
         let shown = match &status.step {
             Step::PairingCode(code, _) => format!("type this on the phone: {}", code.0),
-            Step::Connected => format!("check number: {}", status.check.0),
+            Step::Connected => "filling the form".to_owned(),
             Step::Approval(code) => format!("quick-connect code: {}", code.0),
             step => format!("{step:?}"),
         };

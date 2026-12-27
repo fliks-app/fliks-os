@@ -36,7 +36,7 @@ pub enum Step {
     Waiting,
     /// To type on the phone, until that instant.
     PairingCode(Code, Instant),
-    /// The phone is filling the form: show `Status::check`.
+    /// The phone is filling the form.
     Connected,
     Joining,
     Checking,
@@ -69,7 +69,6 @@ pub struct Status {
     pub error: Option<Fault>,
     /// The name the phone lists.
     pub name: String,
-    pub check: Code,
     /// As last sent by the phone: apply it only at `Step::Done`.
     pub chosen: Option<Chosen>,
     pub ethernet: bool,
