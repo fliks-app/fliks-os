@@ -47,7 +47,7 @@ export component Dialog inherits Rectangle {
             horizontal-alignment: center;
             color: Theme.mu;
             text: Ui.ask == Ask.delete-server ? @tr("Its library goes too. Your films stay") : Ui.ask == Ask.sign-out ? @tr("You will need to sign in again to come back.") : Ui.ask == Ask.replace ? @tr("The memory card is damaged")
-                : Ui.ask == Ask.reset-again ? @tr("Some data could not be erased") : Ui.ask == Ask.update ? @tr("A new version is available. The box restarts") : Ui.ask == Ask.card ? @tr("Nothing can be saved. A restart checks the card") : @tr("All the accounts and settings of the box will be erased");
+                : Ui.ask == Ask.reset-again ? @tr("Some data could not be erased") : Ui.ask == Ask.update ? @tr("A new version is available. The box restarts") : Ui.ask == Ask.card ? @tr("Nothing can be saved. A restart checks the card") : @tr("All the accounts and settings of the box will be erased.");
         }
         if root.named: Label {
             x: 40px;

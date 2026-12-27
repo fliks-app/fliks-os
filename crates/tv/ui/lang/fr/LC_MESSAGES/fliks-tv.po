@@ -1097,8 +1097,8 @@ msgstr "Réinitialiser la box ?"
 msgid "Storage damaged"
 msgstr "Stockage abîmé"
 
-msgid "All the accounts and settings of the box will be erased"
-msgstr "Tous les comptes et réglages de la box seront effacés"
+msgid "All the accounts and settings of the box will be erased."
+msgstr "Tous les comptes et réglages de la box seront effacés."
 
 msgid "Erase"
 msgstr "Effacer"
