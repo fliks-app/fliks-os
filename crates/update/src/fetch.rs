@@ -181,7 +181,7 @@ impl<'a> Device<'a> {
 
     /// The last release signed with an old key, kept at a fixed address for a box that missed the change.
     fn bridge(&self) -> Option<(Manifest, Vec<u8>)> {
-        let (manifest, sig) = self.published(false, "bridge")?;
+        let (manifest, sig) = self.published(false, "bridge").ok()?;
         let m = self.verified(&manifest, &sig)?;
         (number(&m.version) > self.cfg.version()).then_some((m, sig))
     }
@@ -228,17 +228,23 @@ impl<'a> Device<'a> {
         self.server.as_ref()?.download(&format!("/api/box/update/{file}"), from, whole).ok()
     }
 
-    /// The signed manifest of one source, at `<model>/<folder>/`: `None` if it does not answer.
-    fn published(&self, server: bool, folder: &str) -> Option<(Vec<u8>, Vec<u8>)> {
+    /// The signed manifest of one source, at `<model>/<folder>/`.
+    fn published(&self, server: bool, folder: &str) -> Result<(Vec<u8>, Vec<u8>), Reason> {
         let get = |file: &str| {
             let path = format!("{}/{folder}/{file}", self.model);
-            let res =
-                if server { self.server_get(&path, 0, MANIFEST_DOWNLOAD) } else { self.site(&format!("{}/v1/{path}", self.cfg.url)) }?;
+            let res = if server { self.server_get(&path, 0, MANIFEST_DOWNLOAD) } else { self.site(&format!("{}/v1/{path}", self.cfg.url)) };
+            let res = res.ok_or("no_source")?;
+            // Only the site tells what exists: a server may be too old to be asked.
+            match res.status().as_u16() {
+                200 => {}
+                404 if !server => return Err("unpublished"),
+                _ => return Err("no_source"),
+            }
             let mut body = Vec::new();
-            (res.status() == 200).then(|| res.into_body().into_reader().take(SMALL).read_to_end(&mut body).ok())??;
-            Some(body)
+            res.into_body().into_reader().take(SMALL).read_to_end(&mut body).map_err(|_| "no_source")?;
+            Ok(body)
         };
-        Some((get("manifest")?, get("manifest.sig")?))
+        Ok((get("manifest")?, get("manifest.sig")?))
     }
 
     /// Whether a key of this image signed it.
@@ -301,7 +307,14 @@ impl<'a> Device<'a> {
         let mut reason = "no_source";
         let mut newest: Option<(Manifest, Vec<u8>)> = None;
         for server in [false, true] {
-            let Some((manifest, sig)) = self.published(server, self.channel) else { continue };
+            let (manifest, sig) = match self.published(server, self.channel) {
+                Ok(both) => both,
+                Err("unpublished") => {
+                    reason = "unpublished";
+                    continue;
+                }
+                Err(_) => continue,
+            };
             let found = match self.verified(&manifest, &sig) {
                 Some(m) => Some((m, sig)),
                 // Only the site, and only for a key this image does not know: never a wrong model or variant.
@@ -397,7 +410,7 @@ pub fn probe(cfg: &Config) -> bool {
     // A system must not be sent back for a certificate it can live with.
     let b = Device { certify: false, ..Device::open(cfg) };
     let own = b.server.as_ref().and_then(Client::server).is_some_and(|server| server == cfg.own);
-    b.published(false, b.channel).is_some() || !own && b.published(true, b.channel).is_some()
+    b.published(false, b.channel).is_ok() || !own && b.published(true, b.channel).is_ok()
 }
 
 /// What survives between two steps, until the box restarts.

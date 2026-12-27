@@ -65,6 +65,7 @@ pub use add::AddPage;
 pub use address::AddressPage;
 pub use choice::{ChoicePage, choice};
 pub use code::CodePage;
+pub use entry::EntryPage;
 pub use grid::GridPage;
 pub use home::HomePage;
 pub use host::HostPage;
@@ -182,6 +183,8 @@ pub enum Cmd {
     /// The server in use is no more.
     ServerDeleted,
     Standby,
+    /// The screen saver, at once.
+    Saver,
     /// Opens this app on the TV.
     TvApp(String),
     AskRestart,
@@ -655,7 +658,7 @@ impl App {
                 if let Some(entry) = self.nav.get_mut(id) {
                     entry.tries = 0;
                     // Loaded again by itself.
-                    if matches!(entry.failure, Failure::Unreachable | Failure::SignIn) {
+                    if entry.failure == Failure::Unreachable {
                         entry.set_failure(Failure::None);
                     }
                 }
@@ -693,16 +696,14 @@ impl App {
                 let delay = next_try(delay, &mut entry.tries, shown);
                 // The network comes a few seconds after the app: the boot logo waits for it.
                 if shown {
-                    let page = matches!(e, Error::SignInPage);
                     let first = if copy {
                         entry.tries == 1
                     } else {
-                        // What the last check said stands until this one answers.
                         let first = entry.failure == Failure::None;
-                        entry.set_failure(notice(page && entry.failure == Failure::SignIn));
+                        entry.set_failure(Failure::Unreachable);
                         first
                     };
-                    self.check_network(id, first, page);
+                    self.check_network(id, first);
                 }
                 self.retry_later(id, delay);
             }
@@ -720,11 +721,6 @@ fn next_try(base: Duration, tries: &mut u32, shown: bool) -> Duration {
 /// Twice as long after each silence, up to a minute or the wait already asked for.
 fn slowed(delay: Duration, tries: u32) -> Duration {
     (delay * (1 << tries.min(5))).min(delay.max(Duration::from_secs(60)))
-}
-
-/// The notice for a server that cannot be had: the Wi-Fi is blamed only for a sign-in page it really has.
-pub fn notice(sign_in_page: bool) -> Failure {
-    if sign_in_page { Failure::SignIn } else { Failure::Unreachable }
 }
 
 #[cfg(test)]

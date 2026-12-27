@@ -84,7 +84,10 @@ impl Page for ChoicePage {
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let mut sheet = Sheet::new(if self.board == Board::None { ListView::WIDTH } else { ListView::BESIDE });
         let focus = self.cursor.current().copied().filter(|_| cx.focused);
-        sheet.list(self.options.clone(), focus, 6, &mut self.offset);
+        match self.note {
+            Note::None => sheet.fill(self.options.clone(), focus, ListView::TOP, &mut self.offset),
+            _ => sheet.list(self.options.clone(), focus, 6, &mut self.offset),
+        }
         let pin = self.cursor.current().and_then(|&i| self.pins.get(i)).copied().unwrap_or(0);
         // A list still to fill: its note is in the middle.
         let empty = self.options.is_empty();

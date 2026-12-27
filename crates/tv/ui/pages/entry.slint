@@ -29,7 +29,7 @@ export global EntryData {
 export component EntryPage inherits Rectangle {
     setup := Setup {
         title: TitleText.of(EntryData.title, EntryData.name);
-        text: EntryData.title == Title.password-of && EntryData.name != "" ? @tr("For “{}”", EntryData.name) : "";
+        text: EntryData.title == Title.password-of && EntryData.name != "" ? @tr("For “{}”", EntryData.name) : EntryData.title == Title.name-box ? @tr("Shown on your other devices") : "";
     }
     if EntryData.typing: Field { x: setup.side; y: setup.top; }
     if EntryData.typing && EntryData.secret: Button {

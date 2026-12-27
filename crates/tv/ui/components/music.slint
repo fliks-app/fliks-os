@@ -2,6 +2,7 @@ import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
 import { Ui } from "../ui.slint";
 import { Icon, Label } from "basics.slint";
+import { Scroll } from "scroll.slint";
 
 // `disc` is written above the first song of each; `by` and `album` when they are worth saying.
 export struct Song {
@@ -46,9 +47,7 @@ component SongRow inherits Rectangle {
     private property <color> ink: data.focused ? Theme.bg : data.now ? Theme.playing : data.missing ? Theme.disabled : Theme.tx;
     private property <color> soft: data.focused ? Theme.s2 : data.missing ? Theme.disabled : Theme.mu;
     private property <length> left: covers ? 104px : 92px;
-    opacity: data.shown ? 1 : 0;
     visible: self.opacity > 0;
-    animate opacity { duration: Motion.quick; easing: Motion.enter; }
     if data.disc > 0: Label {
         x: 18px;
         y: -52px;
@@ -137,25 +136,19 @@ component SongRow inherits Rectangle {
     }
 }
 
-// Songs under each other; those the edge would cut fade out.
-export component Songs inherits Rectangle {
+// Songs under each other.
+export component Songs inherits Scroll {
     in property <[Song]> songs;
-    in property <length> scroll;
     in property <bool> covers;
-    Rectangle {
+    spill: 200px;
+    for song in root.songs: SongRow {
         x: 0;
-        y: -root.scroll;
+        y: song.y;
         width: root.width;
-        height: 0;
-        animate y { duration: Motion.base; easing: Motion.enter; }
-        for song in root.songs: SongRow {
-            x: 0;
-            y: song.y;
-            width: root.width;
-            height: root.covers ? 92px : 80px;
-            covers: root.covers;
-            data: song;
-        }
+        height: root.covers ? 92px : 80px;
+        covers: root.covers;
+        data: song;
+        opacity: song.shown ? root.seen(self.y, self.height) : 0;
     }
 }
 

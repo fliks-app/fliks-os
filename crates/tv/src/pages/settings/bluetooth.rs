@@ -14,6 +14,12 @@ pub struct Bluetooth {
     busy: bool,
 }
 
+impl Bluetooth {
+    pub fn missing(&self) -> bool {
+        self.devices.missing()
+    }
+}
+
 impl Pane for Bluetooth {
     fn refresh(&mut self, _tick: u32, cx: &mut Cx) {
         if self.busy {

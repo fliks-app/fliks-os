@@ -44,6 +44,8 @@ export component TitleArt inherits Rectangle {
 export component MetaLine inherits HorizontalLayout {
     in property <Meta> meta;
     in property <bool> with-minutes: true;
+    in property <bool> with-genres: true;
+    in property <int> seasons;
     in property <color> ink: Theme.tx;
     in property <[string]> tags;
     height: 36px;
@@ -62,7 +64,8 @@ export component MetaLine inherits HorizontalLayout {
         color: root.ink;
         text: root.meta.minutes >= 60 ? @tr("{} h {} min", floor(root.meta.minutes / 60), mod(root.meta.minutes, 60)) : @tr("{} min", root.meta.minutes);
     }
-    if meta.genres != "": Label { color: root.ink; text: root.meta.genres; overflow: elide; min-width: 0px; horizontal-stretch: tags.length > 0 ? 0 : 1; }
+    if root.seasons > 0: Label { color: root.ink; text: @tr("{n} season" | "{n} seasons" % root.seasons); }
+    if with-genres && meta.genres != "": Label { color: root.ink; text: root.meta.genres; overflow: elide; min-width: 0px; horizontal-stretch: tags.length > 0 ? 0 : 1; }
     for tag in root.tags: VerticalLayout {
         alignment: center;
         Rectangle {

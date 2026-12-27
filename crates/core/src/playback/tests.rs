@@ -629,8 +629,6 @@ fn detached() -> (Playback, Receiver<Command>, Sender<Update>) {
         worker,
         info,
         subtitle: None,
-        sources: Vec::new(),
-        prefs: Prefs::default(),
         ready: false,
         paused: None,
         number: 0,
@@ -692,7 +690,7 @@ fn a_track_picked_while_the_session_reopens_is_kept() {
             direct: false,
             crop: None,
         };
-        out.send(Update::Open(Box::new(Opened { number, info, load, subtitle: None, sources: Vec::new() }))).unwrap();
+        out.send(Update::Open(Box::new(Opened { number, info, load, subtitle: None }))).unwrap();
     };
     open(1);
     playback.sync(&mut player);
@@ -857,7 +855,7 @@ fn an_end_far_from_the_server_duration_is_a_broken_stream() {
     let info = Info { duration: 600.0, ..Default::default() };
     let load =
         Load { url: String::new(), host: None, start: 100.0, paused: false, audio_language: None, music: None, direct: false, crop: None };
-    out.send(Update::Open(Box::new(Opened { number: 1, info, load, subtitle: None, sources: Vec::new() }))).unwrap();
+    out.send(Update::Open(Box::new(Opened { number: 1, info, load, subtitle: None }))).unwrap();
     playback.sync(&mut player);
     player.position.duration = 0.0;
     playback.sync(&mut player);
@@ -881,7 +879,7 @@ fn a_seek_made_while_the_session_reopens_is_kept() {
             direct: false,
             crop: None,
         };
-        out.send(Update::Open(Box::new(Opened { number, info: Info::default(), load, subtitle: None, sources: Vec::new() }))).unwrap();
+        out.send(Update::Open(Box::new(Opened { number, info: Info::default(), load, subtitle: None }))).unwrap();
     };
     open(1);
     playback.sync(&mut player);
@@ -909,7 +907,7 @@ fn a_pause_asked_while_the_session_reopens_holds_for_the_next_file() {
             direct: false,
             crop: None,
         };
-        out.send(Update::Open(Box::new(Opened { number, info: Info::default(), load, subtitle: None, sources: Vec::new() }))).unwrap();
+        out.send(Update::Open(Box::new(Opened { number, info: Info::default(), load, subtitle: None }))).unwrap();
     };
     open(1);
     playback.sync(&mut player);
@@ -1225,28 +1223,6 @@ fn a_step_back_stops_at_what_was_skipped() {
     assert_eq!(stepped_back(125.0, 10.0, markers), 115.0);
     assert_eq!(stepped_back(4.0, 10.0, markers), 0.0);
     assert_eq!(stepped_back(0.0, 10.0, Markers::default()), 0.0);
-}
-
-#[test]
-fn a_replay_shows_a_track_the_viewer_never_picked() {
-    let (server, client) = server("replay");
-    let prefs = Prefs { subtitle_mode: SubtitleMode::Off, subtitle_language: Some("fr".into()), ..Default::default() };
-    let mut playback = Playback::start(client.clone(), caps(), Request { prefs, ..film() });
-    let mut player = FakePlayer::default();
-    assert_eq!(playback.show_replay(&mut player), None, "nothing open");
-    drive(&mut playback, &mut player, |_| server.beats() == 1);
-    assert!(player.subtitle.is_none());
-
-    // The sound is English and has no track: the account's French, the file beside the film.
-    assert!(playback.show_replay(&mut player).is_some());
-    assert!(matches!(&player.subtitle, Some(SubtitleSource::Url(url)) if url.contains("/subtitles/41/download")));
-    assert_eq!(playback.info().subtitle_index, None, "the list still says off");
-    playback.end_replay(&mut player);
-    assert!(player.subtitle.is_none());
-    playback.show_replay(&mut player);
-    drop(playback.leave().join());
-    assert_eq!(server.beat()["subtitleId"], Value::Null);
-    cleanup(&client);
 }
 
 #[test]

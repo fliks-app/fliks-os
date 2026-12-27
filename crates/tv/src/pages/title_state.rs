@@ -16,6 +16,8 @@ pub enum TitleButton {
     Unresume,
     Cast,
     Report,
+    /// Opens the list of the others.
+    Menu,
 }
 
 /// Those shown, from the left.
@@ -27,10 +29,9 @@ impl Buttons {
     }
 
     /// Takes the new ones and says where the focus of `col` goes: to the first when its button went.
-    pub fn lay(&mut self, mut first: Vec<TitleButton>, later: [(TitleButton, bool); 4], col: usize) -> usize {
+    pub fn lay(&mut self, shown: Vec<TitleButton>, col: usize) -> usize {
         let on = self.0.get(col).copied();
-        first.extend(later.into_iter().filter_map(|(button, shown)| shown.then_some(button)));
-        self.0 = first;
+        self.0 = shown;
         self.0.iter().position(|&b| Some(b) == on).unwrap_or(0)
     }
 
@@ -89,15 +90,15 @@ impl TitleState {
         }
     }
 
-    /// Lays `first` and then what is known later; returns where the focus of `col` goes.
-    pub fn lay(&mut self, first: Vec<TitleButton>, restart: bool, report: bool, col: usize) -> usize {
+    /// What is known later, in its order.
+    pub fn later(&self, restart: bool, report: bool) -> Vec<TitleButton> {
         let later = [
             (TitleButton::Restart, restart),
             (TitleButton::Unresume, self.started),
             (TitleButton::Cast, !self.cast.is_empty()),
             (TitleButton::Report, self.reportable && report),
         ];
-        self.buttons.lay(first, later, col)
+        later.into_iter().filter_map(|(button, shown)| shown.then_some(button)).collect()
     }
 
     /// A load before the title's answer; true for the first, which takes the parts with it.

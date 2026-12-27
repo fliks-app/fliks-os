@@ -261,7 +261,7 @@ impl Hosting {
     /// `asks`: the password is asked before what destroys the library.
     pub fn row(&self, item: &Item, asks: bool) -> Row {
         match item {
-            Item::Install => Row { icon: RowIcon::Server, title: Title::PlaceHere, chevron: true, ..row() },
+            Item::Install => Row { icon: RowIcon::Server, title: Title::HostInstall, chevron: true, ..row() },
             Item::On => {
                 let own = self.seen.own.as_ref();
                 let on = own.is_some_and(|o| o.on);

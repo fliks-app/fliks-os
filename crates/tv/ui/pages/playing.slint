@@ -4,6 +4,7 @@ import { Heading, Icon, Label } from "../components/basics.slint";
 import { Card, Tile } from "../components/tile.slint";
 import { TabStrip } from "../components/topbar.slint";
 import { NowData, Song, Songs } from "../components/music.slint";
+import { Scroll } from "../components/scroll.slint";
 import { Button } from "../components/button.slint";
 import { Spinner } from "../components/spinner.slint";
 
@@ -58,42 +59,40 @@ component Control inherits Rectangle {
     }
 }
 
-component Words inherits Rectangle {
-    private property <length> at;
+component Words inherits Scroll {
+    private property <length> line;
     private property <int> centre: max(PlayingData.line, 0);
-    clip: true;
-    Rectangle {
-        y: 240px - root.at;
-        width: parent.width;
-        height: words.preferred-height;
-        animate y { duration: Motion.slow; easing: Motion.enter; }
-        words := VerticalLayout {
-            for line[i] in PlayingData.lyrics: Rectangle {
-                private property <bool> here: i == root.centre;
-                // Where it goes: a line fades out before the edge cuts it.
-                private property <length> top: self.y + 240px - root.at;
-                private property <float> near: clamp(min(top, 784px - top - self.height) / 90px + 0.2, 0, 1);
-                function mark() {
-                    if (here) {
-                        root.at = self.y;
-                    }
+    offset: root.line - 240px;
+    pace: Motion.slow;
+    words := VerticalLayout {
+        y: 0;
+        width: root.width;
+        height: self.preferred-height;
+        for line[i] in PlayingData.lyrics: Rectangle {
+            private property <bool> here: i == root.centre;
+            private property <length> top: self.y - root.at;
+            private property <float> near: clamp(min(top, root.height - top - self.height) / 90px + 0.2, 0, 1);
+            private property <float> lit: max(!PlayingData.timed ? 0.85 : i == PlayingData.line ? 1 : 0.34, Theme.floor);
+            animate lit { duration: Motion.base; easing: Motion.enter; }
+            function mark() {
+                if (here) {
+                    root.line = self.y;
                 }
-                init => { self.mark(); }
-                changed here => { self.mark(); }
-                changed y => { self.mark(); }
-                height: words-text.preferred-height + 26px;
-                words-text := Text {
-                    width: parent.width;
-                    height: parent.height;
-                    vertical-alignment: center;
-                    text: line;
-                    wrap: word-wrap;
-                    font-size: Theme.key;
-                    font-weight: 700;
-                    color: Theme.tx;
-                    opacity: parent.near * max(!PlayingData.timed ? 0.85 : i == PlayingData.line ? 1 : 0.34, Theme.floor);
-                    animate opacity { duration: Motion.base; easing: Motion.enter; }
-                }
+            }
+            init => { self.mark(); }
+            changed here => { self.mark(); }
+            changed y => { self.mark(); }
+            height: words-text.preferred-height + 26px;
+            words-text := Text {
+                width: parent.width;
+                height: parent.height;
+                vertical-alignment: center;
+                text: line;
+                wrap: word-wrap;
+                font-size: Theme.key;
+                font-weight: 700;
+                color: Theme.tx;
+                opacity: parent.near * parent.lit;
             }
         }
     }
@@ -238,11 +237,11 @@ export component PlayingPage inherits Rectangle {
         x: root.right - 18px + (PlayingData.view == 1 ? 0px : Motion.slide);
         y: 190px;
         width: root.width - root.right - Theme.page-margin + 36px;
-        height: 830px;
+        height: root.height - self.y;
         opacity: PlayingData.view == 1 ? 1 : 0;
         visible: self.opacity > 0;
         animate x, opacity { duration: Motion.base; easing: Motion.enter; }
-        Songs { x: 0; y: 0; width: parent.width; height: 0; covers: true; songs: PlayingData.next; scroll: PlayingData.scroll; }
+        Songs { x: 0; y: 0; width: parent.width; height: parent.height; covers: true; songs: PlayingData.next; offset: PlayingData.scroll; }
         if PlayingData.next-count == 0: Label { x: 18px; y: 24px; height: 40px; color: Theme.mu; text: @tr("Nothing after this song"); }
     }
 }

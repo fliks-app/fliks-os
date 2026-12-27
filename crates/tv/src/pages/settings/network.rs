@@ -12,8 +12,6 @@ const BUTTONS: [(Item, Btn); 3] = [(Item::Other, Btn::OtherNetwork), (Item::Save
 pub struct Network {
     links: NetworkPane,
     busy: bool,
-    /// The server is being asked: slow when it is away.
-    pinging: bool,
 }
 
 impl Pane for Network {
@@ -22,18 +20,6 @@ impl Pane for Network {
             return;
         }
         self.busy = true;
-        if !self.pinging && cx.client.server().is_some() {
-            self.pinging = true;
-            let client = cx.client.clone();
-            run(
-                cx,
-                move || client.reachable(),
-                |pane: &mut Self, _, answer| {
-                    pane.pinging = false;
-                    pane.links.server = Some(answer);
-                },
-            );
-        }
         let sys = cx.sys.clone();
         run(
             cx,

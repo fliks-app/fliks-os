@@ -41,10 +41,6 @@ impl Real {
 }
 
 impl System for Real {
-    fn sign_in_page(&self) -> bool {
-        fliks_core::portal::sign_in_page()
-    }
-
     fn product(&self) -> &str {
         &self.product
     }
@@ -219,6 +215,10 @@ impl System for Real {
 
     fn cec(&self) -> Arc<dyn cec::Adapter> {
         Arc::new(cec::Device::default())
+    }
+
+    fn has_cec(&self) -> bool {
+        cec::present()
     }
 
     fn find_tvs(&self) -> Vec<Tv> {

@@ -1,0 +1,13 @@
+A layer is bounded by its content where it is drawn: a scaled card under a moved parent was cut while its page faded.
+
+--- a/item_rendering.rs
++++ b/item_rendering.rs
+@@ -364,7 +364,7 @@
+             .unwrap_or_default()
+             .then_translate(item_geom.origin.to_vector().cast());
+ 
+-        let children_absolute_transform = transform.then(&children_relative_transform);
++        let children_absolute_transform = children_relative_transform.then(&transform);
+ 
+         item_children_bounding_rect_transformed(
+             item_rc,

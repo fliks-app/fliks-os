@@ -4,7 +4,7 @@ use fliks_system::{clock, fan, health};
 
 use super::Pane;
 use crate::cursor::Cursor;
-use crate::pages::entry::EntryPage;
+use crate::pages::EntryPage;
 use crate::pages::{AboutPage, ChoicePage, Cmd, Cx, TextPage, choice};
 use crate::prefs::LANGUAGES;
 use crate::sheet::{Sheet, row};
@@ -12,8 +12,7 @@ use crate::{Board, Head, Note, Row, RowIcon, RowKind, Title};
 
 #[derive(Clone, PartialEq)]
 enum Item {
-    /// Its place in [`LANGUAGES`].
-    Language(usize),
+    Language,
     Zone,
     Name,
     Fan,
@@ -26,6 +25,8 @@ enum Item {
     Licences,
     Report,
     Reset,
+    Standby,
+    Restart,
 }
 
 /// What the open choice page is choosing.
@@ -33,6 +34,7 @@ enum Item {
 enum Choosing {
     #[default]
     Nothing,
+    Language,
     Region(Vec<String>),
     City(Vec<String>),
     Fan(Vec<u8>),
@@ -47,13 +49,14 @@ pub struct System {
     /// Those that can take a fan.
     pins: Vec<u8>,
     fan: Option<u8>,
+    /// Only a released image carries them.
+    licences: bool,
     offset: f32,
 }
 
-fn items(update: &Update, fan: bool) -> Vec<Item> {
+fn items(update: &Update, fan: bool, licences: bool) -> Vec<Item> {
     use Item::*;
-    let mut all: Vec<Item> = (0..LANGUAGES.len()).map(Language).collect();
-    all.extend([Zone, Name]);
+    let mut all = vec![Language, Zone, Name];
     if fan {
         all.push(Fan);
     }
@@ -64,7 +67,11 @@ fn items(update: &Update, fan: bool) -> Vec<Item> {
     if update.state == State::Failed(Reason::Install) {
         all.push(TryAgain);
     }
-    all.extend([Automatic, Channel, About, Licences, Report, Reset]);
+    all.extend([Automatic, Channel, About]);
+    if licences {
+        all.push(Licences);
+    }
+    all.extend([Report, Reset, Standby, Restart]);
     all
 }
 
@@ -97,7 +104,7 @@ fn said(update: &Update, plays: bool) -> (Title, String) {
         State::Installing => Title::UpdateInstalling,
         State::Failed(reason) => match reason {
             Reason::Refused => Title::UpdateRefused,
-            Reason::NoSource => Title::UpdateNoSource,
+            Reason::NoSource | Reason::Unpublished => Title::UpdateNoSource,
             Reason::Install => Title::UpdateInstallFailed,
             Reason::ServerOld => Title::UpdateServerOld,
             Reason::ServerAway => Title::UpdateServerAway,
@@ -108,6 +115,10 @@ fn said(update: &Update, plays: bool) -> (Title, String) {
         },
     };
     (title, String::new())
+}
+
+fn languages(french: bool) -> Vec<Row> {
+    LANGUAGES.map(|(code, name)| Row { text: name.into(), check: (code == "fr") == french, ..row() }).into()
 }
 
 /// No fan first, then every pin.
@@ -136,13 +147,9 @@ fn named(names: &[String], current: &str) -> Vec<Row> {
 
 impl System {
     fn row(&self, item: &Item, cx: &Cx) -> Row {
-        let french = cx.prefs.french();
         let plain = |title| Row { title, ..row() };
         match item {
-            Item::Language(language) => {
-                let (code, name) = LANGUAGES[*language];
-                Row { icon: RowIcon::Language, text: name.into(), check: (code == "fr") == french, ..row() }
-            }
+            Item::Language => choice(Title::Language, &languages(cx.prefs.french())),
             Item::Zone => Row { title: Title::TimeZone, value_text: cx.prefs.time_zone().replace('_', " ").into(), chevron: true, ..row() },
             Item::Name => Row { icon: RowIcon::Name, title: Title::DeviceName, detail: cx.prefs.name().into(), chevron: true, ..row() },
             Item::Fan => choice(Title::Fan, &fans(&self.pins, self.fan)),
@@ -158,6 +165,8 @@ impl System {
             Item::Licences => Row { chevron: true, ..plain(Title::Licences) },
             Item::Report => Row { chevron: true, ..plain(Title::Report) },
             Item::Reset => Row { chevron: true, ..plain(Title::Reset) },
+            Item::Standby => plain(Title::SleepNow),
+            Item::Restart => plain(Title::Restart),
         }
     }
 
@@ -173,7 +182,8 @@ impl Pane for System {
         self.weak_power = health::weak_power();
         self.pins = cx.sys.fan().pins();
         self.fan = cx.sys.fan().pin();
-        self.cursor.set_back(items(&self.update, !self.pins.is_empty()));
+        self.licences = TextPage::has_licences();
+        self.cursor.set_back(items(&self.update, !self.pins.is_empty(), self.licences));
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) -> bool {
@@ -183,10 +193,8 @@ impl Pane for System {
         let Some(item) = self.cursor.current().cloned() else { return true };
         let updates = cx.sys.updates();
         let done = match item {
-            Item::Language(language) => {
-                cx.prefs.settings.language = Some(LANGUAGES[language].0.into());
-                cx.prefs.apply_language();
-                cx.save_prefs();
+            Item::Language => {
+                self.open(Choosing::Language, Title::Language, languages(cx.prefs.french()), cx);
                 Ok(())
             }
             Item::Zone => {
@@ -230,6 +238,14 @@ impl Pane for System {
                 cx.cmds.push(Cmd::AskReset);
                 Ok(())
             }
+            Item::Standby => {
+                cx.cmds.push(Cmd::Standby);
+                Ok(())
+            }
+            Item::Restart => {
+                cx.cmds.push(Cmd::AskRestart);
+                Ok(())
+            }
         };
         if done.is_err() {
             cx.cmds.push(Cmd::ActionFailed);
@@ -245,13 +261,12 @@ impl Pane for System {
         }
         let mut rows = Vec::new();
         let mut focus = None;
-        for item in items(&self.update, !self.pins.is_empty()) {
+        for item in items(&self.update, !self.pins.is_empty(), self.licences) {
             let head = match item {
-                Item::Language(0) => Some(Head::Language),
-                Item::Zone => Some(Head::Time),
                 Item::Name => Some(Head::Device),
                 Item::CheckNow => Some(Head::Updates),
                 Item::About => Some(Head::Help),
+                Item::Standby => Some(Head::Power),
                 _ => None,
             };
             rows.extend(head.map(|head| Row { kind: RowKind::Header, head, ..row() }));
@@ -260,7 +275,7 @@ impl Pane for System {
             }
             rows.push(self.row(&item, cx));
         }
-        sheet.list(rows, focus, if self.weak_power { 6 } else { 7 }, &mut self.offset);
+        sheet.fill(rows, focus, super::TOP, &mut self.offset);
         Note::None
     }
 
@@ -271,6 +286,12 @@ impl Pane for System {
 
     fn chosen(&mut self, index: usize, cx: &mut Cx) {
         match std::mem::take(&mut self.choosing) {
+            Choosing::Language => {
+                let Some((code, _)) = LANGUAGES.get(index) else { return };
+                cx.prefs.settings.language = Some((*code).into());
+                cx.prefs.apply_language();
+                cx.save_prefs();
+            }
             Choosing::Region(regions) => {
                 let Some(chosen) = regions.get(index) else { return };
                 let cities: Vec<String> = clock::zones().into_iter().filter(|z| region(z) == chosen).collect();
@@ -312,6 +333,12 @@ mod tests {
         // What is being done now comes first.
         let ready = Update { state: State::Ready, tried, ..Update::default() };
         assert!(said(&ready, false).0 == Title::UpdateReady);
+    }
+
+    #[test]
+    fn the_licences_show_only_when_the_image_has_them() {
+        assert!(items(&Update::default(), false, true).contains(&Item::Licences));
+        assert!(!items(&Update::default(), false, false).contains(&Item::Licences));
     }
 
     #[test]

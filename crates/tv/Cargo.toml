@@ -23,5 +23,9 @@ fliks-system = { path = "../system" }
 i-slint-renderer-femtovg = { version = "=1.19.1", default-features = false }
 qrcodegen = "1.8"
 
+[dev-dependencies]
+i-slint-core = "=1.19.1"
+slint = { version = "1.19", default-features = false, features = ["renderer-software"] }
+
 [build-dependencies]
 slint-build = "1.19"

@@ -1,4 +1,4 @@
-//! One line to type, handed back to the page below.
+//! One line to type, handed back to the page below, or the box's name in the first start.
 
 use std::rc::Rc;
 
@@ -7,6 +7,7 @@ use fliks_core::keyboard::{Event, Keyboard};
 use slint::{ComponentHandle, SharedString, VecModel};
 
 use super::{Cmd, Cx, Field, Page};
+use crate::first_start::Step;
 use crate::{AppWindow, EntryData, Note, Screen, Title, draw};
 
 pub struct EntryPage {
@@ -58,7 +59,7 @@ impl Page for EntryPage {
     fn field(&mut self) -> Option<Field<'_>> {
         let kind = match self.title {
             Title::Address | Title::Gateway | Title::Dns | Title::ShareHost => "address",
-            Title::DeviceName | Title::Rename | Title::ShareUser => "name",
+            Title::DeviceName | Title::NameBox | Title::Rename | Title::ShareUser => "name",
             Title::SharePassword => "password",
             _ => "text",
         };
@@ -70,7 +71,13 @@ impl Page for EntryPage {
         let optional = matches!(self.title, Title::Dns | Title::ShareUser | Title::SharePassword);
         if event == Event::Submit && (optional || !self.keyboard.text.trim().is_empty()) {
             cx.draft = None;
-            cx.cmds.push(Cmd::Entered(self.keyboard.text.trim().into()));
+            let text = self.keyboard.text.trim().to_string();
+            if self.title != Title::NameBox {
+                return cx.cmds.push(Cmd::Entered(text));
+            }
+            cx.prefs.settings.name = Some(text);
+            cx.save_prefs();
+            cx.cmds.push(Cmd::Next(Step::Name));
         }
     }
 
@@ -82,7 +89,7 @@ impl Page for EntryPage {
         data.set_typing(true);
         data.set_secret(false);
         data.set_reveal_focused(false);
-        data.set_submit(2);
+        data.set_submit(if self.title == Title::NameBox { 0 } else { 2 });
         data.set_note(self.note);
     }
 }

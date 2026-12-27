@@ -62,6 +62,14 @@ pub struct State {
     pub devices: Vec<Device>,
 }
 
+/// Whether the machine has no Bluetooth at all.
+pub fn missing(state: &Result<State, Error>) -> bool {
+    match state {
+        Ok(state) => state.powered.is_none(),
+        Err(error) => *error == Error::Unavailable,
+    }
+}
+
 /// Progress of `setup`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {

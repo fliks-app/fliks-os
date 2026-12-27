@@ -31,9 +31,9 @@ impl<P> Entry<P> {
         }
     }
 
-    /// The failure page's button in focus: "Choose Wi-Fi" where the sentence asks for a network.
+    /// The failure page's button in focus: "Network" where the sentence asks for a network.
     pub fn failure_focus(&self, no_network: bool) -> usize {
-        let network = self.failure == Failure::SignIn || self.failure == Failure::Unreachable && no_network;
+        let network = self.failure == Failure::Unreachable && no_network;
         self.failure_focus.unwrap_or(usize::from(network))
     }
 }
@@ -211,11 +211,9 @@ mod tests {
         let entry = nav.top_mut().unwrap();
         entry.failure = Failure::Unreachable;
         assert_eq!((entry.failure_focus(false), entry.failure_focus(true)), (0, 1));
-        entry.failure = Failure::SignIn;
-        assert_eq!(entry.failure_focus(false), 1);
         entry.failure_focus = Some(2);
         assert_eq!(entry.failure_focus(true), 2, "a focus the person moved stays");
-        entry.set_failure(Failure::SignIn);
+        entry.set_failure(Failure::Unreachable);
         assert_eq!(entry.failure_focus(false), 2, "as long as the failure does");
         entry.set_failure(Failure::None);
         entry.set_failure(Failure::Unreachable);

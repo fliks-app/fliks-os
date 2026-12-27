@@ -171,7 +171,7 @@ impl Pane for Picture {
             }
             resolution.detail = format!("{} · {} Hz", size(current.key()), hertz(current.key())).into();
             items.extend([Item::Resolution, Item::Rate]);
-            rows.extend([resolution, Row { title: Title::MatchRate, switch: true, on: cx.prefs.match_rate(), ..row() }]);
+            rows.extend([resolution, Row { title: Title::MatchRate, tall: true, switch: true, on: cx.prefs.match_rate(), ..row() }]);
             if screen.takes_hdr10() {
                 items.push(Item::Hdr);
                 rows.push(Row { title: Title::Hdr, switch: true, on: screen.hdr10(), ..row() });

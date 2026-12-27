@@ -65,7 +65,7 @@ impl FilmPage {
     fn button(&mut self, armed: Option<Instant>, cx: &mut Cx) {
         let id = self.state.media.id;
         match self.state.buttons.get(self.focus.col()) {
-            None => {}
+            Some(TitleButton::Menu) | None => {}
             Some(TitleButton::Play) => cx.cmds.push(Cmd::Play(Target { media: id, episode: None })),
             Some(TitleButton::Restart) => cx.cmds.push(Cmd::Restart(Target { media: id, episode: None })),
             Some(TitleButton::Cast) => self.state.cast.open(cx),
@@ -115,7 +115,8 @@ impl TitlePage for FilmPage {
             first.insert(0, TitleButton::Play);
         }
         let col = self.focus.col_of(0);
-        let col = self.state.lay(first, self.resumes(), self.state.loaded && self.playable(), col);
+        first.extend(self.state.later(self.resumes(), self.state.loaded && self.playable()));
+        let col = self.state.buttons.lay(first, col);
         self.focus.resize(&[self.state.buttons.len(), self.similar.len()]);
         let row = self.focus.row();
         self.focus.set(0, col);

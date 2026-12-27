@@ -131,7 +131,7 @@ jobs:
         with:
           tool: cargo-about@0.9.3
       - if: matrix.job == 'lint'
-        run: vendor/slint-femtovg.patches/check.sh
+        run: vendor/check.sh
       # A licence the app may not ship with fails here, not at the release.
       - if: matrix.job == 'lint'
         run: .github/scripts/licenses.py 0.0.0 > /dev/null

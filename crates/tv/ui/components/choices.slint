@@ -1,0 +1,47 @@
+import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
+import { Icon, Label } from "basics.slint";
+import { Sheet, SheetView } from "sheet.slint";
+
+// The name of what is on screen, which opens the list of the others.
+export component DropName inherits Rectangle {
+    in property <string> text;
+    in property <bool> focused;
+    // Without others, it is only a name.
+    in property <bool> several: true;
+    width: self.preferred-width;
+    height: 64px;
+    HorizontalLayout {
+        spacing: 12px;
+        name := Label {
+            text: root.text;
+            font-size: Theme.heading;
+            font-weight: 700;
+            opacity: root.focused || !root.several ? 1 : 0.85;
+            animate opacity { duration: Motion.quick; easing: Motion.enter; }
+        }
+        if root.several: VerticalLayout {
+            alignment: center;
+            Icon { size: 28px; source: @image-url("../icons/chevron-right.svg"); transform-rotation: 90deg; opacity: name.opacity; }
+        }
+    }
+    transform-origin: { x: 0, y: self.height / 2 };
+    transform-scale: root.focused ? 1.12 : 1;
+    animate transform-scale { duration: Motion.quick; easing: Motion.enter; }
+}
+
+// A list that drops over the page. Its rows stay while it fades.
+export component Choices inherits Rectangle {
+    in property <bool> open;
+    in property <SheetView> sheet;
+    in property <length> top: 258px;
+    y: open ? root.top : root.top - Motion.shift;
+    width: 520px;
+    height: sheet.top + sheet.height + 40px;
+    border-radius: Theme.radius-field;
+    background: Theme.s1;
+    opacity: open ? 1 : 0;
+    visible: self.opacity > 0;
+    animate y, opacity { duration: root.open ? Motion.base : Motion.quick; easing: Motion.enter; }
+    Sheet { x: 20px; y: 20px; width: root.width - 40px; view: root.sheet; ground: Theme.s1; }
+}

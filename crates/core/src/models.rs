@@ -190,6 +190,8 @@ pub struct Person {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Season {
+    #[serde(default)]
+    pub id: i64,
     pub season_number: i32,
     #[serde(default, deserialize_with = "lossy")]
     pub episodes: Vec<Episode>,

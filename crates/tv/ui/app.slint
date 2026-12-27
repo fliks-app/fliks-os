@@ -18,7 +18,7 @@ import { HomePage, HomeData, HomeRow } from "pages/home.slint";
 import { GridPage, GridData, View } from "pages/grid.slint";
 import { SearchPage, SearchData, SearchRow, Found } from "pages/search.slint";
 import { FilmPage, FilmData } from "pages/film.slint";
-import { SeriesPage, SeriesData, SeasonRow, EpisodeRow } from "pages/series.slint";
+import { SeriesPage, SeriesData, EpisodeRow } from "pages/series.slint";
 import { PlayerPage, PlayerData, PlayerChoice, Stat, StatLine } from "pages/player.slint";
 
 import { SettingsPage, SettingsData } from "pages/settings.slint";
@@ -34,15 +34,15 @@ import { PlayingPage, PlayingData } from "pages/playing.slint";
 import { Cover, CoverKind } from "components/covers.slint";
 import { MusicPopup, NowData, Song } from "components/music.slint";
 import { TextPage, TextData } from "pages/text.slint";
-import { Row, RowKind, RowIcon, Head, Sub, Title, Btn, SheetButton } from "components/sheet.slint";
+import { Row, RowKind, RowIcon, Head, Sub, Title, Btn, SheetButton, SheetView } from "components/sheet.slint";
 import { Note } from "components/status.slint";
 import { Board } from "components/board.slint";
 import { RemoteKey } from "components/remote.slint";
 
-export { Row, RowKind, RowIcon, Head, Sub, Title, Btn, SheetButton, Note, RemoteKey, Board }
+export { Row, RowKind, RowIcon, Head, Sub, Title, Btn, SheetButton, SheetView, Note, RemoteKey, Board }
 export { StandbyData, TextData }
 export { SettingsData, ListData, EntryData, WelcomeData, LearnPhase, PhoneData, HostData, HostView, WhoData, Face }
-export { Ui, Screen, Failure, Ask, Message, Sent, Caption, StageState, Transition, KeyboardData, Card, Meta, HomeRow, SeasonRow, EpisodeRow, PlayerChoice, Stat, StatLine }
+export { Ui, Screen, Failure, Ask, Message, Sent, Caption, StageState, Transition, KeyboardData, Card, Meta, HomeRow, EpisodeRow, PlayerChoice, Stat, StatLine }
 export { DiscData, ArtistData, ArtistRow, ArtistGroup, PlayingData, Cover, CoverKind, NowData, Song, View, SearchRow, Found }
 export { Theme, Motion, AddressData, CodeData, HomeData, GridData, SearchData, FilmData, SeriesData, PlayerData }
 
@@ -103,9 +103,10 @@ export component AppWindow inherits Window {
         width: frame.width;
         height: frame.height;
     }
+    // The film has the whole screen, and so do its controls.
     PlayerPage {
-        width: frame.width;
-        height: frame.height;
+        width: root.width;
+        height: root.height;
     }
     Dialog { }
     Toast {
