@@ -5,6 +5,7 @@ use fliks_core::models::{ContinueItem, Likes, List, Media, Resume};
 use fliks_core::watch_queue::{self, Add, Added};
 
 use super::cast::Cast;
+use super::player::Target;
 use super::report::{self, Report};
 use super::{Cmd, Cx, Page};
 use crate::{Message, Title};
@@ -201,8 +202,26 @@ pub fn like<P: TitlePage>(page: &mut P, cx: &mut Cx) {
     cx.like(id, !liked, |page: &mut P| page.state().liked.get_or_insert_default());
 }
 
-/// OK on "Add to queue", or on a row of its list.
-pub fn enqueue<P: TitlePage>(_: &mut P, cx: &mut Cx, what: Add) {
+/// OK on the queue button, or on a row of its list: a title already queued leaves the queue.
+pub fn enqueue<P: TitlePage>(page: &mut P, cx: &mut Cx, what: Add) {
+    let media = page.state().media.id;
+    let target = match what {
+        Add::Media(id) => Some(Target { media: id, episode: None }),
+        Add::Episode(id) => Some(Target { media, episode: Some(id) }),
+        Add::Season(_) => None,
+    };
+    if let Some((list, row)) = target.and_then(|t| cx.queued(t)) {
+        return cx.changing(
+            move |c| watch_queue::remove(c, list, row),
+            |_: &mut P, cx, done| {
+                cx.cmds.push(match done {
+                    Ok(()) => Cmd::Toast(Message::Unqueued),
+                    Err(Error::SignedOut) => Cmd::SignIn,
+                    Err(_) => Cmd::ActionFailed,
+                })
+            },
+        );
+    }
     let name = cx.title_text(Title::Queue);
     cx.changing(
         move |c| watch_queue::add(c, &name, what),
@@ -211,7 +230,8 @@ pub fn enqueue<P: TitlePage>(_: &mut P, cx: &mut Cx, what: Add) {
                 Ok(Added::Yes) => Cmd::Toast(Message::Queued),
                 Ok(Added::Already) => Cmd::Toast(Message::AlreadyQueued),
                 Err(Error::SignedOut) => Cmd::SignIn,
-                Ok(Added::NoQueue) | Err(_) => Cmd::ActionFailed,
+                Ok(Added::NoQueue) => Cmd::Toast(Message::QueueUnsupported),
+                Err(_) => Cmd::ActionFailed,
             });
             page.state().queue = cx.client.has_queue();
             page.lay();

@@ -329,6 +329,8 @@ pub struct Cx {
     pub music: Option<music::Playing>,
     pub sought: Sought,
     pub sys: Arc<dyn System>,
+    /// The account's queue as last read, and the sign-in it was read under.
+    pub queue: Option<(u64, Rc<player::Ahead>)>,
     /// What the TV is told over HDMI.
     pub cec: Cec,
     /// The box's display; `None` in a window.
@@ -349,6 +351,18 @@ pub struct Cx {
 }
 
 impl Cx {
+    /// One read for an account that left says nothing.
+    pub fn queue(&self) -> Option<&Rc<player::Ahead>> {
+        let (turn, queue) = self.queue.as_ref()?;
+        (*turn == self.client.turn()).then_some(queue)
+    }
+
+    /// The queue and the row of `target`, when it is queued.
+    pub fn queued(&self, target: player::Target) -> Option<(i64, i64)> {
+        let queue = self.queue()?;
+        Some((queue.list, queue.row_of(target)?))
+    }
+
     /// Where a page scrolls its row in focus to: lower while the open top bar needs the top.
     pub fn high(&self) -> f32 {
         if self.bar_open { 178.0 } else { 56.0 }
@@ -781,6 +795,7 @@ impl Cx {
             plays: false,
             music: None,
             sought: Sought::default(),
+            queue: None,
             cec: fliks_system::cec::start(sys.cec()).0,
             sys,
             screen: None,

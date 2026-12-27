@@ -763,7 +763,8 @@ fn in_queue(rows: Vec<ListRow>) -> Vec<Item> {
         let queued = InQueue { episode: queued.target.episode, label, progress };
         Some(Item { queued: Some(queued), ..Item::new(media) })
     };
-    rows.into_iter().filter_map(item).collect()
+    // A shelf draws every card up to the focused one: the queue's page has the whole list.
+    rows.into_iter().filter_map(item).take(20).collect()
 }
 
 fn played(from: &Reader) -> Result<Vec<Row>> {

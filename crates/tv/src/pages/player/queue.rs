@@ -1,6 +1,7 @@
 //! What follows what: a playlist's items, and the account's queue ahead of them. No Slint, no player.
 
 use fliks_core::models::{Entry, Kind};
+use fliks_core::playback::NextEpisode;
 
 use super::Target;
 
@@ -25,6 +26,20 @@ impl Queued {
             episode.as_ref().map(|e| (e.season.as_ref().map_or(0, |s| s.season_number), e.episode.episode_number, e.episode.title.clone()));
         Some(Self { target, name: media.title.clone(), episode })
     }
+
+    /// The episode `next` of the show `media`.
+    pub fn episode(media: i64, name: String, next: &NextEpisode) -> Self {
+        let target = Target { media, episode: Some(next.episode_id) };
+        Self { target, name, episode: Some((next.season_number, next.episode_number, next.title.clone())) }
+    }
+}
+
+/// What the show or playlist still has, while a queued title plays.
+#[derive(Clone)]
+pub enum Aside {
+    Next(Option<Queued>),
+    /// The episode left before its next one was known.
+    After(Target),
 }
 
 /// The account's queue as last read, row by row.
@@ -44,9 +59,9 @@ impl Ahead {
         self.rows.iter().find(|(_, q)| q.target == target).map(|(row, _)| *row)
     }
 
-    /// The first row that is neither playing nor known to be gone.
-    pub fn first(&self, playing: Target, gone: &[Target]) -> Option<&Queued> {
-        self.rows.iter().map(|(_, q)| q).find(|q| q.target != playing && !gone.contains(&q.target))
+    /// The first row that neither plays nor is one of `gone`.
+    pub fn first(&self, playing: Target, gone: &[i64]) -> Option<&Queued> {
+        self.rows.iter().find(|(row, q)| q.target != playing && !gone.contains(row)).map(|(_, q)| q)
     }
 }
 

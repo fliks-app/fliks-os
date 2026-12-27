@@ -524,7 +524,7 @@ impl SeriesPage {
         }
     }
 
-    fn draw_picks(&mut self, data: &SeriesData, user: Option<&User>) {
+    fn draw_picks(&mut self, data: &SeriesData, cx: &Cx, user: Option<&User>) {
         data.set_picking(self.list.is_some());
         // The rows of a list stay while it fades.
         let Some(list) = self.list else { return };
@@ -534,8 +534,15 @@ impl SeriesPage {
         if let Some(row) = focus.and_then(|at| rows.get_mut(at)).filter(|_| self.armed.is_some()) {
             row.title = Title::OkConfirm;
         }
-        // A tick says "watched", which adding has nothing to do with.
-        rows.iter_mut().filter(|_| list == List::Queue).for_each(|row| row.check = false);
+        // In the queue's list a tick says "queued", and OK on it removes.
+        let media = self.state.media.id;
+        for (row, &pick) in rows.iter_mut().zip(self.picks.list()).filter(|_| list == List::Queue) {
+            let episode = match self.addable(pick) {
+                Some(Add::Episode(id)) => Some(Target { media, episode: Some(id) }),
+                _ => None,
+            };
+            row.check = episode.is_some_and(|target| cx.queued(target).is_some());
+        }
         let mut sheet = Sheet::new(if list == List::Seasons { 480.0 } else { 640.0 });
         match list {
             List::Marks => sheet.header(Head::Watched),
@@ -711,7 +718,7 @@ impl Page for SeriesPage {
             data.set_resume_progress(if length > 0.0 { (resume.position_seconds / length) as f32 } else { 0.0 });
             data.set_resume_minutes(draw::minutes(length - resume.position_seconds));
         }
-        self.draw_picks(&data, user.as_ref());
+        self.draw_picks(&data, cx, user.as_ref());
     }
 }
 

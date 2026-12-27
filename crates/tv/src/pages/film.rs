@@ -208,6 +208,7 @@ impl Page for FilmPage {
         let data = window.global::<FilmData>();
         let on_similar = self.focus.row() == 1;
         let hides = spoiler::hidden(cx.client.user().as_ref(), false).overview;
+        data.set_queued(cx.queued(Target { media: self.state.media.id, episode: None }).is_some());
         data.set_meta(draw::meta(&mut cx.images, &self.state.media, hides, self.watched == Some(true)));
         self.shelf.hides = hides;
         data.set_button(if !on_similar && cx.focused { self.focus.col() as i32 } else { -1 });

@@ -481,6 +481,21 @@ fn an_episode_knows_the_next_one() {
     cleanup(&client);
 }
 
+#[test]
+fn a_show_left_for_a_queued_title_resumes_unless_that_title_is_further_on() {
+    let base = serve(|_, _, _| {
+        let episodes = r#"[{"id":1,"episodeNumber":1},{"id":2,"episodeNumber":2},{"id":3,"episodeNumber":3},{"id":4,"episodeNumber":4}]"#;
+        let files = r#"[{"id":1,"episodeId":1},{"id":2,"episodeId":2},{"id":3,"episodeId":3},{"id":4,"episodeId":4}]"#;
+        (200, format!(r#"{{"title":"Show","files":{files},"seasons":[{{"seasonNumber":1,"episodes":{episodes}}}]}}"#))
+    });
+    let client = client("resume-after", &base, Some(("a", "r")));
+    let after = |playing| resume_after(&client, 7, 2, playing).unwrap().map(|(name, next)| (name, next.map(|n| n.episode_id)));
+    assert_eq!(after(Some(1)), Some(("Show".into(), Some(3))), "an earlier episode moves nothing");
+    assert_eq!(after(None), Some(("Show".into(), Some(3))));
+    assert_eq!(after(Some(4)), None, "further on: the show follows it");
+    cleanup(&client);
+}
+
 #[derive(Default)]
 struct FakePlayer {
     events: std::collections::VecDeque<PlayerEvent>,

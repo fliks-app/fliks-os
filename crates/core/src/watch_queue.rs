@@ -27,6 +27,7 @@ pub struct Queue {
 
 pub fn read(client: &Client) -> Result<Option<Queue>> {
     let Some(list) = find(client.get_of::<List<Playlist>>(VIDEOS, LISTS)?.0) else { return Ok(None) };
+    client.accept_queue();
     let rows = client.get_of::<List<Entry>>(VIDEOS, &items(list.id))?.0;
     Ok(Some(Queue { list: list.id, rows }))
 }
@@ -155,6 +156,8 @@ mod tests {
         assert!(c.has_queue());
         assert_eq!(add(&c, "Queue", Add::Media(1)).unwrap(), Added::NoQueue);
         assert!(!c.has_queue());
+        c.accept_queue();
+        assert!(c.has_queue());
         assert!(remove(&c, 9, 40).is_ok());
     }
 }
