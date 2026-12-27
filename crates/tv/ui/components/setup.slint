@@ -1,0 +1,91 @@
+// What every page of the first setup is made of: a title and a line about it on the left, the rest on the right.
+import { Theme } from "../theme.slint";
+import { Heading, Icon, Label } from "basics.slint";
+import { Reveal } from "reveal.slint";
+import { Note, StatusLine } from "status.slint";
+
+export component Setup inherits Rectangle {
+    in property <string> title;
+    in property <string> text;
+    // The logo over the title.
+    in property <bool> logo;
+    // Wider where the right side is only a picture.
+    in property <length> column: 740px;
+    // Where the right side starts, and how wide it is.
+    out property <length> side: 924px;
+    out property <length> side-width: 900px;
+    out property <length> top: 240px;
+    VerticalLayout {
+        x: Theme.page-margin;
+        y: root.top;
+        width: root.column;
+        height: self.preferred-height;
+        spacing: 20px;
+        if root.logo: HorizontalLayout {
+            alignment: start;
+            padding-bottom: 20px;
+            Image { width: 148px; height: 162px; source: @image-url("../fliks.png"); }
+        }
+        // Three lines at most: a network's name can be long.
+        Heading { max-height: 234px; font-size: Theme.title; wrap: word-wrap; overflow: elide; vertical-alignment: TextVerticalAlignment.top; text: root.title; }
+        if root.text != "": Label { font-size: Theme.lead; wrap: word-wrap; color: Theme.mu; text: root.text; }
+        @children
+    }
+}
+
+// A code to type somewhere else, one box per digit; six are cut in two groups.
+export component Digits inherits Rectangle {
+    in property <[string]> digits;
+    width: 900px;
+    height: 172px;
+    for digit[i] in root.digits: Reveal {
+        x: i * 147px + (root.digits.length == 6 && i >= 3 ? 33px : 0px);
+        width: 132px;
+        height: 172px;
+        index: i;
+        Rectangle {
+            border-radius: Theme.radius-panel;
+            background: Theme.s1;
+            Label { width: parent.width; height: parent.height; horizontal-alignment: center; text: digit; font-size: Theme.digit; font-weight: 700; }
+        }
+    }
+}
+
+// One thing to do, led by a number or a picture.
+export component Todo inherits HorizontalLayout {
+    in property <string> mark;
+    in property <image> icon;
+    in property <string> text;
+    in property <string> hint;
+    spacing: 26px;
+    VerticalLayout {
+        alignment: start;
+        Rectangle {
+            width: 56px;
+            height: 56px;
+            border-radius: self.width / 2;
+            background: Theme.s2;
+            if root.mark != "": Label { width: parent.width; height: parent.height; horizontal-alignment: center; text: root.mark; font-weight: 700; }
+            if root.mark == "": Icon { size: 32px; source: root.icon; }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        Label { text: root.text; font-size: Theme.lead; font-weight: 600; wrap: word-wrap; }
+        if root.hint != "": Label { text: root.hint; font-size: Theme.small; color: Theme.mu; wrap: word-wrap; }
+    }
+}
+
+// The remote or keyboard being paired, or what the search says.
+export component Pairing inherits Rectangle {
+    in property <string> device;
+    in property <Note> note;
+    in property <string> code;
+    height: 116px;
+    border-radius: Theme.radius-panel;
+    background: Theme.s1;
+    visible: root.note != Note.none;
+    Label { x: 34px; y: 16px; width: parent.width - 68px; height: 40px; font-weight: 600; overflow: elide; text: root.device; }
+    StatusLine { x: 34px; y: root.device == "" ? 38px : 60px; width: parent.width - 68px; note: root.note; code: root.code; }
+}

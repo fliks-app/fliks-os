@@ -2,15 +2,16 @@
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Step {
-    /// Phone or remote.
-    Choose,
     Remote,
     Language,
+    /// Phone or remote.
+    Choose,
     Network,
     /// A server that exists, or this box.
     Place,
     Server,
     SignIn,
+    TvApps,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -25,20 +26,25 @@ pub struct Facts {
     pub host: bool,
     pub server: bool,
     pub signed_in: bool,
+    /// A TV whose apps were never offered was found.
+    pub tv: bool,
 }
 
 /// The step after `after`; `None` when everything is done.
 pub fn next(after: Option<Step>, facts: Facts) -> Option<Step> {
     use Step::*;
-    [Choose, Remote, Language, Network, Place, Server, SignIn].into_iter().filter(|&s| after.is_none_or(|a| s > a)).find(|s| match s {
-        Choose => facts.phone && !facts.signed_in,
-        Remote => !facts.control,
-        Language => !facts.language,
-        Network => !facts.online,
-        Place => facts.host && !facts.server,
-        Server => !facts.server,
-        SignIn => !facts.signed_in,
-    })
+    [Remote, Language, Choose, Network, Place, Server, SignIn, TvApps].into_iter().filter(|&s| after.is_none_or(|a| s > a)).find(
+        |s| match s {
+            Remote => !facts.control,
+            Language => !facts.language,
+            Choose => facts.phone && !facts.signed_in,
+            Network => !facts.online,
+            Place => facts.host && !facts.server,
+            Server => !facts.server,
+            SignIn => !facts.signed_in,
+            TvApps => facts.tv,
+        },
+    )
 }
 
 #[cfg(test)]
@@ -52,14 +58,15 @@ mod tests {
     #[test]
     fn satisfied_steps_are_skipped() {
         use Step::*;
-        assert_eq!(order(Facts { phone: true, ..Facts::default() }), [Choose, Remote, Language, Network, Server, SignIn]);
+        assert_eq!(order(Facts { phone: true, ..Facts::default() }), [Remote, Language, Choose, Network, Server, SignIn]);
         // A cable and a working remote: straight to the language.
         let wired = Facts { control: true, online: true, ..Facts::default() };
         assert_eq!(order(wired), [Language, Server, SignIn]);
         let host = Facts { host: true, ..wired };
         assert_eq!(order(host), [Language, Place, Server, SignIn]);
         assert_eq!(order(Facts { server: true, ..host }), [Language, SignIn]);
-        let done = Facts { phone: true, control: true, language: true, online: true, host: true, server: true, signed_in: true };
+        let done = Facts { phone: true, control: true, language: true, online: true, host: true, server: true, signed_in: true, tv: false };
         assert_eq!(order(done), []);
+        assert_eq!(order(Facts { tv: true, ..done }), [TvApps]);
     }
 }

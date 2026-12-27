@@ -1,8 +1,9 @@
-// A title, a few lines and the remote: pairing the first one, and setting up buttons.
+// A title, a few lines and the remote: getting a lost one back, and setting up buttons.
 import { Theme } from "../theme.slint";
 import { Label } from "../components/basics.slint";
 import { Button, ButtonRow } from "../components/button.slint";
-import { StatusLine, Note } from "../components/status.slint";
+import { Pairing, Todo } from "../components/setup.slint";
+import { Note } from "../components/status.slint";
 import { Remote, RemoteKey, KeyName } from "../components/remote.slint";
 
 export enum LearnPhase { waiting, recorded, already, ready, lost }
@@ -31,23 +32,6 @@ export global WelcomeData {
     in property <int> seconds;
 }
 
-component Numbered inherits HorizontalLayout {
-    in property <int> number;
-    in property <string> text;
-    spacing: 26px;
-    VerticalLayout {
-        alignment: center;
-        Rectangle {
-            width: 56px;
-            height: 56px;
-            border-radius: self.width / 2;
-            background: Theme.s2;
-            Label { width: parent.width; height: parent.height; horizontal-alignment: center; text: root.number; font-weight: 700; }
-        }
-    }
-    Label { text: root.text; font-size: Theme.code-text; wrap: word-wrap; horizontal-stretch: 1; }
-}
-
 component Line inherits Label {
     x: Theme.page-margin;
     width: 1300px;
@@ -56,17 +40,16 @@ component Line inherits Label {
 }
 
 export component WelcomePage inherits Rectangle {
-    Image { x: Theme.page-margin; y: 84px; width: 74px; height: 81px; source: @image-url("../fliks.png"); }
     Label {
         x: Theme.page-margin;
-        y: 236px;
+        y: 240px;
         width: 1040px;
         height: 180px;
-        vertical-alignment: bottom;
+        vertical-alignment: WelcomeData.learning ? bottom : top;
         font-size: Theme.title;
         font-weight: 700;
         wrap: word-wrap;
-        text: !WelcomeData.learning ? (WelcomeData.paired ? @tr("Press a button on your remote") : @tr("Connect your remote"))
+        text: !WelcomeData.learning ? (WelcomeData.paired ? @tr("Press a button on your remote") : @tr("Connect a remote"))
             : WelcomeData.phase == LearnPhase.ready ? @tr("Your remote is ready")
             : WelcomeData.phase == LearnPhase.lost ? @tr("Nothing was saved")
             : WelcomeData.phase == LearnPhase.already ? @tr("This button already does “{}”", KeyName.of(WelcomeData.key))
@@ -74,13 +57,23 @@ export component WelcomePage inherits Rectangle {
             : WelcomeData.round ? @tr("Press the “{}” button", KeyName.of(WelcomeData.key))
             : @tr("Press the button to use for “{}”", KeyName.of(WelcomeData.key));
     }
-    if !WelcomeData.learning && !WelcomeData.paired: Numbered {
-        x: Theme.page-margin; y: 452px; width: 1040px; height: 88px; number: 1;
-        text: @tr("Bring the remote close to the TV.");
-    }
-    if !WelcomeData.learning && !WelcomeData.paired: Numbered {
-        x: Theme.page-margin; y: 556px; width: 1040px; height: 88px; number: 2;
-        text: @tr("Hold its pairing button (often Home, 10 s).");
+    if !WelcomeData.learning: VerticalLayout {
+        x: Theme.page-margin;
+        y: WelcomeData.paired ? 440px : 380px;
+        width: 1100px;
+        height: self.preferred-height;
+        spacing: 32px;
+        if !WelcomeData.paired: Todo {
+            icon: @image-url("../icons/house.svg");
+            text: @tr("Hold Home for 10 seconds, near the TV");
+            hint: @tr("Or its pairing button");
+        }
+        Todo {
+            icon: @image-url("../icons/tv.svg");
+            text: WelcomeData.paired ? @tr("Remote reset? Press OK on the TV’s remote") : @tr("Or press OK on the TV’s remote");
+            hint: @tr("No effect? Turn on Anynet+, Simplink or Bravia Sync on the TV");
+        }
+        Pairing { width: 860px; device: WelcomeData.device; note: WelcomeData.note; code: WelcomeData.code; }
     }
     if WelcomeData.learning && WelcomeData.phase == LearnPhase.waiting && WelcomeData.round: Line {
         y: 468px;
@@ -125,34 +118,6 @@ export component WelcomePage inherits Rectangle {
         y: 668px;
         Button { text: @tr("Done"); focused: !WelcomeData.undo-focused; }
         if WelcomeData.phase == LearnPhase.recorded: Button { text: @tr("Undo"); focused: WelcomeData.undo-focused; }
-    }
-    Rectangle {
-        x: Theme.page-margin;
-        y: 668px;
-        width: 860px;
-        height: 116px;
-        border-radius: Theme.radius-panel;
-        background: Theme.s1;
-        visible: !WelcomeData.learning && WelcomeData.note != Note.none;
-        Label { x: 34px; y: 16px; width: parent.width - 68px; height: 40px; font-weight: 600; overflow: elide; text: WelcomeData.device; }
-        StatusLine {
-            x: 34px;
-            y: WelcomeData.device == "" ? 38px : 60px;
-            width: parent.width - 68px;
-            note: WelcomeData.note;
-            code: WelcomeData.code;
-        }
-    }
-    if !WelcomeData.learning: Label {
-        x: Theme.page-margin;
-        y: 812px;
-        width: 1040px;
-        height: 240px;
-        wrap: word-wrap;
-        vertical-alignment: top;
-        color: Theme.mu;
-        text: (WelcomeData.paired ? @tr("Remote reset? Press OK on the TV’s remote") : @tr("Or press OK on the TV’s remote"))
-            + "\n" + @tr("TV remote not answering? Turn on Anynet+, Simplink or Bravia Sync");
     }
     if !WelcomeData.learning && WelcomeData.seconds > 0: Label {
         x: Theme.page-margin;

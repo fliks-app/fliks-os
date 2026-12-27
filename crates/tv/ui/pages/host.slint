@@ -1,7 +1,8 @@
 // This box becomes a server: the wait, then how to create its first account.
 import { Theme } from "../theme.slint";
-import { Heading, Label } from "../components/basics.slint";
+import { Label } from "../components/basics.slint";
 import { Button } from "../components/button.slint";
+import { Setup } from "../components/setup.slint";
 import { Spinner } from "../components/spinner.slint";
 import { Title, TitleText } from "../components/sheet.slint";
 
@@ -16,70 +17,61 @@ export global HostData {
     in property <image> picture;
 }
 
-component Middle inherits Heading {
-    x: 0;
-    y: 330px;
-    width: 1920px;
-    height: 78px;
-    horizontal-alignment: center;
-    font-size: Theme.title;
-}
-
-component Note inherits Label {
-    x: 0;
-    y: 424px;
-    width: 1920px;
-    height: 48px;
-    horizontal-alignment: center;
-    color: Theme.mu;
-}
-
 export component HostPage inherits Rectangle {
+    private property <HostView> view: HostData.view;
     // The first start.
-    private property <bool> preparing: HostData.view == HostView.creating || HostData.view == HostView.writing;
-    private property <bool> waiting: root.preparing || HostData.view == HostView.downloading || HostData.view == HostView.installing || HostData.view == HostView.starting;
-    Image { x: Theme.page-margin; y: 84px; width: 74px; height: 81px; source: @image-url("../fliks.png"); }
-    if root.waiting: Middle {
-        text: HostData.view == HostView.downloading ? @tr("Downloading your server")
-            : HostData.view == HostView.installing ? @tr("Installing your server")
-            : root.preparing ? @tr("Preparing your server") : @tr("Starting your server");
+    private property <bool> preparing: view == HostView.creating || view == HostView.writing;
+    private property <bool> measured: view == HostView.downloading && HostData.percent > 0;
+    private property <bool> waiting: root.preparing || view == HostView.downloading || view == HostView.installing || view == HostView.starting;
+    private property <bool> open: view == HostView.ready || view == HostView.address;
+    setup := Setup {
+        title: view == HostView.downloading ? @tr("Downloading your server")
+            : view == HostView.installing ? @tr("Installing your server")
+            : root.preparing ? @tr("Preparing your server")
+            : view == HostView.starting ? @tr("Starting your server")
+            : view == HostView.failed ? @tr("Your server is not ready")
+            : view == HostView.ready ? @tr("Create your account") : @tr("Your server on the web");
+        text: root.preparing ? @tr("Several minutes on a slow card. You can leave this page.")
+            : view == HostView.installing || view == HostView.starting ? @tr("A few minutes")
+            : root.open ? @tr("With a phone or computer on the same network") : "";
     }
-    if root.waiting: Note {
-        text: HostData.view == HostView.downloading ? (HostData.percent > 0 ? @tr("{} %", HostData.percent) : "")
-            : HostData.view == HostView.creating ? @tr("Creating your library")
-            : HostData.view == HostView.writing ? @tr("Writing to the card") : @tr("A few minutes");
-    }
-    if root.preparing: Note { y: 700px; text: @tr("Several minutes on a slow card. You can leave this page."); }
-    if HostData.view == HostView.downloading && HostData.percent > 0: Rectangle {
-        x: 560px;
-        y: 540px;
-        width: 800px;
-        height: 12px;
-        border-radius: 6px;
-        background: Theme.s2;
-        Rectangle { x: 0; width: parent.width * HostData.percent / 100; height: parent.height; border-radius: 6px; background: Theme.pr; }
-    }
-    if root.waiting && !(HostData.view == HostView.downloading && HostData.percent > 0): Spinner { x: (parent.width - self.width) / 2; y: 530px; }
-    if HostData.view == HostView.failed: Rectangle {
-        Middle { text: @tr("Your server is not ready"); }
-        Note { color: Theme.error; text: TitleText.of(HostData.reason, ""); }
-        Button { x: (parent.width - self.width) / 2; y: 540px; text: @tr("Try again"); focused: true; }
-    }
-    if HostData.view == HostView.ready || HostData.view == HostView.address: Rectangle {
-        Heading { x: 96px; y: 236px; width: 1040px; height: 78px; font-size: Theme.title; text: HostData.view == HostView.ready ? @tr("Create your account") : @tr("Your server on the web"); }
-        Label { x: 96px; y: 372px; width: 1040px; height: 48px; font-size: Theme.code-text; text: @tr("Scan with your phone, or open in a browser:"); }
-        Label { x: 96px; y: 432px; width: 1040px; height: 64px; font-size: Theme.subtitle; font-weight: 700; text: HostData.address; }
-        if HostData.view == HostView.ready: Label { x: 96px; y: 566px; width: 1040px; height: 48px; font-size: Theme.code-text; text: @tr("Then enter this code:"); }
-        if HostData.view == HostView.ready: Label { x: 96px; y: 626px; width: 1040px; height: 130px; font-size: Theme.digit; font-weight: 700; letter-spacing: 16px; text: HostData.code; }
-        Label { x: 96px; y: 800px; width: 1040px; height: 48px; color: Theme.mu; text: @tr("On the same network as the box"); }
+    if root.waiting && !root.measured: Spinner { x: setup.side; y: setup.top; }
+    if root.preparing: Label { x: setup.side + 100px; y: setup.top; height: 64px; font-size: Theme.lead; text: view == HostView.creating ? @tr("Creating your library") : @tr("Writing to the card"); }
+    if root.measured: Rectangle {
+        Label { x: setup.side; y: setup.top; height: 64px; font-size: Theme.subtitle; font-weight: 700; text: @tr("{} %", HostData.percent); }
         Rectangle {
-            x: 1224px;
-            y: 236px;
-            width: 600px;
-            height: 600px;
-            border-radius: Theme.radius-panel;
-            background: white;
-            Image { x: 60px; y: 60px; width: 480px; height: 480px; source: HostData.picture; image-rendering: pixelated; }
+            x: setup.side;
+            y: setup.top + 84px;
+            width: setup.side-width;
+            height: 12px;
+            border-radius: 6px;
+            background: Theme.s2;
+            Rectangle { x: 0; width: parent.width * HostData.percent / 100; height: parent.height; border-radius: 6px; background: Theme.pr; }
         }
+    }
+    if view == HostView.failed: Rectangle {
+        Label { x: setup.side; y: setup.top; width: setup.side-width; height: 84px; wrap: word-wrap; font-size: Theme.lead; color: Theme.error; text: TitleText.of(HostData.reason, ""); }
+        Button { x: setup.side; y: setup.top + 110px; text: @tr("Try again"); focused: true; }
+    }
+    if root.open: VerticalLayout {
+        x: Theme.page-margin;
+        y: 480px;
+        width: 1040px;
+        height: self.preferred-height;
+        spacing: 12px;
+        Label { font-size: Theme.lead; text: @tr("Scan this picture, or open this address:"); }
+        Label { font-size: Theme.subtitle; font-weight: 700; text: HostData.address; }
+        if view == HostView.ready: Rectangle { height: 24px; }
+        if view == HostView.ready: Label { font-size: Theme.lead; text: @tr("Then enter this code:"); }
+        if view == HostView.ready: Label { font-size: Theme.digit; font-weight: 700; letter-spacing: 16px; text: HostData.code; }
+    }
+    if root.open: Rectangle {
+        x: 1224px;
+        y: setup.top;
+        width: 600px;
+        height: 600px;
+        border-radius: Theme.radius-panel;
+        background: white;
+        Image { x: 60px; y: 60px; width: 480px; height: 480px; source: HostData.picture; image-rendering: pixelated; }
     }
 }

@@ -62,6 +62,8 @@ pub struct Settings {
 pub struct TvApps {
     pub tv: Option<Tv>,
     pub shown: Vec<TvApp>,
+    /// The setup has offered them: it does so once.
+    pub offered: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -170,6 +172,8 @@ impl SubtitleStyle {
 pub struct Prefs {
     dir: PathBuf,
     product: String,
+    /// Whether the TV's menus are in French, once it says so.
+    tv_french: Option<bool>,
     pub settings: Settings,
 }
 
@@ -181,6 +185,11 @@ impl Settings {
     }
 }
 
+fn system_french() -> bool {
+    let set = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|v| !v.is_empty()));
+    set.is_some_and(|v| v.starts_with("fr"))
+}
+
 impl Prefs {
     pub fn moved(&mut self, old: &str, new: &str) {
         self.settings.moved(old, new);
@@ -188,7 +197,7 @@ impl Prefs {
 
     pub fn open(dir: PathBuf, product: &str) -> Self {
         let settings = load(&dir.join("settings.json"));
-        Self { dir, product: product.into(), settings }
+        Self { dir, product: product.into(), tv_french: None, settings }
     }
 
     pub fn name(&self) -> &str {
@@ -203,11 +212,14 @@ impl Prefs {
     pub fn french(&self) -> bool {
         match &self.settings.language {
             Some(language) => language == "fr",
-            None => ["LC_ALL", "LC_MESSAGES", "LANG"]
-                .iter()
-                .find_map(|v| std::env::var(v).ok().filter(|v| !v.is_empty()))
-                .is_some_and(|v| v.starts_with("fr")),
+            None => self.tv_french.unwrap_or_else(system_french),
         }
+    }
+
+    /// The TV's language, for the pages before the choice.
+    pub fn tv_speaks(&mut self, language: [u8; 3]) {
+        self.tv_french = Some(matches!(&language, b"fre" | b"fra"));
+        self.apply_language();
     }
 
     pub fn time_zone(&self) -> &str {
@@ -223,13 +235,7 @@ impl Prefs {
     pub fn apply_language(&self) {
         crate::draw::TWELVE_HOURS.store(!self.french(), std::sync::atomic::Ordering::Relaxed);
         // Only fails for a language that is not bundled.
-        let language = match self.french() {
-            true => "fr",
-            // `mul` says both, for the pages before the choice.
-            false if self.settings.language.is_none() => "mul",
-            false => "",
-        };
-        let _ = slint::select_bundled_translation(language);
+        let _ = slint::select_bundled_translation(if self.french() { "fr" } else { "" });
     }
 
     pub fn save(&self) -> io::Result<()> {

@@ -1,4 +1,4 @@
-//! Setting up from a phone.
+//! Setting up from a phone, and the first page: a remote, or that phone.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -117,6 +117,7 @@ pub struct PhonePage {
     /// The focused button, when there are two.
     at: usize,
     digits: Rc<VecModel<slint::SharedString>>,
+    check: Rc<VecModel<slint::SharedString>>,
     lines: Rc<VecModel<PhoneLine>>,
     timer: Timer,
     /// When the last screen appeared.
@@ -128,32 +129,27 @@ pub struct PhonePage {
     /// A remote is looked for while no phone is engaged: the box may have no other way out.
     remote: RemoteSearch,
     ticks: u32,
-    /// Opened from another page, which leaving goes back to.
-    again: bool,
-    /// The remote page was opened for a keyboard: once, so that Back stays here.
-    handed_over: bool,
+    /// The step it stands for: `Remote` also looks for one, as no control works yet.
+    step: FirstStep,
 }
 
 impl PhonePage {
-    pub fn new(cx: &mut Cx) -> Self {
+    pub fn new(step: FirstStep, cx: &mut Cx) -> Self {
         let shared = cx.phone.get_or_insert_with(|| Rc::new(worker(cx.sys.clone(), cx.client.clone())));
-        Self { worker: Some(shared.clone()), ..Self::of(blank()) }
-    }
-
-    pub fn again(self) -> Self {
-        Self { again: true, ..self }
+        Self { worker: Some(shared.clone()), ..Self::of(step, blank()) }
     }
 
     #[cfg(feature = "dev")]
     pub fn dev(which: &str) -> Self {
-        Self::of(sample(which))
+        Self::of(if which == "remote" { FirstStep::Remote } else { FirstStep::Choose }, sample(which))
     }
 
-    fn of(status: Status) -> Self {
+    fn of(step: FirstStep, status: Status) -> Self {
         Self {
             status,
             at: 0,
             digits: Rc::default(),
+            check: Rc::default(),
             lines: Rc::default(),
             timer: Timer::default(),
             done: None,
@@ -162,8 +158,7 @@ impl PhonePage {
             approvals: None,
             remote: RemoteSearch::default(),
             ticks: 0,
-            again: false,
-            handed_over: false,
+            step,
         }
     }
 
@@ -212,14 +207,14 @@ impl PhonePage {
             self.order(false);
         }
         self.remote.stop();
-        let back = self.again && self.status.step != Step::Done;
-        cx.cmds.push(if back { Cmd::Back } else { Cmd::Next(FirstStep::Choose) });
+        cx.cmds.push(if self.status.step == Step::Done { Cmd::Setup } else { Cmd::Next(self.step) });
     }
 
     fn view(&self) -> PhoneView {
         let failed = self.status.progress.iter().any(|p| matches!(p, Progress::Failed(_)));
         match self.status.step {
             Step::Waiting if self.can_restart() => PhoneView::Stopped,
+            Step::Waiting | Step::Stopped if self.step == FirstStep::Remote && !self.can_restart() => PhoneView::Remote,
             Step::Waiting if !failed => PhoneView::Waiting,
             Step::PairingCode(..) => PhoneView::Code,
             Step::Connected if !failed => PhoneView::Connected,
@@ -246,15 +241,15 @@ impl PhonePage {
         self.listen(cx);
         if self.worker.is_some() {
             self.ticks += 1;
-            if !matches!(self.view(), PhoneView::Waiting | PhoneView::Stopped) {
+            if !matches!(self.view(), PhoneView::Remote | PhoneView::Stopped) {
                 // The search would get in the phone's way.
                 self.remote.stop();
-            } else if !self.again && !self.handed_over && self.remote.keyboard_near {
-                // Only the remote page takes a new keyboard, and no button leads there yet.
-                self.handed_over = true;
-                return self.leave(cx);
-            } else if self.ticks % 4 == 1 {
+            } else if self.step == FirstStep::Remote && self.ticks % 4 == 1 {
                 self.remote.poll::<Self>(cx);
+            }
+            // The adapter of a box may come after the app.
+            if self.view() == PhoneView::Remote && self.status.step == Step::Stopped && self.ticks.is_multiple_of(40) {
+                self.order(true);
             }
         }
         if self.done.is_some_and(|at| may_leave(at.elapsed(), cx.signing_in)) {
@@ -268,8 +263,9 @@ impl Searches for PhonePage {
         &mut self.remote
     }
 
-    /// The page stays: its button now answers to that remote.
-    fn paired(&mut self, _cx: &mut Cx) {}
+    fn paired(&mut self, cx: &mut Cx) {
+        self.leave(cx);
+    }
 }
 
 impl Page for PhonePage {
@@ -278,7 +274,10 @@ impl Page for PhonePage {
     }
 
     fn load(&mut self, cx: &mut Cx) {
-        self.order(true);
+        // Signed in by a phone already: only a remote is missing.
+        if !cx.client.signed_in() {
+            self.order(true);
+        }
         cx.after(&self.timer, TimerMode::Repeated, Duration::from_millis(250), Self::tick);
     }
 
@@ -289,14 +288,14 @@ impl Page for PhonePage {
 
     fn input(&mut self, event: &Event, cx: &mut Cx) -> bool {
         // Only on the first start, and never over a phone that is setting up.
-        !self.again && matches!(self.status.step, Step::Waiting | Step::Stopped) && teach_unknown(event, cx)
+        self.step == FirstStep::Remote && matches!(self.status.step, Step::Waiting | Step::Stopped) && teach_unknown(event, cx)
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
         match key {
             Key::Back => {
-                // The worker outlives the page: the setup is stopped by hand.
-                if self.again {
+                // The worker outlives the page: the setup is stopped by hand. The first page has nothing to go back to.
+                if self.step != FirstStep::Remote {
                     self.order(false);
                 }
                 cx.cmds.push(Cmd::Back);
@@ -309,7 +308,7 @@ impl Page for PhonePage {
         }
     }
 
-    fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
+    fn render(&mut self, window: &AppWindow, _cx: &mut Cx) {
         let data = window.global::<PhoneData>();
         let status = &self.status;
         let code = match &status.step {
@@ -319,7 +318,9 @@ impl Page for PhonePage {
             }
             _ => "",
         };
-        sync(&self.digits, code.chars().map(|d| d.to_string().into()).collect());
+        let boxes = |code: &str| code.chars().map(|d| d.to_string().into()).collect();
+        sync(&self.digits, boxes(code));
+        sync(&self.check, boxes(&status.check.0));
         let lines = status.progress.iter().map(|p| match *p {
             Progress::Waiting => PhoneLine { running: false, done: false, fault: PhoneFault::None },
             Progress::Running => PhoneLine { running: true, done: false, fault: PhoneFault::None },
@@ -331,15 +332,16 @@ impl Page for PhonePage {
         data.set_digits(self.digits.clone().into());
         data.set_lines(self.lines.clone().into());
         data.set_name(status.name.as_str().into());
-        data.set_product(cx.sys.product().into());
-        data.set_check(status.check.0.as_str().into());
+        data.set_check(self.check.clone().into());
         data.set_wifi(status.wifi.as_deref().unwrap_or_default().into());
         data.set_ethernet(status.ethernet);
         data.set_approval(matches!(status.step, Step::Approval(_)));
         data.set_error(fault(status.error));
         data.set_remote(status.remote_allowed());
         data.set_restart(self.can_restart());
-        data.set_pair_hint(self.remote.wanted);
+        data.set_note(self.remote.note);
+        data.set_remote_name(self.remote.target.as_ref().map(|d| d.name.as_str()).unwrap_or_default().into());
+        data.set_passkey(self.remote.code.as_str().into());
         data.set_at(self.at as i32);
     }
 }

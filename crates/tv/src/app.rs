@@ -37,6 +37,7 @@ use fliks_system::storage::Storage;
 use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
 use volume::Volume;
 
+use crate::first_start::Step;
 use crate::home_copy;
 use crate::images::{Images, Spec};
 use crate::nav::{LastOk, Nav};
@@ -648,7 +649,7 @@ impl App {
     }
 
     /// `work` changes the account in use, once what it played is over: everything starts again.
-    fn change_account(&mut self, work: impl FnOnce(&Client) -> api::Result<()> + Send + 'static) {
+    fn change_account(&mut self, work: impl FnOnce(&Client) -> api::Result<()> + Send + 'static, then: fn(&mut App)) {
         self.adopt_choices();
         self.reset(Box::new(Blank));
         let (client, closing) = (self.cx.client.clone(), std::mem::take(&mut self.closing));
@@ -659,7 +660,7 @@ impl App {
                     if failed {
                         a.show_toast(Message::Failed);
                     }
-                    if a.cx.client.signed_in() { a.go_home() } else { a.go_sign_in() }
+                    if a.cx.client.signed_in() { then(a) } else { a.go_sign_in() }
                 });
             });
         });
@@ -669,7 +670,7 @@ impl App {
         if self.playing.is_some() {
             self.approval = Some(approval);
         } else {
-            self.change_account(|c| c.sign_in(approval));
+            self.change_account(|c| c.sign_in(approval), |a| a.advance(Some(Step::SignIn)));
         }
     }
 
@@ -704,12 +705,12 @@ impl App {
         if account.current {
             return self.section(Section::Home);
         }
-        self.change_account(move |c| c.switch_to(&account));
+        self.change_account(move |c| c.switch_to(&account), App::go_home);
     }
 
     fn sign_out(&mut self, account: Option<Account>) {
         let Some(account) = account.filter(|a| !a.current) else {
-            return self.change_account(|c| c.sign_out(None));
+            return self.change_account(|c| c.sign_out(None), App::go_home);
         };
         let client = self.cx.client.clone();
         std::thread::spawn(move || {
@@ -892,6 +893,7 @@ impl App {
                         }
                     }
                     Cmd::Next(step) => self.advance(Some(step)),
+                    Cmd::Setup => self.advance(None),
                     Cmd::Watch(account) => self.watch(account),
                     Cmd::Pair => {
                         // Above the accounts, so that Back leads to them.
@@ -905,7 +907,7 @@ impl App {
                         self.open(Box::new(CodePage::default()), Transition::Forward);
                     }
                     Cmd::PhoneSetup => {
-                        let page = PhonePage::new(&mut self.cx).again();
+                        let page = PhonePage::new(Step::Choose, &mut self.cx);
                         self.open(Box::new(page), Transition::Forward);
                     }
                     Cmd::Entered(text) => {
