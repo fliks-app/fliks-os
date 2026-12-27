@@ -6,8 +6,10 @@ import { Label } from "basics.slint";
 export global StandbyData {
     // Black; the display itself stays on.
     in property <bool> asleep;
-    // The screen saver: dimmed art and a clock, elsewhere every so often.
+    // The screen saver: dimmed art and a clock.
     in property <bool> saver;
+    // Between two pictures: all of it is faded out.
+    in property <bool> dark;
     in property <int> place;
     in property <image> art;
     // Of the film in `art`, empty without one.
@@ -19,10 +21,10 @@ export global StandbyData {
 export component SleepNotice inherits Rectangle {
     Rectangle {
         x: (parent.width - self.width) / 2;
-        y: StandbyData.warning ? 80px : 80px - Motion.shift;
+        y: 80px;
         opacity: StandbyData.warning ? 1 : 0;
         visible: self.opacity > 0;
-        animate y, opacity { duration: Motion.base; easing: Motion.enter; }
+        animate opacity { duration: Motion.base; easing: Motion.enter; }
         width: message.preferred-width + 80px;
         height: 72px;
         border-radius: self.height / 2;
@@ -37,32 +39,38 @@ export component SleepNotice inherits Rectangle {
     }
 }
 
+// Nothing moves while it is seen: what changes does so in the dark, between two slow fades.
 export component StandbyCover inherits Rectangle {
-    visible: StandbyData.asleep || StandbyData.saver;
-    background: black;
+    private property <duration> fade: 2s;
+    private property <bool> lit: StandbyData.saver && !StandbyData.dark;
+    private property <bool> right: StandbyData.place == 1 || StandbyData.place == 2;
+    private property <bool> low: StandbyData.place >= 2;
+    private property <float> cover: StandbyData.asleep || StandbyData.saver ? 1 : 0;
+    animate cover {
+        duration: StandbyData.asleep || Motion.still ? 0ms : StandbyData.saver ? root.fade : Motion.base;
+        easing: ease-in-out;
+    }
+    visible: self.cover > 0;
+    background: black.with-alpha(self.cover);
     clip: true;
     if StandbyData.saver: Image {
-        property <bool> right: StandbyData.place == 1 || StandbyData.place == 2;
-        property <bool> low: StandbyData.place >= 2;
-        x: right ? -parent.width / 10 : 0px;
-        y: low ? -parent.height / 10 : 0px;
+        x: root.right ? -parent.width / 10 : 0px;
+        y: root.low ? -parent.height / 10 : 0px;
         width: parent.width * 1.1;
         height: parent.height * 1.1;
         source: StandbyData.art;
-        image-fit: cover;
-        opacity: 0.3;
-        animate x, y { duration: 3s; easing: ease-in-out; }
+        image-fit: ImageFit.cover;
+        opacity: root.lit ? 0.3 : 0;
+        animate opacity { duration: root.fade; easing: ease-in-out; }
     }
-    // The clock and the film's title move together: nothing stays on the same pixels.
+    // The clock and the film's title change place together: nothing stays on the same pixels.
     if StandbyData.saver: Rectangle {
-        property <bool> right: StandbyData.place == 1 || StandbyData.place == 2;
-        property <bool> low: StandbyData.place >= 2;
-        x: right ? parent.width - self.width - Theme.page-margin : Theme.page-margin;
-        y: low ? parent.height - self.height - 140px : 160px;
+        x: root.right ? parent.width - self.width - Theme.page-margin : Theme.page-margin;
+        y: root.low ? parent.height - self.height - 140px : 160px;
         width: 640px;
         height: 180px;
-        opacity: 0.6;
-        animate x, y { duration: 3s; easing: ease-in-out; }
+        opacity: root.lit ? 0.6 : 0;
+        animate opacity { duration: root.fade; easing: ease-in-out; }
         Label {
             width: parent.width;
             height: 130px;

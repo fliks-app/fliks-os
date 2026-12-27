@@ -14,7 +14,7 @@ use fliks_system::input::Action;
 use fliks_system::remotes::DeviceId;
 use fliks_system::updates::State;
 use serde::{Deserialize, Serialize};
-use slint::{ComponentHandle, Timer, TimerMode};
+use slint::{ComponentHandle, Image, Timer, TimerMode};
 
 use super::{APP, App, Transition, with};
 use crate::images::{Fit, Spec};
@@ -40,10 +40,12 @@ impl Default for Power {
     }
 }
 
-/// The saver's art and clock go elsewhere this often.
-const MOVE: Duration = Duration::from_secs(30);
-/// And shows the next film this often.
+/// The saver shows the next film, and its clock elsewhere, this often.
 const PICTURE: Duration = Duration::from_secs(60);
+/// What it shows fades out this long before; `StandbyCover` has the same.
+const FADE: Duration = Duration::from_secs(2);
+/// It stays dark this long at most for a picture on its way.
+const PATIENCE: Duration = Duration::from_secs(10);
 const UNSEEN: &str = "/api/media/recently-added?mode=file&limit=50&excludeWatched=true";
 pub(crate) const SLEEP: u16 = 142;
 
@@ -67,10 +69,12 @@ pub struct Standby {
     /// The TV does not take the volume buttons.
     refused: bool,
     place: i32,
-    moved: Instant,
-    /// Films not seen, which the saver goes through, and since when this one is up.
+    /// Films not seen, which the saver goes through.
     films: Vec<Media>,
     turn: usize,
+    /// The saver is dark, or fades to it: what it shows only changes then.
+    dark: bool,
+    /// Since when it is dark, or shows this film.
     turned: Instant,
     /// The one whose picture is on screen.
     on_screen: Option<Media>,
@@ -93,7 +97,8 @@ impl Standby {
         // Kept from before: an app that crashes in a loop must still look idle.
         let _ = OpenOptions::new().write(true).create_new(true).open(&idle_file);
         let (asleep, by_tv, saver, warned, waking, refused, place) = (false, false, false, None, None, false, 0);
-        let (played, busy, told, moved, turned) = (now, now, now, now, now);
+        let dark = true;
+        let (played, busy, told, turned) = (now, now, now, now);
         let (films, turn, on_screen) = (Vec::new(), 0, None);
         let (cec, _timer) = (cec, timer);
         Self {
@@ -109,9 +114,9 @@ impl Standby {
             waking,
             refused,
             place,
-            moved,
             films,
             turn,
+            dark,
             turned,
             on_screen,
             _timer,
@@ -272,24 +277,65 @@ impl App {
                 standby.saver = false;
                 return true;
             }
-            let next = !standby.films.is_empty() && now.saturating_duration_since(standby.turned) >= PICTURE;
-            if next {
-                (standby.turn, standby.turned) = (standby.turn + 1, now);
-            }
-            if now.saturating_duration_since(standby.moved) < MOVE {
-                return next;
-            }
-            (standby.place, standby.moved) = ((standby.place + 1) % 4, now);
-            return true;
+            return self.turn_saver(now);
         }
         let idle = now.saturating_duration_since(standby.busy);
         standby.saver = covers && saver_due(self.cx.prefs.settings.power.saver, film, idle);
-        standby.moved = now;
         let started = standby.saver;
         if started {
+            (standby.dark, standby.turned) = (true, now);
             self.ask_films();
         }
         started
+    }
+
+    /// Out, then the next film with the clock elsewhere, then in. True when something changed.
+    fn turn_saver(&mut self, now: Instant) -> bool {
+        let since = now.saturating_duration_since(self.standby.turned);
+        if !self.standby.dark {
+            if since < PICTURE {
+                return false;
+            }
+            (self.standby.dark, self.standby.turned) = (true, now);
+            self.standby.turn += 1;
+            // Asked for now, to be there once it is dark.
+            self.saver_art();
+            return true;
+        }
+        if since < FADE {
+            return false;
+        }
+        let art = self.saver_art();
+        if art.is_none() && !self.standby.films.is_empty() && since < PATIENCE {
+            return false;
+        }
+        self.show_art(art);
+        let standby = &mut self.standby;
+        (standby.dark, standby.turned, standby.place) = (false, now, (standby.place + 1) % 4);
+        true
+    }
+
+    /// The film whose turn it is, once its picture is there.
+    fn saver_art(&mut self) -> Option<(Image, Media)> {
+        let films = &self.standby.films;
+        let film = films.get(self.standby.turn % films.len().max(1))?.clone();
+        let (width, height) = self.cx.size();
+        let spec = Spec::new(film.fanart_url.as_deref()?, 1280, (1280.0 * height / width).round() as u32, Fit::Cover(0));
+        Some((self.cx.images.get(spec)?, film))
+    }
+
+    fn show_art(&mut self, art: Option<(Image, Media)>) {
+        let Some(window) = self.cx.window.upgrade() else { return };
+        let data = window.global::<StandbyData>();
+        if let Some((image, film)) = art {
+            data.set_art(image);
+            data.set_title(film.title.as_str().into());
+            self.standby.on_screen = Some(film);
+        } else if self.standby.on_screen.is_none() {
+            // No film, or its picture did not come: the page's own.
+            data.set_title(Default::default());
+            data.set_art(self.backdrop.spec.clone().and_then(|spec| self.cx.images.get(spec)).unwrap_or_default());
+        }
     }
 
     /// Not on a board that decodes as little as it can, nor over a film left paused: OK would leave it.
@@ -302,7 +348,10 @@ impl App {
         std::thread::spawn(move || {
             let films = unseen(&client);
             let _ = slint::invoke_from_event_loop(move || {
-                with(|a| (a.standby.films, a.standby.turned) = (films, Instant::now()));
+                with(|a| {
+                    a.standby.films = films;
+                    a.saver_art();
+                });
             });
         });
     }
@@ -347,6 +396,7 @@ impl App {
     #[cfg(feature = "dev")]
     pub fn pretend_idle(&mut self) {
         self.idle(self.standby.busy.max(self.standby.played) + Duration::from_secs(7_199));
+        self.standby.turned = Instant::now();
     }
 
     /// Screen off and nothing plays on; what was there stays.
@@ -592,25 +642,8 @@ impl App {
         data.set_asleep(self.standby.asleep);
         data.set_saver(self.standby.saver);
         data.set_place(self.standby.place);
+        data.set_dark(self.standby.dark);
         data.set_warning(self.standby.warned.is_some());
-        if self.standby.saver {
-            let films = &self.standby.films;
-            let film = films.get(self.standby.turn % films.len().max(1)).cloned();
-            let (width, height) = self.cx.size();
-            let spec = film.as_ref().and_then(|film| film.fanart_url.as_deref());
-            let spec = spec.map(|url| Spec::new(url, 1280, (1280.0 * height / width).round() as u32, Fit::Cover(0)));
-            if let Some(image) = spec.and_then(|spec| self.cx.images.get(spec)) {
-                data.set_art(image);
-                data.set_title(film.as_ref().map(|film| film.title.as_str()).unwrap_or_default().into());
-                self.standby.on_screen = film;
-            } else if self.standby.on_screen.is_none() {
-                // No film, or its picture not there yet: the page's own.
-                data.set_title(Default::default());
-                if let Some(image) = self.backdrop.spec.clone().and_then(|spec| self.cx.images.get(spec)) {
-                    data.set_art(image);
-                }
-            }
-        }
         if self.standby.asleep || self.standby.saver || self.standby.warned.is_some() {
             // The cover is drawn by the UI, which the box stops drawing over a video.
             self.video.overlay(true);
