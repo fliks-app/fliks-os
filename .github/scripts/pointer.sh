@@ -3,8 +3,9 @@
 # server-vX.Y.Z is the box's own server, with its channels beside those of the system.
 # The site is the gh-pages branch; only the manifest and its signature move.
 set -eu
-channel=$1 tag=$2 model=rpi version=${2#v}
-case $tag in server-v*) model=server-arm64 version=${tag#server-v} ;; esac
+channel=$1 tag=$2 files=rpi version=${2#v}
+# One server file for each kind of processor.
+case $tag in server-v*) files='server-*' version=${tag#server-v} ;; esac
 die() { echo "pointer: $*" >&2; exit 1; }
 case $channel in beta | stable) ;; *) die "channel: beta or stable" ;; esac
 echo "$tag" | grep -qxE '(server-)?v[0-9]+\.[0-9]+\.[0-9]+' || die "not a release tag: '$tag'"
@@ -14,11 +15,14 @@ t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 
 [ "$(gh release view "$tag" --json isDraft --jq .isDraft)" = false ] || die "$tag is not published"
-gh release download "$tag" -D "$t" -p "$model.manifest" -p "$model.manifest.sig"
-signed() { openssl dgst -sha256 -verify "$keys/$1" -signature "$t/$model.manifest.sig" "$t/$model.manifest" >/dev/null 2>&1; }
-signed update.pub || signed update-spare.pub || die "bad signature on $tag"
-grep -qx "version=$version" "$t/$model.manifest" || die "the manifest of $tag names another version"
-grep -qx "model=$model" "$t/$model.manifest" || die "the manifest of $tag is for something else"
+mkdir "$t/new"
+gh release download "$tag" -D "$t/new" -p "$files.manifest" -p "$files.manifest.sig"
+signed() { openssl dgst -sha256 -verify "$keys/$1" -signature "$m.sig" "$m" >/dev/null 2>&1; }
+for m in "$t/new"/*.manifest; do
+	signed update.pub || signed update-spare.pub || die "bad signature on $tag"
+	grep -qx "version=$version" "$m" || die "the manifest of $tag names another version"
+	grep -qx "model=$(basename "$m" .manifest)" "$m" || die "the manifest of $tag is for something else"
+done
 
 [ -n "${PAGES_REMOTE:-}" ] || gh auth setup-git
 if git ls-remote --exit-code "$remote" refs/heads/gh-pages >/dev/null 2>&1; then
@@ -37,11 +41,16 @@ if [ -n "$now" ] && [ "$tag" != "v$now" ] && [ "${FLIKS_REMOVED:-}" != "v$now" ]
 		gh api "repos/{owner}/{repo}/contents/os/keys/$key?ref=v$now" -H 'Accept: application/vnd.github.raw' >"$keys/$key" || rm "$keys/$key"
 	done
 	[ -n "$(ls "$keys")" ] || die "cannot read the keys of v$now. Only if that release is gone for good: FLIKS_REMOVED=v$now"
-	signed update.pub || signed update-spare.pub || die "boxes on v$now would refuse $tag: see the key rotation in os/README.md"
+	for m in "$t/new"/*.manifest; do
+		signed update.pub || signed update-spare.pub || die "boxes on v$now would refuse $tag: see the key rotation in os/README.md"
+	done
 fi
-mkdir -p "$site/v1/$model/$channel"
-cp "$t/$model.manifest" "$site/v1/$model/$channel/manifest"
-cp "$t/$model.manifest.sig" "$site/v1/$model/$channel/manifest.sig"
+for m in "$t/new"/*.manifest; do
+	to=$site/v1/$(basename "$m" .manifest)/$channel
+	mkdir -p "$to"
+	cp "$m" "$to/manifest"
+	cp "$m.sig" "$to/manifest.sig"
+done
 echo fliksos-ota-manifest.fliks.media > "$site/CNAME"
 touch "$site/.nojekyll"
 git -C "$site" add -A

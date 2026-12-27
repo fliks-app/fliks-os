@@ -243,9 +243,9 @@ Neither sees the box's files, its bus or the app's folder. Port 4848 is the only
 home. They are killed before the app when memory runs out, and start again by themselves.
 
 It has its own updates, signed with the same keys: `make-update.sh` on a folder with `server.squashfs`,
-`fliks-device` (`model=server-arm64`) and `release` gives a bundle with `kind=server`, and `min_os`
+`fliks-device` (`model=server-arm64`, or `server-x86_64` for a PC) and `release` gives a bundle with `kind=server`, and `min_os`
 (`FLIKS_MIN_OS`) names the oldest system it runs on. `fliks-fetch server` brings it like a system, from
-`v1/server-arm64/<channel>/`, once there is a server or when the app asks for the first one.
+`v1/<model>/<channel>/`, once there is a server or when the app asks for the first one.
 
 - `/data/fliks/server/`: `check`, `now`, `retry` as in `/data/fliks/update/`, and `bundle.tar` last.
   The channel and `off` are those of the system.
@@ -262,6 +262,7 @@ kept as `restore.failed.dump` if it cannot be put back.
 The server counts films, live TV and recordings. Subsonic and Audiobookshelf apps are not seen: they read their files without a session.
 
 The `Server` workflow makes one from a Fliks release: `server-vX.Y.Z`, on `beta`. `Stable` moves it on.
+The release holds one file per processor; the one for PCs is only made from a system release that has the PC image.
 It signs, so it starts from a system release that holds this workflow, never from `main`:
 
 ```sh
@@ -369,7 +370,7 @@ Both take an image, `rpi` by default.
   stops in the update check.
 - `FLIKS_SERVER_FILE=server.squashfs os/tests/qemu.sh rpi hosting`: the box's own server, a real one: first
   start, open ports, what it can read, killed, off and on, updated, and back from a version that changed its
-  database before it failed. Half an hour. Needs squashfs-tools.
+  database before it failed. Half an hour. Needs squashfs-tools. `x86 hosting` does it on the PC image's own kernel.
 - `os/tests/server-update.sh`: the same installer with a scripted server.
 - `os/tests/qemu.sh rpi own-disk`, `own-disk-first`: an SD card and its twin on USB; update, erase and
   a damaged `/data` stay on the card.

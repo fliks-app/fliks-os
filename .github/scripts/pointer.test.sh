@@ -19,7 +19,8 @@ cat > "$t/bin/gh" <<'GH'
 if [ "$1" = api ]; then path=${2%\?ref=*}; exec cat "$RELEASES/${2##*ref=}/keys/${path##*/}"; fi
 dir=$RELEASES/$3
 if [ "$2" = view ]; then [ -e "$dir/draft" ] && echo true || echo false; exit 0; fi
-cp "$dir/$7" "$dir/$9" "$5/"
+# A pattern may name several files.
+cp $dir/$7 $dir/$9 "$5/"
 GH
 chmod +x "$t/bin/gh"
 
@@ -52,6 +53,12 @@ ok "bad tag refused" '! point beta main >/dev/null'
 release server-v7.9.0 update server-arm64
 point beta server-v7.9.0 >/dev/null
 ok "a server has its own channel" '[ "$(at beta server-arm64)" = 7.9.0 ] && [ "$(at beta)" = 1.1.0 ]'
+release server-v7.9.0 update server-x86_64
+point beta server-v7.9.0 >/dev/null
+ok "one for PCs beside it" '[ "$(at beta server-x86_64)" = 7.9.0 ] && [ "$(at beta server-arm64)" = 7.9.0 ]'
+release server-v7.9.3 update server-arm64
+release server-v7.9.3 other server-x86_64
+ok "one bad signature: none moves" '! point beta server-v7.9.3 >/dev/null && [ "$(at beta server-arm64)" = 7.9.0 ]'
 release server-v7.9.1 update server-arm64
 sed -i s/server-arm64/rpi/ "$t/releases/server-v7.9.1/server-arm64.manifest"
 openssl dgst -sha256 -sign "$t/update.key" -out "$t/releases/server-v7.9.1/server-arm64.manifest.sig" "$t/releases/server-v7.9.1/server-arm64.manifest"
