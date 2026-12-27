@@ -8,6 +8,7 @@ export global StandbyData {
     in property <bool> asleep;
     // The screen saver: dimmed art and a clock.
     in property <bool> saver;
+    in property <bool> clock: true;
     // The clock fades out, to come back at another place.
     in property <bool> clock-out;
     in property <int> place;
@@ -41,11 +42,10 @@ export component SleepNotice inherits Rectangle {
 
 // Nothing moves while it is seen: the clock changes place between two fades, the picture is replaced.
 export component StandbyCover inherits Rectangle {
-    private property <duration> fade: 2s;
     private property <bool> right: StandbyData.place == 1 || StandbyData.place == 2;
     private property <bool> low: StandbyData.place >= 2;
     private property <float> cover: StandbyData.saver ? 1 : 0;
-    animate cover { duration: Motion.still ? 0ms : StandbyData.saver ? root.fade : Motion.base; easing: ease-in-out; }
+    animate cover { duration: Motion.still ? 0ms : StandbyData.saver ? 2s : Motion.base; easing: ease-in-out; }
     visible: StandbyData.asleep || self.cover > 0;
     background: black.with-alpha(self.cover);
     clip: true;
@@ -58,13 +58,13 @@ export component StandbyCover inherits Rectangle {
     }
     if root.cover > 0: Rectangle {
         private property <float> shown: StandbyData.clock-out ? 0 : 1;
-        animate shown { duration: root.fade; easing: ease-in-out; }
+        animate shown { duration: 500ms; easing: ease-in-out; }
         x: root.right ? parent.width - self.width - Theme.page-margin : Theme.page-margin;
         y: root.low ? parent.height - self.height - 140px : 160px;
         width: 640px;
         height: 180px;
         opacity: 0.6 * self.shown * root.cover;
-        Label {
+        if StandbyData.clock: Label {
             width: parent.width;
             height: 130px;
             horizontal-alignment: center;

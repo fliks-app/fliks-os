@@ -26,6 +26,9 @@ use crate::{Failure, Message, Screen, StandbyData};
 pub struct Power {
     /// Minutes before the screen saver; 0 for never.
     pub saver: u32,
+    /// Nothing behind the clock of the saver, in place of a picture.
+    pub saver_black: bool,
+    pub saver_clock: bool,
     /// Minutes without a button or a playback before the box sleeps; 0 for never.
     pub sleep_idle: u32,
     pub pause_with_tv: bool,
@@ -36,14 +39,23 @@ pub struct Power {
 
 impl Default for Power {
     fn default() -> Self {
-        Self { saver: 5, sleep_idle: 120, pause_with_tv: true, wake_tv: true, home_takes_tv: true, tv_volume: true }
+        Self {
+            saver: 5,
+            saver_black: false,
+            saver_clock: true,
+            sleep_idle: 120,
+            pause_with_tv: true,
+            wake_tv: true,
+            home_takes_tv: true,
+            tv_volume: true,
+        }
     }
 }
 
 /// The saver shows the next film this often.
 const PICTURE: Duration = Duration::from_secs(60);
 /// Its clock takes this long to fade; `StandbyCover` has the same.
-const FADE: Duration = Duration::from_secs(2);
+const FADE: Duration = Duration::from_millis(500);
 /// How long a picture on its way is waited for.
 const PATIENCE: Duration = Duration::from_secs(10);
 const UNSEEN: &str = "/api/media/recently-added?mode=file&limit=50&excludeWatched=true";
@@ -347,15 +359,16 @@ impl App {
             self.standby.on_screen = Some(film);
         } else if self.standby.on_screen.is_none() {
             // No film, or its picture did not come: the page's own.
+            let page = self.backdrop.spec.clone().filter(|_| !self.cx.prefs.settings.power.saver_black);
             data.set_title(Default::default());
-            data.set_art(self.backdrop.spec.clone().and_then(|spec| self.cx.images.get(spec)).unwrap_or_default());
+            data.set_art(page.and_then(|spec| self.cx.images.get(spec)).unwrap_or_default());
         }
     }
 
     /// Not on a board that decodes as little as it can, nor over a film left paused: OK would leave it.
     fn ask_films(&mut self) {
         (self.standby.films, self.standby.on_screen) = (None, None);
-        if self.cx.sys.abilities().calm || self.playing.is_some() {
+        if self.cx.prefs.settings.power.saver_black || self.cx.sys.abilities().calm || self.playing.is_some() {
             self.standby.films = Some(Vec::new());
             return;
         }
@@ -657,6 +670,7 @@ impl App {
         data.set_asleep(self.standby.asleep);
         data.set_saver(self.standby.saver && self.standby.lit);
         data.set_place(self.standby.place);
+        data.set_clock(self.cx.prefs.settings.power.saver_clock);
         data.set_clock_out(self.standby.clock_out.is_some());
         data.set_warning(self.standby.warned.is_some());
         if self.standby.asleep || self.standby.saver || self.standby.warned.is_some() {

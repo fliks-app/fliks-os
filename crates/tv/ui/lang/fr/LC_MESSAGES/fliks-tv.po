@@ -939,6 +939,12 @@ msgstr "stéréo"
 msgid "Screen saver"
 msgstr "Écran de veille"
 
+msgid "Screen saver background"
+msgstr "Fond de l’écran de veille"
+
+msgid "Time on the screen saver"
+msgstr "Heure sur l’écran de veille"
+
 msgid "Sleep now"
 msgstr "Mettre en veille"
 
