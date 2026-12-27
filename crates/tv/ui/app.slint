@@ -103,9 +103,10 @@ export component AppWindow inherits Window {
         width: frame.width;
         height: frame.height;
     }
+    // The film has the whole screen, and so do its controls.
     PlayerPage {
-        width: frame.width;
-        height: frame.height;
+        width: root.width;
+        height: root.height;
     }
     Dialog { }
     Toast {

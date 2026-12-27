@@ -462,6 +462,8 @@ component Stats inherits Rectangle {
 }
 
 export component PlayerPage inherits Rectangle {
+    // What goes with the controls keeps its distance to the bottom of the screen.
+    private property <length> foot: root.height - 1080px;
     Fading {
         x: Theme.page-margin;
         y: 60px;
@@ -474,7 +476,7 @@ export component PlayerPage inherits Rectangle {
     Fading {
         // Not over the subtitle being sized or delayed.
         up: PlayerData.shown && StageState.player && PlayerData.menu != 10;
-        Controls { }
+        Controls { y: root.foot; height: 1080px; }
     }
     Fading {
         x: root.width - Theme.page-margin - self.width;
@@ -490,7 +492,7 @@ export component PlayerPage inherits Rectangle {
     // Skip the intro
     Fading {
         x: root.width - Theme.page-margin - self.width;
-        y: PlayerData.shown ? 720px : 920px;
+        y: root.foot + (PlayerData.shown ? 720px : 920px);
         width: skip.width;
         height: 76px;
         animate y { duration: Motion.base; easing: Motion.enter; }
@@ -507,7 +509,7 @@ export component PlayerPage inherits Rectangle {
         property <string> episode: self.film ? PlayerData.next-title
             : @tr("S{} E{}", PlayerData.next-season, PlayerData.next-episode) + (PlayerData.next-title == "" ? "" : " · " + PlayerData.next-title);
         x: root.width - Theme.page-margin - self.width;
-        y: PlayerData.shown ? 560px : 780px;
+        y: root.foot + (PlayerData.shown ? 560px : 780px);
         width: 640px;
         height: 220px;
         animate y { duration: Motion.base; easing: Motion.enter; }
@@ -550,7 +552,7 @@ export component PlayerPage inherits Rectangle {
     // A lower quality after stalls
     Fading {
         x: root.width - Theme.page-margin - self.width;
-        y: PlayerData.shown ? 560px : 780px;
+        y: root.foot + (PlayerData.shown ? 560px : 780px);
         width: 640px;
         height: 220px;
         animate y { duration: Motion.base; easing: Motion.enter; }
@@ -595,7 +597,7 @@ export component PlayerPage inherits Rectangle {
         Rectangle { background: Theme.scrim; }
         Rectangle {
             x: (parent.width - self.width) / 2;
-            y: 330px;
+            y: (parent.height - self.height) / 2;
             width: 1100px;
             height: 420px;
             border-radius: Theme.radius-field;
