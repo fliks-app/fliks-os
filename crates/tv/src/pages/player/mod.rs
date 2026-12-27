@@ -6,7 +6,6 @@ mod freeze;
 mod hold;
 mod preview;
 mod queue;
-mod replay;
 mod stalls;
 mod stats;
 mod view;
@@ -35,7 +34,6 @@ use controls::{Action, Context, Controls, Menu, Watching, seek_step};
 use freeze::Freeze;
 use preview::Sheet;
 pub use queue::{Queue, Queued};
-use replay::replay_after;
 use stalls::Stalls;
 
 /// What to play: a film, or an episode of a series.
@@ -104,7 +102,6 @@ pub struct Habits {
     skip_credits: bool,
     next_episode: bool,
     still_watching: bool,
-    replay_subtitles: bool,
 }
 
 pub struct Session {
@@ -135,8 +132,6 @@ pub struct Session {
     ticked: Instant,
     /// When the viewer paused, until they move or play.
     paused_at: Option<Instant>,
-    /// The subtitles shown for a jump back: where they go off, and the track.
-    replay: Option<(f64, usize)>,
     pub timer: Timer,
     pub picture_since: Option<Instant>,
     /// The pages' pictures are dropped.
@@ -211,7 +206,6 @@ impl Session {
             position: Position::default(),
             ticked: Instant::now(),
             paused_at: None,
-            replay: None,
             timer: Timer::default(),
             picture_since: None,
             released: false,
@@ -306,7 +300,6 @@ impl Session {
             skip_credits: habits.skip_credits,
             next_episode: habits.next_episode,
             still_watching: habits.still_watching,
-            replay_subtitles: habits.replay_subtitles,
         };
         let playback = Playback::start(client, caps, request);
         playback.set_rate(SPEEDS[self.speed]);
@@ -421,8 +414,7 @@ impl Session {
                     self.position.seconds = video.position().seconds;
                     eprintln!("player: loadfile {} ms", self.since.elapsed().as_millis());
                     (self.reopening, self.reconnecting) = (false, false);
-                    // A new load shows the chosen subtitles already.
-                    (self.replay, self.kept) = (None, kept);
+                    self.kept = kept;
                     if refused {
                         self.quality = None;
                     }
@@ -466,9 +458,6 @@ impl Session {
         }
         self.asked = None;
         self.position = video.position();
-        if !video.seeking() && self.replay.is_some_and(|(end, _)| self.position.seconds >= end) {
-            self.end_replay(video);
-        }
         let away = self.reconnecting || self.reopening || self.playback.as_ref().is_some_and(Playback::unanswered);
         if away || video.seeking() || self.position.paused {
             self.stalls.disturbed(now);
@@ -525,55 +514,17 @@ impl Session {
             return Some(self.chain(next));
         }
         if let Some(Action::Seek(to)) = self.controls.tick(now, self.position.paused) {
-            self.viewer_seek(video, to);
+            self.seek(video, to);
         }
         None
     }
 
-    /// A jump the viewer asks for, on the remote or a phone.
-    fn viewer_seek(&mut self, video: &mut dyn Player, to: f64) {
-        self.start_replay(video, to);
-        self.seek(video, to);
-    }
-
-    fn seek_chapter(&mut self, video: &mut dyn Player, at: f64) {
-        self.start_replay(video, at);
-        self.seek_exact(video, at);
-    }
-
-    /// A short jump back shows the subtitles of what is seen again: before it, or its first lines are missed.
-    fn start_replay(&mut self, video: &mut dyn Player, to: f64) {
-        let may_show = self.habits.replay_subtitles && self.picture_since.is_some();
-        let until = self.replay.map(|r| r.0);
-        if let Some(end) = replay_after(until, self.position.seconds, to, may_show) {
-            let track = self.replay.map(|r| r.1).or_else(|| self.playback.as_ref()?.show_replay(video));
-            self.replay = track.map(|track| (end, track));
-        }
-    }
-
-    fn end_replay(&mut self, video: &mut dyn Player) {
-        if self.replay.take().is_some()
-            && let Some(playback) = &self.playback
-        {
-            playback.end_replay(video);
-        }
-    }
-
-    /// Any jump that is no short step back ends the replay.
-    fn leaves_replay(&mut self, video: &mut dyn Player, to: f64) {
-        if replay_after(self.replay.map(|r| r.0), self.position.seconds, to, false).is_none() {
-            self.end_replay(video);
-        }
-    }
-
     fn seek(&mut self, video: &mut dyn Player, to: f64) {
-        self.leaves_replay(video, to);
         video.seek(to);
         self.sought(to);
     }
 
     fn seek_exact(&mut self, video: &mut dyn Player, to: f64) {
-        self.leaves_replay(video, to);
         video.seek_exact(to);
         self.sought(to);
     }
@@ -685,7 +636,7 @@ impl Session {
             Action::Toggle => {
                 self.set_paused(video, !self.position.paused);
             }
-            Action::Seek(to) => self.viewer_seek(video, to),
+            Action::Seek(to) => self.seek(video, to),
             Action::SkipIntro => {
                 if let Some(intro) = self.playback.as_ref()?.info().markers.intro {
                     self.seek_exact(video, intro.end_seconds);
@@ -741,7 +692,7 @@ impl Session {
             }
             Action::Choose(Menu::Chapters, row) => {
                 let at = self.playback.as_ref()?.info().chapters.get(row)?.start_seconds;
-                self.seek_chapter(video, at);
+                self.seek_exact(video, at);
             }
             Action::Choose(Menu::Versions, row) => {
                 let info = self.playback.as_ref()?.info();
@@ -802,8 +753,7 @@ impl Session {
     pub fn follow_delay(&mut self, client: &Client, memory: &Memory, video: &Video) {
         let Some(info) = self.playback.as_ref().map(Playback::info) else { return };
         let picks = memory.get(&key(client, self.target.media));
-        let shown = self.replay.map(|r| r.1).or(info.subtitle_index);
-        if let Some(seconds) = newly_kept(&mut self.delay, info, shown, &picks) {
+        if let Some(seconds) = newly_kept(&mut self.delay, info, &picks) {
             video.set_subtitle_delay(seconds);
         }
     }
@@ -845,7 +795,7 @@ impl Session {
         let (menu, row) = match action {
             remote::Action::Next => return self.next().map(|n| Some(Leave::Next(n))).ok_or("no_next"),
             remote::Action::Seek(to) => {
-                self.viewer_seek(video, within_title(to, self.context().duration));
+                self.seek(video, within_title(to, self.context().duration));
                 return Ok(None);
             }
             remote::Action::Play | remote::Action::Pause | remote::Action::Toggle => {
@@ -890,7 +840,6 @@ impl Session {
                 let index = picked(playback.info(), row)?;
                 let value = remembered_subtitle(index.and_then(|i| playback.info().subtitles.get(i)));
                 playback.select_subtitle(index);
-                self.replay = None;
                 memory.change(&title, |p| p.subtitle = Some(value))
             }
             Menu::Quality => {
@@ -975,8 +924,8 @@ fn track(info: &Info, index: Option<usize>) -> Option<String> {
 }
 
 /// The seconds to tell the player when the track on screen wants another delay than `told`.
-fn newly_kept(told: &mut i32, info: &Info, shown: Option<usize>, picks: &Picks) -> Option<f64> {
-    let delay = track(info, shown).map_or(0, |t| picks.delay(&t));
+fn newly_kept(told: &mut i32, info: &Info, picks: &Picks) -> Option<f64> {
+    let delay = track(info, info.subtitle_index).map_or(0, |t| picks.delay(&t));
     (delay != std::mem::replace(told, delay)).then(|| f64::from(delay) / 10.0)
 }
 
@@ -1085,12 +1034,10 @@ mod tests {
         memory.change("s#1", |p| p.set_delay(track(&episode(9), Some(0)).unwrap(), 7)).unwrap();
         let picks = Memory::open(file.clone()).get("s#1");
         let mut told = Session::new(1, Target { media: 1, episode: None }).delay;
-        assert_eq!(newly_kept(&mut told, &episode(9), Some(0), &picks), Some(0.7));
-        assert_eq!(newly_kept(&mut told, &episode(9), Some(0), &picks), None, "told once");
-        assert_eq!(newly_kept(&mut told, &episode(11), Some(0), &picks), Some(0.0));
-        assert_eq!(newly_kept(&mut told, &Info::default(), None, &picks), None, "subtitles off");
-        let off = Info { subtitle_index: None, ..episode(9) };
-        assert_eq!(newly_kept(&mut told, &off, Some(0), &picks), Some(0.7), "a replay has its track's delay");
+        assert_eq!(newly_kept(&mut told, &episode(9), &picks), Some(0.7));
+        assert_eq!(newly_kept(&mut told, &episode(9), &picks), None, "told once");
+        assert_eq!(newly_kept(&mut told, &episode(11), &picks), Some(0.0));
+        assert_eq!(newly_kept(&mut told, &Info::default(), &picks), None, "subtitles off");
         std::fs::remove_file(file).unwrap();
     }
 
