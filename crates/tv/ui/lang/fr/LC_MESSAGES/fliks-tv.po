@@ -1082,9 +1082,6 @@ msgstr "Température"
 msgid "Power supply too weak"
 msgstr "Alimentation trop faible"
 
-msgid "Time"
-msgstr "Heure"
-
 msgid "Updates"
 msgstr "Mises à jour"
 

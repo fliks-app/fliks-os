@@ -12,8 +12,7 @@ use crate::{Board, Head, Note, Row, RowIcon, RowKind, Title};
 
 #[derive(Clone, PartialEq)]
 enum Item {
-    /// Its place in [`LANGUAGES`].
-    Language(usize),
+    Language,
     Zone,
     Name,
     Fan,
@@ -33,6 +32,7 @@ enum Item {
 enum Choosing {
     #[default]
     Nothing,
+    Language,
     Region(Vec<String>),
     City(Vec<String>),
     Fan(Vec<u8>),
@@ -52,8 +52,7 @@ pub struct System {
 
 fn items(update: &Update, fan: bool) -> Vec<Item> {
     use Item::*;
-    let mut all: Vec<Item> = (0..LANGUAGES.len()).map(Language).collect();
-    all.extend([Zone, Name]);
+    let mut all = vec![Language, Zone, Name];
     if fan {
         all.push(Fan);
     }
@@ -110,6 +109,10 @@ fn said(update: &Update, plays: bool) -> (Title, String) {
     (title, String::new())
 }
 
+fn languages(french: bool) -> Vec<Row> {
+    LANGUAGES.map(|(code, name)| Row { text: name.into(), check: (code == "fr") == french, ..row() }).into()
+}
+
 /// No fan first, then every pin.
 fn fans(pins: &[u8], current: Option<u8>) -> Vec<Row> {
     let none = Row { title: Title::NoFan, check: current.is_none(), ..row() };
@@ -136,13 +139,9 @@ fn named(names: &[String], current: &str) -> Vec<Row> {
 
 impl System {
     fn row(&self, item: &Item, cx: &Cx) -> Row {
-        let french = cx.prefs.french();
         let plain = |title| Row { title, ..row() };
         match item {
-            Item::Language(language) => {
-                let (code, name) = LANGUAGES[*language];
-                Row { icon: RowIcon::Language, text: name.into(), check: (code == "fr") == french, ..row() }
-            }
+            Item::Language => choice(Title::Language, &languages(cx.prefs.french())),
             Item::Zone => Row { title: Title::TimeZone, value_text: cx.prefs.time_zone().replace('_', " ").into(), chevron: true, ..row() },
             Item::Name => Row { icon: RowIcon::Name, title: Title::DeviceName, detail: cx.prefs.name().into(), chevron: true, ..row() },
             Item::Fan => choice(Title::Fan, &fans(&self.pins, self.fan)),
@@ -183,10 +182,8 @@ impl Pane for System {
         let Some(item) = self.cursor.current().cloned() else { return true };
         let updates = cx.sys.updates();
         let done = match item {
-            Item::Language(language) => {
-                cx.prefs.settings.language = Some(LANGUAGES[language].0.into());
-                cx.prefs.apply_language();
-                cx.save_prefs();
+            Item::Language => {
+                self.open(Choosing::Language, Title::Language, languages(cx.prefs.french()), cx);
                 Ok(())
             }
             Item::Zone => {
@@ -247,8 +244,6 @@ impl Pane for System {
         let mut focus = None;
         for item in items(&self.update, !self.pins.is_empty()) {
             let head = match item {
-                Item::Language(0) => Some(Head::Language),
-                Item::Zone => Some(Head::Time),
                 Item::Name => Some(Head::Device),
                 Item::CheckNow => Some(Head::Updates),
                 Item::About => Some(Head::Help),
@@ -271,6 +266,12 @@ impl Pane for System {
 
     fn chosen(&mut self, index: usize, cx: &mut Cx) {
         match std::mem::take(&mut self.choosing) {
+            Choosing::Language => {
+                let Some((code, _)) = LANGUAGES.get(index) else { return };
+                cx.prefs.settings.language = Some((*code).into());
+                cx.prefs.apply_language();
+                cx.save_prefs();
+            }
             Choosing::Region(regions) => {
                 let Some(chosen) = regions.get(index) else { return };
                 let cities: Vec<String> = clock::zones().into_iter().filter(|z| region(z) == chosen).collect();

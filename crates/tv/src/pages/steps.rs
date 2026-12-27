@@ -12,7 +12,7 @@ use crate::cursor::Cursor;
 use crate::first_start::Step;
 use crate::prefs::LANGUAGES;
 use crate::sheet::{Sheet, row};
-use crate::{AppWindow, Btn, Note, Row, RowIcon, Screen, Title};
+use crate::{AppWindow, Btn, Note, Row, Screen, Title};
 
 #[derive(Default)]
 pub struct LanguagePage {
@@ -51,7 +51,7 @@ impl Page for LanguagePage {
         if !self.moved {
             self.cursor.focus(if cx.prefs.french() { &"fr" } else { &"en" });
         }
-        let rows = LANGUAGES.map(|(_, name)| Row { icon: RowIcon::Language, text: name.into(), ..row() });
+        let rows = LANGUAGES.map(|(_, name)| Row { text: name.into(), ..row() });
         let mut sheet = Sheet::new(ListView::SETUP);
         let focus = LANGUAGES.iter().position(|(code, _)| self.cursor.current() == Some(code));
         sheet.list(rows.into(), focus, 2, &mut 0.0);
