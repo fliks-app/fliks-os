@@ -60,8 +60,8 @@ export struct Row {
     value: Title, value-text: string, switch: bool, on: bool, stepper: bool,
     // Names the row in place of a title.
     key: RemoteKey,
-    // Cut from it where the list goes on.
-    above: length, below: length,
+    // Where its list starts and ends: nothing of it shows outside. `to` is 0 for a row of no list.
+    from: length, to: length,
 }
 
 export enum Btn { none, connect, forget, rename, cancel, other-network, advanced, sign-out, done, search-again, continue, apply, reset-buttons, undo, standby, restart, yes, no, disconnect-tv, add-network }
@@ -311,7 +311,7 @@ export global RowHint {
             : title == Title.pause-with-tv ? @tr("And when it switches to another input")
             : title == Title.home-takes-tv ? @tr("When the TV shows another input")
             : title == Title.tv-volume ? @tr("With the volume buttons of the remote")
-            : title == Title.tv-apps ? @tr("Netflix, YouTube… on LG TVs and Samsung TVs from 2023")
+            : title == Title.tv-apps ? @tr("Launch the apps installed on your TV from FliksOS")
             : title == Title.fan ? @tr("Select the pin used by the fan")
             : title == Title.automatic-updates ? @tr("Installed once the box has not been used for 2 h")
             : title == Title.channel ? @tr("Less tested versions, sometimes with faults")
@@ -533,18 +533,19 @@ export component Sheet inherits Rectangle {
     in property <color> ground: Theme.bg;
     for row in root.rows: line := Rectangle {
         private property <length> top: row.y;
-        private property <length> above: row.above;
-        private property <length> below: row.below;
         private property <bool> fades: row.kind == RowKind.fade-above || row.kind == RowKind.fade-below;
         private property <length> body: row.kind == RowKind.header ? 36px : self.fades ? 64px : 104px;
+        // From where the row is now: a fast scroll does not outrun them.
+        private property <length> above: row.to > 0 ? clamp(row.from - self.top, 0px, self.body) : 0px;
+        private property <length> below: row.to > 0 ? clamp(self.top + self.body - row.to, 0px, self.body) : 0px;
         x: row.x;
         y: self.top + self.above;
         width: row.w;
         height: max(0px, self.body - self.above - self.below);
         clip: self.above + self.below > 0;
         opacity: row.shown ? 1 : 0;
-        visible: self.opacity > 0;
-        animate top, above, below, opacity { duration: Motion.base; easing: Motion.enter; }
+        visible: self.opacity > 0 && self.height > 0;
+        animate top, opacity { duration: Motion.base; easing: Motion.enter; }
         if !line.fades: RowView {
             x: 0;
             y: -line.above;

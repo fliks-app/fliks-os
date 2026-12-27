@@ -69,5 +69,5 @@ export component ListPage inherits Rectangle {
     }
     if ListData.board != Board.none: BoardView { x: 1000px; y: 124px; board: ListData.board; pin: ListData.pin; }
     if ListData.waiting: Spinner { x: ListData.setup ? 924px : (parent.width - self.width) / 2; y: ListData.setup ? 240px : 504px; }
-    if !ListData.setup: StatusLine { x: 368px; y: ListData.empty ? 480px : 980px; width: 1184px; horizontal-alignment: center; note: ListData.note; code: ListData.code; }
+    if !ListData.setup: StatusLine { x: 368px; y: ListData.empty ? 480px : 980px; width: 1184px; height: ListData.empty ? self.preferred-height : 40px; horizontal-alignment: center; note: ListData.note; code: ListData.code; }
 }

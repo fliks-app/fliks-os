@@ -69,7 +69,6 @@ impl Sheet {
 
     /// Whatever the offset, the list is cut and faded at the same two places, where its first and last rows stop.
     fn scroll(&mut self, rows: Vec<Row>, focus: Option<usize>, room: f32, offset: &mut f32) {
-        let body = |row: &Row| if row.kind == RowKind::Header { 36.0 } else { BODY };
         let mut total = 0.0;
         let mut tops = Vec::with_capacity(rows.len());
         for row in &rows {
@@ -89,12 +88,9 @@ impl Sheet {
         *offset = offset.min(end - height).max(0.0);
         let (top, width) = (self.y, self.width);
         for (i, row) in rows.into_iter().enumerate() {
-            let (at, body) = (tops[i] - *offset, body(&row));
-            let (above, below) = ((-at).clamp(0.0, body), (at + body - height).clamp(0.0, body));
             let kind = if matches!(row.kind, RowKind::Header | RowKind::Plain) { row.kind } else { RowKind::Item };
-            let shown = above < body && below < body;
-            let row = Row { kind, focused: focus == Some(i), shown, above, below, ..row };
-            self.place(row, 0.0, top + at, width);
+            let row = Row { kind, focused: focus == Some(i), shown: true, from: top, to: top + height, ..row };
+            self.place(row, 0.0, top + tops[i] - *offset, width);
         }
         if end > height {
             let fade = |kind, shown| Row { kind, shown, ..row() };
@@ -155,7 +151,8 @@ mod tests {
                     let (first, on, last) = (&all[0], &all[focus], &all[all.len() - 1]);
                     assert!(fades[0].shown || first.y == 0.0, "the first row stops where the list fades");
                     assert!(fades[1].shown || last.y + BODY == bottom, "and so does the last");
-                    assert!(on.above == 0.0 && on.below == 0.0, "the focused row is whole");
+                    assert!(on.y >= on.from && on.y + BODY <= on.to, "the focused row is whole");
+                    assert!(all.iter().all(|r| (r.from, r.to) == (0.0, bottom)));
                     assert!(!fades[0].shown || on.y >= FADE, "and clear of the fade above");
                     assert!(!fades[1].shown || on.y + BODY <= bottom - FADE, "and of the one below");
                 }
@@ -174,6 +171,6 @@ mod tests {
     fn a_list_that_fits_is_whole() {
         let mut sheet = Sheet::new(100.0);
         sheet.list(vec![row(), row(), row()], Some(2), 3, &mut 0.0);
-        assert!(sheet.rows.len() == 3 && sheet.rows.iter().all(|r| r.shown && r.above == 0.0 && r.below == 0.0));
+        assert!(sheet.rows.len() == 3 && sheet.rows.iter().all(|r| r.y >= r.from && r.y + BODY <= r.to));
     }
 }

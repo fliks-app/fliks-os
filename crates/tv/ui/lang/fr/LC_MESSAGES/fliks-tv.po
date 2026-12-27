@@ -1659,8 +1659,8 @@ msgstr "La TV ne répond pas"
 msgid "This TV can't open its apps from Fliks"
 msgstr "Cette TV ne peut pas ouvrir ses applications depuis Fliks"
 
-msgid "No LG or Samsung TV found. It must be on the same network"
-msgstr "Aucune TV LG ou Samsung trouvée. Elle doit être sur le même réseau"
+msgid "No TV found to import apps from.\nOnly some LG and Samsung models are supported."
+msgstr "Aucune télévision permettant d’importer des applications trouvée.\nSeuls certains modèles LG et Samsung sont compatibles."
 
 msgid "Opening on the TV…"
 msgstr "Ouverture sur la TV…"
@@ -2058,8 +2058,8 @@ msgstr "Quand la TV affiche une autre source"
 msgid "With the volume buttons of the remote"
 msgstr "Avec les touches de volume de la télécommande"
 
-msgid "Netflix, YouTube… on LG TVs and Samsung TVs from 2023"
-msgstr "Netflix, YouTube… sur les TV LG et Samsung (à partir de 2023)"
+msgid "Launch the apps installed on your TV from FliksOS"
+msgstr "Lancer les applications installées sur votre TV depuis FliksOS"
 
 msgid "Install the Fliks server on this box"
 msgstr "Installer le serveur Fliks sur cette box"

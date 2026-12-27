@@ -75,7 +75,7 @@ export component StatusLine inherits Label {
         : note == Note.refused-on-tv ? @tr("Not accepted on the TV")
         : note == Note.tv-away ? @tr("The TV is not answering")
         : note == Note.tv-unsupported ? @tr("This TV can't open its apps from Fliks")
-        : note == Note.no-tv ? @tr("No LG or Samsung TV found. It must be on the same network")
+        : note == Note.no-tv ? @tr("No TV found to import apps from.\nOnly some LG and Samsung models are supported.")
         : note == Note.pair-headset ? @tr("Put the headset in pairing mode")
         : "";
 }
