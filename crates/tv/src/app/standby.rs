@@ -17,7 +17,7 @@ use fliks_system::updates::State;
 use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, Image, Timer, TimerMode};
 
-use super::{APP, App, Transition, with};
+use super::{APP, App, with};
 use crate::images::{Fit, Spec};
 use crate::system::System;
 use crate::{Failure, Message, Screen, StandbyData};
@@ -94,8 +94,8 @@ pub struct Standby {
     /// The clock has gone elsewhere under this film, and since when it fades out to do so.
     moved: bool,
     clock_out: Option<Instant>,
-    /// The one whose picture is on screen.
-    on_screen: Option<Media>,
+    /// A film's picture is on screen.
+    pictured: bool,
     _timer: Timer,
 }
 
@@ -117,7 +117,7 @@ impl Standby {
         let (asleep, by_tv, saver, warned, waking, refused, place) = (false, false, false, None, None, false, (chance(), chance()));
         let (lit, moved, clock_out) = (false, false, None);
         let (played, busy, told, turned) = (now, now, now, now);
-        let (films, turn, on_screen) = (None, 0, None);
+        let (films, turn, pictured) = (None, 0, false);
         let (cec, _timer) = (cec, timer);
         Self {
             cec,
@@ -138,7 +138,7 @@ impl Standby {
             turned,
             moved,
             clock_out,
-            on_screen,
+            pictured,
             _timer,
         }
     }
@@ -227,11 +227,6 @@ fn never_wakes(headset: bool, code: u16) -> bool {
 /// An asleep box sends no order: the TV may show something else by now.
 fn turns_tv_off(was_asleep: bool, wake_tv: bool) -> bool {
     wake_tv && !was_asleep
-}
-
-/// OK on the saver opens its film, unless it was pressed to call the sleep off.
-fn opens(ok_on_saver: bool, sleep_notice: bool) -> bool {
-    ok_on_saver && !sleep_notice
 }
 
 /// The films of `list` the saver can show.
@@ -323,8 +318,6 @@ impl App {
         let standby = &mut self.standby;
         (standby.saver, standby.lit, standby.turned, standby.clock_out) = (true, false, now, None);
         self.ask_films();
-        // At once when there is no picture to wait for.
-        self.turn_saver(now);
     }
 
     /// The next film, and the clock elsewhere half-way between two of them. True when something changed.
@@ -376,8 +369,8 @@ impl App {
         if let Some((image, film)) = art {
             data.set_art(image);
             data.set_title(film.title.as_str().into());
-            self.standby.on_screen = Some(film);
-        } else if self.standby.on_screen.is_none() {
+            self.standby.pictured = true;
+        } else if !self.standby.pictured {
             // No film, or its picture did not come: the page's own.
             let page = self.backdrop.spec.clone().filter(|_| !self.cx.prefs.settings.power.saver_black);
             data.set_title(Default::default());
@@ -385,9 +378,9 @@ impl App {
         }
     }
 
-    /// Not on a board that decodes as little as it can, nor over a film left paused: OK would leave it.
+    /// Not on a board that decodes as little as it can, nor over a film left paused: its own stays.
     fn ask_films(&mut self) {
-        (self.standby.films, self.standby.on_screen) = (None, None);
+        (self.standby.films, self.standby.pictured) = (None, false);
         if self.cx.prefs.settings.power.saver_black || self.cx.sys.abilities().calm || self.playing.is_some() {
             self.standby.films = Some(Vec::new());
             return;
@@ -398,7 +391,6 @@ impl App {
             let _ = slint::invoke_from_event_loop(move || {
                 with(|a| {
                     a.standby.films = Some(films);
-                    a.saver_art();
                 });
             });
         });
@@ -528,21 +520,14 @@ impl App {
         true
     }
 
-    /// `wake` by a key: OK on the saver also opens the film it shows.
+    /// `wake` by a key, which does nothing else.
     pub(super) fn wake_on(&mut self, key: Option<Key>) -> bool {
-        let asked = self.standby.saver && key == Some(Key::Ok) && self.confirm.is_none();
-        let shown = opens(asked, self.standby.warned.is_some());
-        let film = self.standby.on_screen.clone().filter(|_| shown);
         // The second OK of a double press would press what was under the saver, its notice or the dark screen.
         if key == Some(Key::Ok) && (self.standby.saver || self.standby.warned.is_some() || self.standby.asleep) {
             let screen = (self.nav.top().map(|e| e.id), self.playing.is_some(), true);
             self.last_ok.doubles(Key::Ok, screen, Instant::now());
         }
-        let woke = self.wake();
-        if let Some(film) = film {
-            self.open(crate::pages::title(film), Transition::Forward);
-        }
-        woke
+        self.wake()
     }
 
     /// The one way out of standby, whoever ends it.
@@ -685,6 +670,10 @@ impl App {
     }
 
     pub(super) fn render_standby(&mut self) {
+        // The first picture shows as it arrives, not at the next tick.
+        if self.standby.saver && !self.standby.lit {
+            self.turn_saver(Instant::now());
+        }
         let Some(window) = self.cx.window.upgrade() else { return };
         let data = window.global::<StandbyData>();
         data.set_asleep(self.standby.asleep);
@@ -803,12 +792,6 @@ mod tests {
     fn a_tv_going_off_leaves_music_on_another_output() {
         assert!(is_tv(None) && is_tv(Some(Kind::Tv)));
         assert!(!is_tv(Some(Kind::Headset)) && !is_tv(Some(Kind::Usb)));
-    }
-
-    #[test]
-    fn an_ok_that_calls_the_sleep_off_opens_nothing() {
-        assert!(opens(true, false));
-        assert!(!opens(true, true) && !opens(false, false));
     }
 
     #[test]
