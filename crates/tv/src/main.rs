@@ -5,6 +5,8 @@ mod draw;
 mod first_start;
 mod home_copy;
 mod images;
+#[cfg(test)]
+mod layers;
 mod nav;
 mod notes;
 mod pages;
@@ -134,5 +136,16 @@ mod tests {
         used(&ui, &mut texts);
         texts.retain(|entry| !french.contains(entry.as_str()));
         assert!(texts.is_empty(), "no French for {texts:?}");
+    }
+
+    /// By hand, a list hides its rows by where they go, and a fast scroll draws them over the rest.
+    #[test]
+    fn only_scroll_moves_a_list() {
+        let ui = Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+        for path in ["components", "pages"].iter().flat_map(|dir| std::fs::read_dir(ui.join(dir)).unwrap()).map(|e| e.unwrap().path()) {
+            let file = std::fs::read_to_string(&path).unwrap();
+            let moved = |line: &&str| line.trim().starts_with("y:") && ["scroll", "raised", "first"].iter().any(|word| line.contains(word));
+            assert_eq!(file.lines().find(moved), None, "{}: use Scroll", path.display());
+        }
     }
 }

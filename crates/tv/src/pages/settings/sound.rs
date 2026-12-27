@@ -1,16 +1,18 @@
 use fliks_core::focus::Key;
 use fliks_system::audio::{Channels, Kind, Output};
+use fliks_system::bluetooth;
 
-use super::Pane;
+use super::{Pane, run};
 use crate::cursor::Cursor;
 use crate::pages::{AddPage, ChoicePage, Cmd, Cx, choice as choice_row};
 use crate::sheet::{Sheet, row};
-use crate::{Head, Note, Row, RowIcon, Title};
+use crate::{Note, Row, RowIcon, Title};
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 enum Item {
-    Output(String),
+    Output,
     AddHeadset,
+    TvVolume,
     Channels,
     Passthrough,
     Night,
@@ -22,24 +24,37 @@ enum Item {
 pub struct Sound {
     cursor: Cursor<Item>,
     offset: f32,
-    settings_offset: f32,
+    busy: bool,
+    no_bluetooth: bool,
+    /// The row whose choice page is open, and the outputs it lists: they may come and go meanwhile.
+    open: Option<Item>,
+    listed: Vec<String>,
 }
 
-/// The rows under the outputs.
-fn settings(cx: &Cx) -> Vec<Item> {
-    let passthrough = cx.sound.passes_through().then_some(Item::Passthrough);
-    let rest = [Item::Night, Item::Voices, Item::Level];
-    [Item::AddHeadset, Item::Channels].into_iter().chain(passthrough).chain(rest).collect()
+fn items(outputs: usize, headset: bool, cec: bool, passthrough: bool) -> Vec<Item> {
+    let all = [
+        (Item::Output, outputs > 1),
+        (Item::AddHeadset, headset),
+        (Item::TvVolume, cec),
+        (Item::Channels, true),
+        (Item::Passthrough, passthrough),
+        (Item::Night, true),
+        (Item::Voices, true),
+        (Item::Level, true),
+    ];
+    all.into_iter().filter(|i| i.1).map(|i| i.0).collect()
 }
 
 fn setting_row(item: &Item, cx: &Cx) -> Row {
     let choice = &cx.prefs.settings.sound;
     let switch = |title, on| Row { title, switch: true, on, ..row() };
     match item {
+        Item::TvVolume => switch(Title::TvVolume, cx.prefs.settings.power.tv_volume),
         Item::Passthrough => switch(Title::Passthrough, choice.passthrough),
         Item::Night => switch(Title::Night, choice.night),
         Item::Voices => switch(Title::Voices, choice.voices),
         Item::Level => switch(Title::Level, choice.level),
+        Item::Output => choice_row(Title::Output, &outputs(cx)),
         Item::AddHeadset => Row { icon: RowIcon::Headphones, title: Title::ConnectHeadset, chevron: true, ..row() },
         _ => choice_row(Title::Speakers, &options(cx)),
     }
@@ -60,6 +75,11 @@ fn options(cx: &Cx) -> Vec<Row> {
     layouts(cx).into_iter().map(|(_, row)| row).collect()
 }
 
+fn outputs(cx: &Cx) -> Vec<Row> {
+    let used = cx.sound.current().map(|o| o.id.as_str());
+    cx.sound.outputs().iter().map(|o| output_row(o, used == Some(o.id.as_str()))).collect()
+}
+
 fn output_row(output: &Output, current: bool) -> Row {
     let (icon, title) = match output.kind {
         Kind::Tv => (RowIcon::Screen, Title::TvScreen),
@@ -72,8 +92,13 @@ fn output_row(output: &Output, current: bool) -> Row {
 impl Sound {
     /// Outputs come and go, and so does what each one offers.
     fn follow(&mut self, cx: &Cx) {
-        let outputs = cx.sound.outputs().iter().map(|o| Item::Output(o.id.clone()));
-        self.cursor.set(outputs.chain(settings(cx)).collect(), Vec::new());
+        let items = items(cx.sound.outputs().len(), !self.no_bluetooth, cx.sys.has_cec(), cx.sound.passes_through());
+        self.cursor.set(items, Vec::new());
+    }
+
+    fn choose(&mut self, item: Item, title: Title, rows: Vec<Row>, cx: &mut Cx) {
+        self.open = Some(item);
+        cx.cmds.push(Cmd::Open(Box::new(ChoicePage::new(title, rows))));
     }
 
     fn changed(cx: &mut Cx) {
@@ -85,6 +110,15 @@ impl Sound {
 impl Pane for Sound {
     fn refresh(&mut self, _tick: u32, cx: &mut Cx) {
         self.follow(cx);
+        if std::mem::replace(&mut self.busy, true) {
+            return;
+        }
+        let sys = cx.sys.clone();
+        run(
+            cx,
+            move || bluetooth::missing(&sys.bluetooth()),
+            |pane: &mut Self, _, missing| (pane.busy, pane.no_bluetooth) = (false, missing),
+        );
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) -> bool {
@@ -93,13 +127,17 @@ impl Pane for Sound {
             return self.cursor.press(key);
         }
         let choice = &mut cx.prefs.settings.sound;
-        match self.cursor.current().cloned() {
+        match self.cursor.current().copied() {
             Some(Item::AddHeadset) => cx.cmds.push(Cmd::Open(Box::new(AddPage::headset()))),
-            Some(Item::Output(id)) => {
-                cx.sound.pick(&id, choice);
-                Self::changed(cx);
+            Some(Item::Output) => {
+                self.listed = cx.sound.outputs().iter().map(|o| o.id.clone()).collect();
+                self.choose(Item::Output, Title::Output, outputs(cx), cx);
             }
-            Some(Item::Channels) => cx.cmds.push(Cmd::Open(Box::new(ChoicePage::new(Title::Speakers, options(cx))))),
+            Some(Item::Channels) => self.choose(Item::Channels, Title::Speakers, options(cx), cx),
+            Some(Item::TvVolume) => {
+                cx.prefs.settings.power.tv_volume ^= true;
+                cx.save_prefs();
+            }
             Some(Item::Passthrough) => {
                 choice.passthrough ^= true;
                 Self::changed(cx);
@@ -124,24 +162,37 @@ impl Pane for Sound {
     fn draw(&mut self, sheet: &mut Sheet, focused: bool, cx: &mut Cx) -> Note {
         self.follow(cx);
         let current = self.cursor.current().filter(|_| focused);
-        sheet.header(Head::Output);
-        let used = cx.sound.current().map(|o| o.id.as_str());
-        let outputs = cx.sound.outputs();
-        let rows = outputs.iter().map(|o| output_row(o, used == Some(o.id.as_str()))).collect();
-        let focus = outputs.iter().position(|o| current == Some(&Item::Output(o.id.clone())));
-        sheet.list(rows, focus, 2, &mut self.offset);
-        sheet.gap();
-        let settings = settings(cx);
-        let rows = settings.iter().map(|item| setting_row(item, cx)).collect();
-        let focus = settings.iter().position(|item| current == Some(item));
-        sheet.list(rows, focus, 5, &mut self.settings_offset);
+        let items = self.cursor.list();
+        let rows = items.iter().map(|item| setting_row(item, cx)).collect();
+        let focus = items.iter().position(|item| current == Some(item));
+        sheet.fill(rows, focus, super::TOP, &mut self.offset);
         Note::None
     }
 
     fn chosen(&mut self, index: usize, cx: &mut Cx) {
-        if let Some(&(layout, _)) = layouts(cx).get(index) {
-            cx.prefs.settings.sound.channels = layout;
-            Self::changed(cx);
+        let choice = &mut cx.prefs.settings.sound;
+        match self.open {
+            Some(Item::Output) => {
+                let Some(id) = self.listed.get(index) else { return };
+                cx.sound.pick(id, choice);
+            }
+            _ => {
+                let Some(&(layout, _)) = layouts(cx).get(index) else { return };
+                cx.prefs.settings.sound.channels = layout;
+            }
         }
+        Self::changed(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_is_there_only_when_it_can_do_something() {
+        use Item::*;
+        assert!(items(1, false, false, false) == [Channels, Night, Voices, Level], "one output is no choice");
+        assert!(items(2, true, true, true) == [Output, AddHeadset, TvVolume, Channels, Passthrough, Night, Voices, Level]);
     }
 }

@@ -6,10 +6,11 @@ import { Cover, CoverKind, CoverRow } from "../components/covers.slint";
 import { Meta } from "../components/meta.slint";
 import { Hero } from "../components/hero.slint";
 import { Spinner } from "../components/spinner.slint";
+import { Scroll } from "../components/scroll.slint";
 import { Reveal } from "../components/reveal.slint";
 
 export enum ArtistGroup { popular, albums, singles, compilations, others }
-export struct ArtistRow { group: ArtistGroup, covers: [Cover], scroll: length, y: length, dim: bool, gone: bool }
+export struct ArtistRow { group: ArtistGroup, covers: [Cover], scroll: length, y: length, dim: bool }
 
 export global ArtistData {
     in property <bool> loaded;
@@ -20,25 +21,28 @@ export global ArtistData {
     in property <int> busy: -1;
     // Focus is in the rows: the page moves up by this much.
     in property <length> raised;
+    // Where the row in focus stops.
+    in property <length> high;
     in property <[ArtistRow]> rows;
 }
 
 // The name on the left, the picture on the right, what they made under both.
 export component ArtistPage inherits Rectangle {
     if !ArtistData.loaded: Spinner { }
-    Rectangle {
-        y: -ArtistData.raised;
-        width: parent.width;
-        height: parent.height;
-        animate y { duration: Motion.slow; easing: Motion.enter; }
+    scroll := Scroll {
+        width: root.width;
+        height: root.height;
+        pad: 200px;
+        offset: ArtistData.raised;
+        pace: Motion.slow;
+        edge: ArtistData.high;
         Rectangle {
             x: Theme.page-margin;
             y: 0;
             width: 900px;
             height: 620px;
-            opacity: ArtistData.raised > 0px ? 0 : 1;
+            opacity: clamp(1 - scroll.at / 300px, 0, 1);
             visible: self.opacity > 0;
-            animate opacity { duration: Motion.base; easing: Motion.enter; }
             Hero { x: 0; y: 0; lines: 4; meta: ArtistData.meta; }
             if ArtistData.loaded: Reveal {
                 aside: Motion.aside;
@@ -61,9 +65,10 @@ export component ArtistPage inherits Rectangle {
             y: row.y;
             width: root.width - Theme.page-margin;
             height: 390px;
-            private property <float> strength: row.gone ? 0 : row.dim ? Theme.dim : 1;
+            private property <float> light: row.dim ? Theme.dim : 1;
+            private property <float> strength: light * scroll.above(self.y);
             visible: strength > 0;
-            animate strength { duration: Motion.base; easing: Motion.enter; }
+            animate light { duration: Motion.base; easing: Motion.enter; }
             Reveal {
                 index: r + 4;
                 rise: 90px;

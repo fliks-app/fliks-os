@@ -47,7 +47,6 @@ impl Session {
 
     /// Not the viewer's move: the kept place of a resume still holds.
     fn step_back(&mut self, player: &mut dyn Player, to: f64) {
-        self.leaves_replay(player, to);
         player.seek_exact(to);
         self.moved(to);
     }
@@ -152,8 +151,8 @@ mod tests {
         let mut session = Session::new(1, Target { media: 1, episode: None });
         let mut player = Paused::default();
         session.kept = Some(125.0);
-        session.seek_chapter(&mut player, 70.0);
-        session.viewer_seek(&mut player, 40.0);
+        session.seek_exact(&mut player, 70.0);
+        session.seek(&mut player, 40.0);
         assert_eq!((player.1, session.kept), (vec![70.0, 40.0 * ROUGH], None));
     }
 

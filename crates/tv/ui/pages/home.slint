@@ -8,6 +8,7 @@ import { Cover, CoverKind, CoverRow } from "../components/covers.slint";
 import { Shelf, Caption } from "../components/shelf.slint";
 import { Meta } from "../components/meta.slint";
 import { Hero } from "../components/hero.slint";
+import { Scroll } from "../components/scroll.slint";
 import { Reveal } from "../components/reveal.slint";
 
 // kind: 0 continue watching, 1 recently added, 2 a library, 3 recently listened, 4 the albums of a library that has more, 5 the TV's apps
@@ -25,7 +26,9 @@ export global HomeData {
     in property <Meta> meta;
     in property <bool> playable;
     in property <int> resume-seconds;
-    in property <bool> on-top;
+    // How far the page is scrolled, and where the row in focus stops.
+    in property <length> scroll;
+    in property <length> high;
     in property <int> button: -1;
 }
 
@@ -52,53 +55,61 @@ export component HomePage inherits Rectangle {
         }
         if HomeData.hosted: Button { x: (parent.width - self.width) / 2; y: 600px; text: @tr("Open on the web"); focused: HomeData.focused; }
     }
-    if HomeData.loaded: Rectangle {
-        y: HomeData.on-top ? 0px : -260px;
+    // The title and the rows move as one: they never cross.
+    scroll := Scroll {
         width: root.width;
-        height: 1080px;
-        opacity: HomeData.on-top ? 1 : 0;
-        visible: self.opacity > 0;
-        animate y { duration: Motion.slow; easing: Motion.enter; }
-        animate opacity { duration: HomeData.on-top ? Motion.slow : Motion.quick; easing: Motion.enter; }
-        Hero { x: Theme.page-margin; y: 0; base: 320px; meta: HomeData.meta; }
-        Reveal {
-            aside: Motion.aside;
-            index: 3;
-            ButtonRow {
-                x: Theme.page-margin;
-                y: 502px;
-                if HomeData.playable: PlayButton { seconds: HomeData.resume-seconds; focused: HomeData.button == 0; }
-                Button {
-                    has-icon: true;
-                    icon: @image-url("../icons/film.svg");
-                    text: @tr("See details");
-                    focused: HomeData.button == 1;
+        height: root.height;
+        pad: 200px;
+        offset: HomeData.scroll;
+        pace: Motion.slow;
+        edge: HomeData.high;
+        if HomeData.loaded && HomeData.rows.length > 0: Rectangle {
+            y: 0;
+            width: root.width;
+            height: 1080px;
+            opacity: clamp(1 - scroll.at / 300px, 0, 1);
+            visible: self.opacity > 0;
+            Hero { x: Theme.page-margin; y: 0; base: 320px; meta: HomeData.meta; }
+            Reveal {
+                aside: Motion.aside;
+                index: 3;
+                ButtonRow {
+                    x: Theme.page-margin;
+                    y: 502px;
+                    if HomeData.playable: PlayButton { seconds: HomeData.resume-seconds; focused: HomeData.button == 0; }
+                    Button {
+                        has-icon: true;
+                        icon: @image-url("../icons/film.svg");
+                        text: @tr("See details");
+                        focused: HomeData.button == 1;
+                    }
                 }
             }
         }
-    }
-    for row[r] in HomeData.rows: Rectangle {
-        x: Theme.page-margin;
-        y: row.y;
-        width: root.width - Theme.page-margin;
-        height: 360px;
-        // Each part takes it: on the whole row it would cost the Pi's GPU a layer as wide as the screen.
-        private property <float> strength: !row.shown ? 0 : row.dim ? Theme.dim : 1;
-        visible: strength > 0;
-        animate y { duration: Motion.slow; easing: Motion.enter; }
-        animate strength { duration: Motion.base; easing: Motion.enter; }
-        Reveal {
-            index: r + 1;
-            Heading {
-                x: 0;
-                y: 0;
-                height: 44px;
-                opacity: strength;
-                text: row.kind == 0 ? @tr("Continue watching") : row.kind == 1 ? @tr("Recently added")
-                    : row.kind == 6 ? @tr("Proposed by {}", row.name) : row.kind == 5 ? @tr("TV apps") : row.kind == 3 ? @tr("Recently listened") : row.kind == 4 ? row.name + " · " + @tr("Albums") : row.name;
+        for row[r] in HomeData.rows: Rectangle {
+            x: Theme.page-margin;
+            y: row.y;
+            width: root.width - Theme.page-margin;
+            height: 360px;
+            // Each part takes it: on the whole row it would cost the Pi's GPU a layer as wide as the screen.
+            private property <float> light: !row.shown ? 0 : row.dim ? Theme.dim : 1;
+            private property <float> strength: light * scroll.above(self.y);
+            visible: strength > 0 && self.y - scroll.at < 1280px;
+            animate y { duration: Motion.slow; easing: Motion.enter; }
+            animate light { duration: Motion.base; easing: Motion.enter; }
+            Reveal {
+                index: r + 1;
+                Heading {
+                    x: 0;
+                    y: 0;
+                    height: 44px;
+                    opacity: strength;
+                    text: row.kind == 0 ? @tr("Continue watching") : row.kind == 1 ? @tr("Recently added")
+                        : row.kind == 6 ? @tr("Proposed by {}", row.name) : row.kind == 5 ? @tr("TV apps") : row.kind == 3 ? @tr("Recently listened") : row.kind == 4 ? row.name + " · " + @tr("Albums") : row.name;
+                }
+                if row.covers.length > 0: CoverRow { x: 0; y: 70px; kind: CoverKind.cover; covers: row.covers; scroll: row.scroll; strength: strength; }
+                if row.covers.length == 0: Shelf { x: 0; y: 60px; cards: row.cards; scroll: row.scroll; room: root.width - 2 * Theme.page-margin; caption: row.caption; strength: strength; }
             }
-            if row.covers.length > 0: CoverRow { x: 0; y: 70px; kind: CoverKind.cover; covers: row.covers; scroll: row.scroll; strength: strength; }
-            if row.covers.length == 0: Shelf { x: 0; y: 60px; cards: row.cards; scroll: row.scroll; room: root.width - 2 * Theme.page-margin; caption: row.caption; strength: strength; }
         }
     }
 }

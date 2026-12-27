@@ -30,10 +30,6 @@ pub trait System: Send + Sync {
     fn network(&self) -> Result<net::State, net::Error>;
     fn nearby(&self) -> Result<Vec<Nearby>, net::Error>;
     fn scan(&self);
-    /// Whether a sign-in page stands between this network and the internet. Waits on the network.
-    fn sign_in_page(&self) -> bool {
-        false
-    }
     fn join(&self, ssid: &[u8], security: Security, password: Option<&str>, hidden: bool) -> Result<(), net::Error>;
     fn cancel_join(&self);
     /// Keeps a network for later, without trying it.
@@ -77,6 +73,10 @@ pub trait System: Send + Sync {
 
     /// The HDMI-CEC bus to the TV.
     fn cec(&self) -> Arc<dyn cec::Adapter>;
+    /// Without it, nothing can be asked of the TV.
+    fn has_cec(&self) -> bool {
+        true
+    }
     /// The TVs on the network whose apps the box can open. Takes a few seconds.
     fn find_tvs(&self) -> Vec<Tv> {
         Vec::new()

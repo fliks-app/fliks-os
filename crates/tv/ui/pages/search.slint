@@ -6,31 +6,35 @@ import { Cover, CoverKind, CoverRow } from "../components/covers.slint";
 import { Shelf, Caption } from "../components/shelf.slint";
 import { Field } from "../components/field.slint";
 import { KeyboardData, KeyboardLine, KeyboardHints } from "../components/keyboard.slint";
+import { Scroll } from "../components/scroll.slint";
 import { Reveal } from "../components/reveal.slint";
 
 export enum Found { titles, people, artists, albums, songs, elsewhere }
-export struct SearchRow { found: Found, cards: [Card], covers: [Cover], scroll: length, y: length, dim: bool, gone: bool, caption: Caption }
+export struct SearchRow { found: Found, cards: [Card], covers: [Cover], scroll: length, y: length, dim: bool, caption: Caption }
 
 export global SearchData {
     in property <[SearchRow]> rows;
     // Focus is on a row under the first: the page moves up by this much.
     in property <length> raised;
+    // Where the row in focus stops.
+    in property <length> high;
     in property <bool> none;
 }
 
 export component SearchPage inherits Rectangle {
-    Rectangle {
-        y: -SearchData.raised;
-        width: parent.width;
-        height: parent.height;
-        animate y { duration: Motion.slow; easing: Motion.enter; }
+    scroll := Scroll {
+        width: root.width;
+        height: root.height;
+        pad: 200px;
+        offset: SearchData.raised;
+        pace: Motion.slow;
+        edge: SearchData.high;
         Rectangle {
             y: 0;
             height: 520px;
-            opacity: SearchData.raised > 0px ? 0 : 1;
+            opacity: clamp(1 - scroll.at / 300px, 0, 1);
             visible: self.opacity > 0;
-            animate opacity { duration: Motion.quick; easing: Motion.enter; }
-            Field { x: (parent.width - self.width) / 2; y: Theme.page-top; placeholder: @tr("Movie, show or music"); }
+            Field { x: (root.width - self.width) / 2; y: Theme.page-top; placeholder: @tr("Movie, show or music"); }
             KeyboardLine { x: Theme.page-margin; y: 308px; width: root.width - 2 * Theme.page-margin; }
         }
         if SearchData.none: Label {
@@ -46,9 +50,10 @@ export component SearchPage inherits Rectangle {
             y: row.y;
             width: root.width - Theme.page-margin;
             height: 390px;
-            private property <float> strength: row.gone ? 0 : row.dim ? Theme.dim : 1;
+            private property <float> light: row.dim ? Theme.dim : 1;
+            private property <float> strength: light * scroll.above(self.y);
             visible: strength > 0;
-            animate y, strength { duration: Motion.base; easing: Motion.enter; }
+            animate y, light { duration: Motion.slow; easing: Motion.enter; }
             Reveal {
                 index: r;
                 Heading {

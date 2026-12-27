@@ -170,12 +170,12 @@ impl Page for ArtistPage {
                 scroll: shelf.scroll,
                 y,
                 dim: focus > 0 && !here,
-                gone: r + 1 < focus,
             });
             y += if group.is_some() { ALBUMS } else { SONGS };
         }
         sync(&self.rows, rows);
         data.set_raised(raised);
+        data.set_high(HIGH);
         data.set_rows(self.rows.clone().into());
     }
 }

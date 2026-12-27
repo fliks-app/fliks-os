@@ -19,7 +19,7 @@ use crate::{AppWindow, Note, Screen, TextData, Title};
 
 const LICENCES: &str = "/usr/share/fliks/licenses.txt";
 /// Lines on screen, and characters on a line.
-const SHOWN: usize = 24;
+const SHOWN: usize = 23;
 const WIDE: usize = 120;
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -72,7 +72,7 @@ fn wrap(text: &str) -> Vec<String> {
     lines
 }
 
-fn since(french: bool, up: Duration) -> String {
+pub(super) fn since(french: bool, up: Duration) -> String {
     let (days, hours, minutes) = (up.as_secs() / 86400, up.as_secs() / 3600 % 24, up.as_secs() / 60 % 60);
     match (days, hours) {
         (0, 0) => format!("{minutes} min"),
@@ -158,41 +158,31 @@ fn report(french: bool, sys: &dyn System) -> Vec<String> {
 /// Every address the box calls by itself: a new one is added here.
 fn leaves(french: bool) -> &'static str {
     if french {
-        "L'heure : ptbtime1.ptb.de (Allemagne) et ntp.netnod.se (Suède).
-Nécessaire aux connexions sécurisées, sans réglage pour le couper.
+        "Services auxquels la box se connecte :
 
-Les mises à jour : os.fliks.media, puis GitHub pour les télécharger.
-Vérifiées toutes les 6 heures environ, même avec les mises à jour automatiques coupées.
-La demande indique le modèle de la box, et stable ou bêta.
+Heure : ptbtime1.ptb.de et ntp.netnod.se
 
-Les pages de connexion d'hôtel : nmcheck.gnome.org.
-À l'installation, et quand une page ne charge pas en Wi-Fi.
+Mises à jour : os.fliks.media et GitHub
+Vérification toutes les 6 heures environ, même sans mises à jour automatiques.
+La box envoie son modèle et la version choisie (stable ou bêta).
 
-Votre serveur Fliks : ce que vous lisez, pour le diffuser et le reprendre,
-l'état de la box, et un rapport de problème quand vous l'envoyez.
-Une box qui héberge le serveur appelle aussi les services d'affiches, de résumés,
-de paroles et de sous-titres, et ceux des notifications.
+Serveur Fliks : lecture en cours, état de la box et rapports de problème
 
-Chaque adresse appelée voit l'adresse Internet de chez vous.
-Sans serveur hébergé, la box n'en appelle pas d'autre d'elle-même."
+Si le serveur est installé sur la box, il se connecte aussi à des services
+d'affiches, de résumés, de paroles, de sous-titres et de notifications."
     } else {
-        "The time: ptbtime1.ptb.de (Germany) and ntp.netnod.se (Sweden).
-Needed for secure connections, with no setting to turn it off.
+        "Services the box connects to:
 
-Updates: os.fliks.media, then GitHub to download them.
-Asked about every 6 hours, even with automatic updates off.
-The request names the box's model, and stable or beta.
+Time: ptbtime1.ptb.de and ntp.netnod.se
 
-Hotel sign-in pages: nmcheck.gnome.org.
-During setup, and when a page does not load on Wi-Fi.
+Updates: os.fliks.media and GitHub
+Checked about every 6 hours, even without automatic updates.
+The box sends its model and the version chosen (stable or beta).
 
-Your Fliks server: what you play, to stream and resume it,
-the box's health, and a problem report when you send it.
-A box that hosts the server also calls the services for posters, summaries,
-lyrics and subtitles, and those of the notifications.
+Fliks server: current playback, state of the box and problem reports
 
-Each address called sees your home's Internet address.
-With no server hosted, the box calls no other one by itself."
+If the server is installed on the box, it also connects to services
+for posters, summaries, lyrics, subtitles and notifications."
     }
 }
 
@@ -210,6 +200,10 @@ fn scrolled(top: usize, key: Key, lines: usize) -> usize {
 impl TextPage {
     fn new(title: Title) -> Self {
         Self { title, lines: None, top: 0, send: Send::Not, report: None, note: Note::None, shown: Rc::default() }
+    }
+
+    pub fn has_licences() -> bool {
+        std::fs::metadata(LICENCES).is_ok_and(|file| file.len() > 0)
     }
 
     pub fn licences() -> Self {
@@ -334,12 +328,11 @@ mod tests {
     fn every_address_the_box_calls_is_on_the_page() {
         let time = include_str!("../../../../os/board/common/rootfs/etc/systemd/timesyncd.conf.d/fliks.conf");
         let time = time.lines().find_map(|l| l.strip_prefix("NTP=")).unwrap();
-        let portal = fliks_core::portal::CHECK.split('/').nth(2).unwrap();
         let updates = fliks_core::UPDATE_SITE.split('/').nth(2).unwrap();
         for french in [true, false] {
             let page = leaves(french);
             // The downloads are where the site's manifest sends the box: GitHub, not an address of the updater.
-            assert!(time.split(' ').chain([portal, updates, "GitHub"]).all(|host| page.contains(host)));
+            assert!(time.split(' ').chain([updates, "GitHub"]).all(|host| page.contains(host)));
             assert!(wrap(page).len() <= SHOWN, "read without scrolling");
         }
     }

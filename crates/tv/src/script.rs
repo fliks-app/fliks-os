@@ -141,6 +141,8 @@ fn step(window: Weak<AppWindow>, mut steps: VecDeque<String>, after: Duration, s
                 app::with(|a| a.key(key));
                 // Handling the key can take long: the movement ends no sooner than after it.
                 moved(&window);
+                // `down 33`: the next step comes as fast as from a held key.
+                wait = arg.parse().map_or(wait, Duration::from_millis);
             }
             ("wait", _) => wait = Duration::from_millis(arg.parse().unwrap_or(500)),
             ("tvoff", _) => app::with(|a| a.tv(fliks_system::cec::Event::Standby)),

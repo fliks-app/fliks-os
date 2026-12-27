@@ -8,9 +8,11 @@ mod playback;
 mod power;
 mod server;
 mod sound;
+mod style;
 mod system;
+mod tv;
 
-pub(super) use playback::{BACKGROUNDS, COLORS, EDGES, SIZES, raised};
+pub(super) use style::{BACKGROUNDS, COLORS, EDGES, SIZES, raised};
 
 use std::any::Any;
 use std::rc::Rc;
@@ -21,8 +23,11 @@ use slint::{ComponentHandle, Timer, TimerMode, VecModel};
 
 use super::{Cmd, Cx, Page, Section};
 use crate::draw::sync;
-use crate::sheet::Sheet;
-use crate::{AppWindow, Note, Row, Screen, SettingsData, SheetButton};
+use crate::sheet::{Sheet, Shown};
+use crate::{AppWindow, Note, Screen, SettingsData};
+
+/// Where the rows of a section start.
+pub const TOP: f32 = 178.0;
 
 /// What one section does; `settings.slint` names them by their place in `SettingsPage::default`.
 pub trait Pane: Any {
@@ -66,14 +71,13 @@ pub fn run<P: Pane, T: Send + 'static>(
 const BLUETOOTH: usize = 1;
 
 pub struct SettingsPage {
-    panes: [Box<dyn Pane>; 8],
+    panes: [Box<dyn Pane>; 9],
     section: usize,
     inside: bool,
     timer: Timer,
     ticks: u32,
     sections: Rc<VecModel<i32>>,
-    rows: Rc<VecModel<Row>>,
-    buttons: Rc<VecModel<SheetButton>>,
+    sheet: Shown,
 }
 
 impl Default for SettingsPage {
@@ -86,6 +90,7 @@ impl Default for SettingsPage {
                 Box::new(sound::Sound::default()),
                 Box::new(playback::Playback::default()),
                 Box::new(power::Power::default()),
+                Box::new(tv::Tv::default()),
                 Box::new(server::Server::default()),
                 Box::new(system::System::default()),
             ],
@@ -94,8 +99,7 @@ impl Default for SettingsPage {
             timer: Timer::default(),
             ticks: 0,
             sections: Rc::default(),
-            rows: Rc::default(),
-            buttons: Rc::default(),
+            sheet: Shown::default(),
         }
     }
 }
@@ -132,6 +136,8 @@ impl Page for SettingsPage {
     fn load(&mut self, cx: &mut Cx) {
         cx.after(&self.timer, TimerMode::Repeated, Duration::from_secs(1), Self::refresh);
         self.refresh(cx);
+        // Its name in the list depends on what it finds.
+        self.panes[BLUETOOTH].refresh(1, cx);
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
@@ -182,16 +188,13 @@ impl Page for SettingsPage {
         let note = pane.draw(&mut sheet, focused, cx);
         let waiting = pane.waiting();
         let data = window.global::<SettingsData>();
+        data.set_bluetooth(!self.pane::<bluetooth::Bluetooth>().missing());
         sync(&self.sections, (0..self.panes.len()).filter(|&i| self.panes[i].shown()).map(|i| i as i32).collect());
         data.set_sections(self.sections.clone().into());
         data.set_section(self.section as i32);
         data.set_inside(self.inside);
         data.set_focused(cx.focused);
-        sync(&self.rows, sheet.rows);
-        sync(&self.buttons, sheet.buttons);
-        data.set_rows(self.rows.clone().into());
-        data.set_buttons(self.buttons.clone().into());
-        data.set_buttons_y(sheet.buttons_y);
+        data.set_sheet(self.sheet.show(sheet));
         data.set_note(note);
         data.set_waiting(waiting);
         data.set_last_key(cx.last);

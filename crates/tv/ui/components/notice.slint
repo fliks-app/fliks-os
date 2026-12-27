@@ -14,24 +14,23 @@ export component Notice inherits Rectangle {
         font-weight: 700;
         text: Ui.no-network ? @tr("No connection. Choose your network")
             : Ui.failure == Failure.gone ? @tr("No longer available")
-            : Ui.failure == Failure.sign-in ? @tr("This Wi-Fi asks for a web page")
             : Ui.failure == Failure.unreachable ? @tr("Fliks is not answering") : @tr("Something went wrong");
     }
-    if Ui.failure == Failure.unreachable || Ui.failure == Failure.sign-in: Label {
+    if Ui.failure == Failure.unreachable: Label {
         y: 470px;
         width: 100%;
         height: 36px;
         horizontal-alignment: center;
         color: Theme.mu;
-        text: Ui.failure == Failure.sign-in ? @tr("Share your phone's connection") : @tr("Trying again by itself");
+        text: @tr("Trying again by itself");
     }
     ButtonRow {
         private property <bool> lit: Ui.tab-focus < 0 && Ui.tool-focus < 0;
         x: (parent.width - self.width) / 2;
         y: 540px;
         if Ui.failure != Failure.gone: Button { text: @tr("Try again"); focused: Ui.failure-focus == 0 && parent.lit; }
-        if Ui.failure == Failure.unreachable || Ui.failure == Failure.sign-in: Button { text: @tr("Choose Wi-Fi"); focused: Ui.failure-focus == 1 && parent.lit; }
-        if Ui.failure == Failure.unreachable || Ui.failure == Failure.sign-in: Button { text: @tr("Change address"); focused: Ui.failure-focus == 2 && parent.lit; }
+        if Ui.failure == Failure.unreachable: Button { text: @tr("Network"); focused: Ui.failure-focus == 1 && parent.lit; }
+        if Ui.failure == Failure.unreachable: Button { text: @tr("Change address"); focused: Ui.failure-focus == 2 && parent.lit; }
         if Ui.failure == Failure.gone || Ui.failure == Failure.other: Button { text: @tr("Back"); focused: (Ui.failure == Failure.gone || Ui.failure-focus == 1) && parent.lit; }
     }
 }

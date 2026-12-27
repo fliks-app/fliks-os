@@ -6,6 +6,7 @@ import { Card } from "../components/tile.slint";
 import { Shelf, Caption } from "../components/shelf.slint";
 import { Meta } from "../components/meta.slint";
 import { Hero } from "../components/hero.slint";
+import { Scroll } from "../components/scroll.slint";
 import { Reveal } from "../components/reveal.slint";
 
 export global FilmData {
@@ -35,11 +36,12 @@ export global FilmData {
 
 // The text on the left, its picture on the right, the similar films under both.
 export component FilmPage inherits Rectangle {
-    Rectangle {
-        y: -FilmData.raised;
-        width: parent.width;
-        height: parent.height;
-        animate y { duration: Motion.base; easing: Motion.enter; }
+    scroll := Scroll {
+        width: root.width;
+        height: root.height;
+        pad: 200px;
+        offset: FilmData.raised;
+        pace: Motion.base;
         Rectangle {
             x: Theme.page-margin;
             y: 0;

@@ -30,6 +30,8 @@ const FIRE_TV: DeviceId = DeviceId { vendor: 0x0171, product: 0x043e };
 
 struct World {
     cable: bool,
+    wifi: bool,
+    bluetooth: bool,
     joined: Option<Vec<u8>>,
     networks: Vec<Nearby>,
     fixed: Option<Address>,
@@ -52,6 +54,7 @@ pub struct Fake {
     pub real_input: bool,
     french_tv: bool,
     phone: bool,
+    cec: bool,
     /// Stands for `/data` and `/run`.
     folder: PathBuf,
 }
@@ -121,7 +124,7 @@ fn device(address: &str, name: &str, kind: Kind, paired: bool) -> Device {
 }
 
 impl Fake {
-    /// `scenario`: any of `cable`, `offline`, `noremote`, `phone` (offers the choice), `frenchtv`, `stale` (Salon's saved password changed).
+    /// `scenario`: any of `cable`, `nowifi`, `nobluetooth`, `nocec`, `offline`, `noremote`, `phone` (offers the choice), `frenchtv`, `stale` (Salon's saved password changed).
     pub fn new(scenario: &str, delay: Duration) -> Self {
         let has = |word| scenario.split(',').any(|w| w.trim() == word);
         let online = !has("offline");
@@ -132,7 +135,9 @@ impl Fake {
         }
         let world = World {
             cable: has("cable"),
-            joined: online.then(|| "Maison".into()),
+            wifi: !has("nowifi"),
+            bluetooth: !has("nobluetooth"),
+            joined: (online && !has("nowifi")).then(|| "Maison".into()),
             networks: vec![
                 network("Maison", 90, Security::Wpa2, online),
                 network("Salon", 78, Security::Wpa2, has("stale")),
@@ -169,6 +174,7 @@ impl Fake {
             real_input: false,
             french_tv: has("frenchtv"),
             phone: has("phone"),
+            cec: !has("nocec"),
             folder: folder(has("damaged")),
         }
     }
@@ -252,11 +258,14 @@ impl System for Fake {
         });
         let wifi = Wifi { enabled: true, ip: ip(connected.is_some()), connected };
         let active = if world.cable { Some(Link::Ethernet) } else { wifi.connected.as_ref().map(|_| Link::Wifi) };
-        Ok(net::State { ethernet: Some(ethernet), wifi: Some(wifi), active })
+        Ok(net::State { ethernet: Some(ethernet), wifi: world.wifi.then_some(wifi), active })
     }
 
     fn nearby(&self) -> Result<Vec<Nearby>, net::Error> {
         let world = self.lock();
+        if !world.wifi {
+            return Err(net::Error::Unavailable);
+        }
         let mut list = world.networks.clone();
         for n in &mut list {
             n.connected = world.joined.as_ref() == Some(&n.ssid);
@@ -348,6 +357,9 @@ impl System for Fake {
 
     fn bluetooth(&self) -> Result<bt::State, bt::Error> {
         let mut world = self.lock();
+        if !world.bluetooth {
+            return Err(bt::Error::Unavailable);
+        }
         let found = [
             ("F1:00:00:00:00:03", "Télécommande salon", Kind::Remote),
             ("F1:00:00:00:00:04", "Clavier Compact", Kind::Keyboard),
@@ -544,6 +556,10 @@ impl System for Fake {
 
     fn cec(&self) -> Arc<dyn cec::Adapter> {
         Arc::new(Tv { french: self.french_tv.into() })
+    }
+
+    fn has_cec(&self) -> bool {
+        self.cec
     }
 
     fn find_tvs(&self) -> Vec<tvs::Tv> {

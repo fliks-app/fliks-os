@@ -62,6 +62,8 @@ pub enum State {
 pub enum Reason {
     Refused,
     NoSource,
+    /// The site answers, and has none for this model.
+    Unpublished,
     Install,
     ServerOld,
     ServerAway,
@@ -145,6 +147,7 @@ fn state(status: &str) -> State {
     let reason = value(status, "reason").map(|r| match r {
         "refused" => Reason::Refused,
         "no_source" => Reason::NoSource,
+        "unpublished" => Reason::Unpublished,
         "failed" => Reason::Install,
         "server_old" => Reason::ServerOld,
         "server_away" => Reason::ServerAway,

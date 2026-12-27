@@ -1,4 +1,5 @@
 // The content of a settings pane or list page: rows and buttons at the places Rust gives them.
+import { Scroll } from "scroll.slint";
 import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
 import { Icon, Label, Languages } from "basics.slint";
@@ -7,63 +8,72 @@ import { KeyName, RemoteKey } from "remote.slint";
 
 // `plain`: a row of a list that cannot be pressed.
 export enum RowKind { card, item, header, plain }
-export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, language, name, address, gateway, dns, mode, version, film, show, disc, song, playlist, screen, speaker, collection, heart, history, folder }
-export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output, audio-track, subtitles, tv, time, updates, help, episodes, actions, own-server, disks, folders }
+export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, name, address, gateway, dns, mode, version, film, show, disc, song, playlist, screen, speaker, collection, heart, history, folder }
+export enum Head { none, connection, nearby, remotes, sound, others, server, device, genre, sort, audio-track, subtitles, updates, help, power, episodes, actions, own-server, disks, folders, hardware, software, watched }
 export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
-    reachable, unreachable, auto, fixed, going-back, replay, hides-spoilers, set-on, asks-then-sleeps, asks-then-stops,
+    unreachable, auto, fixed, going-back, hides-spoilers, set-on, asks-then-sleeps, asks-then-stops,
     ready, starting, updating, free, unreadable, denied, nas, computer, already-added, no-folder,
     encrypted, damaged, bad-format, folder-gone, other-device, for-password, out-of-range,
     fastest, other-machine, from-disks,
 }
 export enum Title {
-    none, server, account, network, device-name, language, version, wired, wifi, address, gateway, dns, mode,
+    none, server, account, network, device-name, name-box, language, version, wired, wifi, address, gateway, dns, mode,
     addressing, choose-language, add-device, rename, network-name, password-of, forget,
     buttons, every-genre, unwatched, by-added, by-title, by-year, by-artist, by-album, by-plays, by-played,
     movies, shows, albums, artists, songs, playlists,
     all-titles, collections, video-playlists, favourites, history, cast,
     // asking for a title
     library, seasons, first-season, all-seasons,
+    // what the page of a show lists
+    season, specials, episode, whole-show, mark-watched, restart-episode, unresume, ok-confirm,
     problem, problem-picture, problem-sound, problem-subtitles, problem-playback, problem-other,
     // the box's own server
-    choose, with-phone, with-remote, choose-network, add-tv-apps, accept-on-tv, pick-tv-apps, later,
-    place, place-existing, place-here, host-unavailable, host-box-old, host-no-internet, host-not-starting,
-    web-page, disk, disk-writable, disk-eject, network-folder, share-add, share-type, share-accept, share-remove, share-host, share-path, share-user, share-password, server-delete, admin-name, server-sees, other-account, ask-password,
+    choose, with-phone, with-remote, choose-network, plug-cable, add-tv-apps, accept-on-tv, pick-tv-apps, later,
+    place, place-existing, place-here, host-install, host-unavailable, host-box-old, host-no-internet, host-unpublished, host-not-starting,
+    web-page, disk, disk-writable, disk-eject, network-folder, share-add, share-type, share-accept, share-remove, share-host, share-path, share-user, share-password, server-delete, admin-name, other-account, ask-password,
     // One block per settings section: add under its own comment.
     // picture
     resolution, automatic, match-rate, hdr, reduce-motion, contrast, keep-picture, manual,
     // sound
-    tv-screen, speakers, sound-auto, stereo, surround, passthrough, night, voices, level, connect-headset,
+    output, tv-screen, speakers, sound-auto, stereo, surround, passthrough, night, voices, level, connect-headset,
     // playback
-    quality, quality-eco, audio-language, subtitle-mode, subtitle-language, hearing, sub-size, sub-color, sub-background, sub-height,
+    audio-language, subtitle-mode, subtitle-language, hearing, sub-style, sub-size, sub-color, sub-background, sub-height,
     language-code, audio-default, audio-original, first-track, not-chosen, audio-description,
     never, forced-only, when-needed, always, avoid, either, prefer,
     very-small, small, medium, large, very-large, huge, largest, white, yellow, green, cyan, no-background, translucent, black,
     sub-edge, sub-top, no-edge, drop-shadow, outline, raised,
     next-episode, skip-intro, skip-credits, still-watching,
-    replay-subtitles, hide-spoilers,
+    hide-spoilers,
     // power
-    off, screen-saver, sleep-idle, pause-with-tv, wake-tv, home-takes-tv, tv-volume, tv-apps,
+    off, screen-saver, saver-background, saver-films, saver-picture, saver-black, saver-clock, saver-now, sleep-idle, pause-with-tv, wake-tv, home-takes-tv, tv-volume, tv-apps,
     // system
-    time-zone, fan, no-fan, check-now, update-now, try-again, automatic-updates, channel, box-restarts,
+    time-zone, fan, no-fan, check-now, update-now, try-again, sleep-now, restart, automatic-updates, channel, box-restarts,
     up-to-date, update-available, update-checking, update-ready, update-refused, update-no-source,
     update-install-failed, update-server-old, update-server-away, update-no-space, update-download-failed,
     update-damaged, update-installing, update-after-playback, update-back-app, update-back-storage,
-    update-back-network, update-back-source, update-back-server, app-version, about, licences, leaves, report, reset, system-version, temperature, weak-power, card-worn, card-read-only,
+    update-back-network, update-back-source, update-back-server, about, licences, leaves, report, reset, system-version, ip-address, uptime, model, processor, memory, storage, kernel, temperature, weak-power, card-worn, card-read-only,
 }
 
 export struct Row {
     kind: RowKind, x: length, y: length, w: length,
     icon: RowIcon, title: Title, text: string, head: Head, sub: Sub, detail: string,
-    lock: bool, chevron: bool, check: bool, battery: int, focused: bool, shown: bool,
+    lock: bool, chevron: bool, check: bool, battery: int, focused: bool,
     // On the right: the current value of a choice or stepper row (`value-text` wins), or a switch.
     value: Title, value-text: string, switch: bool, on: bool, stepper: bool,
     // Names the row in place of a title.
     key: RemoteKey,
+    // Its hint takes two lines.
+    tall: bool,
 }
 
-export enum Btn { none, connect, forget, rename, cancel, other-network, advanced, add-device, sign-out, learn, done, search-again, continue, apply, reset-buttons, undo, standby, restart, yes, no, disconnect-tv, add-network, leaves }
+export enum Btn { none, connect, forget, rename, cancel, other-network, advanced, sign-out, done, search-again, continue, apply, reset-buttons, undo, yes, no, disconnect-tv, add-network }
 export struct SheetButton { label: Btn, focused: bool }
+/// The rows that stay in place, the `list` that scrolls under them, then the buttons.
+export struct SheetView {
+    rows: [Row], list: [Row], top: length, height: length, offset: length, extent: length,
+    buttons: [SheetButton], buttons-y: length,
+}
 
 // Static titles of rows and pages; `text` wins when it holds a name.
 export global TitleText {
@@ -74,6 +84,14 @@ export global TitleText {
             : title == Title.seasons ? @tr("Which seasons?")
             : title == Title.first-season ? @tr("First season")
             : title == Title.all-seasons ? @tr("All seasons ({})", text)
+            : title == Title.season ? @tr("Season {}", text)
+            : title == Title.specials ? @tr("Specials")
+            : title == Title.episode ? @tr("Episode {}", text)
+            : title == Title.whole-show ? @tr("The whole show")
+            : title == Title.mark-watched ? @tr("Mark as watched")
+            : title == Title.restart-episode ? @tr("Restart episode {}", text)
+            : title == Title.unresume ? @tr("Remove from Continue watching")
+            : title == Title.ok-confirm ? @tr("OK to confirm")
             : title == Title.collections ? @tr("Collections")
             : title == Title.video-playlists ? @tr("Video playlists")
             : title == Title.favourites ? @tr("Favorites")
@@ -89,6 +107,7 @@ export global TitleText {
             : title == Title.account ? @tr("Account")
             : title == Title.network ? @tr("Network")
             : title == Title.device-name ? @tr("Box name")
+            : title == Title.name-box ? @tr("Name your box")
             : title == Title.fan ? @tr("Fan")
             : title == Title.no-fan ? @tr("None")
             : title == Title.language ? @tr("Language")
@@ -105,6 +124,7 @@ export global TitleText {
             : title == Title.with-phone ? @tr("With a phone")
             : title == Title.with-remote ? @tr("On this device")
             : title == Title.choose-network ? @tr("Choose your Wi-Fi")
+            : title == Title.plug-cable ? @tr("Plug in a network cable")
             : title == Title.add-tv-apps ? @tr("Add your TV’s apps?")
             : title == Title.accept-on-tv ? @tr("Accept on the TV")
             : title == Title.pick-tv-apps ? @tr("Choose the apps")
@@ -128,13 +148,14 @@ export global TitleText {
             : title == Title.share-user ? @tr("User (empty if none)")
             : title == Title.share-password ? @tr("Password")
             : title == Title.admin-name ? @tr("Server administrator")
-            : title == Title.server-sees ? @tr("Your server also sees the box's health")
+            : title == Title.host-install ? @tr("Install the Fliks server")
             : title == Title.host-unavailable ? @tr("Not possible on this box")
             : title == Title.host-box-old ? @tr("Update the box first")
-            : title == Title.host-no-internet ? @tr("No Internet, or no server for this box")
+            : title == Title.host-no-internet ? @tr("The download site is not answering. Check the Internet connection")
+            : title == Title.host-unpublished ? @tr("Not available for this box yet")
             : title == Title.host-not-starting ? @tr("The server does not start")
             : title == Title.add-device ? @tr("Add a device")
-            : title == Title.buttons ? @tr("Set up buttons")
+            : title == Title.buttons ? @tr("Customize the buttons")
             : title == Title.rename ? @tr("Rename")
             : title == Title.network-name ? @tr("Network name")
             : title == Title.every-genre ? @tr("All")
@@ -157,13 +178,14 @@ export global TitleText {
             // picture
             : title == Title.resolution ? @tr("Resolution")
             : title == Title.automatic ? @tr("Automatic")
-            : title == Title.match-rate ? @tr("Match the film's frame rate")
+            : title == Title.match-rate ? @tr("Reduce stutter")
             : title == Title.hdr ? "HDR"
             : title == Title.reduce-motion ? @tr("Reduce motion")
             : title == Title.contrast ? @tr("High contrast")
             : title == Title.keep-picture ? @tr("Does the picture look right?")
             : title == Title.manual ? @tr("Manual")
             // sound
+            : title == Title.output ? @tr("Listen on")
             : title == Title.tv-screen ? @tr("TV")
             : title == Title.speakers ? @tr("Number of channels")
             : title == Title.sound-auto ? @tr("Automatic")
@@ -175,12 +197,11 @@ export global TitleText {
             : title == Title.connect-headset ? @tr("Connect a headset")
             : title == Title.level ? @tr("Even volume")
             // playback
-            : title == Title.quality ? @tr("Quality")
-            : title == Title.quality-eco ? text + " · " + @tr("Slow connection")
             : title == Title.audio-language ? @tr("Audio language")
             : title == Title.subtitle-language ? @tr("Subtitle language")
             : title == Title.subtitle-mode ? @tr("When to show them")
             : title == Title.hearing ? @tr("Subtitles for the hard of hearing")
+            : title == Title.sub-style ? @tr("Subtitle style")
             : title == Title.sub-size ? @tr("Size")
             : title == Title.sub-color ? @tr("Color")
             : title == Title.sub-background ? @tr("Background")
@@ -222,15 +243,20 @@ export global TitleText {
             : title == Title.skip-intro ? @tr("Skip intros")
             : title == Title.skip-credits ? @tr("Skip end credits")
             : title == Title.still-watching ? @tr("Ask if you are still watching")
-            : title == Title.replay-subtitles ? @tr("Subtitles when going back")
             : title == Title.hide-spoilers ? @tr("Hide spoilers")
             // power
             : title == Title.off ? @tr("Off")
             : title == Title.screen-saver ? @tr("Screen saver")
-            : title == Title.sleep-idle ? @tr("Turn off when idle")
+            : title == Title.saver-background ? @tr("Screen saver background")
+            : title == Title.saver-films ? @tr("Pictures of your films")
+            : title == Title.saver-picture ? @tr("Picture")
+            : title == Title.saver-black ? @tr("Black background")
+            : title == Title.saver-clock ? @tr("Time on the screen saver")
+            : title == Title.saver-now ? @tr("Start the screen saver")
+            : title == Title.sleep-idle ? @tr("Automatic sleep")
             : title == Title.pause-with-tv ? @tr("Pause when the TV turns off")
             : title == Title.wake-tv ? @tr("Turn the TV on and off with the box")
-            : title == Title.home-takes-tv ? @tr("Home button returns to Fliks")
+            : title == Title.home-takes-tv ? @tr("Return to Fliks with the Home button")
             : title == Title.tv-volume ? @tr("Control the TV's volume")
             : title == Title.tv-apps ? @tr("TV apps")
             // system
@@ -260,13 +286,21 @@ export global TitleText {
             : title == Title.update-back-network ? @tr("Undone: no network")
             : title == Title.update-back-source ? @tr("Undone: update site out of reach")
             : title == Title.update-back-server ? @tr("Undone: the box's server did not start")
-            : title == Title.app-version ? @tr("App version")
             : title == Title.about ? @tr("About")
             : title == Title.licences ? @tr("Licences")
-            : title == Title.leaves ? @tr("What leaves your home")
+            : title == Title.leaves ? @tr("Privacy")
             : title == Title.report ? @tr("Troubleshooting details")
             : title == Title.reset ? @tr("Factory reset")
+            : title == Title.sleep-now ? @tr("Sleep now")
+            : title == Title.restart ? @tr("Restart")
             : title == Title.system-version ? @tr("System version")
+            : title == Title.ip-address ? @tr("IP address")
+            : title == Title.uptime ? @tr("On for")
+            : title == Title.model ? @tr("Model")
+            : title == Title.processor ? @tr("Processor")
+            : title == Title.memory ? @tr("Memory (RAM)")
+            : title == Title.storage ? @tr("Storage")
+            : title == Title.kernel ? @tr("Linux kernel")
             : title == Title.temperature ? @tr("Temperature")
             : title == Title.weak-power ? @tr("Power supply too weak")
             : title == Title.card-worn ? @tr("Memory card worn: plan a new one")
@@ -278,7 +312,7 @@ export global TitleText {
 // The line under a row that needs one; `Row.sub` and `detail` come first.
 export global RowHint {
     public pure function of(title: Title) -> string {
-        return title == Title.match-rate ? @tr("Smoother movement. The screen may go black for a moment at the start")
+        return title == Title.match-rate ? @tr("Match the TV's refresh rate to the video that plays. The screen may be black at the start")
             : title == Title.hdr ? @tr("More light and contrast in HDR films")
             : title == Title.reduce-motion ? @tr("Fewer fades and zooms in the menus")
             : title == Title.contrast ? @tr("Brighter text, thicker selection")
@@ -287,7 +321,6 @@ export global RowHint {
             : title == Title.night ? @tr("Less difference between voices and explosions")
             : title == Title.voices ? @tr("Dialogue stands out more")
             : title == Title.level ? @tr("Less difference from one film to the next")
-            : title == Title.quality ? @tr("Lower it if playback often stops")
             : title == Title.audio-default ? @tr("The one chosen by the film's file")
             : title == Title.audio-original ? @tr("The language it was filmed in, else the first")
             : title == Title.forced-only ? @tr("Only what is spoken in another language")
@@ -295,17 +328,16 @@ export global RowHint {
             : title == Title.hearing ? @tr("They also describe noises and music")
             : title == Title.sub-height ? @tr("Above the bottom of the picture")
             : title == Title.sub-top ? @tr("For text placed at the top")
-            : title == Title.audio-description ? @tr("For films that have one")
+            : title == Title.audio-description ? @tr("A voice describes what is on screen, for blind viewers")
             : title == Title.next-episode ? @tr("It starts after a 10 s countdown")
             : title == Title.skip-intro ? @tr("As soon as they start, when Fliks has found them")
             : title == Title.skip-credits ? @tr("Straight to the next episode, or to the scene after them")
-            : title == Title.screen-saver ? @tr("When nobody presses anything. Never while a film plays")
-            : title == Title.sleep-idle ? @tr("The box sleeps when nothing plays and nobody presses anything")
-            : title == Title.pause-with-tv ? @tr("Also when you switch input. With the TV off, the box sleeps too")
-            : title == Title.wake-tv ? @tr("When you wake the box and when you put it to sleep")
-            : title == Title.home-takes-tv ? @tr("When the TV shows another input or a cast")
-            : title == Title.tv-volume ? @tr("The volume buttons act on the TV, no longer on the box")
-            : title == Title.tv-apps ? @tr("Open Netflix, YouTube… from Fliks. LG TVs, and Samsung TVs since 2023")
+            : title == Title.screen-saver ? @tr("After a time without activity")
+            : title == Title.saver-films ? @tr("Added recently to your Fliks server and not watched yet")
+            : title == Title.pause-with-tv ? @tr("And when it switches to another input")
+            : title == Title.home-takes-tv ? @tr("When the TV shows another input")
+            : title == Title.tv-volume ? @tr("With the volume buttons of the remote")
+            : title == Title.tv-apps ? @tr("Launch the apps installed on your TV from FliksOS")
             : title == Title.fan ? @tr("Select the pin used by the fan")
             : title == Title.automatic-updates ? @tr("Installed once the box has not been used for 2 h")
             : title == Title.channel ? @tr("Less tested versions, sometimes with faults")
@@ -315,10 +347,8 @@ export global RowHint {
 
 export component RowView inherits Rectangle {
     in property <Row> data;
-    /// The current choice of a list whose focus is elsewhere.
-    in property <bool> selected;
     in property <brush> idle: Theme.s1;
-    private property <length> top: (self.height - 72px) / 2;
+    private property <length> top: (self.height - (data.tall ? 104px : 72px)) / 2;
     private property <color> fg: data.focused ? Theme.bg : Theme.tx;
     private property <color> mu: data.focused ? Theme.bg : Theme.mu;
     private property <string> sub-text: data.sub == Sub.connected ? @tr("Connected")
@@ -331,7 +361,6 @@ export component RowView inherits Rectangle {
         : data.sub == Sub.no-password ? @tr("No password")
         : data.sub == Sub.unsupported ? @tr("Not supported")
         : data.sub == Sub.saved ? @tr("Saved")
-        : data.sub == Sub.reachable ? @tr("Answering")
         : data.sub == Sub.unreachable ? @tr("Not answering")
         : data.sub == Sub.auto ? @tr("Automatic")
         : data.sub == Sub.fixed ? @tr("Fixed address")
@@ -356,7 +385,6 @@ export component RowView inherits Rectangle {
         : data.sub == Sub.out-of-range ? @tr("Out of range")
         : data.sub == Sub.for-password ? @tr("To delete, turn off, reset or write on a disk")
         : data.sub == Sub.going-back ? @tr("Going back in {} s", data.text)
-        : data.sub == Sub.replay ? @tr("Even when off, shown after going back up to 30 s")
         : data.sub == Sub.hides-spoilers ? @tr("For films and episodes not watched yet, on all your devices")
         : data.sub == Sub.set-on ? data.text == "" ? @tr("Set on a remote that is off") : @tr("Set on “{}”", data.text)
         : data.sub == Sub.asks-then-sleeps ? @tr("After 3 episodes or 4 h without a button. With no answer, the box turns off later")
@@ -379,7 +407,6 @@ export component RowView inherits Rectangle {
             : data.head == Head.remotes ? @tr("Remotes and keyboards")
             : data.head == Head.sound ? @tr("Headphones and speakers")
             : data.head == Head.others ? @tr("Other devices")
-            : data.head == Head.language ? @tr("Language")
             : data.head == Head.server ? @tr("Server in use")
             : data.head == Head.actions ? @tr("What should the button do?")
             : data.head == Head.own-server ? @tr("Server on this box")
@@ -388,19 +415,20 @@ export component RowView inherits Rectangle {
             : data.head == Head.device ? @tr("This box")
             : data.head == Head.genre ? @tr("Genre")
             : data.head == Head.sort ? @tr("Sort by")
-            : data.head == Head.output ? @tr("Listen on")
             : data.head == Head.audio-track ? @tr("Audio")
             : data.head == Head.subtitles ? @tr("Subtitles")
-            : data.head == Head.tv ? @tr("TV")
-            : data.head == Head.time ? @tr("Time")
+            : data.head == Head.power ? @tr("Sleep and restart")
             : data.head == Head.updates ? @tr("Updates")
             : data.head == Head.help ? @tr("Help")
+            : data.head == Head.hardware ? @tr("Hardware")
+            : data.head == Head.software ? @tr("Software")
             : data.head == Head.episodes ? @tr("Episodes")
+            : data.head == Head.watched ? @tr("Mark as watched")
             : "";
     }
     if data.kind != RowKind.header: Rectangle {
         border-radius: Theme.radius-key;
-        background: data.focused ? Theme.tx : root.selected ? Theme.s2 : root.plain ? transparent : root.idle;
+        background: data.focused ? Theme.tx : root.plain ? transparent : root.idle;
         animate background { duration: Motion.quick; easing: Motion.enter; }
         if data.icon != RowIcon.none: Icon {
             x: root.inset;
@@ -412,7 +440,7 @@ export component RowView inherits Rectangle {
                 : data.icon == RowIcon.wifi-low ? @image-url("../icons/wifi-low.svg")
                 : data.icon == RowIcon.server ? @image-url("../icons/server.svg")
                 : data.icon == RowIcon.account ? @image-url("../icons/user.svg")
-                : data.icon == RowIcon.remote ? @image-url("../icons/tv.svg")
+                : data.icon == RowIcon.remote ? @image-url("../icons/remote.svg")
                 : data.icon == RowIcon.keyboard ? @image-url("../icons/keyboard.svg")
                 : data.icon == RowIcon.headphones ? @image-url("../icons/headphones.svg")
                 : data.icon == RowIcon.speaker ? @image-url("../icons/volume-2.svg")
@@ -420,7 +448,6 @@ export component RowView inherits Rectangle {
                 : data.icon == RowIcon.collection ? @image-url("../icons/clapperboard.svg")
                 : data.icon == RowIcon.heart ? @image-url("../icons/heart.svg")
                 : data.icon == RowIcon.history ? @image-url("../icons/activity.svg")
-                : data.icon == RowIcon.language ? @image-url("../icons/languages.svg")
                 : data.icon == RowIcon.name ? @image-url("../icons/pencil.svg")
                 : data.icon == RowIcon.gateway ? @image-url("../icons/network.svg")
                 : data.icon == RowIcon.address || data.icon == RowIcon.dns ? @image-url("../icons/server.svg")
@@ -448,9 +475,10 @@ export component RowView inherits Rectangle {
             x: root.text-x;
             y: root.top + 40px;
             width: parent.width - self.x - tail.width - 40px;
-            height: 32px;
+            height: data.tall ? 64px : 32px;
             font-size: Theme.small;
             color: root.mu;
+            wrap: data.tall ? word-wrap : no-wrap;
             overflow: elide;
             text: root.second;
         }
@@ -499,7 +527,7 @@ export component RowView inherits Rectangle {
                 width: 72px;
                 height: 40px;
                 border-radius: 20px;
-                background: data.on ? Theme.ok : Theme.track;
+                background: data.on ? Theme.pr : Theme.track;
                 Rectangle {
                     x: data.on ? parent.width - self.width - 4px : 4px;
                     y: 4px;
@@ -520,50 +548,54 @@ export component RowView inherits Rectangle {
     }
 }
 
+component PlacedRow inherits RowView {
+    x: self.data.x;
+    y: self.data.y;
+    width: self.data.w;
+    height: self.data.kind == RowKind.header ? 36px : self.data.tall ? 136px : 104px;
+    animate y { duration: Motion.base; easing: Motion.enter; }
+}
+
 export component Sheet inherits Rectangle {
-    in property <[Row]> rows;
-    in property <[SheetButton]> buttons;
-    in property <length> buttons-y;
-    for row in root.rows: RowView {
-        x: row.x;
-        y: row.y;
-        width: row.w;
-        height: row.kind == RowKind.header ? 36px : 104px;
-        data: row;
-        opacity: row.shown ? 1 : 0;
-        visible: self.opacity > 0;
-        animate y, opacity { duration: Motion.base; easing: Motion.enter; }
+    in property <SheetView> view;
+    /// What is behind the rows: they fade into it.
+    in property <color> ground: Theme.bg;
+    for row in root.view.rows: PlacedRow { data: row; }
+    Scroll {
+        x: 0;
+        y: root.view.top;
+        width: root.width;
+        height: root.view.height;
+        offset: root.view.offset;
+        extent: root.view.extent;
+        fade: 64px;
+        ground: root.ground;
+        animate y { duration: Motion.base; easing: Motion.enter; }
+        for row in root.view.list: PlacedRow { data: row; }
     }
     HorizontalLayout {
         x: 0;
-        y: root.buttons-y;
+        y: root.view.buttons-y;
         width: self.preferred-width;
         height: 76px;
         spacing: 20px;
-        for button in root.buttons: Button {
+        for button in root.view.buttons: Button {
             focused: button.focused;
-            has-icon: button.label == Btn.add-device;
-            icon: @image-url("../icons/plus.svg");
             text: button.label == Btn.connect ? @tr("Connect")
                 : button.label == Btn.forget ? @tr("Forget")
                 : button.label == Btn.disconnect-tv ? @tr("Disconnect the TV")
                 : button.label == Btn.rename ? @tr("Rename")
                 : button.label == Btn.cancel ? @tr("Cancel")
-                : button.label == Btn.leaves ? @tr("What leaves your home")
                 : button.label == Btn.other-network ? @tr("Other network…")
                 : button.label == Btn.advanced ? @tr("Advanced")
                 : button.label == Btn.add-network ? @tr("Add another Wi-Fi")
-                : button.label == Btn.add-device ? @tr("Add")
                 : button.label == Btn.sign-out ? @tr("Sign out")
-                : button.label == Btn.learn ? @tr("Set up buttons")
                 : button.label == Btn.done ? @tr("Done")
                 : button.label == Btn.search-again ? @tr("Search again")
                 : button.label == Btn.continue ? @tr("Continue")
                 : button.label == Btn.apply ? @tr("Apply")
                 : button.label == Btn.reset-buttons ? @tr("Original buttons")
                 : button.label == Btn.undo ? @tr("Undo")
-                : button.label == Btn.standby ? @tr("Sleep now")
-                : button.label == Btn.restart ? @tr("Restart")
                 : button.label == Btn.yes ? @tr("Yes")
                 : button.label == Btn.no ? @tr("No")
                 : "";

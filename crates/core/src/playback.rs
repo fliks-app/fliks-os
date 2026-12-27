@@ -213,11 +213,7 @@ pub struct Info {
 impl Info {
     /// Text the player draws in its own style.
     pub fn plain_subtitle(&self) -> bool {
-        self.plain(self.subtitle_index)
-    }
-
-    fn plain(&self, index: Option<usize>) -> bool {
-        let sub = index.and_then(|i| self.subtitles.get(i));
+        let sub = self.subtitle_index.and_then(|i| self.subtitles.get(i));
         sub.is_some_and(|s| !s.image && !s.styled && !matches!(s.codec.as_str(), "ass" | "ssa"))
     }
 }
@@ -319,7 +315,7 @@ impl PlaybackError {
 impl From<Error> for PlaybackError {
     fn from(e: Error) -> Self {
         match e {
-            Error::Offline(_) | Error::SignInPage => Self::Offline,
+            Error::Offline(_) | Error::NotTheServer => Self::Offline,
             Error::SignedOut => Self::SignedOut,
             Error::Status(s) => Self::Server(s),
             Error::Decode(_) => Self::Server(200),
@@ -439,8 +435,6 @@ struct Opened {
     info: Info,
     load: Load,
     subtitle: Option<SubtitleSource>,
-    /// Where each track of this session is read from, for a replay.
-    sources: Vec<Option<SubtitleSource>>,
 }
 
 enum Update {
@@ -464,8 +458,6 @@ pub struct Playback {
     worker: JoinHandle<()>,
     info: Info,
     subtitle: Option<SubtitleSource>,
-    sources: Vec<Option<SubtitleSource>>,
-    prefs: Prefs,
     ready: bool,
     /// Asked for while nothing was open.
     paused: Option<bool>,
@@ -490,7 +482,6 @@ impl Playback {
     fn spawn(client: Arc<Client>, caps: DeviceCaps, request: Request, old: Option<JoinHandle<()>>) -> Self {
         let (commands, inbox) = channel();
         let (out, updates) = channel();
-        let prefs = request.prefs.clone();
         // Made here: it plays for the account in use now.
         let machine = Machine::new(client, caps, request, out);
         let worker = std::thread::spawn(move || {
@@ -505,8 +496,6 @@ impl Playback {
             worker,
             info: Info::default(),
             subtitle: None,
-            sources: Vec::new(),
-            prefs,
             ready: false,
             paused: None,
             number: 0,
@@ -613,7 +602,7 @@ impl Playback {
                     // The worker may not know yet of a track picked while it reopened.
                     let audio_index = self.info.audio_index.or(opened.info.audio_index);
                     self.info = Info { audio_index, ..opened.info };
-                    (self.subtitle, self.sources) = (opened.subtitle, opened.sources);
+                    self.subtitle = opened.subtitle;
                     player.load(&opened.load);
                     notices.push(Notice::Loading);
                 }
@@ -730,23 +719,6 @@ impl Playback {
     /// A track the player cannot draw reopens the session with it burned in.
     pub fn select_subtitle(&mut self, index: Option<usize>) {
         self.send(Command::Subtitle(index));
-    }
-
-    /// Shows a track for a passage seen again and says which. Not the viewer's pick: the server and
-    /// the lists never hear of it.
-    pub fn show_replay(&self, player: &mut dyn Player) -> Option<usize> {
-        let info = &self.info;
-        let spoken = info.audio_index.and_then(|i| info.audio.get(i)?.language.as_deref());
-        let index = tracks::pick_replay(&info.subtitles, info.subtitle_index, &self.prefs, spoken, info.direct_play);
-        let source = index.and_then(|i| self.sources.get(i)?.as_ref()).filter(|_| self.ready);
-        source.map(|source| player.set_subtitle(Some(source), info.plain(index))).and(index)
-    }
-
-    /// Back to what the viewer chose.
-    pub fn end_replay(&self, player: &mut dyn Player) {
-        if self.ready {
-            player.set_subtitle(self.subtitle.as_ref(), self.info.plain_subtitle());
-        }
     }
 
     /// `None` lets the server decide.
@@ -1214,10 +1186,9 @@ impl Machine {
             crop: self.info.delivery.source.crop.filter(|_| self.info.delivery.video_copy_stream),
         };
         let subtitle = self.subtitle_source()?;
-        let sources = self.info.subtitles.iter().map(|s| self.source_of(s)).collect::<Result<_, _>>()?;
         eprintln!("player: answer");
         (self.down, self.waits) = (None, 0);
-        self.update(Update::Open(Box::new(Opened { number: self.load, info: self.info.clone(), load, subtitle, sources })));
+        self.update(Update::Open(Box::new(Opened { number: self.load, info: self.info.clone(), load, subtitle })));
         Ok(())
     }
 
@@ -1245,11 +1216,7 @@ impl Machine {
     }
 
     fn subtitle_source(&self) -> Result<Option<SubtitleSource>, PlaybackError> {
-        let sub = self.subtitle().filter(|s| self.burned != Some(s.id));
-        sub.map_or(Ok(None), |sub| self.source_of(sub))
-    }
-
-    fn source_of(&self, sub: &Subtitle) -> Result<Option<SubtitleSource>, PlaybackError> {
+        let Some(sub) = self.subtitle().filter(|s| self.burned != Some(s.id)) else { return Ok(None) };
         let path = match sub.stream_index {
             Some(index) if self.info.direct_play => return Ok(Some(SubtitleSource::Embedded(index))),
             // A bitmap inside a file the player does not get cannot be shown without a burn-in.

@@ -1,10 +1,11 @@
 use fliks_core::focus::Key;
 
 use super::Pane;
+use super::playback::checked;
 use crate::cursor::Cursor;
-use crate::pages::{ChoicePage, Cmd, Cx, TvAppsPage, choice};
+use crate::pages::{ChoicePage, Cmd, Cx, choice};
 use crate::sheet::{Sheet, row};
-use crate::{Btn, Head, Note, Row, RowKind, Title};
+use crate::{Note, Row, Title};
 
 /// Minutes; 0 is never.
 const SAVER: [u32; 5] = [0, 2, 5, 10, 30];
@@ -13,17 +14,16 @@ const IDLE: [u32; 4] = [0, 60, 120, 240];
 #[derive(Clone, Copy, PartialEq)]
 enum Item {
     Saver,
+    Background,
+    Clock,
     Idle,
-    PauseWithTv,
-    WakeTv,
-    HomeTakesTv,
-    TvVolume,
-    TvApps,
-    Standby,
-    Restart,
+    Start,
 }
 
-const LIST: [Item; 7] = [Item::Saver, Item::Idle, Item::PauseWithTv, Item::WakeTv, Item::HomeTakesTv, Item::TvVolume, Item::TvApps];
+fn items(saver: bool) -> Vec<Item> {
+    use Item::*;
+    if saver { vec![Saver, Background, Clock, Idle, Start] } else { vec![Saver, Idle] }
+}
 
 pub struct Power {
     cursor: Cursor<Item>,
@@ -35,7 +35,7 @@ pub struct Power {
 impl Default for Power {
     fn default() -> Self {
         let mut cursor = Cursor::default();
-        cursor.set(LIST.to_vec(), vec![Item::Standby, Item::Restart]);
+        cursor.set(items(true), Vec::new());
         Self { cursor, choosing: Item::Saver, offset: 0.0 }
     }
 }
@@ -53,46 +53,51 @@ fn minutes(all: &[u32], current: u32, none: Title) -> Vec<Row> {
         .collect()
 }
 
+/// None for a row that opens no choice.
 fn options(item: Item, cx: &Cx) -> Vec<Row> {
     match item {
+        Item::Background => {
+            // A calm board shows the picture of the page, not those of the films.
+            let picture = if cx.sys.abilities().calm { Title::SaverPicture } else { Title::SaverFilms };
+            checked(&[picture, Title::SaverBlack], cx.prefs.settings.power.saver_black.into())
+        }
+        Item::Clock | Item::Start => Vec::new(),
         Item::Idle => minutes(&IDLE, cx.prefs.settings.power.sleep_idle, Title::Never),
-        _ => minutes(&SAVER, cx.prefs.settings.power.saver, Title::Off),
+        Item::Saver => minutes(&SAVER, cx.prefs.settings.power.saver, Title::Off),
     }
 }
 
 fn title(item: Item) -> Title {
     match item {
         Item::Idle => Title::SleepIdle,
-        _ => Title::ScreenSaver,
+        Item::Saver => Title::ScreenSaver,
+        Item::Background => Title::SaverBackground,
+        Item::Clock => Title::SaverClock,
+        Item::Start => Title::SaverNow,
     }
 }
 
 impl Pane for Power {
+    fn refresh(&mut self, _tick: u32, cx: &mut Cx) {
+        self.cursor.set(items(cx.prefs.settings.power.saver > 0), Vec::new());
+    }
+
     fn key(&mut self, key: Key, cx: &mut Cx) -> bool {
         if key != Key::Ok {
             return self.cursor.press(key);
         }
-        let Some(&item) = self.cursor.current() else { return true };
-        let power = &mut cx.prefs.settings.power;
-        match item {
-            Item::Saver | Item::Idle => {
+        match self.cursor.current() {
+            Some(Item::Clock) => {
+                let clock = &mut cx.prefs.settings.power.saver_clock;
+                *clock = !*clock;
+                cx.save_prefs();
+            }
+            Some(Item::Start) => cx.cmds.push(Cmd::Saver),
+            Some(&item) => {
                 self.choosing = item;
                 cx.cmds.push(Cmd::Open(Box::new(ChoicePage::new(title(item), options(item, cx)))));
-                return true;
             }
-            Item::TvApps => {
-                cx.cmds.push(Cmd::Open(Box::<TvAppsPage>::default()));
-                return true;
-            }
-            Item::Standby => cx.cmds.push(Cmd::Standby),
-            Item::Restart => cx.cmds.push(Cmd::AskRestart),
-            Item::PauseWithTv => power.pause_with_tv = !power.pause_with_tv,
-            Item::WakeTv => power.wake_tv = !power.wake_tv,
-            Item::HomeTakesTv => power.home_takes_tv = !power.home_takes_tv,
-            Item::TvVolume => power.tv_volume = !power.tv_volume,
-        }
-        if LIST.contains(&item) {
-            cx.save_prefs();
+            None => {}
         }
         true
     }
@@ -101,36 +106,47 @@ impl Pane for Power {
         let power = &mut cx.prefs.settings.power;
         let (all, kept): (&[u32], _) = match self.choosing {
             Item::Idle => (&IDLE, &mut power.sleep_idle),
-            _ => (&SAVER, &mut power.saver),
+            Item::Saver => (&SAVER, &mut power.saver),
+            Item::Background => {
+                power.saver_black = index == 1;
+                return cx.save_prefs();
+            }
+            Item::Clock | Item::Start => return,
         };
         if let Some(&m) = all.get(index) {
             *kept = m;
             cx.save_prefs();
+            self.refresh(0, cx);
         }
     }
 
     fn draw(&mut self, sheet: &mut Sheet, focused: bool, cx: &mut Cx) -> Note {
-        let current = self.cursor.current().copied().filter(|_| focused);
-        let power = cx.prefs.settings.power;
-        let on = |title, on| Row { title, switch: true, on, ..row() };
-        let mut rows = vec![
-            choice(Title::ScreenSaver, &options(Item::Saver, cx)),
-            choice(Title::SleepIdle, &options(Item::Idle, cx)),
-            on(Title::PauseWithTv, power.pause_with_tv),
-            on(Title::WakeTv, power.wake_tv),
-            on(Title::HomeTakesTv, power.home_takes_tv),
-            on(Title::TvVolume, power.tv_volume),
-            Row { title: Title::TvApps, chevron: true, ..row() },
-        ];
-        rows.insert(2, Row { kind: RowKind::Header, head: Head::Tv, ..row() });
-        let focus = LIST.iter().position(|&i| current == Some(i)).map(|i| if i < 2 { i } else { i + 1 });
-        sheet.list(rows, focus, 7, &mut self.offset);
-        let button = match current {
-            Some(Item::Standby) => Some(Btn::Standby),
-            Some(Item::Restart) => Some(Btn::Restart),
-            _ => None,
-        };
-        sheet.buttons(&[Btn::Standby, Btn::Restart], button);
+        let current = self.cursor.current().filter(|_| focused);
+        let items = self.cursor.list();
+        let rows = items.iter().map(|&item| match item {
+            Item::Clock => Row { title: title(item), switch: true, on: cx.prefs.settings.power.saver_clock, ..row() },
+            Item::Start => Row { title: title(item), ..row() },
+            _ => choice(title(item), &options(item, cx)),
+        });
+        let focus = items.iter().position(|i| current == Some(i));
+        sheet.fill(rows.collect(), focus, super::TOP, &mut self.offset);
         Note::None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_look_of_the_saver_shows_only_with_a_saver() {
+        assert!(items(false) == [Item::Saver, Item::Idle]);
+        assert!(items(true).len() == 5);
+    }
+
+    #[test]
+    fn settings_from_before_keep_the_picture_and_the_clock() {
+        let old: crate::app::standby::Power = serde_json::from_str(r#"{"saver":10}"#).unwrap();
+        assert!(old.saver == 10 && !old.saver_black && old.saver_clock);
     }
 }

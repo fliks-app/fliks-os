@@ -6,13 +6,13 @@ use fliks_core::focus::Key;
 use slint::{Timer, TimerMode};
 
 use super::list::{Head, ListView};
-use super::network::{self, Item, Joined, NetworkPane, Snapshot};
+use super::network::{self, Item, NetworkPane, Snapshot};
 use super::{Cmd, Cx, Page};
 use crate::cursor::Cursor;
 use crate::first_start::Step;
 use crate::prefs::LANGUAGES;
 use crate::sheet::{Sheet, row};
-use crate::{AppWindow, Btn, Note, Row, RowIcon, Screen, Title};
+use crate::{AppWindow, Btn, Note, Row, Screen, Title};
 
 #[derive(Default)]
 pub struct LanguagePage {
@@ -51,7 +51,7 @@ impl Page for LanguagePage {
         if !self.moved {
             self.cursor.focus(if cx.prefs.french() { &"fr" } else { &"en" });
         }
-        let rows = LANGUAGES.map(|(_, name)| Row { icon: RowIcon::Language, text: name.into(), ..row() });
+        let rows = LANGUAGES.map(|(_, name)| Row { text: name.into(), ..row() });
         let mut sheet = Sheet::new(ListView::SETUP);
         let focus = LANGUAGES.iter().position(|(code, _)| self.cursor.current() == Some(code));
         sheet.list(rows.into(), focus, 2, &mut 0.0);
@@ -64,8 +64,6 @@ pub struct NetworkStep {
     first: bool,
     pane: NetworkPane,
     was_online: Option<bool>,
-    /// The network last looked at for a sign-in page.
-    checked: Option<Joined>,
     timer: Timer,
     busy: bool,
     ticks: u32,
@@ -78,7 +76,6 @@ impl NetworkStep {
             first,
             pane: NetworkPane::default(),
             was_online: None,
-            checked: None,
             timer: Timer::default(),
             busy: false,
             ticks: 0,
@@ -119,32 +116,21 @@ impl NetworkStep {
         self.busy = true;
         self.ticks += 1;
         let (sys, scan) = (cx.sys.clone(), self.ticks % 5 == 1);
-        // The third party is only asked while no server is known.
-        let (check, last) = (cx.client.server().is_none(), self.checked.clone());
         cx.run(
             move || {
                 if scan {
                     sys.scan();
                 }
-                let snapshot = network::snapshot(sys.as_ref());
-                let network = snapshot.network();
-                let found = (check && network.is_some() && network != last).then(|| sys.sign_in_page());
-                (snapshot, network, found)
+                network::snapshot(sys.as_ref())
             },
-            |page: &mut Self, cx, (snapshot, network, found)| {
+            |page: &mut Self, cx, snapshot| {
                 page.busy = false;
-                if network != page.checked {
-                    page.pane.sign_in_page = false;
-                }
-                page.pane.sign_in_page = found.unwrap_or(page.pane.sign_in_page);
-                page.checked = network;
                 page.show(snapshot);
                 let online = page.pane.online();
                 // Only a change moves on: coming back here must not bounce forward.
                 let joined = page.was_online == Some(false) && online == Some(true);
                 page.was_online = online;
-                // Stays for the note to be read; "Continue" still goes on.
-                if joined && !page.pane.sign_in_page && cx.id == cx.top {
+                if joined && cx.id == cx.top {
                     page.advance(cx);
                 }
             },
@@ -179,13 +165,19 @@ impl Page for NetworkStep {
 
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let mut sheet = Sheet::new(ListView::SETUP);
-        let mut note = self.pane.draw(&mut sheet, false, cx.focused, 5);
-        if note == Note::None && self.pane.online() == Some(false) {
+        let (wifi, waiting) = (self.pane.wifi(), self.pane.waiting());
+        // Without a Wi-Fi card, the cable is all there is to show.
+        let mut note = self.pane.draw(&mut sheet, !wifi, cx.focused, 5);
+        if wifi && note == Note::None && self.pane.online() == Some(false) {
             note = Note::Cable;
         }
         self.pane.buttons(&mut sheet, self.buttons(), cx.focused);
-        let waiting = self.pane.waiting();
-        self.view.draw(window, Head { title: Title::ChooseNetwork, note, setup: true, waiting, ..Head::default() }, sheet);
+        let title = match self.pane.online() {
+            _ if wifi => Title::ChooseNetwork,
+            Some(false) => Title::PlugCable,
+            _ => Title::Network,
+        };
+        self.view.draw(window, Head { title, note, setup: true, waiting, ..Head::default() }, sheet);
     }
 }
 
@@ -194,15 +186,6 @@ mod tests {
     use fliks_system::network as net;
 
     use super::*;
-
-    #[test]
-    fn a_sign_in_page_does_not_stop_the_setup() {
-        let mut page = NetworkStep::new(true);
-        page.pane.sign_in_page = true;
-        let state = net::State { ethernet: None, wifi: None, active: Some(net::Link::Ethernet) };
-        page.show(Snapshot { state: Ok(state), nearby: Vec::new() });
-        assert!(page.buttons().iter().any(|b| b.0 == Item::Continue));
-    }
 
     #[test]
     fn the_cursor_never_reaches_a_button_that_is_not_drawn() {

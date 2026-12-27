@@ -41,7 +41,6 @@ use crate::first_start::Step;
 use crate::home_copy;
 use crate::images::{Images, Spec};
 use crate::nav::{LastOk, Nav};
-use crate::pages;
 use crate::pages::{
     Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, PhonePage, SearchPage, Section, SettingsPage, Sought, WhoPage, player,
     proof_for, remote_key,
@@ -790,7 +789,7 @@ impl App {
 
     /// Something says the server may be back: the page on screen forgets its long delay.
     pub(super) fn ask_again(&mut self, delay: Duration) {
-        let failed = |e: &crate::nav::Entry<Box<dyn Page>>| matches!(e.failure, Failure::Unreachable | Failure::SignIn);
+        let failed = |e: &crate::nav::Entry<Box<dyn Page>>| e.failure == Failure::Unreachable;
         let top = self.nav.top_mut().filter(|e| failed(e) || e.page.on_card_copy()).map(|e| {
             e.tries = 0;
             e.id
@@ -816,20 +815,14 @@ impl App {
     }
 
     /// With no network at all, the Wi-Fi list is offered once, after a router's time to start.
-    pub fn check_network(&mut self, id: u64, first: bool, page: bool) {
+    pub fn check_network(&mut self, id: u64, first: bool) {
         let sys = self.cx.sys.clone();
         std::thread::spawn(move || {
             let network = sys.network().ok();
             let cabled = network.as_ref().is_some_and(on_cable);
             let none = !cabled && network.is_some_and(|n| n.active.is_none());
-            let walled = !cabled && blames_wifi(page, || sys.sign_in_page());
             let _ = slint::invoke_from_event_loop(move || {
-                with(|a| {
-                    a.no_network = none;
-                    if let Some(entry) = a.nav.get_mut(id).filter(|e| matches!(e.failure, Failure::Unreachable | Failure::SignIn)) {
-                        entry.set_failure(pages::notice(walled));
-                    }
-                });
+                with(|a| a.no_network = none);
                 if none && first {
                     Timer::single_shot(ROUTER_WAIT, move || with(|a| a.offer_wifi(id)));
                 }
@@ -938,6 +931,7 @@ impl App {
                     Cmd::ServerDeleted => self.go_sign_in(),
                     Cmd::Sound => self.apply_sound(),
                     Cmd::Standby => self.sleep_by_choice(),
+                    Cmd::Saver => self.start_saver(Instant::now()),
                     Cmd::AskRestart => self.confirm = Some(Question::new(Ask::Restart)),
                     Cmd::AskDismiss { name } => self.confirm = Some(Question { title: name, ..Question::new(Ask::Dismiss) }),
                     Cmd::AskRequest { name, series } => {
@@ -1350,11 +1344,6 @@ fn on_cable(network: &net::State) -> bool {
     network.ethernet.as_ref().is_some_and(|e| e.plugged) && network.active != Some(net::Link::Wifi)
 }
 
-/// A page or a redirect where an answer was due can be the server's: only the portal check blames the Wi-Fi.
-fn blames_wifi(page_in_the_way: bool, portal: impl FnOnce() -> bool) -> bool {
-    page_in_the_way && portal()
-}
-
 /// A silent server holds a release for long: past this, the account changes anyway.
 const RELEASE_WAIT: Duration = Duration::from_secs(5);
 
@@ -1436,13 +1425,6 @@ mod tests {
     #[test]
     fn only_two_accounts_or_more_are_asked_who_watches() {
         assert!(!asks_who(0) && !asks_who(1) && asks_who(2));
-    }
-
-    #[test]
-    fn a_redirect_with_no_portal_does_not_blame_the_wifi() {
-        assert_eq!(pages::notice(blames_wifi(true, || false)), Failure::Unreachable);
-        assert_eq!(pages::notice(blames_wifi(true, || true)), Failure::SignIn);
-        assert_eq!(pages::notice(blames_wifi(false, || unreachable!("not asked"))), Failure::Unreachable);
     }
 
     #[test]

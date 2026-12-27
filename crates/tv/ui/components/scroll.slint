@@ -1,0 +1,55 @@
+import { Motion } from "../motion.slint";
+
+// The only way a list moves up and down. What it hides or fades follows where it is on screen, never where it
+// goes: however fast the scroll, nothing shows outside.
+export component Scroll inherits Rectangle {
+    in property <length> offset;
+    in property <duration> pace: Motion.base;
+    /// Where it is on screen.
+    out property <length> at: offset;
+    /// Rows fade out above this line.
+    in property <length> edge;
+    /// Kept visible around it, for what sticks out of a row, and under it.
+    in property <length> pad;
+    in property <length> spill: pad;
+    /// On a plain ground, both ends fade into it over this height while more follows, up to `extent`.
+    in property <length> fade;
+    in property <color> ground;
+    in property <length> extent;
+    animate at { duration: root.pace; easing: Motion.enter; }
+    /// How much a row shows, from its top edge alone, then also from what the bottom cuts.
+    public pure function above(top: length) -> float {
+        return clamp(1 + (top - root.at - root.edge) / 60px, 0, 1);
+    }
+    public pure function seen(top: length, height: length) -> float {
+        return self.above(top) * clamp((root.height + root.at - top) / height, 0, 1);
+    }
+    Rectangle {
+        x: -root.pad;
+        y: -root.pad;
+        width: root.width + 2 * root.pad;
+        height: root.height + root.pad + root.spill;
+        clip: true;
+        Rectangle {
+            x: root.pad;
+            y: root.pad - root.at;
+            width: root.width;
+            height: 0;
+            @children
+        }
+    }
+    if root.fade > 0: Rectangle {
+        y: 0;
+        height: root.fade;
+        opacity: clamp(root.at / root.fade, 0, 1);
+        visible: self.opacity > 0;
+        background: @linear-gradient(0deg, root.ground.transparentize(1) 0%, root.ground 100%);
+    }
+    if root.fade > 0: Rectangle {
+        y: root.height - self.height;
+        height: root.fade;
+        opacity: clamp((root.extent - root.height - root.at) / root.fade, 0, 1);
+        visible: self.opacity > 0;
+        background: @linear-gradient(180deg, root.ground.transparentize(1) 0%, root.ground 100%);
+    }
+}
