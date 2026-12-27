@@ -315,7 +315,7 @@ impl PlaybackError {
 impl From<Error> for PlaybackError {
     fn from(e: Error) -> Self {
         match e {
-            Error::Offline(_) | Error::SignInPage => Self::Offline,
+            Error::Offline(_) | Error::NotTheServer => Self::Offline,
             Error::SignedOut => Self::SignedOut,
             Error::Status(s) => Self::Server(s),
             Error::Decode(_) => Self::Server(200),

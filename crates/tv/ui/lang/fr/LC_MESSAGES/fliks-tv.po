@@ -1205,15 +1205,6 @@ msgstr "Tout marquer comme non vu"
 msgid "Change address"
 msgstr "Changer d’adresse"
 
-msgid "This Wi-Fi asks for a web page"
-msgstr "Ce Wi-Fi demande une page web"
-
-msgid "Share your phone's connection"
-msgstr "Partagez la connexion de votre téléphone"
-
-msgid "This Wi-Fi asks for a web page. Share your phone's connection"
-msgstr "Ce Wi-Fi demande une page web. Partagez la connexion de votre téléphone"
-
 msgid "Trying again by itself"
 msgstr "Nouvel essai automatique"
 

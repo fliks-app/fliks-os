@@ -19,7 +19,7 @@ use crate::{AppWindow, Note, Screen, TextData, Title};
 
 const LICENCES: &str = "/usr/share/fliks/licenses.txt";
 /// Lines on screen, and characters on a line.
-const SHOWN: usize = 24;
+const SHOWN: usize = 23;
 const WIDE: usize = 120;
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -158,39 +158,31 @@ fn report(french: bool, sys: &dyn System) -> Vec<String> {
 /// Every address the box calls by itself: a new one is added here.
 fn leaves(french: bool) -> &'static str {
     if french {
-        "La box contacte ces services sur Internet. Chacun voit votre adresse IP.
+        "Services auxquels la box se connecte :
 
-Heure : ptbtime1.ptb.de (Allemagne) et ntp.netnod.se (Suède).
-Obligatoire pour les connexions sécurisées.
+Heure : ptbtime1.ptb.de et ntp.netnod.se
 
-Mises à jour : os.fliks.media, puis GitHub pour le téléchargement.
-Recherche toutes les 6 heures environ, même si les mises à jour automatiques sont désactivées.
-La box envoie son modèle et le type de version choisi (stable ou bêta).
+Mises à jour : os.fliks.media et GitHub
+Vérification toutes les 6 heures environ, même sans mises à jour automatiques.
+La box envoie son modèle et la version choisie (stable ou bêta).
 
-Portails Wi-Fi (hôtels, gares) : nmcheck.gnome.org.
-Pendant la configuration, et quand une page ne se charge pas en Wi-Fi.
+Serveur Fliks : lecture en cours, état de la box et rapports de problème
 
-Votre serveur Fliks : ce que vous regardez, pour la lecture et la reprise,
-l'état de la box, et les rapports de problème que vous envoyez.
-Installé sur la box, il contacte aussi des services d'affiches, de résumés,
-de paroles, de sous-titres et de notifications."
+Si le serveur est installé sur la box, il se connecte aussi à des services
+d'affiches, de résumés, de paroles, de sous-titres et de notifications."
     } else {
-        "The box contacts these services on the Internet. Each one sees your IP address.
+        "Services the box connects to:
 
-Time: ptbtime1.ptb.de (Germany) and ntp.netnod.se (Sweden).
-Required for secure connections.
+Time: ptbtime1.ptb.de and ntp.netnod.se
 
-Updates: os.fliks.media, then GitHub for the download.
-Checked about every 6 hours, even when automatic updates are off.
-The box sends its model and the kind of version chosen (stable or beta).
+Updates: os.fliks.media and GitHub
+Checked about every 6 hours, even without automatic updates.
+The box sends its model and the version chosen (stable or beta).
 
-Wi-Fi sign-in pages (hotels, stations): nmcheck.gnome.org.
-During setup, and when a page does not load on Wi-Fi.
+Fliks server: current playback, state of the box and problem reports
 
-Your Fliks server: what you watch, for playback and resuming,
-the box's health, and the problem reports you send.
-Installed on the box, it also contacts services for posters, summaries,
-lyrics, subtitles and notifications."
+If the server is installed on the box, it also connects to services
+for posters, summaries, lyrics, subtitles and notifications."
     }
 }
 
@@ -332,12 +324,11 @@ mod tests {
     fn every_address_the_box_calls_is_on_the_page() {
         let time = include_str!("../../../../os/board/common/rootfs/etc/systemd/timesyncd.conf.d/fliks.conf");
         let time = time.lines().find_map(|l| l.strip_prefix("NTP=")).unwrap();
-        let portal = fliks_core::portal::CHECK.split('/').nth(2).unwrap();
         let updates = fliks_core::UPDATE_SITE.split('/').nth(2).unwrap();
         for french in [true, false] {
             let page = leaves(french);
             // The downloads are where the site's manifest sends the box: GitHub, not an address of the updater.
-            assert!(time.split(' ').chain([portal, updates, "GitHub"]).all(|host| page.contains(host)));
+            assert!(time.split(' ').chain([updates, "GitHub"]).all(|host| page.contains(host)));
             assert!(wrap(page).len() <= SHOWN, "read without scrolling");
         }
     }

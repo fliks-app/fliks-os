@@ -31,15 +31,15 @@ pub enum Error {
     SignedOut,
     Status(u16),
     Decode(String),
-    /// The network answered in the server's place.
-    SignInPage,
+    /// Something else answered in the server's place.
+    NotTheServer,
 }
 
 impl Error {
     /// The server is away, starting, busy or without its database: asking again later may work.
     pub fn passes(&self) -> bool {
         // 520 to 530: a proxy in front of a server that is off.
-        matches!(self, Self::Offline(_) | Self::SignInPage | Self::Status(429 | 500 | 502..=504 | 520..=530))
+        matches!(self, Self::Offline(_) | Self::NotTheServer | Self::Status(429 | 500 | 502..=504 | 520..=530))
     }
 }
 
@@ -763,7 +763,7 @@ impl Client {
             headers.extend_from_slice(extra);
             let res = self.send_within(whole, method, &url, &headers, body)?;
             if Uri::try_from(url.as_str()).is_ok_and(|asked| asked.host() != res.get_uri().host()) {
-                return Err(Error::SignInPage);
+                return Err(Error::NotTheServer);
             }
             if res.status() != 401 || replayed {
                 drop(self.during(turn)?);
@@ -852,7 +852,7 @@ fn from_server(res: Response<ureq::Body>) -> Result<Response<ureq::Body>> {
 fn check(res: &Response<ureq::Body>) -> Result<()> {
     match res.status().as_u16() {
         200..300 => Ok(()),
-        511 => Err(Error::SignInPage),
+        511 => Err(Error::NotTheServer),
         status => Err(Error::Status(status)),
     }
 }
@@ -868,7 +868,7 @@ fn read<T: DeserializeOwned>(res: &mut Response<ureq::Body>) -> Result<T> {
     let bytes = if bytes.is_empty() { &b"null"[..] } else { &bytes };
     serde_json::from_slice(bytes).map_err(|e| match bytes.trim_ascii_start().first() {
         // A page where JSON was due.
-        Some(b'<') => Error::SignInPage,
+        Some(b'<') => Error::NotTheServer,
         _ => Error::Decode(e.to_string()),
     })
 }
@@ -1305,7 +1305,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_server_that_is_away_is_asked_again() {
-        assert!(Error::Offline(String::new()).passes() && Error::SignInPage.passes());
+        assert!(Error::Offline(String::new()).passes() && Error::NotTheServer.passes());
         assert!([429, 500, 502, 503, 504, 520, 530].into_iter().all(|s| Error::Status(s).passes()));
         assert!(![400, 401, 404, 501, 531].into_iter().any(|s| Error::Status(s).passes()));
     }
@@ -1326,14 +1326,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_page_instead_of_an_answer_is_a_sign_in_page() {
+    fn a_page_instead_of_an_answer_is_not_the_server() {
         let base = serve(|target, _, _| match target {
             "GET /api/wall" => (511, String::new()),
             _ => (200, " <!doctype html>".into()),
         });
         let c = client("wall", &base, Some(("a", "r")));
-        assert!(matches!(c.get::<Value>("/api/x"), Err(Error::SignInPage)));
-        assert!(matches!(c.get::<Value>("/api/wall"), Err(Error::SignInPage)));
+        assert!(matches!(c.get::<Value>("/api/x"), Err(Error::NotTheServer)));
+        assert!(matches!(c.get::<Value>("/api/wall"), Err(Error::NotTheServer)));
         cleanup(&c);
     }
 
