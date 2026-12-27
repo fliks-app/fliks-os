@@ -24,10 +24,8 @@ const UNPACK: u64 = 150 << 20;
 const SMALL: u64 = 64 << 10;
 /// Also how long a stalled line holds a step: the next one resumes.
 const WHOLE_DOWNLOAD: Duration = Duration::from_secs(15 * 60);
-/// A server that stalls here must not outlast the trial of a new system.
+/// A site that stalls here must not outlast the trial of a new system.
 const MANIFEST_DOWNLOAD: Duration = Duration::from_secs(60);
-/// The longest a server that is preparing the bundle is left alone.
-const LONGEST_WAIT: u64 = 15 * 60;
 /// After a download that got nowhere.
 const HOLD: u64 = 3600;
 /// How long the site's certificate may fail before the box goes without it, in seconds.
@@ -61,8 +59,6 @@ pub struct Config {
     /// There once the clock was set from the network.
     pub synced: PathBuf,
     pub url: String,
-    /// Where a session with the box's own server points.
-    pub own: String,
 }
 
 impl Default for Config {
@@ -80,7 +76,6 @@ impl Default for Config {
             installing: "/run/fliks-update.installing".into(),
             synced: "/run/systemd/timesync/synchronized".into(),
             url: fliks_core::UPDATE_SITE.into(),
-            own: OWN.into(),
         }
     }
 }
@@ -156,7 +151,7 @@ struct Device<'a> {
     cfg: &'a Config,
     model: String,
     channel: &'static str,
-    /// The server the box is signed in to, if any.
+    /// The server the box is signed in to, if any: a new system may need a newer one.
     server: Option<Client>,
     /// Whether the site's certificate counts: a probe only asks if anything answers.
     certify: bool,
@@ -175,13 +170,9 @@ impl<'a> Device<'a> {
         Self { cfg, model, channel, server: server.filter(Client::signed_in), certify: true }
     }
 
-    fn path(&self, file: &str) -> String {
-        format!("{}/{}/{file}", self.model, self.channel)
-    }
-
     /// The last release signed with an old key, kept at a fixed address for a box that missed the change.
     fn bridge(&self) -> Option<(Manifest, Vec<u8>)> {
-        let (manifest, sig) = self.published(false, "bridge").ok()?;
+        let (manifest, sig) = self.published("bridge").ok()?;
         let m = self.verified(&manifest, &sig)?;
         (number(&m.version) > self.cfg.version()).then_some((m, sig))
     }
@@ -224,20 +215,13 @@ impl<'a> Device<'a> {
         self.request(url, 0, MANIFEST_DOWNLOAD, false)
     }
 
-    fn server_get(&self, file: &str, from: u64, whole: Duration) -> Option<ureq::http::Response<ureq::Body>> {
-        self.server.as_ref()?.download(&format!("/api/box/update/{file}"), from, whole).ok()
-    }
-
-    /// The signed manifest of one source, at `<model>/<folder>/`.
-    fn published(&self, server: bool, folder: &str) -> Result<(Vec<u8>, Vec<u8>), Reason> {
+    /// The signed manifest at `<model>/<folder>/`.
+    fn published(&self, folder: &str) -> Result<(Vec<u8>, Vec<u8>), Reason> {
         let get = |file: &str| {
-            let path = format!("{}/{folder}/{file}", self.model);
-            let res = if server { self.server_get(&path, 0, MANIFEST_DOWNLOAD) } else { self.site(&format!("{}/v1/{path}", self.cfg.url)) };
-            let res = res.ok_or("no_source")?;
-            // Only the site tells what exists: a server may be too old to be asked.
+            let res = self.site(&format!("{}/v1/{}/{folder}/{file}", self.cfg.url, self.model)).ok_or("no_source")?;
             match res.status().as_u16() {
                 200 => {}
-                404 if !server => return Err("unpublished"),
+                404 => return Err("unpublished"),
                 _ => return Err("no_source"),
             }
             let mut body = Vec::new();
@@ -302,32 +286,14 @@ impl<'a> Device<'a> {
         (!sums.is_empty()).then(|| Manifest { version, min_server, min_os, url, size, sums, text: manifest.to_vec() })
     }
 
-    /// The newest signed of the internet's and the server's: an old answer from one hides nothing.
     fn latest(&self) -> Result<(Manifest, Vec<u8>), Reason> {
-        let mut reason = "no_source";
-        let mut newest: Option<(Manifest, Vec<u8>)> = None;
-        for server in [false, true] {
-            let (manifest, sig) = match self.published(server, self.channel) {
-                Ok(both) => both,
-                Err("unpublished") => {
-                    reason = "unpublished";
-                    continue;
-                }
-                Err(_) => continue,
-            };
-            let found = match self.verified(&manifest, &sig) {
-                Some(m) => Some((m, sig)),
-                // Only the site, and only for a key this image does not know: never a wrong model or variant.
-                None if !server && !self.signed(&manifest, &sig) => self.bridge(),
-                None => None,
-            };
-            match found {
-                Some((m, sig)) if newest.as_ref().is_none_or(|(n, _)| number(&m.version) > number(&n.version)) => newest = Some((m, sig)),
-                Some(_) => {}
-                None => reason = "refused",
-            }
+        let (manifest, sig) = self.published(self.channel)?;
+        match self.verified(&manifest, &sig) {
+            Some(m) => Ok((m, sig)),
+            // Only for a key this image does not know: never a wrong model or variant.
+            None if !self.signed(&manifest, &sig) => self.bridge().ok_or("refused"),
+            None => Err("refused"),
         }
-        newest.ok_or(reason)
     }
 
     /// Why this version is not for the box now.
@@ -405,12 +371,10 @@ pub(crate) fn watched(server: &Path, engine: &str) -> Option<bool> {
 }
 
 /// Is there a source to update from? The updater asks before and after an update.
-/// The box's own server is none: its failure must not send a system back.
 pub fn probe(cfg: &Config) -> bool {
     // A system must not be sent back for a certificate it can live with.
     let b = Device { certify: false, ..Device::open(cfg) };
-    let own = b.server.as_ref().and_then(Client::server).is_some_and(|server| server == cfg.own);
-    b.published(false, b.channel).is_ok() || !own && b.published(true, b.channel).is_ok()
+    b.published(b.channel).is_ok()
 }
 
 /// What survives between two steps, until the box restarts.
@@ -593,12 +557,7 @@ fn advance(cfg: &Config, now: &Now, mem: &mut Memory, asked: bool) -> io::Result
         }
         let before = have.unwrap_or(0);
         match fetch(&b, &m, &part, now.app_failed) {
-            Ok(None) => mem.verified = true,
-            // No error: the server is still bringing the bundle over.
-            Ok(Some(wait)) => {
-                mem.held_until = now.uptime + wait;
-                return status(cfg, "checking", &m.version, "");
-            }
+            Ok(()) => mem.verified = true,
             Err("playing") => return status(cfg, "idle", &m.version, ""),
             Err(reason) => {
                 eprintln!("<4>fliks-fetch: {} {reason}", m.version);
@@ -630,9 +589,8 @@ fn advance(cfg: &Config, now: &Now, mem: &mut Memory, asked: bool) -> io::Result
     Ok(())
 }
 
-/// Completes `part` from the manifest's address, then from the server, and checks it.
-/// `Some` is how long a server that is still preparing the bundle asks to wait.
-fn fetch(b: &Device, m: &Manifest, part: &Path, app_failed: bool) -> Result<Option<u64>, Reason> {
+/// Completes `part` from the manifest's address and checks it.
+fn fetch(b: &Device, m: &Manifest, part: &Path, app_failed: bool) -> Result<(), Reason> {
     let have = || fs::metadata(part).map_or(0, |f| f.len());
     if have() > m.size {
         take(part);
@@ -644,43 +602,25 @@ fn fetch(b: &Device, m: &Manifest, part: &Path, app_failed: bool) -> Result<Opti
     if disk.f_bfree.saturating_mul(disk.f_frsize) < wanted {
         return Err("space");
     }
-    let mut preparing = None;
-    for server in [false, true] {
-        let from = have();
-        if from == m.size {
-            break;
+    let from = have();
+    // The manifest's sums are signed: the certificate protects nothing here.
+    if from < m.size
+        && let Some(res) = b.request(&m.url, from, WHOLE_DOWNLOAD, false)
+    {
+        match res.status().as_u16() {
+            code @ (200 | 206) => receive(b.cfg, m, part, res.into_body().into_reader(), code == 206, app_failed)?,
+            416 => _ = take(part),
+            _ => {}
         }
-        // The server's copy is named by version: a resumed part never mixes two.
-        let res = if server {
-            b.server_get(&b.path(&format!("bundle?version={}", m.version)), from, WHOLE_DOWNLOAD)
-        } else {
-            // The manifest's sums are signed: the certificate protects nothing here.
-            b.request(&m.url, from, WHOLE_DOWNLOAD, false)
-        };
-        let Some(res) = res else { continue };
-        let append = match res.status().as_u16() {
-            206 => true,
-            200 => false,
-            416 => {
-                take(part);
-                continue;
-            }
-            503 if server => {
-                preparing = res.headers().get("retry-after").and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
-                continue;
-            }
-            _ => continue,
-        };
-        receive(b.cfg, m, part, res.into_body().into_reader(), append, app_failed)?;
     }
     if have() != m.size {
-        return preparing.map(|wait| Some(wait.min(LONGEST_WAIT))).ok_or("download");
+        return Err("download");
     }
     if !intact(m, part) {
         take(part);
         return Err("corrupted");
     }
-    Ok(None)
+    Ok(())
 }
 
 /// Appends what comes, never past the signed size. A cut keeps what arrived.

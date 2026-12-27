@@ -301,8 +301,7 @@ sizes, writes the other slot and reboots it once (`tryboot`). It becomes the def
 has been up for a minute and, if they worked before the update, the network, the update source
 (`/usr/libexec/fliks-probe`) work again, and the box's own server's files are still mounted and it is
 still started. Otherwise, after a crash, a hang or 5 minutes, the previous system comes back. Whether
-that server then answers is its own affair: it never sends a system back, and neither is it asked as
-the update source.
+that server then answers is its own affair: it never sends a system back.
 
 A board's boot chain is one script, `/usr/libexec/fliks-boot`: `booted`, `default`, `on-trial`,
 `set-default`, `try-once`. `on-trial` exits 2 when it cannot tell: the trial is then not confirmed.
@@ -311,9 +310,8 @@ The update site's certificate is checked once the clock was set from the network
 days of failures: a box must still get out, and the signature protects what it installs.
 
 A release goes to the `beta` channel, and the `Stable` workflow moves `stable` to it. A box never
-installs an older version: a bad release is fixed by a newer one. The box asks the internet and its
-server, and takes the newest signed release of the two. So moving a channel back is not seen at once:
-the box's server keeps its answer for six hours, and a beta newer than stable wins over it.
+installs an older version: a bad release is fixed by a newer one. The manifest comes from the update
+site and the bundle from GitHub: a box without internet gets no update.
 
 Two choices leave a risk:
 

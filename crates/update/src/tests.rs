@@ -16,8 +16,7 @@ enum Answer {
     /// Announces the whole body, sends the first bytes and drops the line: once.
     Cut(Vec<u8>, usize),
     Redirect(String),
-    /// A 503 with this `Retry-After`.
-    Busy(u64),
+    Busy,
 }
 
 #[derive(Default)]
@@ -55,9 +54,7 @@ fn serve() -> (String, Arc<Mutex<Site>>) {
                 Some(Answer::Redirect(to)) => {
                     (format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"), vec![])
                 }
-                Some(Answer::Busy(wait)) => {
-                    (head("503 Service Unavailable", 0).replace("\r\n\r\n", &format!("\r\nRetry-After: {wait}\r\n\r\n")), vec![])
-                }
+                Some(Answer::Busy) => (head("503 Service Unavailable", 0), vec![]),
                 Some(Answer::Cut(body, sent)) => {
                     site.routes.insert(path, Answer::Body(body.clone()));
                     (head("200 OK", body.len()), body[..sent].to_vec())
@@ -135,7 +132,6 @@ impl Bench {
             installing: dir.join("fliks-update.installing"),
             synced: dir.join("synchronized"),
             url: base.clone(),
-            own: "http://127.0.0.1:4848".into(),
         };
         Self { dir, cfg, base, site, uptime: 600, time: 1_000_000, app_failed: false }
     }
@@ -576,98 +572,19 @@ fn the_day_a_version_was_first_seen_stays() {
     assert_eq!(b.file("seen"), Some(format!("1.2.0 {}", b.time).into_bytes()));
 }
 
-/// Signed in to a server, with the Internet closed.
-fn signed_in(b: &mut Bench) -> (String, Arc<Mutex<Site>>) {
+/// Signed in to a server.
+fn signed_in(b: &Bench) -> Arc<Mutex<Site>> {
     let (server, site) = serve();
     let session = format!(r#"{{"device_id":"d","server":"{server}","tokens":{{"accessToken":"a","refreshToken":"r"}}}}"#);
     fs::write(b.cfg.data.join("config/fliks-tv/session.json"), session).unwrap();
-    b.cfg.url = "http://127.0.0.1:1".into();
-    (server, site)
-}
-
-/// Publishes on the server's relay; the manifest's address is on the closed side too.
-fn relay(b: &Bench, server: &Mutex<Site>) -> Vec<u8> {
-    let (manifest, ..) = b.release(&GOOD);
-    let text = String::from_utf8(manifest).unwrap().replace(&b.base, "http://127.0.0.1:1");
-    let build = b.dir.join("build");
-    fs::write(build.join("manifest"), &text).unwrap();
-    sh(
-        &build,
-        "openssl dgst -sha256 -sign ../main.key -out manifest.sig manifest; tar -cf bundle.tar manifest manifest.sig boot.vfat.gz root.squashfs",
-    );
-    let file = |n: &str| fs::read(build.join(n)).unwrap();
-    let mut site = server.lock().unwrap();
-    for (name, body) in
-        [("manifest", text.into_bytes()), ("manifest.sig", file("manifest.sig")), ("bundle?version=1.1.0", file("bundle.tar"))]
-    {
-        site.routes.insert(format!("/api/box/update/pi4/stable/{name}"), Answer::Body(body));
-    }
-    file("bundle.tar")
-}
-
-#[test]
-fn waits_without_an_error_while_the_server_prepares() {
-    let mut b = Bench::new("preparing");
-    let (_, server) = signed_in(&mut b);
-    let bundle = relay(&b, &server);
-    let path = "/api/box/update/pi4/stable/bundle?version=1.1.0";
-    let asked = || server.lock().unwrap().seen.iter().filter(|s| s.0 == path).count();
-    server.lock().unwrap().routes.insert(path.into(), Answer::Busy(7200));
-    b.step();
-    assert_eq!(b.status(), "state=checking\nversion=1.1.0\n");
-    b.later(15 * 60 - 1);
-    assert_eq!(asked(), 1);
-    server.lock().unwrap().routes.insert(path.into(), Answer::Body(bundle));
-    b.later(1);
-    assert_eq!((asked(), b.status()), (2, "state=ready\nversion=1.1.0\n".into()));
-}
-
-#[test]
-fn falls_back_to_the_server_without_internet() {
-    let mut b = Bench::new("server");
-    let (_, server) = signed_in(&mut b);
-    // The server has no such route yet: no source.
-    b.step();
-    assert_eq!(b.status(), "state=error\nreason=no_source\n");
-    relay(&b, &server);
-    assert!(probe(&b.cfg));
-    b.flag("check");
-    b.later(60);
-    assert_eq!(b.status(), "state=ready\nversion=1.1.0\n");
-    let seen = &server.lock().unwrap().seen;
-    assert!(seen.iter().all(|s| s.1.contains("authorization: bearer a")));
-}
-
-#[test]
-fn an_old_answer_from_the_internet_does_not_hide_a_newer_release() {
-    let mut b = Bench::new("held");
-    let url = b.cfg.url.clone();
-    let (_, server) = signed_in(&mut b);
-    b.cfg.url = url;
-    let bundle = relay(&b, &server);
-    server.lock().unwrap().routes.insert("/api/box/update/pi4/stable/bundle?version=1.1.0".into(), Answer::Body(bundle));
-    b.publish(&Release { version: "1.0.0", ..GOOD });
-    b.step();
-    assert_eq!(b.status(), "state=ready\nversion=1.1.0\n");
-}
-
-#[test]
-fn the_box_own_server_is_no_source_of_the_system() {
-    let mut b = Bench::new("own");
-    let (own, server) = signed_in(&mut b);
-    relay(&b, &server);
-    assert!(probe(&b.cfg));
-    b.cfg.own = own;
-    assert!(!probe(&b.cfg));
+    site
 }
 
 #[test]
 fn waits_for_an_old_server_but_not_for_one_that_is_off() {
     let mut b = Bench::new("min-server");
     b.publish(&Release { extra: "min_server=9.0.0\\n", ..GOOD });
-    let url = b.cfg.url.clone();
-    let (_, server) = signed_in(&mut b);
-    b.cfg.url = url;
+    let server = signed_in(&b);
     let version = |v: &str| Answer::Body(format!(r#"{{"version":"{v}"}}"#).into_bytes());
     server.lock().unwrap().routes.insert("/api/system/version".into(), version("8.9.0"));
     b.step();
@@ -717,7 +634,7 @@ fn films_live_tv_and_recordings_all_count_as_watched() {
         for (path, list) in ["/v1/sessions", "/v1/live", "/v1/live/recordings"].into_iter().zip(lists) {
             match list {
                 "" => continue,
-                "-" => site.routes.insert(path.into(), Answer::Busy(1)),
+                "-" => site.routes.insert(path.into(), Answer::Busy),
                 list => site.routes.insert(path.into(), Answer::Body(list.into())),
             };
         }
