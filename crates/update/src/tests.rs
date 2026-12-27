@@ -517,21 +517,17 @@ fn self_signed(dir: &Path) -> Https {
         dir,
         "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout tls.key -out tls.crt -days 1 -subj /CN=127.0.0.1 2>/dev/null",
     );
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let child = Command::new("openssl")
-        .args(["s_server", "-quiet", "-WWW", "-cert", "tls.crt", "-key", "tls.key", "-accept", &format!("127.0.0.1:{port}")])
+    let mut child = Command::new("openssl")
+        .args(["s_server", "-WWW", "-cert", "tls.crt", "-key", "tls.key", "-accept", "127.0.0.1:0"])
         .current_dir(dir)
         .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    let site = Https(child, format!("https://127.0.0.1:{port}"));
-    for _ in 0..100 {
-        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    site
+    // It takes a free port, and names it once it listens.
+    let mut said = BufReader::new(child.stdout.as_mut().unwrap()).lines().map(Result::unwrap);
+    let url = said.find_map(|line| Some(format!("https://{}", line.strip_prefix("ACCEPT ")?))).unwrap();
+    Https(child, url)
 }
 
 #[test]

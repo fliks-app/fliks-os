@@ -142,21 +142,21 @@ until_ok 180 "[ \"\$(systemctl is-active fliks-db)\" = active ]" && ready 120 &&
 
 echo "=== out of memory"
 slice=/sys/fs/cgroup/hosting.slice
-held() { awk '$1 == "anon" { print $2 }' $slice/memory.stat; }
 kills() { awk '$1 == "oom_kill" { print $2 }' $slice/memory.events; }
 silences() { journalctl -b --no-pager -o cat -u fliks-server-watch | grep -c "no longer answers"; }
 want "watched" active "$(systemctl is-active fliks-server-watch)"
-# A program the kernel may not kill takes all but 30 MB: either the kernel kills some of the server,
-# or it only crawls until the watch ends it.
-take=$((max - $(held) - 30 * 1048576)); s=$(pid fliks-server) killed=$(kills) silent=$(silences) start=$(up)
+# A program the kernel may not kill leaves too little for the server, whatever it gives back.
+# Without the watch, tried next: it could be the first to end it.
+systemctl stop fliks-server-watch
+take=$((max - 128 * 1048576)) killed=$(kills) start=$(up)
 sh -c "echo \$\$ > $slice/fliks-server.service/cgroup.procs; echo -1000 > /proc/self/oom_score_adj; { head -c $take /dev/zero; sleep 3000; } | tail -c $take > /dev/null" &
-until_ok 900 '[ "$(pid fliks-server)" != "$s" ] || [ "$(kills)" != "$killed" ]' || { fail "nothing ends it"; logs 20; }
-echo "ended after $(($(up) - start)) s: $(($(kills) - killed)) killed by the kernel, $(($(silences) - silent)) ended by the watch"
+until_ok 900 '[ "$(kills)" != "$killed" ]' && echo "ok   the kernel kills $(($(kills) - killed)) after $(($(up) - start)) s" || { fail "the kernel kills nothing"; logs 20; }
 # With the memory each one held.
 journalctl -b -k --no-pager -o cat | grep -o 'Killed process.*' | tail -3 | cut -c1-160
 # Gone with the server, unless the kernel left its first program alive.
 for p in $(cat $slice/fliks-server.service/cgroup.procs 2>/dev/null); do [ "$(cat "/proc/$p/oom_score_adj" 2>/dev/null)" != -1000 ] || kill -9 "$p"; done
 ready 300 && echo "ok   it answers again after $(($(up) - start)) s" || { fail "it does not come back"; logs 30; }
+systemctl start fliks-server-watch
 
 echo "=== hung"
 # The watch counts silences only once it has had an answer.
@@ -176,8 +176,9 @@ for u in fliks-server fliks-db fliks-announce fliks-server-watch run-hosting.mou
 want "no process left" 0 "$(owned)"
 case $(tail -3 /data/server/db/log/*.log) in *"shut down"*) echo "ok   the database was closed properly" ;; *) fail "the database was cut"; tail -5 /data/server/db/log/*.log ;; esac
 systemctl start fliks-server; want "stays off at the next start of the box" inactive "$(systemctl is-active fliks-server fliks-db | sort -u)"
+left=$(ls /data/fliks/server 2>/dev/null) # by the checks made while it was on
 as fliks 'mkdir -p /data/fliks/server && touch /data/fliks/server/now' || fail "no request"
-until_ok 60 '[ ! -e /data/fliks/server/now ]' && want "no update while off" "" "$(ls /data/fliks/server)" || fail "the request stays"
+until_ok 60 '[ ! -e /data/fliks/server/now ]' && want "no update while off" "$left" "$(ls /data/fliks/server)" || fail "the request stays"
 start=$(up); want "turned on again" "" "$(call SetServer b true)"
 ready 300 && echo "later start: $(($(up) - start)) s" || { fail "not back"; logs 30; }
 case $(wget -q -O - $json --post-data '{"username":"admin","password":"for-this-test-1"}' $server/auth/login) in *oken*) echo "ok   the library is still there" ;; *) fail "the account is gone" ;; esac
