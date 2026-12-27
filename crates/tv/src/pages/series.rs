@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use fliks_core::api::{Error, User};
 use fliks_core::focus::{Focus, Key, Vertical};
-use fliks_core::models::{Media, Resume};
+use fliks_core::models::{Media, Resume, Season};
 use fliks_core::spoiler::{self, Hidden};
 use fliks_screen::mpv::redact;
 use slint::{ComponentHandle, VecModel};
@@ -13,13 +13,41 @@ use super::player::Target;
 use super::report::{self, Report};
 use super::title_state::{self, Asked, TitleButton, TitlePage, TitleState};
 use super::{Cmd, Cx, Page, Sought, confirmed};
+use crate::cursor::Cursor;
 use crate::draw::{self, scroll, slots, sync};
 use crate::images::{Fit, Spec};
-use crate::{AppWindow, EpisodeRow, Screen, SeasonRow, SeriesData};
+use crate::sheet::{Sheet, row};
+use crate::{AppWindow, EpisodeRow, Head, Row, Screen, SeriesData, Title};
 
 const SLOTS: usize = 8;
-const SEASONS: usize = 6;
 const EPISODES: usize = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Zone {
+    Buttons,
+    /// The name of the season, over its episodes.
+    Season,
+    Episodes,
+}
+
+/// What opens over the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum List {
+    Seasons,
+    Menu,
+    /// What can be marked as watched.
+    Marks,
+}
+
+/// A row of a [`List`]; the numbers are places in the show and in the season on screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pick {
+    Season(usize),
+    Do(TitleButton),
+    MarkShow,
+    MarkSeason,
+    MarkEpisode(usize),
+}
 
 pub struct SeriesPage {
     state: TitleState,
@@ -33,19 +61,19 @@ pub struct SeriesPage {
     /// One of the two answers that name the episode did not come.
     failed: bool,
     season: usize,
-    /// Row 0: the buttons, then one row per season.
-    left: Focus,
+    zone: Zone,
+    /// The button in focus, or the last one that was.
+    col: usize,
     episodes: Focus,
-    on_episodes: bool,
-    /// On the episode's "watched" button.
-    on_check: bool,
+    list: Option<List>,
+    picks: Cursor<Pick>,
+    picks_offset: f32,
     /// OK was pressed once on a toggle that would lose a position.
     armed: Option<Instant>,
     /// The focus is the person's: a new next episode does not take it.
     held: bool,
-    season_first: usize,
     first: usize,
-    season_rows: Rc<VecModel<SeasonRow>>,
+    pick_rows: Rc<VecModel<Row>>,
     episode_rows: Rc<VecModel<EpisodeRow>>,
 }
 
@@ -70,15 +98,16 @@ impl SeriesPage {
             asked: None,
             failed: false,
             season: 0,
-            left: Focus::new(&[2], Vertical::Remember),
+            zone: Zone::Buttons,
+            col: 0,
             episodes: Focus::new(&[], Vertical::Align),
-            on_episodes: false,
-            on_check: false,
+            list: None,
+            picks: Cursor::default(),
+            picks_offset: 0.0,
             armed: None,
             held: false,
-            season_first: 0,
             first: 0,
-            season_rows: Rc::default(),
+            pick_rows: Rc::default(),
             episode_rows: Rc::default(),
         }
     }
@@ -121,7 +150,6 @@ impl SeriesPage {
     /// Takes one answer in. The focus goes to the next episode when that one changes, unless it is held.
     fn apply(&mut self, change: impl FnOnce(&mut Self)) {
         let before = self.next_id();
-        let on_all = self.markable() && self.left.row() > self.state.media.seasons.len();
         let season = self.state.media.seasons.get(self.season);
         let number = season.map(|s| s.season_number);
         let episode = season.and_then(|s| s.episodes.get(self.episodes.row())).map(|e| e.id);
@@ -135,11 +163,13 @@ impl SeriesPage {
             let found = self.state.media.seasons.get(season).and_then(|s| s.episodes.iter().position(|e| Some(e.id) == episode));
             self.seat(season, found.unwrap_or(self.episodes.row()));
         }
-        if on_all {
-            self.left.set(self.state.media.seasons.len() + 1, 0);
-        } else if self.left.row() > 0 {
-            self.left.set(self.season + 1, 0);
+        if self.zone == Zone::Episodes && self.episode_count() == 0 || self.zone == Zone::Season && !self.several() {
+            self.zone = Zone::Buttons;
         }
+    }
+
+    fn several(&self) -> bool {
+        self.state.media.seasons.len() > 1
     }
 
     fn resumed(&mut self, resume: Option<Resume>) {
@@ -185,7 +215,6 @@ impl SeriesPage {
         self.season = season;
         self.episodes = Focus::new(&vec![1; self.episode_count()], Vertical::Align);
         self.episodes.set(episode, 0);
-        self.season_first = scroll(self.season_first, season, SEASONS);
         self.first = scroll(self.first, self.episodes.row(), EPISODES);
     }
 
@@ -203,48 +232,117 @@ impl SeriesPage {
         spoiler::hidden(user, self.seen(id))
     }
 
-    /// Whether "mark all" has something to do: the server leaves the specials alone.
+    /// Whether marking the show has something to do: the server leaves the specials alone.
     fn markable(&self) -> bool {
         let seasons = self.state.media.seasons.iter().filter(|s| s.season_number > 0);
         self.watched.is_some() && seasons.flat_map(|s| &s.episodes).any(|e| e.has_file)
     }
 
     /// Every episode there is to see has been.
-    fn all_watched(&self) -> bool {
-        self.state.media.seasons.iter().flat_map(|s| &s.episodes).filter(|e| e.has_file).all(|e| self.seen(e.id))
+    fn all_watched<'a>(&self, mut seasons: impl Iterator<Item = &'a Season>) -> bool {
+        seasons.all(|s| s.episodes.iter().filter(|e| e.has_file).all(|e| self.seen(e.id)))
     }
 
-    fn episode_key(&mut self, key: Key, armed: Option<Instant>, cx: &mut Cx) {
-        let on_check = std::mem::take(&mut self.on_check);
+    fn picks(&self, list: List) -> Vec<Pick> {
+        match list {
+            List::Seasons => (0..self.state.media.seasons.len()).map(Pick::Season).collect(),
+            List::Menu => {
+                let has_file = self.state.media.seasons.iter().flat_map(|s| &s.episodes).any(|e| e.has_file);
+                let marks = (self.watched.is_some() && self.episode_count() > 0).then_some(TitleButton::Watched);
+                marks.into_iter().chain(self.state.later(self.resumes(), has_file)).map(Pick::Do).collect()
+            }
+            List::Marks => {
+                let season = self.state.media.seasons.get(self.season).filter(|s| s.id > 0 && s.episodes.iter().any(|e| e.has_file));
+                let show = self.markable().then_some(Pick::MarkShow);
+                let episodes = (0..self.episode_count()).map(Pick::MarkEpisode);
+                show.into_iter().chain(season.map(|_| Pick::MarkSeason)).chain(episodes).collect()
+            }
+        }
+    }
+
+    fn open(&mut self, list: List) {
+        self.list = Some(list);
+        self.picks = Cursor::default();
+        self.picks.set(self.picks(list), Vec::new());
+        self.picks_offset = 0.0;
+        match list {
+            List::Seasons => self.picks.focus(&Pick::Season(self.season)),
+            List::Menu => {}
+            List::Marks => self.picks.focus(&Pick::MarkEpisode(self.episodes.row())),
+        }
+    }
+
+    fn list_key(&mut self, list: List, key: Key, armed: Option<Instant>, cx: &mut Cx) {
         match key {
-            Key::Right => self.on_check = self.watched.is_some(),
-            Key::Left => self.on_episodes = on_check,
-            Key::Ok if on_check => {
-                self.on_check = true;
-                self.toggle_episode(armed, cx);
-            }
-            Key::Ok => self.play((self.season, self.episodes.row()), cx),
+            Key::Back | Key::Left if list == List::Marks => self.open(List::Menu),
+            Key::Back | Key::Left | Key::Menu => self.list = None,
+            Key::Ok => match self.picks.current().copied() {
+                Some(Pick::Season(season)) => {
+                    self.list = None;
+                    self.select_season(season);
+                    self.enter();
+                }
+                Some(Pick::Do(TitleButton::Watched)) => self.open(List::Marks),
+                Some(Pick::Do(button)) => {
+                    self.list = None;
+                    self.press(button, cx);
+                }
+                Some(Pick::MarkShow) => self.toggle_show(armed, cx),
+                Some(Pick::MarkSeason) => self.toggle_season(armed, cx),
+                Some(Pick::MarkEpisode(at)) => self.toggle_episode(at, armed, cx),
+                None => {}
+            },
             _ => {
-                match key {
-                    Key::Rewind | Key::Forward => self.episodes.jump(key, EPISODES),
-                    _ => self.episodes.press(key),
-                };
-                self.first = scroll(self.first, self.episodes.row(), EPISODES);
+                self.picks.press(key);
             }
         }
-        if !self.on_episodes {
-            self.show_season();
+    }
+
+    /// The focus goes to the right: to the episodes, or to the name of a season without any.
+    fn enter(&mut self) {
+        if self.episode_count() > 0 {
+            self.zone = Zone::Episodes;
+        } else if self.several() {
+            self.zone = Zone::Season;
         }
     }
 
-    /// The focus of the left column goes to the season on screen.
-    fn show_season(&mut self) {
-        self.left.set(self.season + 1, 0);
-        self.season_first = scroll(self.season_first, self.season, SEASONS);
+    fn buttons_key(&mut self, key: Key, cx: &mut Cx) {
+        match key {
+            Key::Ok => {
+                if let Some(button) = self.state.buttons.get(self.col) {
+                    self.press(button, cx);
+                }
+            }
+            Key::Left => self.col = self.col.saturating_sub(1),
+            Key::Right if self.col + 1 < self.state.buttons.len() => self.col += 1,
+            Key::Right => self.enter(),
+            _ => {}
+        }
     }
 
-    fn toggle_episode(&mut self, armed: Option<Instant>, cx: &mut Cx) {
-        let episode = self.state.media.seasons.get(self.season).and_then(|s| s.episodes.get(self.episodes.row()));
+    fn season_key(&mut self, key: Key) {
+        match key {
+            Key::Ok => self.open(List::Seasons),
+            Key::Left => self.zone = Zone::Buttons,
+            Key::Down => self.enter(),
+            _ => {}
+        }
+    }
+
+    fn episode_key(&mut self, key: Key, cx: &mut Cx) {
+        match key {
+            Key::Ok => self.play((self.season, self.episodes.row()), cx),
+            Key::Left => self.zone = Zone::Buttons,
+            Key::Up if self.episodes.row() == 0 && self.several() => self.zone = Zone::Season,
+            Key::Rewind | Key::Forward => drop(self.episodes.jump(key, EPISODES)),
+            _ => drop(self.episodes.press(key)),
+        }
+        self.first = scroll(self.first, self.episodes.row(), EPISODES);
+    }
+
+    fn toggle_episode(&mut self, at: usize, armed: Option<Instant>, cx: &mut Cx) {
+        let episode = self.state.media.seasons.get(self.season).and_then(|s| s.episodes.get(at));
         let Some(id) = episode.map(|e| e.id) else { return };
         let started = !self.seen(id) && self.progress.get(&id).is_some_and(|&p| p > 0.0);
         if started && !confirmed(&mut self.armed, armed) {
@@ -268,18 +366,39 @@ impl SeriesPage {
         }
     }
 
-    fn toggle_all(&mut self, armed: Option<Instant>, cx: &mut Cx) {
+    fn toggle_show(&mut self, armed: Option<Instant>, cx: &mut Cx) {
         if !confirmed(&mut self.armed, armed) {
             return;
         }
-        let watched = !self.all_watched();
+        let watched = !self.all_watched(self.state.media.seasons.iter());
+        let ids = self.state.media.seasons.iter().flat_map(|s| &s.episodes).map(|e| e.id).collect();
         let path = format!("/api/playback/media/{}/toggle-series-watched", self.state.media.id);
-        self.toggle(path, serde_json::json!({"watched": watched}), cx, move |page| {
-            let ids = page.state.media.seasons.iter().flat_map(|s| &s.episodes).map(|e| e.id);
-            page.watched = Some(if watched { ids.collect() } else { Vec::new() });
-            page.progress.clear();
-            page.state.resume = None;
-        });
+        self.toggle(path, serde_json::json!({"watched": watched}), cx, move |page| page.marked(ids, watched));
+    }
+
+    fn toggle_season(&mut self, armed: Option<Instant>, cx: &mut Cx) {
+        if !confirmed(&mut self.armed, armed) {
+            return;
+        }
+        let Some(season) = self.state.media.seasons.get(self.season) else { return };
+        let watched = !self.all_watched(std::iter::once(season));
+        let ids = season.episodes.iter().map(|e| e.id).collect();
+        let path = format!("/api/playback/media/{}/seasons/{}/toggle-watched", self.state.media.id, season.id);
+        self.toggle(path, serde_json::json!({"watched": watched}), cx, move |page| page.marked(ids, watched));
+    }
+
+    /// Several at once, shown before they are read again.
+    fn marked(&mut self, ids: Vec<i64>, watched: bool) {
+        self.progress.retain(|id, _| !ids.contains(id));
+        if self.state.resume.as_ref().and_then(|r| r.episode_id).is_some_and(|id| ids.contains(&id)) {
+            self.state.resume = None;
+        }
+        if let Some(seen) = &mut self.watched {
+            seen.retain(|id| !ids.contains(id));
+            if watched {
+                seen.extend(ids);
+            }
+        }
     }
 
     fn toggle(&self, path: String, body: serde_json::Value, cx: &mut Cx, done: impl FnOnce(&mut Self) + Send + 'static) {
@@ -311,18 +430,19 @@ impl SeriesPage {
         }
     }
 
-    fn button(&mut self, cx: &mut Cx) {
+    fn press(&mut self, button: TitleButton, cx: &mut Cx) {
         let id = self.state.media.id;
-        match self.state.buttons.get(self.left.col()) {
-            Some(TitleButton::Play) => self.play_next(cx),
-            Some(TitleButton::Restart) => {
+        match button {
+            TitleButton::Play => self.play_next(cx),
+            TitleButton::Menu => self.open(List::Menu),
+            TitleButton::Restart => {
                 cx.cmds.extend(self.next_id().map(|episode| Cmd::Restart(Target { media: id, episode: Some(episode) })));
             }
-            Some(TitleButton::Unresume) => title_state::ask_unresume(self, cx, true),
-            Some(TitleButton::Cast) => self.state.cast.open(cx),
-            Some(TitleButton::Like) => title_state::like(self, cx),
-            Some(TitleButton::Report) => self.report(cx),
-            _ => {}
+            TitleButton::Unresume => title_state::ask_unresume(self, cx, true),
+            TitleButton::Cast => self.state.cast.open(cx),
+            TitleButton::Like => title_state::like(self, cx),
+            TitleButton::Report => self.report(cx),
+            TitleButton::Watched => self.open(List::Marks),
         }
     }
 
@@ -336,6 +456,65 @@ impl SeriesPage {
         self.state.asked = Some(Asked::Report(report));
         report::open(cx, name);
     }
+
+    fn pick_row(&self, pick: Pick, user: Option<&User>) -> Row {
+        let seasons = &self.state.media.seasons;
+        let named = |season: &Season| match season.season_number {
+            0 => Row { title: Title::Specials, ..row() },
+            number => Row { title: Title::Season, text: number.to_string().into(), ..row() },
+        };
+        match pick {
+            Pick::Season(at) => {
+                let season = &seasons[at];
+                let seen = season.episodes.iter().filter(|e| self.seen(e.id)).count();
+                Row { value_text: format!("{seen}/{}", season.episodes.len()).into(), check: at == self.season, ..named(season) }
+            }
+            Pick::Do(TitleButton::Watched) => Row { title: Title::MarkWatched, chevron: true, ..row() },
+            Pick::Do(TitleButton::Restart) => {
+                let next = self.next_episode().map_or(0, |(s, e)| seasons[s].episodes[e].episode_number);
+                Row { title: Title::RestartEpisode, text: next.to_string().into(), ..row() }
+            }
+            Pick::Do(TitleButton::Unresume) => Row { title: Title::Unresume, ..row() },
+            Pick::Do(TitleButton::Cast) => Row { title: Title::Cast, ..row() },
+            Pick::Do(_) => Row { title: Title::Problem, ..row() },
+            Pick::MarkShow => Row { title: Title::WholeShow, check: self.all_watched(seasons.iter()), ..row() },
+            Pick::MarkSeason => {
+                let season = &seasons[self.season];
+                Row { check: self.all_watched(std::iter::once(season)), ..named(season) }
+            }
+            Pick::MarkEpisode(at) => {
+                let episode = &seasons[self.season].episodes[at];
+                let number = episode.episode_number;
+                let title = episode.title.as_deref().filter(|t| !t.is_empty() && !self.hidden(user, episode.id).title);
+                let named = match title {
+                    Some(title) => Row { text: format!("{number}. {title}").into(), ..row() },
+                    None => Row { title: Title::Episode, text: number.to_string().into(), ..row() },
+                };
+                Row { check: self.seen(episode.id), ..named }
+            }
+        }
+    }
+
+    fn draw_picks(&mut self, data: &SeriesData, user: Option<&User>) {
+        data.set_picking(self.list.is_some());
+        // The rows of a list stay while it fades.
+        let Some(list) = self.list else { return };
+        self.picks.set(self.picks(list), Vec::new());
+        let mut rows: Vec<Row> = self.picks.list().iter().map(|&pick| self.pick_row(pick, user)).collect();
+        let focus = self.picks.current().and_then(|on| self.picks.list().iter().position(|p| p == on));
+        if let Some(row) = focus.and_then(|at| rows.get_mut(at)).filter(|_| self.armed.is_some()) {
+            row.title = Title::OkConfirm;
+        }
+        let mut sheet = Sheet::new(if list == List::Seasons { 480.0 } else { 640.0 });
+        if list == List::Marks {
+            sheet.header(Head::Watched);
+        }
+        sheet.list(rows, focus, 7, &mut self.picks_offset);
+        data.set_picks_seasons(list == List::Seasons);
+        data.set_picks_height(sheet.height());
+        sync(&self.pick_rows, sheet.rows);
+        data.set_picks(self.pick_rows.clone().into());
+    }
 }
 
 impl TitlePage for SeriesPage {
@@ -343,20 +522,15 @@ impl TitlePage for SeriesPage {
         &mut self.state
     }
 
-    /// The buttons, the seasons, then "mark all".
     fn lay(&mut self) {
-        let col = self.left.col_of(0);
         // No Play without an episode to start; it keeps its place, and the focus, until they are known.
-        let first = [(TitleButton::Play, !self.state.loaded || self.next_episode().is_some()), (TitleButton::Like, true)];
-        let first = first.into_iter().filter_map(|(button, shown)| shown.then_some(button)).collect();
-        let has_file = self.state.media.seasons.iter().flat_map(|s| &s.episodes).any(|e| e.has_file);
-        let col = self.state.lay(first, self.resumes(), has_file, col);
-        let mut lens = vec![self.state.buttons.len()];
-        lens.resize(1 + self.state.media.seasons.len() + usize::from(self.markable()), 1);
-        self.left.resize(&lens);
-        let row = self.left.row();
-        self.left.set(0, col);
-        self.left.set(row, self.left.col_of(row));
+        let shown = [
+            (TitleButton::Play, !self.state.loaded || self.next_episode().is_some()),
+            (TitleButton::Like, true),
+            (TitleButton::Menu, !self.picks(List::Menu).is_empty()),
+        ];
+        let shown = shown.into_iter().filter_map(|(button, shown)| shown.then_some(button)).collect();
+        self.col = self.state.buttons.lay(shown, self.col);
     }
 
     fn set_media(&mut self, mut media: Media, cx: &mut Cx) {
@@ -428,26 +602,16 @@ impl Page for SeriesPage {
         self.state.asked = None;
         // Moving on takes back a Play still waiting.
         self.asked = None;
-        let seasons = self.state.media.seasons.len();
-        match key {
-            Key::Back => cx.cmds.push(Cmd::Back),
-            Key::PlayPause => self.play_next(cx),
-            _ if self.on_episodes => self.episode_key(key, armed, cx),
-            Key::Ok if self.left.row() == 0 => self.button(cx),
-            Key::Ok if self.left.row() > seasons => self.toggle_all(armed, cx),
-            // From the buttons to the season on screen, not to the first.
-            Key::Down if self.left.row() == 0 && seasons > 0 => self.show_season(),
-            _ => {
-                if key == Key::Ok || (key == Key::Right && !self.left.press(key)) {
-                    self.on_episodes = self.episode_count() > 0;
-                } else if key != Key::Right {
-                    self.left.press(key);
-                    if let Some(season) = self.left.row().checked_sub(1).filter(|&s| s < seasons) {
-                        self.select_season(season);
-                    }
-                    self.season_first = scroll(self.season_first, self.left.row().saturating_sub(1), SEASONS);
-                }
-            }
+        if let Some(list) = self.list {
+            return self.list_key(list, key, armed, cx);
+        }
+        match (key, self.zone) {
+            (Key::Back, _) => cx.cmds.push(Cmd::Back),
+            (Key::PlayPause, _) => self.play_next(cx),
+            (Key::Menu, _) if self.state.buttons.at(TitleButton::Menu) >= 0 => self.open(List::Menu),
+            (_, Zone::Buttons) => self.buttons_key(key, cx),
+            (_, Zone::Season) => self.season_key(key),
+            (_, Zone::Episodes) => self.episode_key(key, cx),
         }
     }
 
@@ -461,21 +625,17 @@ impl Page for SeriesPage {
 
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let data = window.global::<SeriesData>();
-        let left = !self.on_episodes && cx.focused;
+        let on = |zone| cx.focused && self.list.is_none() && self.zone == zone;
         data.set_meta(draw::meta(&mut cx.images, &self.state.media, false, false));
         data.set_loaded(self.state.loaded);
         data.set_empty(self.episode_count() == 0);
-        data.set_button(if left && self.left.row() == 0 { self.left.col() as i32 } else { -1 });
-        let seasons = self.state.media.seasons.iter().enumerate().map(|(i, season)| SeasonRow {
-            number: season.season_number,
-            count: season.episodes.len() as i32,
-            watched: season.episodes.iter().filter(|e| self.seen(e.id)).count() as i32,
-            index: i as i32,
-            selected: i == self.season,
-            focused: left && self.left.row() == i + 1,
-        });
-        sync(&self.season_rows, seasons.collect());
+        data.set_button(if on(Zone::Buttons) { self.col as i32 } else { -1 });
+        data.set_season_focused(on(Zone::Season));
+        data.set_season_count(self.state.media.seasons.len() as i32);
         let episodes = self.state.media.seasons.get(self.season).map_or(&[][..], |s| &s.episodes);
+        data.set_season(self.state.media.seasons.get(self.season).map_or(0, |s| s.season_number));
+        data.set_season_episodes(episodes.len() as i32);
+        data.set_season_watched(episodes.iter().filter(|e| self.seen(e.id)).count() as i32);
         let start = self.first.saturating_sub(1);
         let user = cx.client.user();
         let rows = slots(start, episodes.len(), SLOTS).into_iter().map(|index| {
@@ -493,36 +653,33 @@ impl Page for SeriesPage {
                 progress: if watched { 0.0 } else { self.progress.get(&episode.id).map_or(0.0, |p| p / 100.0) },
                 watched,
                 available: episode.has_file,
-                focused: self.on_episodes && cx.focused && i == self.episodes.row(),
-                on_check: self.on_check && self.on_episodes && i == self.episodes.row(),
-                confirm: self.armed.is_some(),
+                focused: on(Zone::Episodes) && i == self.episodes.row(),
                 index: i as i32,
                 shown: true,
             }
         });
         sync(&self.episode_rows, rows.collect());
-        data.set_seasons(self.season_rows.clone().into());
         data.set_episodes(self.episode_rows.clone().into());
-        data.set_season_first(self.season_first as i32);
         data.set_first(self.first as i32);
         data.set_liked(self.state.liked == Some(true));
         data.set_playable(self.state.buttons.at(TitleButton::Play) >= 0);
         data.set_like_button(self.state.buttons.at(TitleButton::Like));
-        data.set_restart_button(self.state.buttons.at(TitleButton::Restart));
-        data.set_cast_button(self.state.buttons.at(TitleButton::Cast));
-        data.set_report_button(self.state.buttons.at(TitleButton::Report));
-        data.set_unresume_button(self.state.buttons.at(TitleButton::Unresume));
-        data.set_all_shown(self.markable());
-        let all = left && self.left.row() > self.state.media.seasons.len();
-        data.set_all_focused(all);
-        data.set_all_watched(self.markable() && self.all_watched());
-        data.set_all_confirm(all && self.armed.is_some());
-        let next = self.next_episode().and_then(|(s, e)| self.state.media.seasons.get(s)?.episodes.get(e));
-        data.set_resume_episode(next.map_or(1, |e| e.episode_number));
-        let season = self.next_episode().and_then(|(s, _)| self.state.media.seasons.get(s));
-        data.set_resume_season(season.map_or(0, |s| s.season_number));
-        let resume = self.state.resume.as_ref().filter(|r| next.is_some_and(|e| Some(e.id) == r.episode_id));
-        data.set_resume_seconds(resume.map_or(0, |r| r.position_seconds as i32));
+        data.set_menu_button(self.state.buttons.at(TitleButton::Menu));
+        if let Some((season, episode)) = self.next_episode() {
+            let season = &self.state.media.seasons[season];
+            let episode = &season.episodes[episode];
+            data.set_next_season(if self.several() { season.season_number } else { 0 });
+            data.set_next_episode(episode.episode_number);
+            let title = episode.title.as_deref().filter(|_| !self.hidden(user.as_ref(), episode.id).title);
+            data.set_next_title(title.unwrap_or_default().into());
+        }
+        data.set_resumes(self.resumes());
+        if let Some(resume) = &self.state.resume {
+            let length = resume.duration_seconds;
+            data.set_resume_progress(if length > 0.0 { (resume.position_seconds / length) as f32 } else { 0.0 });
+            data.set_resume_minutes(draw::minutes(length - resume.position_seconds));
+        }
+        self.draw_picks(&data, user.as_ref());
     }
 }
 
@@ -532,8 +689,8 @@ mod tests {
 
     fn media() -> Media {
         let seasons = serde_json::json!([
-            {"seasonNumber": 1, "episodes": [{"id": 1, "episodeNumber": 1, "hasFile": true}]},
-            {"seasonNumber": 2, "episodes": [{"id": 2, "episodeNumber": 1, "hasFile": true}, {"id": 3, "episodeNumber": 2, "hasFile": true}]},
+            {"id": 11, "seasonNumber": 1, "episodes": [{"id": 1, "episodeNumber": 1, "hasFile": true}]},
+            {"id": 12, "seasonNumber": 2, "episodes": [{"id": 2, "episodeNumber": 1, "hasFile": true}, {"id": 3, "episodeNumber": 2, "hasFile": true}]},
         ]);
         serde_json::from_value(serde_json::json!({"id": 7, "title": "Show", "type": "series", "seasons": seasons})).unwrap()
     }
@@ -578,11 +735,32 @@ mod tests {
     }
 
     #[test]
-    fn mark_all_keeps_the_focus() {
-        let mut page = read(vec![]);
-        page.left.set(3, 0);
-        page.apply(|page| page.watched = Some(vec![1, 2, 3]));
-        assert_eq!(page.left.row(), 3);
+    fn a_season_marked_at_once_leaves_the_others_and_the_list_open() {
+        let mut page = read(vec![1]);
+        page.progress.insert(2, 40.0);
+        page.open(List::Marks);
+        let marks = [Pick::MarkShow, Pick::MarkSeason, Pick::MarkEpisode(0), Pick::MarkEpisode(1)];
+        assert_eq!(page.picks.list(), marks);
+        assert_eq!(page.picks.current(), Some(&Pick::MarkEpisode(0)), "the episode the page was on");
+        page.held = true;
+        page.apply(|page| page.marked(vec![2, 3], true));
+        assert!(page.all_watched(page.state.media.seasons.iter()) && page.progress.is_empty());
+        page.apply(|page| page.marked(vec![2, 3], false));
+        assert_eq!((page.watched.as_deref(), page.list), (Some(&[1][..]), Some(List::Marks)));
+    }
+
+    #[test]
+    fn the_keys_go_from_the_buttons_to_the_episodes_and_the_season() {
+        let (mut page, mut cx) = (read(vec![]), Cx::test());
+        let mut press = |page: &mut SeriesPage, keys: &[Key]| keys.iter().for_each(|&key| page.key(key, &mut cx));
+        press(&mut page, &[Key::Right, Key::Right, Key::Right]);
+        assert_eq!(page.zone, Zone::Episodes, "past the last button");
+        press(&mut page, &[Key::Up, Key::Ok, Key::Down, Key::Ok]);
+        assert_eq!((page.season, page.zone, page.list), (1, Zone::Episodes, None));
+        press(&mut page, &[Key::Left, Key::Ok, Key::Ok]);
+        assert_eq!(page.list, Some(List::Marks), "the menu, then its first row");
+        press(&mut page, &[Key::Back, Key::Back]);
+        assert_eq!((page.list, page.zone, page.col), (None, Zone::Buttons, 2));
     }
 
     #[test]
@@ -637,7 +815,7 @@ mod tests {
         let mut page = SeriesPage::new(Media::default());
         page.set_media(serde_json::from_value(serde_json::json!({"id": 7, "title": "Show", "type": "series"})).unwrap(), &mut Cx::test());
         assert_eq!((page.state.buttons.at(TitleButton::Play), page.state.buttons.at(TitleButton::Like)), (-1, 0));
-        assert_eq!((page.left.row(), page.left.col()), (0, 0));
+        assert_eq!((page.zone, page.col), (Zone::Buttons, 0));
     }
 
     #[test]
@@ -645,19 +823,15 @@ mod tests {
         let mut page = SeriesPage::new(Media::default());
         page.resumed(None);
         page.set_media(media(), &mut Cx::test());
-        assert_eq!(page.state.buttons.get(page.left.col()), Some(TitleButton::Play));
+        assert_eq!(page.state.buttons.get(page.col), Some(TitleButton::Play));
     }
 
     #[test]
     fn a_show_in_continue_watching_can_leave_it() {
         let mut page = read(vec![]);
-        assert_eq!(page.state.buttons.at(TitleButton::Unresume), -1);
+        let leaves = |page: &SeriesPage| page.picks(List::Menu).contains(&Pick::Do(TitleButton::Unresume));
+        assert!(!leaves(&page));
         page.state.started = true;
-        page.lay();
-        assert_eq!(page.state.buttons.at(TitleButton::Unresume), 2);
-        page.left.set(0, 2);
-        page.state.started = false;
-        page.lay();
-        assert_eq!((page.left.row(), page.left.col()), (0, 0));
+        assert!(leaves(&page));
     }
 }

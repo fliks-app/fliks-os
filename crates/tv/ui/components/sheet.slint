@@ -8,7 +8,7 @@ import { KeyName, RemoteKey } from "remote.slint";
 // `plain`: a row of a list that cannot be pressed.
 export enum RowKind { card, item, header, plain, fade-above, fade-below }
 export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, name, address, gateway, dns, mode, version, film, show, disc, song, playlist, screen, speaker, collection, heart, history, folder }
-export enum Head { none, connection, nearby, remotes, sound, others, server, device, genre, sort, audio-track, subtitles, updates, help, power, episodes, actions, own-server, disks, folders, hardware, software }
+export enum Head { none, connection, nearby, remotes, sound, others, server, device, genre, sort, audio-track, subtitles, updates, help, power, episodes, actions, own-server, disks, folders, hardware, software, watched }
 export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
     unreachable, auto, fixed, going-back, hides-spoilers, set-on, asks-then-sleeps, asks-then-stops,
@@ -24,6 +24,8 @@ export enum Title {
     all-titles, collections, video-playlists, favourites, history, cast,
     // asking for a title
     library, seasons, first-season, all-seasons,
+    // what the page of a show lists
+    season, specials, episode, whole-show, mark-watched, restart-episode, unresume, ok-confirm,
     problem, problem-picture, problem-sound, problem-subtitles, problem-playback, problem-other,
     // the box's own server
     choose, with-phone, with-remote, choose-network, plug-cable, add-tv-apps, accept-on-tv, pick-tv-apps, later,
@@ -78,6 +80,14 @@ export global TitleText {
             : title == Title.seasons ? @tr("Which seasons?")
             : title == Title.first-season ? @tr("First season")
             : title == Title.all-seasons ? @tr("All seasons ({})", text)
+            : title == Title.season ? @tr("Season {}", text)
+            : title == Title.specials ? @tr("Specials")
+            : title == Title.episode ? @tr("Episode {}", text)
+            : title == Title.whole-show ? @tr("The whole show")
+            : title == Title.mark-watched ? @tr("Mark as watched")
+            : title == Title.restart-episode ? @tr("Restart episode {}", text)
+            : title == Title.unresume ? @tr("Remove from Continue watching")
+            : title == Title.ok-confirm ? @tr("OK to confirm")
             : title == Title.collections ? @tr("Collections")
             : title == Title.video-playlists ? @tr("Video playlists")
             : title == Title.favourites ? @tr("Favorites")
@@ -333,8 +343,6 @@ export global RowHint {
 
 export component RowView inherits Rectangle {
     in property <Row> data;
-    /// The current choice of a list whose focus is elsewhere.
-    in property <bool> selected;
     in property <brush> idle: Theme.s1;
     private property <length> top: (self.height - (data.tall ? 104px : 72px)) / 2;
     private property <color> fg: data.focused ? Theme.bg : Theme.tx;
@@ -411,11 +419,12 @@ export component RowView inherits Rectangle {
             : data.head == Head.hardware ? @tr("Hardware")
             : data.head == Head.software ? @tr("Software")
             : data.head == Head.episodes ? @tr("Episodes")
+            : data.head == Head.watched ? @tr("Mark as watched")
             : "";
     }
     if data.kind != RowKind.header: Rectangle {
         border-radius: Theme.radius-key;
-        background: data.focused ? Theme.tx : root.selected ? Theme.s2 : root.plain ? transparent : root.idle;
+        background: data.focused ? Theme.tx : root.plain ? transparent : root.idle;
         animate background { duration: Motion.quick; easing: Motion.enter; }
         if data.icon != RowIcon.none: Icon {
             x: root.inset;

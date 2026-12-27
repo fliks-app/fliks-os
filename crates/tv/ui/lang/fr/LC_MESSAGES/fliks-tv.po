@@ -91,14 +91,25 @@ msgstr "Marquer comme vu"
 msgid "Similar movies"
 msgstr "Films similaires"
 
-msgid "E{}"
-msgstr "É{}"
-
-msgid "Play E{}"
-msgstr "Regarder É{}"
-
 msgid "Specials"
 msgstr "Bonus"
+
+msgid "{n} season"
+msgid_plural "{n} seasons"
+msgstr[0] "{n} saison"
+msgstr[1] "{n} saisons"
+
+msgid "Season {}, episode {}"
+msgstr "Saison {}, épisode {}"
+
+msgid "The whole show"
+msgstr "Toute la série"
+
+msgid "Restart episode {}"
+msgstr "Recommencer l’épisode {}"
+
+msgid "Resume"
+msgstr "Reprendre"
 
 msgid "Season {}"
 msgstr "Saison {}"
@@ -1213,15 +1224,6 @@ msgstr "OK pour confirmer"
 
 msgid "Mark as unwatched"
 msgstr "Marquer comme non vu"
-
-msgid "Play S{} E{}"
-msgstr "Regarder S{} É{}"
-
-msgid "Mark all as watched"
-msgstr "Tout marquer comme vu"
-
-msgid "Mark all as unwatched"
-msgstr "Tout marquer comme non vu"
 
 msgid "Change address"
 msgstr "Changer d’adresse"

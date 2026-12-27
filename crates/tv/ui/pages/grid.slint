@@ -1,11 +1,12 @@
 import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
-import { Icon, Label } from "../components/basics.slint";
+import { Label } from "../components/basics.slint";
 import { Button } from "../components/button.slint";
 import { Card, Tile } from "../components/tile.slint";
 import { Cover, CoverKind, CoverView } from "../components/covers.slint";
 import { Song, Songs } from "../components/music.slint";
-import { Sheet, Row, Title, TitleText } from "../components/sheet.slint";
+import { Row, Title, TitleText } from "../components/sheet.slint";
+import { Choices, DropName } from "../components/choices.slint";
 import { Spinner } from "../components/spinner.slint";
 import { Reveal } from "../components/reveal.slint";
 
@@ -51,44 +52,6 @@ export global GridData {
     in property <[Cover]> covers;
     in property <[Song]> songs;
     in property <length> songs-scroll;
-}
-
-// The part of the library on screen: its name is the title of the page and opens the list of the others.
-component ViewName inherits Rectangle {
-    width: self.preferred-width;
-    height: 64px;
-    HorizontalLayout {
-        spacing: 12px;
-        name := Label {
-            text: TitleText.of(GridData.name, "");
-            font-size: Theme.heading;
-            font-weight: 700;
-            opacity: GridData.view-focused ? 1 : 0.85;
-            animate opacity { duration: Motion.quick; easing: Motion.enter; }
-        }
-        VerticalLayout {
-            alignment: center;
-            Icon { size: 28px; source: @image-url("../icons/chevron-right.svg"); transform-rotation: 90deg; opacity: name.opacity; }
-        }
-    }
-    transform-origin: { x: 0, y: self.height / 2 };
-    transform-scale: GridData.view-focused ? 1.12 : 1;
-    animate transform-scale { duration: Motion.quick; easing: Motion.enter; }
-}
-
-component Choices inherits Rectangle {
-    in property <bool> open;
-    in property <[Row]> rows;
-    in property <length> room;
-    y: open ? 258px : 258px - Motion.shift;
-    width: 520px;
-    height: room + 28px;
-    border-radius: Theme.radius-field;
-    background: Theme.s1;
-    opacity: open ? 1 : 0;
-    visible: self.opacity > 0;
-    animate y, opacity { duration: root.open ? Motion.base : Motion.quick; easing: Motion.enter; }
-    Sheet { x: 20px; y: 20px; width: 480px; rows: root.rows; ground: Theme.s1; }
 }
 
 export component GridPage inherits Rectangle {
@@ -196,7 +159,7 @@ export component GridPage inherits Rectangle {
             height: 64px;
             // The name grows when focused.
             spacing: 56px;
-            ViewName { }
+            DropName { text: TitleText.of(GridData.name, ""); focused: GridData.view-focused; }
             if GridData.loaded && GridData.view == View.titles && GridData.count > 0: Label {
                 color: Theme.mu;
                 text: @tr("{n} title" | "{n} titles" % GridData.count);
