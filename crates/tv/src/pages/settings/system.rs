@@ -4,7 +4,7 @@ use fliks_system::{clock, fan, health};
 
 use super::Pane;
 use crate::cursor::Cursor;
-use crate::pages::entry::EntryPage;
+use crate::pages::EntryPage;
 use crate::pages::{AboutPage, ChoicePage, Cmd, Cx, TextPage, choice};
 use crate::prefs::LANGUAGES;
 use crate::sheet::{Sheet, row};

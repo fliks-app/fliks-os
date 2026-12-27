@@ -2,15 +2,18 @@
 
 use std::time::Duration;
 
+use fliks_system::device;
 use fliks_system::remotes::DeviceId;
 use fliks_system::tvs::Tv;
 use slint::Timer;
 
 use super::{App, with};
 use crate::first_start::{self, Facts, Step};
-use crate::pages::{AddressPage, CodePage, LanguagePage, NetworkStep, Page, PhonePage, TvAppsPage, WaysPage, WelcomePage, known_remote};
+use crate::pages::{
+    AddressPage, CodePage, EntryPage, LanguagePage, NetworkStep, Page, PhonePage, TvAppsPage, WaysPage, WelcomePage, known_remote,
+};
 use crate::system::controls;
-use crate::{Screen, Transition};
+use crate::{Screen, Title, Transition};
 
 /// How long a set-up box waits for a control before it looks for a remote.
 const NO_REMOTE: Duration = Duration::from_secs(60);
@@ -64,7 +67,7 @@ impl App {
             return;
         }
         let (sys, client, heard) = (self.cx.sys.clone(), self.cx.client.clone(), self.cx.heard.clone());
-        let language = self.cx.prefs.settings.language.is_some();
+        let (language, named) = (self.cx.prefs.settings.language.is_some(), self.cx.prefs.settings.name.is_some());
         let kept = &self.cx.prefs.settings.tv_apps;
         let offers = !kept.offered && kept.tv.is_none();
         std::thread::spawn(move || {
@@ -75,6 +78,7 @@ impl App {
                 phone: sys.phone_offered(),
                 control: !controls(&devices, &sys.inputs(), &heard).is_empty(),
                 language,
+                named,
                 online: sys.network().is_ok_and(|n| n.active.is_some()),
                 host: sys.own_server().is_some(),
                 server: client.server().is_some(),
@@ -91,6 +95,11 @@ impl App {
             Some(Step::Remote) => Box::new(PhonePage::new(Step::Remote, &mut self.cx)),
             Some(Step::Choose) => Box::new(WaysPage::new(Step::Choose)),
             Some(Step::Language) => Box::new(LanguagePage::default()),
+            Some(Step::Name) => {
+                // Without the board's number, which only tells apart boxes that have no name yet.
+                let name = device::product().unwrap_or_else(|| self.cx.prefs.name().into());
+                Box::new(EntryPage::new(Title::NameBox, &name))
+            }
             Some(Step::Network) => Box::new(NetworkStep::new(true)),
             Some(step @ (Step::Place | Step::Server)) => {
                 let page = || -> Box<dyn Page> {

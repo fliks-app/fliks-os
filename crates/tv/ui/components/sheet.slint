@@ -17,7 +17,7 @@ export enum Sub {
     fastest, other-machine, from-disks,
 }
 export enum Title {
-    none, server, account, network, device-name, language, version, wired, wifi, address, gateway, dns, mode,
+    none, server, account, network, device-name, name-box, language, version, wired, wifi, address, gateway, dns, mode,
     addressing, choose-language, add-device, rename, network-name, password-of, forget,
     buttons, every-genre, unwatched, by-added, by-title, by-year, by-artist, by-album, by-plays, by-played,
     movies, shows, albums, artists, songs, playlists,
@@ -93,6 +93,7 @@ export global TitleText {
             : title == Title.account ? @tr("Account")
             : title == Title.network ? @tr("Network")
             : title == Title.device-name ? @tr("Box name")
+            : title == Title.name-box ? @tr("Name your box")
             : title == Title.fan ? @tr("Fan")
             : title == Title.no-fan ? @tr("None")
             : title == Title.language ? @tr("Language")

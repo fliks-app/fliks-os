@@ -65,6 +65,7 @@ pub use add::AddPage;
 pub use address::AddressPage;
 pub use choice::{ChoicePage, choice};
 pub use code::CodePage;
+pub use entry::EntryPage;
 pub use grid::GridPage;
 pub use home::HomePage;
 pub use host::HostPage;

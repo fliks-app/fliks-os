@@ -1181,6 +1181,12 @@ msgstr "Trop d’essais"
 msgid "Box name"
 msgstr "Nom de la box"
 
+msgid "Name your box"
+msgstr "Nommez votre box"
+
+msgid "Shown on your other devices"
+msgstr "Affiché sur vos autres appareils"
+
 msgid "This box"
 msgstr "Cette box"
 
