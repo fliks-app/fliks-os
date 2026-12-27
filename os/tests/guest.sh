@@ -115,7 +115,7 @@ members="boot-a.vfat.gz boot-b.vfat.gz root.squashfs"
 size=0
 while :; do
 	{ printf 'format=1\nkind=os\nvariant=release\nversion=0.2.0\n'; grep '^model=' /etc/fliks-device
-	  printf 'url=https://os.fliks.media/bundle.tar\nsize=%s\n' $size; (cd bundle && sha256sum $members); } > bundle/manifest
+	  printf 'url=https://fliksos-ota-manifest.fliks.media/bundle.tar\nsize=%s\n' $size; (cd bundle && sha256sum $members); } > bundle/manifest
 	openssl dgst -sha256 -sign key -out bundle/manifest.sig bundle/manifest
 	tar -C bundle -cf serve/bundle.tar manifest manifest.sig $members
 	new=$(wc -c < serve/bundle.tar); [ "$new" != $size ] || break; size=$new
@@ -123,10 +123,10 @@ done
 cp bundle/manifest bundle/manifest.sig "$site/"
 # The box's update site, on itself: the fetcher checks the signature, not the certificate.
 printf '[req]\ndistinguished_name=d\n[d]\n' > cnf
-openssl req -config cnf -x509 -key key -subj /CN=os.fliks.media -days 1 -out cert
+openssl req -config cnf -x509 -key key -subj /CN=fliksos-ota-manifest.fliks.media -days 1 -out cert
 (cd serve && exec openssl s_server -quiet -accept 443 -cert ../cert -key ../key -WWW) >/dev/null 2>&1 &
 server=$!
-printf '127.0.0.1 localhost os.fliks.media\n' > hosts; chmod 644 hosts; mount --bind "$fetched/hosts" /etc/hosts
+printf '127.0.0.1 localhost fliksos-ota-manifest.fliks.media\n' > hosts; chmod 644 hosts; mount --bind "$fetched/hosts" /etc/hosts
 # The machine has no bootloader to restart into.
 /usr/libexec/fliks-boot set-default a
 printf '\000\000\000\002' > dt/partition; printf '\000\000\000\000' > dt/tryboot

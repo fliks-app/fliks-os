@@ -162,7 +162,7 @@ fn leaves(french: bool) -> &'static str {
 
 Heure : ptbtime1.ptb.de et ntp.netnod.se
 
-Mises à jour : os.fliks.media et GitHub
+Mises à jour : fliksos-ota-manifest.fliks.media et GitHub
 Vérification toutes les 6 heures environ, même sans mises à jour automatiques.
 La box envoie son modèle et la version choisie (stable ou bêta).
 
@@ -175,7 +175,7 @@ d'affiches, de résumés, de paroles, de sous-titres et de notifications."
 
 Time: ptbtime1.ptb.de and ntp.netnod.se
 
-Updates: os.fliks.media and GitHub
+Updates: fliksos-ota-manifest.fliks.media and GitHub
 Checked about every 6 hours, even without automatic updates.
 The box sends its model and the version chosen (stable or beta).
 

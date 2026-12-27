@@ -15,4 +15,4 @@ pub mod spoiler;
 pub mod tracks;
 
 /// Where a box asks for its updates.
-pub const UPDATE_SITE: &str = "https://os.fliks.media";
+pub const UPDATE_SITE: &str = "https://fliksos-ota-manifest.fliks.media";
