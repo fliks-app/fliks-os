@@ -6,6 +6,7 @@ use fliks_core::api::{Error, User};
 use fliks_core::focus::{Focus, Key, Vertical};
 use fliks_core::models::{Media, Resume, Season};
 use fliks_core::spoiler::{self, Hidden};
+use fliks_core::watch_queue::Add;
 use fliks_screen::mpv::redact;
 use slint::{ComponentHandle, VecModel};
 
@@ -37,6 +38,8 @@ enum List {
     Menu,
     /// What can be marked as watched.
     Marks,
+    /// What can be added to the queue.
+    Queue,
 }
 
 /// A row of a [`List`]; the numbers are places in the show and in the season on screen.
@@ -44,9 +47,9 @@ enum List {
 enum Pick {
     Season(usize),
     Do(TitleButton),
-    MarkShow,
-    MarkSeason,
-    MarkEpisode(usize),
+    Show,
+    OnSeason,
+    OneEpisode(usize),
 }
 
 pub struct SeriesPage {
@@ -234,13 +237,18 @@ impl SeriesPage {
 
     /// Whether marking the show has something to do: the server leaves the specials alone.
     fn markable(&self) -> bool {
-        let seasons = self.state.media.seasons.iter().filter(|s| s.season_number > 0);
-        self.watched.is_some() && seasons.flat_map(|s| &s.episodes).any(|e| e.has_file)
+        self.watched.is_some() && self.has_episodes()
     }
 
     /// Every episode there is to see has been.
     fn all_watched<'a>(&self, mut seasons: impl Iterator<Item = &'a Season>) -> bool {
         seasons.all(|s| s.episodes.iter().filter(|e| e.has_file).all(|e| self.seen(e.id)))
+    }
+
+    /// Whether the show, specials aside, has a file to play.
+    fn has_episodes(&self) -> bool {
+        let seasons = self.state.media.seasons.iter().filter(|s| s.season_number > 0);
+        seasons.flat_map(|s| &s.episodes).any(|e| e.has_file)
     }
 
     fn picks(&self, list: List) -> Vec<Pick> {
@@ -251,11 +259,12 @@ impl SeriesPage {
                 let marks = (self.watched.is_some() && self.episode_count() > 0).then_some(TitleButton::Watched);
                 marks.into_iter().chain(self.state.later(self.resumes(), has_file)).map(Pick::Do).collect()
             }
-            List::Marks => {
+            List::Marks | List::Queue => {
                 let season = self.state.media.seasons.get(self.season).filter(|s| s.id > 0 && s.episodes.iter().any(|e| e.has_file));
-                let show = self.markable().then_some(Pick::MarkShow);
-                let episodes = (0..self.episode_count()).map(Pick::MarkEpisode);
-                show.into_iter().chain(season.map(|_| Pick::MarkSeason)).chain(episodes).collect()
+                let show = if list == List::Queue { self.has_episodes() } else { self.markable() }.then_some(Pick::Show);
+                let file = |&at: &usize| list == List::Marks || self.state.media.seasons[self.season].episodes[at].has_file;
+                let episodes = (0..self.episode_count()).filter(file).map(Pick::OneEpisode);
+                show.into_iter().chain(season.map(|_| Pick::OnSeason)).chain(episodes).collect()
             }
         }
     }
@@ -268,13 +277,13 @@ impl SeriesPage {
         match list {
             List::Seasons => self.picks.focus(&Pick::Season(self.season)),
             List::Menu => {}
-            List::Marks => self.picks.focus(&Pick::MarkEpisode(self.episodes.row())),
+            List::Marks | List::Queue => self.picks.focus(&Pick::OneEpisode(self.episodes.row())),
         }
     }
 
     fn list_key(&mut self, list: List, key: Key, armed: Option<Instant>, cx: &mut Cx) {
         match key {
-            Key::Back | Key::Left if list == List::Marks => self.open(List::Menu),
+            Key::Back | Key::Left if matches!(list, List::Marks | List::Queue) => self.open(List::Menu),
             Key::Back | Key::Left | Key::Menu => self.list = None,
             Key::Ok => match self.picks.current().copied() {
                 Some(Pick::Season(season)) => {
@@ -283,18 +292,36 @@ impl SeriesPage {
                     self.enter();
                 }
                 Some(Pick::Do(TitleButton::Watched)) => self.open(List::Marks),
+                Some(Pick::Do(TitleButton::Queue)) => self.open(List::Queue),
+                Some(pick @ (Pick::Show | Pick::OnSeason | Pick::OneEpisode(_))) if list == List::Queue => {
+                    self.list = None;
+                    if let Some(what) = self.addable(pick) {
+                        title_state::enqueue(self, cx, what);
+                    }
+                }
                 Some(Pick::Do(button)) => {
                     self.list = None;
                     self.press(button, cx);
                 }
-                Some(Pick::MarkShow) => self.toggle_show(armed, cx),
-                Some(Pick::MarkSeason) => self.toggle_season(armed, cx),
-                Some(Pick::MarkEpisode(at)) => self.toggle_episode(at, armed, cx),
+                Some(Pick::Show) => self.toggle_show(armed, cx),
+                Some(Pick::OnSeason) => self.toggle_season(armed, cx),
+                Some(Pick::OneEpisode(at)) => self.toggle_episode(at, armed, cx),
                 None => {}
             },
             _ => {
                 self.picks.press(key);
             }
+        }
+    }
+
+    /// What a row of the queue's list adds.
+    fn addable(&self, pick: Pick) -> Option<Add> {
+        let season = self.state.media.seasons.get(self.season);
+        match pick {
+            Pick::Do(_) | Pick::Season(_) => None,
+            Pick::Show => Some(Add::Media(self.state.media.id)),
+            Pick::OnSeason => season.map(|s| Add::Season(s.id)),
+            Pick::OneEpisode(at) => season?.episodes.get(at).map(|e| Add::Episode(e.id)),
         }
     }
 
@@ -443,6 +470,7 @@ impl SeriesPage {
             TitleButton::Like => title_state::like(self, cx),
             TitleButton::Report => self.report(cx),
             TitleButton::Watched => self.open(List::Marks),
+            TitleButton::Queue => self.open(List::Queue),
         }
     }
 
@@ -470,6 +498,7 @@ impl SeriesPage {
                 Row { value_text: format!("{seen}/{}", season.episodes.len()).into(), check: at == self.season, ..named(season) }
             }
             Pick::Do(TitleButton::Watched) => Row { title: Title::MarkWatched, chevron: true, ..row() },
+            Pick::Do(TitleButton::Queue) => Row { title: Title::QueueAdd, chevron: true, ..row() },
             Pick::Do(TitleButton::Restart) => {
                 let next = self.next_episode().map_or(0, |(s, e)| seasons[s].episodes[e].episode_number);
                 Row { title: Title::RestartEpisode, text: next.to_string().into(), ..row() }
@@ -477,12 +506,12 @@ impl SeriesPage {
             Pick::Do(TitleButton::Unresume) => Row { title: Title::Unresume, ..row() },
             Pick::Do(TitleButton::Cast) => Row { title: Title::Cast, ..row() },
             Pick::Do(_) => Row { title: Title::Problem, ..row() },
-            Pick::MarkShow => Row { title: Title::WholeShow, check: self.all_watched(seasons.iter()), ..row() },
-            Pick::MarkSeason => {
+            Pick::Show => Row { title: Title::WholeShow, check: self.all_watched(seasons.iter()), ..row() },
+            Pick::OnSeason => {
                 let season = &seasons[self.season];
                 Row { check: self.all_watched(std::iter::once(season)), ..named(season) }
             }
-            Pick::MarkEpisode(at) => {
+            Pick::OneEpisode(at) => {
                 let episode = &seasons[self.season].episodes[at];
                 let number = episode.episode_number;
                 let title = episode.title.as_deref().filter(|t| !t.is_empty() && !self.hidden(user, episode.id).title);
@@ -505,9 +534,13 @@ impl SeriesPage {
         if let Some(row) = focus.and_then(|at| rows.get_mut(at)).filter(|_| self.armed.is_some()) {
             row.title = Title::OkConfirm;
         }
+        // A tick says "watched", which adding has nothing to do with.
+        rows.iter_mut().filter(|_| list == List::Queue).for_each(|row| row.check = false);
         let mut sheet = Sheet::new(if list == List::Seasons { 480.0 } else { 640.0 });
-        if list == List::Marks {
-            sheet.header(Head::Watched);
+        match list {
+            List::Marks => sheet.header(Head::Watched),
+            List::Queue => sheet.header(Head::Queue),
+            List::Seasons | List::Menu => {}
         }
         sheet.list(rows, focus, 7, &mut self.picks_offset);
         data.set_picks_seasons(list == List::Seasons);
@@ -702,6 +735,17 @@ mod tests {
     }
 
     #[test]
+    fn the_queue_takes_the_show_a_season_or_an_episode_with_a_file() {
+        let mut page = read(Vec::new());
+        page.seat(1, 0);
+        page.state.media.seasons[1].episodes[1].has_file = false;
+        let picks = page.picks(List::Queue);
+        assert_eq!(picks, [Pick::Show, Pick::OnSeason, Pick::OneEpisode(0)]);
+        let added: Vec<Add> = picks.into_iter().filter_map(|pick| page.addable(pick)).collect();
+        assert_eq!(added, [Add::Media(7), Add::Season(12), Add::Episode(2)]);
+    }
+
+    #[test]
     fn an_episode_is_hidden_until_it_is_known_to_be_seen() {
         let asks = serde_json::from_value::<User>(serde_json::json!({"id": 1, "username": "a", "hideSpoilers": true})).unwrap();
         let mut page = SeriesPage::new(Media::default());
@@ -738,9 +782,9 @@ mod tests {
         let mut page = read(vec![1]);
         page.progress.insert(2, 40.0);
         page.open(List::Marks);
-        let marks = [Pick::MarkShow, Pick::MarkSeason, Pick::MarkEpisode(0), Pick::MarkEpisode(1)];
+        let marks = [Pick::Show, Pick::OnSeason, Pick::OneEpisode(0), Pick::OneEpisode(1)];
         assert_eq!(page.picks.list(), marks);
-        assert_eq!(page.picks.current(), Some(&Pick::MarkEpisode(0)), "the episode the page was on");
+        assert_eq!(page.picks.current(), Some(&Pick::OneEpisode(0)), "the episode the page was on");
         page.held = true;
         page.apply(|page| page.marked(vec![2, 3], true));
         assert!(page.all_watched(page.state.media.seasons.iter()) && page.progress.is_empty());

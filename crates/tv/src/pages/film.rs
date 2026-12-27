@@ -3,6 +3,7 @@ use std::time::Instant;
 use fliks_core::focus::{Focus, Key, Vertical};
 use fliks_core::models::{Credit, List, Media, Resume};
 use fliks_core::spoiler;
+use fliks_core::watch_queue::Add;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use super::player::Target;
@@ -68,6 +69,7 @@ impl FilmPage {
             Some(TitleButton::Menu) | None => {}
             Some(TitleButton::Play) => cx.cmds.push(Cmd::Play(Target { media: id, episode: None })),
             Some(TitleButton::Restart) => cx.cmds.push(Cmd::Restart(Target { media: id, episode: None })),
+            Some(TitleButton::Queue) => title_state::enqueue(self, cx, Add::Media(id)),
             Some(TitleButton::Cast) => self.state.cast.open(cx),
             Some(TitleButton::Unresume) => title_state::ask_unresume(self, cx, false),
             Some(TitleButton::Like) => title_state::like(self, cx),
@@ -222,6 +224,7 @@ impl Page for FilmPage {
         data.set_cast_button(self.state.buttons.at(TitleButton::Cast));
         data.set_report_button(self.state.buttons.at(TitleButton::Report));
         data.set_unresume_button(self.state.buttons.at(TitleButton::Unresume));
+        data.set_queue_button(self.state.buttons.at(TitleButton::Queue));
         data.set_directors(self.credits.directors.clone());
         data.set_liked(self.state.liked == Some(true));
         data.set_watched(self.watched == Some(true));

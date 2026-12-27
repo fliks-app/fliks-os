@@ -1,21 +1,24 @@
 //! The app's side of the player: getting in, getting out, and what arrives for it.
 
 use std::rc::Rc;
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use fliks_core::api::Client;
 use fliks_core::focus::Key;
 use fliks_core::models::Media;
 use fliks_core::playback::Player;
 use fliks_core::profile::DeviceCaps;
 use fliks_core::remote::{Asked, Load};
 use fliks_core::tracks::Prefs;
+use fliks_core::watch_queue;
 use slint::{ComponentHandle, Timer, TimerMode};
 
 use super::controls::Watching;
 use super::preview::Sheet;
 use super::view;
-use super::{Leave, Queue, Session, Target};
+use super::{Ahead, Leave, Queue, Session, Target};
 use crate::app::{self, App};
 use crate::pages::report::{self, Report};
 use crate::prefs;
@@ -47,6 +50,23 @@ fn give_memory_back() {
 /// The saved place another version or a retry still owes: not once past it, nor where a place was asked.
 fn carried(kept: Option<f64>, again: bool, given: bool, at: f64) -> Option<f64> {
     kept.filter(|&kept| again && !given && at < kept)
+}
+
+/// Reads the account's queue again for the session `id`; a failure keeps what it had.
+fn read_ahead(client: Arc<Client>, id: u64) {
+    if !client.has_queue() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let Ok(queue) = watch_queue::read(&client) else { return };
+        let _ = slint::invoke_from_event_loop(move || {
+            app::with(|a| {
+                if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
+                    p.read_ahead(queue.map(|q| Rc::new(Ahead::of(q))));
+                }
+            });
+        });
+    });
 }
 
 impl App {
@@ -90,6 +110,7 @@ impl App {
             if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
                 p.start(a.cx.client.clone(), caps, prefs, &a.cx.prefs.settings.playback, &a.memory, status, load);
             }
+            read_ahead(a.cx.client.clone(), id);
         };
         // A film ends the music for good, like in every Fliks app.
         match self.take_music() {
@@ -232,17 +253,18 @@ impl App {
         self.players += 1;
         let id = self.players;
         let kept = carried(old.kept, again, given, old.position.seconds);
-        let playback = old.take();
-        self.cx.sought.give_up(old.asked.take());
         let mut session = Session::new(id, target);
         (session.asked, session.kept) = (asked, kept);
         session.released = old.released;
         let known = old.target.media == target.media;
-        self.video.set_subtitle_delay(0.0);
-        session.title = old.title.take().filter(|_| known);
+        // It reads the old one whole: before its playback and title are taken.
         session.continues(old);
+        session.title = old.title.take().filter(|_| known);
+        let (playback, left) = (old.take(), old.left.take());
+        self.cx.sought.give_up(old.asked.take());
+        self.video.set_subtitle_delay(0.0);
         if queue.is_some() {
-            session.queue = queue;
+            (session.queue, session.aside) = (queue, None);
         }
         if session.asked.is_some() {
             session.watching = Watching::new(Instant::now());
@@ -258,20 +280,41 @@ impl App {
             if let Some(p) = a.playing.as_mut().filter(|p| p.id == id) {
                 p.start(a.cx.client.clone(), caps, prefs, &a.cx.prefs.settings.playback, &a.memory, status, load);
             }
+            read_ahead(a.cx.client.clone(), id);
+        };
+        let client = self.cx.client.clone();
+        // After the last position: the server would else still hold the row.
+        let drop_row = move || {
+            if let Some((list, row)) = left
+                && let Err(e) = watch_queue::remove(&client, list, row)
+            {
+                eprintln!("player: still queued: {e:?}");
+            }
         };
         match playback {
             Some(playback) => {
                 self.closing.retain(|h| !h.is_finished());
-                self.closing.push(release(|| playback.shutdown(), start));
+                let end = move || {
+                    playback.shutdown();
+                    drop_row();
+                };
+                self.closing.push(release(end, start));
             }
-            None => self.after_closing(start),
+            None => {
+                std::thread::spawn(drop_row);
+                self.after_closing(start);
+            }
         }
     }
 
     pub(crate) fn leave(&mut self, leave: Option<Leave>) {
         match leave {
             Some(Leave::Close) => self.close_player(),
-            Some(Leave::Next(target)) => self.replace(target, None, Load::default(), None),
+            Some(Leave::Next(target)) => {
+                self.playing.iter_mut().for_each(|p| p.pass(target));
+                self.replace(target, None, Load::default(), None);
+            }
+            Some(Leave::Missing(target)) => self.replace(target, None, Load::default(), None),
             Some(Leave::Version(file)) => {
                 if let Some(target) = self.playing.as_ref().map(|p| p.target) {
                     self.replace(target, None, Load { file: Some(file), ..Load::default() }, None);
@@ -327,6 +370,9 @@ impl App {
         session.follow_delay(&self.cx.client, &self.memory, &self.video);
         let failed = session.unanswered();
         let (id, due) = (session.id, !session.released && session.picture_since.is_some_and(|at| at.elapsed() >= RELEASE));
+        if session.nears_end() {
+            read_ahead(self.cx.client.clone(), id);
+        }
         if let Some(file) = sheet.filter(|_| self.cx.sys.abilities().seek_pictures) {
             let client = self.cx.client.clone();
             std::thread::spawn(move || {

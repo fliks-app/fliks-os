@@ -203,9 +203,16 @@ pub struct Playlist {
     /// Its films follow one another by themselves.
     #[serde(default)]
     pub auto_play: bool,
+    /// `video` on the account's queue.
+    #[serde(default)]
+    pub queue: Option<String>,
 }
 
 impl Playlist {
+    pub fn is_queue(&self) -> bool {
+        self.queue.as_deref() == Some("video")
+    }
+
     /// Its own cover, else those of four albums, one address per line, else the first.
     pub fn picture(&self) -> Option<String> {
         let own = self.cover_image_url.clone();

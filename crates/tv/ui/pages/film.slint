@@ -1,7 +1,7 @@
 import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
 import { Heading, Label } from "../components/basics.slint";
-import { Button, ButtonRow, PlayButton, LikeButton, RestartButton, UnresumeButton, CastButton, ReportButton } from "../components/button.slint";
+import { Button, ButtonRow, PlayButton, LikeButton, RestartButton, UnresumeButton, CastButton, ReportButton, QueueButton } from "../components/button.slint";
 import { Card } from "../components/tile.slint";
 import { Shelf, Caption } from "../components/shelf.slint";
 import { Meta } from "../components/meta.slint";
@@ -18,6 +18,7 @@ export global FilmData {
     in property <int> cast-button: -1;
     in property <int> report-button: -1;
     in property <int> unresume-button: -1;
+    in property <int> queue-button: -1;
     in property <bool> liked;
     in property <bool> watched;
     // OK once more marks it watched.
@@ -96,6 +97,7 @@ export component FilmPage inherits Rectangle {
                         icon-color: FilmData.watched ? Theme.ok : self.focused ? Theme.bg : Theme.tx;
                     }
                     if FilmData.playable && FilmData.resume-seconds > 0: RestartButton { focused: FilmData.button == parent.first + 2; }
+                    if FilmData.queue-button >= 0: QueueButton { focused: FilmData.button == FilmData.queue-button; }
                     if FilmData.unresume-button >= 0: UnresumeButton { focused: FilmData.button == FilmData.unresume-button; }
                     if FilmData.cast-button >= 0: CastButton { focused: FilmData.button == FilmData.cast-button; }
                     if FilmData.report-button >= 0: ReportButton { focused: FilmData.button == FilmData.report-button; }

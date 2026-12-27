@@ -5,14 +5,16 @@ use std::time::Duration;
 
 use fliks_core::api::{Client, Error, MUSIC, Result, User, VIDEOS};
 use fliks_core::focus::{Focus, Key, Vertical};
-use fliks_core::models::{ContinueItem, Kind, Library, List, Media};
-use fliks_core::spoiler;
+use fliks_core::models::{ContinueItem, Entry as ListRow, Kind, Library, List, Media};
+use fliks_core::music::Playlist;
+use fliks_core::{spoiler, watch_queue};
 use fliks_screen::mpv::redact;
 use fliks_system::tvs::TvApp;
 use serde::Deserialize;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-use super::player::Target;
+use super::grid::{GridPage, Set};
+use super::player::{Queued, Target};
 use super::title_state::unresume;
 use super::{Cmd, Cx, HostPage, Page, Section, title};
 use crate::covers::{CoverShelf, Thing};
@@ -20,7 +22,7 @@ use crate::draw::{self, sync};
 use crate::home_copy::{self, Answers, Reader};
 use crate::images::Spec;
 use crate::shelf::{Follow, Shelf, Shown};
-use crate::{AppWindow, CoverKind, HomeData, HomeRow, Screen};
+use crate::{AppWindow, CoverKind, HomeData, HomeRow, Screen, Title};
 
 /// Where the rows start, under the title on top and once it has left.
 const LOW: f32 = 670.0;
@@ -37,6 +39,8 @@ const SEEN: usize = 10;
 struct Item {
     media: Media,
     resume: Option<Resumed>,
+    /// Set on a card of the queue.
+    queued: Option<InQueue>,
     /// Of whoever proposed it: their name, then what they wrote.
     words: Option<String>,
     /// Those proposals' ids, for "Remove".
@@ -45,7 +49,12 @@ struct Item {
 
 impl Item {
     fn new(media: Media) -> Self {
-        Self { media, resume: None, words: None, proposals: Vec::new() }
+        Self { media, resume: None, queued: None, words: None, proposals: Vec::new() }
+    }
+
+    /// Tells a card from its neighbours: the queue may hold several episodes of one show.
+    fn id(&self) -> (i64, Option<i64>) {
+        (self.media.id, self.queued.as_ref().and_then(|q| q.episode))
     }
 
     /// What the title on top or the card's line lacks: the title's own answer is asked.
@@ -66,9 +75,17 @@ struct Resumed {
     told: bool,
 }
 
+/// What a row of the queue plays, and says under its card.
+struct InQueue {
+    episode: Option<i64>,
+    /// "S01E03 - Title", empty for a film.
+    label: String,
+    progress: f32,
+}
+
 struct Row {
     key: RowKey,
-    /// 0: continue watching, 1: recently added, 2: a library, 3: recently listened, 4: the albums of a library that has more, 5: `apps`, 6: proposed by `name`.
+    /// 0: continue watching, 1: recently added, 2: a library, 3: recently listened, 4: the albums of a library that has more, 5: `apps`, 6: proposed by `name`, 7: the queue.
     kind: i32,
     name: String,
     items: Vec<Item>,
@@ -102,6 +119,7 @@ type RowKey = (Source, i64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Source {
     Started,
+    Queue,
     Proposed,
     Recent,
     Played,
@@ -121,6 +139,7 @@ struct Head {
 
 /// What is asked once the libraries are known.
 enum Part {
+    Queue,
     Played,
     Library(Library),
 }
@@ -128,6 +147,7 @@ enum Part {
 impl Part {
     fn rows(&self, from: &Reader) -> Result<Vec<Row>> {
         match self {
+            Self::Queue => queue_row(from),
             Self::Played => played(from),
             Self::Library(library) => library_rows(from, library),
         }
@@ -267,14 +287,17 @@ impl HomePage {
             (key, Some(new.or_else(|| kept(key)).unwrap_or_else(|| empty(key))))
         };
         let unnamed = |items: Option<Vec<Item>>| items.map(|items| (String::new(), items));
+        // Most accounts have no queue: the rows under it do not wait for it.
+        let queue = (Source::Queue, 0);
         let mut parts = vec![
             first((Source::Started, 0), 0, unnamed(head.started)),
+            (queue, Some(kept(queue).unwrap_or_else(|| empty(queue)))),
             first((Source::Proposed, 0), 6, head.proposed),
             first((Source::Recent, 0), 1, unnamed(head.recent)),
         ];
         // Read again, a new row does not hide those under it while it is awaited.
         let awaited = |key| (key, kept(key).or_else(|| self.loaded.then(|| empty(key))));
-        let mut asks = Vec::new();
+        let mut asks = vec![(vec![queue], Part::Queue)];
         if head.libraries.iter().any(|l| has(l, &[Kind::Album])) {
             parts.push(awaited((Source::Played, 0)));
             asks.push((vec![(Source::Played, 0)], Part::Played));
@@ -411,12 +434,12 @@ impl HomePage {
 
     /// A show has nothing to play before one of its episodes is chosen.
     fn playable(item: &Item) -> bool {
-        item.resume.is_some() || item.media.kind == Kind::Movie
+        item.resume.is_some() || item.queued.is_some() || item.media.kind == Kind::Movie
     }
 
     fn play(&self, cx: &mut Cx) {
         if let Some(item) = self.item(self.at()).filter(|i| Self::playable(i)) {
-            let episode = item.resume.as_ref().and_then(|r| r.episode);
+            let episode = item.resume.as_ref().and_then(|r| r.episode).or_else(|| item.queued.as_ref()?.episode);
             cx.cmds.push(Cmd::Play(Target { media: item.media.id, episode }));
         }
     }
@@ -527,6 +550,12 @@ impl Page for HomePage {
     }
 
     fn menu(&mut self, cx: &mut Cx) -> bool {
+        // On a card of the queue: the whole of it, where it is cleared.
+        if !self.on_top && self.item(self.at()).is_some_and(|i| i.queued.is_some()) {
+            let name = cx.title_text(Title::Queue);
+            cx.cmds.push(Cmd::Open(Box::new(GridPage::set(Set::Queue, name))));
+            return true;
+        }
         self.leaving = self.removable();
         let asked = self.leaving.as_ref().zip(self.item(self.at()));
         cx.cmds.extend(asked.map(|(leaving, i)| match leaving {
@@ -554,6 +583,7 @@ impl Page for HomePage {
         }
         match key {
             Key::Ok if self.app().is_some() => cx.cmds.extend(self.app().map(|a| Cmd::TvApp(a.id.clone()))),
+            Key::Ok if self.item(self.at()).is_some_and(|i| i.queued.is_some()) => self.play(cx),
             Key::Ok => self.open(cx),
             Key::PlayPause => self.play(cx),
             Key::Back => self.go_top(),
@@ -619,9 +649,10 @@ impl Page for HomePage {
                 continue;
             }
             sync(&self.covers[r].covers, Vec::new());
-            let items = line.items.iter().map(|item| Shown {
-                media: self.media(item),
-                resume: item.resume.as_ref().map(|r| (resume_label(&r.label, hidden.title), r.minutes, r.progress)),
+            let items = line.items.iter().map(|item| {
+                let started = item.resume.as_ref().map(|r| (resume_label(&r.label, hidden.title), r.minutes, r.progress));
+                let queued = item.queued.as_ref().map(|q| (resume_label(&q.label, hidden.title), 0, q.progress));
+                Shown { media: self.media(item), resume: started.or(queued) }
             });
             let follow = (here && cx.focused).then_some(&self.follow);
             shelf.hides = hidden.overview;
@@ -672,8 +703,8 @@ fn refocus(old: &[Rc<Row>], focus: &Focus, new: &[Rc<Row>]) -> Focus {
     for (r, row) in new.iter().enumerate() {
         let Some(was) = old.iter().position(|o| o.key == row.key) else { continue };
         let col = focus.col_of(was);
-        let id = old[was].items.get(col).map(|i| i.media.id);
-        let col = row.items.iter().position(|i| Some(i.media.id) == id).unwrap_or(col);
+        let id = old[was].items.get(col).map(Item::id);
+        let col = row.items.iter().position(|i| Some(i.id()) == id).unwrap_or(col);
         next.set(r, col);
         if was == focus.row() {
             here = Some(r);
@@ -707,6 +738,32 @@ fn plain(list: Vec<Media>) -> Vec<Item> {
 
 fn recent(from: &Reader, kinds: &str, of: &str) -> Result<Vec<Item>> {
     Ok(plain(from.get::<List<Media>>(kinds, &format!("{RECENT}{of}"))?.0))
+}
+
+/// The account's queue; no row without one.
+fn queue_row(from: &Reader) -> Result<Vec<Row>> {
+    let lists = from.get::<List<Playlist>>(VIDEOS, watch_queue::LISTS)?.0;
+    let items = match watch_queue::find(lists) {
+        Some(list) => in_queue(from.get::<List<ListRow>>(VIDEOS, &watch_queue::items(list.id))?.0),
+        None => Vec::new(),
+    };
+    Ok(vec![Row::new((Source::Queue, 0), 7, "", items)])
+}
+
+fn in_queue(rows: Vec<ListRow>) -> Vec<Item> {
+    let item = |row: ListRow| {
+        let queued = Queued::of(&row)?;
+        let label = queued.episode.map_or_else(String::new, |(season, number, title)| {
+            let title = title.map(|t| format!(" - {t}")).unwrap_or_default();
+            format!("S{season:02}E{number:02}{title}")
+        });
+        let ListRow { mut media, watched, progress_percent, .. } = row;
+        (media.watched, media.progress_percent) = (watched, progress_percent);
+        let progress = if progress_percent < 100.0 { progress_percent / 100.0 } else { 0.0 };
+        let queued = InQueue { episode: queued.target.episode, label, progress };
+        Some(Item { queued: Some(queued), ..Item::new(media) })
+    };
+    rows.into_iter().filter_map(item).collect()
 }
 
 fn played(from: &Reader) -> Result<Vec<Row>> {
@@ -868,6 +925,17 @@ mod tests {
     fn continue_watching_keeps_the_number_of_a_hidden_title() {
         assert_eq!(resume_label("S01E03 - The traitor", true), "S01E03");
         assert_eq!(resume_label("S01E03 - The traitor", false), "S01E03 - The traitor");
+    }
+
+    #[test]
+    fn a_queued_episode_plays_from_its_card_and_says_which_it_is() {
+        let row = serde_json::json!({"itemId": 40, "progressPercent": 50, "media": {"id": 7, "title": "Show", "type": "series"},
+            "episode": {"id": 71, "episodeNumber": 3, "title": "T", "season": {"seasonNumber": 2}}});
+        let items = in_queue(vec![serde_json::from_value(row).unwrap()]);
+        let queued = items[0].queued.as_ref().unwrap();
+        assert_eq!((queued.label.as_str(), queued.episode, queued.progress), ("S02E03 - T", Some(71), 0.5));
+        assert!(HomePage::playable(&items[0]));
+        assert_eq!(resume_label(&queued.label, true), "S02E03");
     }
 
     #[test]
