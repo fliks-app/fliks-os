@@ -1639,7 +1639,7 @@ msgid "No network disk found"
 msgstr "Aucun disque réseau trouvé"
 
 msgid "TV apps"
-msgstr "Applications de la TV"
+msgstr "Applications TV"
 
 msgid "Disconnect the TV"
 msgstr "Déconnecter la TV"
