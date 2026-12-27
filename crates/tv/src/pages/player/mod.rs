@@ -23,7 +23,7 @@ use fliks_core::profile::DeviceCaps;
 use fliks_core::remote::{self, Asked, Load};
 use fliks_core::tracks::{remembered_audio, remembered_subtitle};
 use fliks_system::audio::DELAY_STEP;
-use slint::{Timer, VecModel};
+use slint::{Image, Timer, VecModel};
 
 use crate::pages::report::Report;
 use crate::pages::settings::raised;
@@ -66,11 +66,13 @@ pub enum Leave {
 
 #[derive(Clone, Copy)]
 enum More {
+    Quality,
     Speed,
     Zoom,
     Chapters,
     Versions,
     Report,
+    Stats,
 }
 
 /// A list stops at this many items in a row without a file.
@@ -124,6 +126,8 @@ pub struct Session {
     trouble_focus: usize,
     sheet: Option<Sheet>,
     sheet_file: i64,
+    /// Of the chapters seen in their list, once decoded.
+    pictures: Vec<Option<Image>>,
     /// Another quality was asked for and its load has not come yet.
     reopening: bool,
     /// Waiting for the server to answer again.
@@ -201,6 +205,7 @@ impl Session {
             trouble_focus: 0,
             sheet: None,
             sheet_file: 0,
+            pictures: Vec::new(),
             reopening: false,
             reconnecting: false,
             position: Position::default(),
@@ -419,7 +424,7 @@ impl Session {
                         self.quality = None;
                     }
                     if file != self.sheet_file {
-                        (self.sheet, self.sheet_file) = (None, file);
+                        (self.sheet, self.sheet_file, self.pictures) = (None, file, Vec::new());
                         *sheet_wanted = Some(file);
                     }
                 }
@@ -642,9 +647,6 @@ impl Session {
                     self.seek_exact(video, intro.end_seconds);
                 }
             }
-            Action::Stats => {
-                self.stats = if self.stats.is_some() { None } else { Some(Instant::now() - STATS) };
-            }
             Action::Next => return self.next().map(Leave::Next),
             Action::Keep => self.offer = None,
             Action::Lower => {
@@ -668,8 +670,12 @@ impl Session {
                     video.set_zoom(self.zoom);
                     self.controls.menu = Some((Menu::More, row));
                 }
+                Some(More::Stats) => {
+                    self.stats = if self.stats.is_some() { None } else { Some(Instant::now() - STATS) };
+                }
                 Some(item) => {
                     let menu = match item {
+                        More::Quality => Menu::Quality,
                         More::Chapters => Menu::Chapters,
                         More::Versions => Menu::Versions,
                         More::Report => Menu::Report,
@@ -761,11 +767,11 @@ impl Session {
     /// What the More menu holds for this file.
     fn more(&self) -> Vec<More> {
         let Some(info) = self.playback.as_ref().map(Playback::info) else { return Vec::new() };
-        let mut rows = vec![More::Speed, More::Zoom];
+        let mut rows = vec![More::Quality, More::Speed, More::Zoom];
         rows.extend((info.chapters.len() > 1).then_some(More::Chapters));
         rows.extend((info.versions.len() > 1).then_some(More::Versions));
-        // Last.
         rows.extend(self.reportable.then_some(More::Report));
+        rows.push(More::Stats);
         rows
     }
 

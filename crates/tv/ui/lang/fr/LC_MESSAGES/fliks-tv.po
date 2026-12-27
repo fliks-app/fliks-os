@@ -889,9 +889,6 @@ msgstr "Slovaque"
 msgid "Malay"
 msgstr "Malais"
 
-msgid "Speed: {}"
-msgstr "Vitesse : {}"
-
 msgid "Speed"
 msgstr "Vitesse"
 
@@ -904,8 +901,8 @@ msgstr "Chapitres"
 msgid "Chapter {}"
 msgstr "Chapitre {}"
 
-msgid "More"
-msgstr "Plus"
+msgid "Options"
+msgstr "Options"
 
 msgid "Are you still watching?"
 msgstr "Vous regardez toujours ?"

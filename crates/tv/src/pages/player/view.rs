@@ -1,5 +1,6 @@
 //! The player's state, as `PlayerData` shows it.
 
+use std::ops::Range;
 use std::time::Instant;
 
 use fliks_core::api::User;
@@ -9,17 +10,20 @@ use slint::{ComponentHandle, ModelRc};
 
 use super::controls::Menu;
 use super::{More, SPEEDS, STATS, Session, Trouble, stats};
-use crate::draw::{clock, scroll, sync};
+use crate::draw::{clock, sync};
 use crate::pages::report;
 use crate::pages::settings::{BACKGROUNDS, COLORS, EDGES, SIZES};
 use crate::video::Video;
 use crate::{AppWindow, PlayerChoice, PlayerData, Title};
 
+/// How many rows the panel has room for, and how many with a picture.
 const MENU_ROWS: usize = 9;
+const PICTURE_ROWS: usize = 6;
 
 /// The row a list starts at; `first` is where the list before it was left.
+/// The first and last rows shown fade when more follow, so the focus stays between them.
 fn first_shown(first: usize, focus: usize, total: usize, visible: usize) -> usize {
-    scroll(first, focus, visible).min(total.saturating_sub(visible))
+    first.clamp((focus + 2).saturating_sub(visible), focus.saturating_sub(1)).min(total.saturating_sub(visible))
 }
 
 /// `1×`, `1.25×`.
@@ -119,11 +123,16 @@ impl Session {
                 .more()
                 .into_iter()
                 .map(|item| match item {
+                    More::Quality => {
+                        let quality = self.current(Menu::Quality);
+                        PlayerChoice { kind: 20, current: false, ..quality }
+                    }
                     More::Speed => PlayerChoice { kind: 2, label: speed(SPEEDS[self.speed]).into(), ..PlayerChoice::default() },
                     More::Zoom => PlayerChoice { kind: 3, current: self.zoom, ..PlayerChoice::default() },
                     More::Chapters => PlayerChoice { kind: 4, ..PlayerChoice::default() },
                     More::Versions => PlayerChoice { kind: 5, ..PlayerChoice::default() },
                     More::Report => PlayerChoice { kind: 18, ..PlayerChoice::default() },
+                    More::Stats => PlayerChoice { kind: 21, current: self.stats.is_some(), ..PlayerChoice::default() },
                 })
                 .collect(),
             Menu::Speed => SPEEDS
@@ -175,6 +184,17 @@ impl Session {
             Some((season, number, _)) => (*season, *number, &after.name),
             None => (-1, 0, &after.name),
         })
+    }
+
+    /// Gives the chapters `shown` their picture, each decoded once.
+    fn picture(&mut self, shown: Range<usize>, rows: &mut [PlayerChoice]) {
+        self.pictures.resize(rows.len(), None);
+        for (i, (row, picture)) in rows.iter_mut().zip(&mut self.pictures).enumerate() {
+            if picture.is_none() && shown.contains(&i) {
+                *picture = self.sheet.as_ref().and_then(|s| s.at(row.flags.into()));
+            }
+            row.picture = picture.clone().unwrap_or_default();
+        }
     }
 
     fn current(&self, menu: Menu) -> PlayerChoice {
@@ -269,10 +289,15 @@ impl Session {
         let marks = chapters.iter().skip(1).map(|c| (c.start_seconds / duration) as f32).collect::<Vec<_>>();
         sync(&self.marks, marks);
         data.set_marks(ModelRc::from(self.marks.clone()));
+        let seen = self.controls.cursor.filter(|_| chapters.len() > 1).and_then(|at| chapters.iter().rposition(|c| c.start_seconds <= at));
+        data.set_cursor_chapter(seen.map_or_else(PlayerChoice::default, |i| PlayerChoice {
+            label: chapters[i].title.as_deref().unwrap_or_default().into(),
+            channels: i as i32 + 1,
+            ..PlayerChoice::default()
+        }));
         data.set_has_next(cx.next);
         data.set_audio(self.current(Menu::Audio));
         data.set_subtitle(self.current(Menu::Subtitles));
-        data.set_quality(self.current(Menu::Quality));
         let preview = self.controls.cursor.and_then(|at| {
             let sheet = self.sheet.as_ref()?;
             data.set_preview_ratio(sheet.aspect());
@@ -290,16 +315,24 @@ impl Session {
         }
         data.set_menu(self.controls.menu.map_or(0, |(m, _)| m as i32 + 1));
         if let Some((menu, row)) = self.controls.menu {
-            let rows = self.choices();
-            let gear = self.has_settings();
+            let mut rows = self.choices();
+            let (gear, back) = (self.has_settings(), menu.parent().is_some());
             // Or shortened the list under the focus.
-            let row = row.min((rows.len() + usize::from(gear)).saturating_sub(1));
+            let row = row.min((rows.len() + usize::from(gear || back)).saturating_sub(1));
             self.controls.menu = Some((menu, row));
-            // The gear is over the first row.
+            // The gear and the arrow are over the first row.
             let focus = if row < rows.len() { row } else { 0 };
-            let first = first_shown(data.get_menu_first().max(0) as usize, focus, rows.len(), MENU_ROWS);
+            let pictures = menu == Menu::Chapters && self.sheet.is_some();
+            let visible = if pictures { PICTURE_ROWS } else { MENU_ROWS };
+            let first = first_shown(data.get_menu_first().max(0) as usize, focus, rows.len(), visible);
+            if pictures {
+                self.picture(first..first + visible, &mut rows);
+            }
             data.set_menu_list(menu as i32 + 1);
             data.set_has_settings(gear);
+            data.set_has_parent(back);
+            data.set_menu_pictures(pictures);
+            data.set_menu_visible(visible as i32);
             data.set_menu_first(first as i32);
             data.set_menu_row(row as i32);
             sync(&self.rows, rows);
@@ -322,6 +355,20 @@ mod tests {
         assert_eq!(first_shown(6, 1, 2, 5), 0);
         assert_eq!(first_shown(0, 9, 10, 5), 5);
         assert_eq!(first_shown(3, 0, 0, 5), 0, "nor does an empty one stop there");
+    }
+
+    #[test]
+    fn the_focus_is_never_on_a_row_that_fades() {
+        for visible in [PICTURE_ROWS, MENU_ROWS] {
+            for total in 0..20usize {
+                let mut first = 0;
+                for focus in (0..total).chain((0..total).rev()).chain([0, total.saturating_sub(1)]) {
+                    first = first_shown(first, focus, total, visible);
+                    assert!(first == 0 || focus > first, "{focus} of {total} from {first}");
+                    assert!(first + visible >= total || focus + 1 < first + visible, "{focus} of {total} from {first}");
+                }
+            }
+        }
     }
 
     #[test]

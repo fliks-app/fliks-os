@@ -11,7 +11,7 @@ const REST: Duration = Duration::from_millis(700);
 const HELD: Duration = Duration::from_millis(200);
 const COUNTDOWN: f64 = 10.0;
 /// The buttons every title has; `Next episode` (when there is one) and `More` follow.
-const FIXED: usize = 5;
+const FIXED: usize = 3;
 /// Episodes, or hours, that chain without a key before the player asks.
 const EPISODES: u32 = 3;
 const HOURS: Duration = Duration::from_secs(4 * 3600);
@@ -29,9 +29,9 @@ pub fn seek_step(run: u32) -> f64 {
 pub enum Menu {
     Audio,
     Subtitles,
-    Quality,
     More,
     /// The ones opened from `More`.
+    Quality,
     Speed,
     Chapters,
     Versions,
@@ -54,7 +54,7 @@ impl Menu {
     /// Where Back returns to.
     pub fn parent(self) -> Option<Self> {
         match self {
-            Self::Speed | Self::Chapters | Self::Versions | Self::Report => Some(Self::More),
+            Self::Quality | Self::Speed | Self::Chapters | Self::Versions | Self::Report => Some(Self::More),
             Self::AudioSettings => Some(Self::Audio),
             Self::SubtitleSettings => Some(Self::Subtitles),
             _ => None,
@@ -72,7 +72,6 @@ pub enum Action {
     Choose(Menu, usize),
     /// Left or Right on a row of a menu: -1 or 1.
     Adjust(Menu, usize, i32),
-    Stats,
     /// The lower quality offered after stalls, taken or not.
     Lower,
     Keep,
@@ -89,7 +88,7 @@ pub struct Context {
     pub next: bool,
     /// A lower quality is offered.
     pub lower: bool,
-    /// The open list has a gear over it: the row after its last.
+    /// The open list has settings of its own.
     pub settings: bool,
 }
 
@@ -208,17 +207,19 @@ impl Controls {
     pub fn key(&mut self, key: Key, at: Instant, cx: Context, rows: usize) -> Option<Action> {
         self.used = Some(at);
         if let Some((menu, row)) = self.menu {
-            let gear = cx.settings && row >= rows;
+            // A gear, or an arrow back, over the list: the row after its last.
+            let over = cx.settings || menu.parent().is_some();
+            let on_it = over && row >= rows;
             match key {
-                Key::Up if gear => {}
-                Key::Up => self.menu = Some((menu, row.checked_sub(1).unwrap_or(if cx.settings { rows } else { 0 }))),
-                Key::Down if gear => self.menu = Some((menu, 0)),
+                Key::Up if on_it => {}
+                Key::Up => self.menu = Some((menu, row.checked_sub(1).unwrap_or(if over { rows } else { 0 }))),
+                Key::Down if on_it => self.menu = Some((menu, 0)),
                 Key::Down => self.menu = Some((menu, (row + 1).min(rows.saturating_sub(1)))),
                 Key::Back => {
                     self.menu = None;
                     return menu.parent().and_then(|parent| self.open(parent));
                 }
-                Key::Ok if gear => return menu.settings().and_then(|pane| self.open(pane)),
+                Key::Ok if on_it => return menu.settings().or(menu.parent()).and_then(|to| self.open(to)),
                 Key::Ok => {
                     self.menu = None;
                     return Some(Action::Choose(menu, row));
@@ -269,8 +270,6 @@ impl Controls {
             Key::Ok => match self.button {
                 Some(1) => return self.open(Menu::Audio),
                 Some(2) => return self.open(Menu::Subtitles),
-                Some(3) => return self.open(Menu::Quality),
-                Some(4) => return Some(Action::Stats),
                 Some(FIXED) if cx.next => return Some(Action::Next),
                 Some(b) if b == FIXED + usize::from(cx.next) => return self.open(Menu::More),
                 _ => return Some(Action::Toggle),
@@ -416,6 +415,17 @@ mod tests {
     }
 
     #[test]
+    fn the_arrow_back_is_over_a_nested_list() {
+        let (mut c, start) = (Controls::default(), Instant::now());
+        for (menu, parent) in [(Menu::SubtitleSettings, Menu::Subtitles), (Menu::Quality, Menu::More)] {
+            c.menu = Some((menu, 0));
+            c.key(Key::Up, start, CX, 4);
+            assert_eq!(c.menu, Some((menu, 4)));
+            assert_eq!(c.key(Key::Ok, start, CX, 4), Some(Action::Open(parent)));
+        }
+    }
+
+    #[test]
     fn it_asks_after_three_chained_episodes_or_four_hours() {
         let start = Instant::now();
         let mut watching = Watching::new(start);
@@ -444,13 +454,13 @@ mod tests {
         (0..9).for_each(|_| {
             c.key(Key::Right, start, cx, 0);
         });
-        assert_eq!((c.button, c.key(Key::Ok, start, cx, 0)), (Some(6), Some(Action::Open(Menu::More))));
-        (c.menu, c.button) = (None, Some(5));
+        assert_eq!((c.button, c.key(Key::Ok, start, cx, 0)), (Some(4), Some(Action::Open(Menu::More))));
+        (c.menu, c.button) = (None, Some(3));
         assert_eq!(c.key(Key::Ok, start, cx, 0), Some(Action::Next));
         (0..9).for_each(|_| {
             c.key(Key::Right, start, CX, 0);
         });
-        assert_eq!(c.button, Some(5), "no episode, no button");
+        assert_eq!(c.button, Some(3), "no episode, no button");
     }
 
     #[test]
