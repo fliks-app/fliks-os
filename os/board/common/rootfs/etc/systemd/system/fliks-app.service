@@ -44,7 +44,8 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 # A refused call fails, it does not kill: no black screen for a call nobody foresaw.
-SystemCallFilter=@system-service
+# mincore: Mesa checks a pointer with it, and finds no display without.
+SystemCallFilter=@system-service mincore
 SystemCallErrorNumber=EPERM
 SystemCallArchitectures=native
 

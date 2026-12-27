@@ -83,7 +83,7 @@ unknown=$(cd "$root" && find etc/systemd/system usr/lib/systemd/system -path '*.
 for u in fliks-app fliks-fetch; do
 	f=$(find "$root/etc/systemd/system" "$root/usr/lib/systemd/system" -name $u.service | head -n 1)
 	for line in SystemCallFilter=@system-service SystemCallErrorNumber=EPERM; do
-		grep -qx "$line" "$f" 2>/dev/null || fail "$u.service lacks $line"
+		grep -qE "^$line( |\$)" "$f" 2>/dev/null || fail "$u.service lacks $line"
 	done
 done
 
