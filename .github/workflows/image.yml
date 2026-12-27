@@ -1,4 +1,4 @@
-# The Raspberry Pi release image, checked by os/tests/release.sh, with Buildroot's licence list. No secret here:
+# The release images, one for the Raspberry Pi and one for PCs, checked by os/tests/release.sh, with Buildroot's licence list. No secret here:
 # the image is signed by release.yml. Outside a release it is built with keys made for the run.
 name: Image
 
@@ -22,49 +22,73 @@ concurrency:
   group: image-${{ github.ref }}
 
 env:
-  OUT: ~/.cache/fliks-os/buildroot/output-rpi-release
+  # Of the image that format() puts in {0}.
+  OUT: ~/.cache/fliks-os/buildroot/output-{0}-release
   KERNEL: |
-    ~/.cache/fliks-os/buildroot/output-rpi-release/pieces/linux.json
-    ~/.cache/fliks-os/buildroot/output-rpi-release/build/linux-[0-9c]*
-    ~/.cache/fliks-os/buildroot/output-rpi-release/per-package/linux/target
-    ~/.cache/fliks-os/buildroot/output-rpi-release/images/Image
-    ~/.cache/fliks-os/buildroot/output-rpi-release/images/*.dtb
+    ~/.cache/fliks-os/buildroot/output-{0}-release/pieces/linux.json
+    ~/.cache/fliks-os/buildroot/output-{0}-release/build/linux-[0-9c]*
+    ~/.cache/fliks-os/buildroot/output-{0}-release/per-package/linux/target
+    ~/.cache/fliks-os/buildroot/output-{0}-release/images/Image
+    ~/.cache/fliks-os/buildroot/output-{0}-release/images/*.dtb
+    ~/.cache/fliks-os/buildroot/output-{0}-release/images/bzImage
 
 jobs:
   app:
+    name: app (${{ matrix.image }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Not released for PCs until one has run it.
+        image: ${{ fromJSON(inputs.tag && '["rpi"]' || '["rpi", "x86"]') }}
+    env:
+      BOX_ARCH: ${{ matrix.image == 'x86' && 'x86_64' || 'aarch64' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Saved by ci.yml, for the Raspberry Pi only.
+      - if: matrix.image == 'rpi'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/fliks-os/cross
-          key: cross-${{ hashFiles('Cargo.lock', 'scripts/pi.Dockerfile') }}
-          restore-keys: cross-
-      - run: scripts/build-pi.sh
+          key: cross-aarch64-${{ hashFiles('Cargo.lock', 'scripts/app.Dockerfile') }}
+          restore-keys: cross-aarch64-
+      # The app of a PC is only built here.
+      - if: matrix.image == 'x86'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/fliks-os/cross
+          key: cross-x86_64-${{ hashFiles('Cargo.lock', 'scripts/app.Dockerfile') }}
+          restore-keys: cross-x86_64-
+      - run: scripts/build-app.sh
       - run: |
           mkdir app
-          ln "$(scripts/cross-cache.sh target)"/aarch64-unknown-linux-gnu/release/fliks-{tv,fetch,storage,find} app/
+          ln "$(scripts/cross-cache.sh target)/$BOX_ARCH-unknown-linux-gnu/release/"fliks-{tv,fetch,storage,find} app/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: app
+          name: app-${{ matrix.image }}
           retention-days: 1
           compression-level: 1
           path: app/
 
   # Everything but our own packages, kept from one run to the next. The kernel, a third of the work, has its own machine.
   base:
-    name: base (${{ matrix.part }})
+    name: base (${{ matrix.image }}, ${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
+        # Not released for PCs until one has run it.
+        image: ${{ fromJSON(inputs.tag && '["rpi"]' || '["rpi", "x86"]') }}
         part: [kernel, others]
     outputs:
-      key: ${{ steps.key.outputs.key }}
+      rpi: ${{ steps.key.outputs.rpi }}
+      x86: ${{ steps.key.outputs.x86 }}
+    env:
+      IMAGE: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,50 +100,54 @@ jobs:
       # with this tree, here and in the job below. No rootfs: hashFiles fails on its symlinks.
       - id: key
         env:
-          HASH: ${{ hashFiles('os/configs/common.fragment', 'os/configs/rpi_defconfig', 'os/board/**', '!os/board/*/rootfs/**', '!os/board/*/post-*.sh', '!os/board/*/genimage.cfg*', '!os/board/*/cmdline.txt', 'os/package/*/*.mk', 'os/package/*/Config.in', 'os/package/noto-thai/**', 'os/*.*', '!os/*.md', 'os/Dockerfile', 'os/scripts/*.*', 'scripts/mpv-source.sh') }}
-        run: echo "key=rpi-$HASH" >> "$GITHUB_OUTPUT"
+          HASH: ${{ hashFiles('os/configs/common.fragment', format('os/configs/{0}_defconfig', matrix.image), 'os/board/common/**', format('os/board/{0}/**', matrix.image), '!os/board/*/rootfs/**', '!os/board/*/post-*.sh', '!os/board/*/genimage.cfg*', '!os/board/*/cmdline.txt', 'os/package/*/*.mk', 'os/package/*/Config.in', 'os/package/noto-thai/**', 'os/*.*', '!os/*.md', 'os/Dockerfile', 'os/scripts/*.*', 'scripts/mpv-source.sh') }}
+        run: echo "$IMAGE=$IMAGE-$HASH" >> "$GITHUB_OUTPUT"
       - id: known
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           lookup-only: true
-          path: ${{ matrix.part == 'kernel' && env.KERNEL || env.OUT }}
-          key: ${{ matrix.part }}-${{ steps.key.outputs.key }}
+          path: ${{ format(matrix.part == 'kernel' && env.KERNEL || env.OUT, matrix.image) }}
+          key: ${{ matrix.part }}-${{ steps.key.outputs[matrix.image] }}
       - if: steps.known.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ env.OUT }}
-          key: others-${{ steps.key.outputs.key }}
-          restore-keys: others-rpi-
+          path: ${{ format(env.OUT, matrix.image) }}
+          key: others-${{ steps.key.outputs[matrix.image] }}
+          restore-keys: others-${{ matrix.image }}-
       # Over the others, for the tools it is built with.
       - if: matrix.part == 'kernel' && steps.known.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ env.KERNEL }}
-          key: kernel-${{ steps.key.outputs.key }}
-          restore-keys: kernel-rpi-
+          path: ${{ format(env.KERNEL, matrix.image) }}
+          key: kernel-${{ steps.key.outputs[matrix.image] }}
+          restore-keys: kernel-${{ matrix.image }}-
       # Only looked up when nothing is to build: GitHub deletes what is not read for a week.
       - id: ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           lookup-only: ${{ steps.known.outputs.cache-hit == 'true' }}
           path: ~/.cache/fliks-os/buildroot/ccache
-          key: ccache-${{ matrix.part }}-rpi-${{ github.run_id }}
-          restore-keys: ccache-${{ matrix.part }}-rpi-
+          key: ccache-${{ matrix.part }}-${{ matrix.image }}-${{ github.run_id }}
+          restore-keys: ccache-${{ matrix.part }}-${{ matrix.image }}-
       - name: Base of the system
         if: steps.known.outputs.cache-hit != 'true'
         env:
           TARGET: ${{ matrix.part == 'kernel' && 'kernel' || 'base-but-kernel' }}
         run: |
           mkdir -p "$HOME/.cache/fliks-os/buildroot/ccache"
-          echo 'max_size = 1G' > "$HOME/.cache/fliks-os/buildroot/ccache/ccache.conf"
-          os/build.sh rpi release "$TARGET"
+          echo 'max_size = 2G' > "$HOME/.cache/fliks-os/buildroot/ccache/ccache.conf"
+          os/build.sh "$IMAGE" release "$TARGET"
       - if: steps.known.outputs.cache-hit != 'true'
-        run: os/scripts/slim-base.sh "$HOME/.cache/fliks-os/buildroot/output-rpi-release"
+        run: |
+          out=$HOME/.cache/fliks-os/buildroot/output-$IMAGE-release
+          os/scripts/slim-base.sh "$out"
+          # Not released: nobody is owed its sources, and GitHub keeps 10 GB of caches in all.
+          [ "$IMAGE" = rpi ] || rm -rf "$out/legal-info/sources"
       - if: steps.known.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ matrix.part == 'kernel' && env.KERNEL || env.OUT }}
-          key: ${{ matrix.part }}-${{ steps.key.outputs.key }}
+          path: ${{ format(matrix.part == 'kernel' && env.KERNEL || env.OUT, matrix.image) }}
+          key: ${{ matrix.part }}-${{ steps.key.outputs[matrix.image] }}
       # A failed build keeps what it did.
       - if: always() && steps.ccache.outcome == 'success' && steps.known.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -154,22 +182,30 @@ jobs:
 
   # While the app is built.
   licences:
+    name: licences (${{ matrix.image }})
     needs: base
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # Not released for PCs until one has run it.
+        image: ${{ fromJSON(inputs.tag && '["rpi"]' || '["rpi", "x86"]') }}
+    env:
+      IMAGE: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ env.OUT }}
-          key: others-${{ needs.base.outputs.key }}
+          path: ${{ format(env.OUT, matrix.image) }}
+          key: others-${{ needs.base.outputs[matrix.image] }}
           fail-on-cache-miss: true
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ env.KERNEL }}
-          key: kernel-${{ needs.base.outputs.key }}
+          path: ${{ format(env.KERNEL, matrix.image) }}
+          key: kernel-${{ needs.base.outputs[matrix.image] }}
           fail-on-cache-miss: true
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
@@ -178,28 +214,35 @@ jobs:
         run: |
           .github/scripts/licenses.py rust > "$RUNNER_TEMP/rust.txt" &
           # Nothing to build here, but the sources of our own packages change without a new base.
-          os/build.sh rpi release base
+          os/build.sh "$IMAGE" release base
           wait $!
-          legal=$HOME/.cache/fliks-os/buildroot/output-rpi-release/legal-info
+          legal=$HOME/.cache/fliks-os/buildroot/output-$IMAGE-release/legal-info
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           mkdir out
-          .github/scripts/licenses.py "$version" "$legal" "$RUNNER_TEMP/rust.txt" > out/fliks-os-rpi-licenses.txt
-          tar -C "$legal" --exclude=./sources --exclude=./host-sources -czf out/fliks-os-rpi-licenses.tar.gz .
-          tar -C "$legal" -cf out/fliks-os-rpi-sources.tar sources
+          .github/scripts/licenses.py "$version" "$legal" "$RUNNER_TEMP/rust.txt" > "out/fliks-os-$IMAGE-licenses.txt"
+          tar -C "$legal" --exclude=./sources --exclude=./host-sources -czf "out/fliks-os-$IMAGE-licenses.tar.gz" .
+          [ "$IMAGE" != rpi ] || tar -C "$legal" -cf "out/fliks-os-$IMAGE-sources.tar" sources
           ls -l out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: downloads-licences
+          name: ${{ matrix.image == 'rpi' && 'downloads-licences' || 'downloads-licences-x86' }}
           retention-days: 7
           compression-level: 0
           path: out/
 
   image:
+    name: image (${{ matrix.image }})
     needs: [app, licences, base]
     runs-on: ubuntu-24.04
     timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        # Not released for PCs until one has run it.
+        image: ${{ fromJSON(inputs.tag && '["rpi"]' || '["rpi", "x86"]') }}
     env:
       TAG: ${{ inputs.tag }}
+      IMAGE: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -235,73 +278,83 @@ jobs:
           } >> "$GITHUB_ENV"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ env.OUT }}
-          key: others-${{ needs.base.outputs.key }}
+          path: ${{ format(env.OUT, matrix.image) }}
+          key: others-${{ needs.base.outputs[matrix.image] }}
           fail-on-cache-miss: true
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ env.KERNEL }}
-          key: kernel-${{ needs.base.outputs.key }}
+          path: ${{ format(env.KERNEL, matrix.image) }}
+          key: kernel-${{ needs.base.outputs[matrix.image] }}
           fail-on-cache-miss: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: '{app,downloads-licences}'
+          pattern: "{app-${{ matrix.image }},${{ matrix.image == 'rpi' && 'downloads-licences' || 'downloads-licences-x86' }}}"
           path: app
           merge-multiple: true
       - run: |
           chmod +x app/fliks-{tv,fetch,storage,find}
           {
-            echo "FLIKS_LICENSES=$PWD/app/fliks-os-rpi-licenses.txt"
+            echo "FLIKS_LICENSES=$PWD/app/fliks-os-$IMAGE-licenses.txt"
             echo "FLIKS_APP_BINARY=$PWD/app/fliks-tv"
             echo "FLIKS_FETCH_BINARY=$PWD/app/fliks-fetch"
             echo "FLIKS_STORAGE_BINARY=$PWD/app/fliks-storage"
             echo "FLIKS_FIND_BINARY=$PWD/app/fliks-find"
           } >> "$GITHUB_ENV"
       - name: Image
-        run: os/build.sh rpi release all
+        run: os/build.sh "$IMAGE" release all
       - name: A bundle can be made from the image
         if: env.TAG == ''
         run: |
-          FLIKS_KEY_PASS='' os/scripts/make-update.sh "$BR/output-rpi-release/images" "$FLIKS_VERSION" \
+          FLIKS_KEY_PASS='' os/scripts/make-update.sh "$BR/output-$IMAGE-release/images" "$FLIKS_VERSION" \
             "$RUNNER_TEMP/keys/update.key" "$RUNNER_TEMP/update.tar" https://example.invalid/update.tar
           ls -l "$RUNNER_TEMP/update.tar"
       - name: No development access in the image
-        run: os/tests/release.sh "$BR/output-rpi-release/images" "$FLIKS_UPDATE_PUBKEY" "$FLIKS_UPDATE_SPARE_PUBKEY"
+        run: os/tests/release.sh "$BR/output-$IMAGE-release/images" "$FLIKS_UPDATE_PUBKEY" "$FLIKS_UPDATE_SPARE_PUBKEY"
       - name: What the boot tests need
         run: |
           mkdir card
-          ln "$BR"/output-rpi-release/images/{sdcard.img,select.vfat,cmdline-a.txt} card/
+          ln "$BR/output-$IMAGE-release/images/sdcard.img" card/
+          # A PC starts by itself in the machine; the Raspberry Pi's firmware is not in it.
+          [ "$IMAGE" = x86 ] || ln "$BR/output-$IMAGE-release/images/"{select.vfat,cmdline-a.txt} card/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: card
+          name: card-${{ matrix.image }}
           retention-days: 1
           compression-level: 1
           path: card/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: images
+          name: ${{ matrix.image == 'rpi' && 'images' || format('images-{0}', matrix.image) }}
           retention-days: 7
           compression-level: 1
           path: |
-            ~/.cache/fliks-os/buildroot/output-rpi-release/images/boot-a.vfat
-            ~/.cache/fliks-os/buildroot/output-rpi-release/images/boot-b.vfat
-            ~/.cache/fliks-os/buildroot/output-rpi-release/images/rootfs.squashfs
-            ~/.cache/fliks-os/buildroot/output-rpi-release/images/fliks-device
-            ~/.cache/fliks-os/buildroot/output-rpi-release/images/release
+            ~/.cache/fliks-os/buildroot/output-${{ matrix.image }}-release/images/boot-a.vfat
+            ~/.cache/fliks-os/buildroot/output-${{ matrix.image }}-release/images/boot-b.vfat
+            ~/.cache/fliks-os/buildroot/output-${{ matrix.image }}-release/images/rootfs.squashfs
+            ~/.cache/fliks-os/buildroot/output-${{ matrix.image }}-release/images/fliks-device
+            ~/.cache/fliks-os/buildroot/output-${{ matrix.image }}-release/images/release
 
   # Beside the boot tests, which do not wait for it.
   card:
+    name: card (${{ matrix.image }})
     needs: image
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Not released for PCs until one has run it.
+        image: ${{ fromJSON(inputs.tag && '["rpi"]' || '["rpi", "x86"]') }}
+    env:
+      IMAGE: ${{ matrix.image }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: card
-      - run: mkdir out && xz -T0 -c sdcard.img > out/fliks-os-rpi-sdcard.img.xz
+          name: card-${{ matrix.image }}
+      - run: mkdir out && xz -T0 -c sdcard.img > "out/fliks-os-$IMAGE-sdcard.img.xz"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: downloads
+          name: ${{ matrix.image == 'rpi' && 'downloads' || format('downloads-{0}', matrix.image) }}
           retention-days: 7
           compression-level: 0
           path: out/
@@ -325,7 +378,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: '{card,images,downloads-kernel}'
+          pattern: '{card-rpi,images,downloads-kernel}'
           path: images
           merge-multiple: true
       - if: matrix.suite == 'hybrid'
@@ -335,3 +388,29 @@ jobs:
           SUITE: ${{ matrix.suite }}
         run: |
           QEMU_KERNEL=$IMAGES/fliks-os-rpi-test-kernel os/tests/qemu.sh rpi "$SUITE"
+
+  # Its own GRUB, kernel and app, then a system on trial: reset, broken, kept.
+  boot-x86:
+    needs: image
+    if: ${{ !inputs.tag }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: card-x86
+          path: images
+      - run: |
+          sudo chmod 666 /dev/kvm
+          os/tests/pc.sh "$PWD/images"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pc-screen
+          retention-days: 7
+          path: |
+            ~/.cache/fliks-os/buildroot/qemu/pc.png
+            ~/.cache/fliks-os/buildroot/qemu/pc.log

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the fork's libmpv.so.2 for the Pi into $CROSS_CACHE/libmpv; run build-pi.sh once before.
+# Builds the fork's libmpv.so.2 for the Pi into $CROSS_CACHE/libmpv; run build-app.sh once before.
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
 cache=$("$repo/scripts/cross-cache.sh")

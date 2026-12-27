@@ -1,5 +1,5 @@
 # libmpv for tests on Raspberry Pi OS only: the final image gets libplacebo 7.387 from Buildroot.
-FROM fliks-cross:trixie AS build
+FROM fliks-cross-arm64:trixie AS build
 # Same pin as fliks desktop/scripts/build-libmpv-mac.sh.
 ARG LIBPLACEBO_VERSION=v7.387.0
 ARG LIBPLACEBO_COMMIT=275f7dea27924cdd34ab2e6c20e448b6bc4fab65

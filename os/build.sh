@@ -35,8 +35,9 @@ if [ ! -d "$src" ]; then
 	mv "$src.tmp" "$src"
 fi
 
-image=fliks-os-buildroot:trixie
-docker build -q -t "$image" - < "$here/Dockerfile" >/dev/null
+image=fliks-os-buildroot:trixie-$device
+extra=$(cat "$here/board/$device/container" 2>/dev/null || true)
+docker build -q -t "$image" --build-arg EXTRA="$extra" - < "$here/Dockerfile" >/dev/null
 
 name=fliks-os-buildroot${BR_CACHE:+-$(basename "$BR_CACHE")}
 out=$cache/output-$device-$variant
@@ -51,7 +52,7 @@ done
 set -- "$device" "$variant" "$@"
 # The same path for every output folder: programs keep it, and are moved from one to the other.
 mounts="-v $repo:/repo:ro -v $src:/buildroot -v $cache:/cache -v $out:/out"
-env="-e FLIKS_VERSION=${FLIKS_VERSION:-}"
+env="-e FLIKS_IMAGE=$device -e FLIKS_VERSION=${FLIKS_VERSION:-}"
 for v in FLIKS_APP_BINARY FLIKS_FETCH_BINARY FLIKS_STORAGE_BINARY FLIKS_FIND_BINARY FLIKS_UPDATE_PUBKEY FLIKS_UPDATE_SPARE_PUBKEY FLIKS_SSH_KEY FLIKS_LICENSES; do
 	eval "f=\${$v:-}"
 	[ -n "$f" ] || continue

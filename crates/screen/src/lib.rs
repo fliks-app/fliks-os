@@ -12,6 +12,8 @@ mod platform;
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::fmt;
+use std::fs::File;
+use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -144,6 +146,9 @@ pub struct Options {
 /// What the app and the event loop share.
 struct Shared {
     egl: Rc<egl::Egl>,
+    layered: bool,
+    /// The GPU's own device, for the decoders of a PC.
+    gpu: Option<File>,
     /// Size the UI is drawn at; the display hardware scales it to the mode.
     ui_size: Cell<(u32, u32)>,
     ui_visible: Cell<bool>,
@@ -214,6 +219,7 @@ impl Shared {
             connector: self.connector.get(),
             request: self.request.as_ptr(),
             size: self.ui_size.get(),
+            gpu: self.gpu.as_ref().map(AsRawFd::as_raw_fd),
         };
         // A frame wakes the loop, which then asks the context.
         let wake = || drop(slint::invoke_from_event_loop(|| {}));
@@ -255,9 +261,12 @@ impl Screen {
         let hotplug = hotplug::open()?;
         let mut output = drm::Output::open(options.card.as_deref(), options.ui_lines.unwrap_or(1080))?;
         let egl = Rc::new(egl::Egl::new(&output)?);
-        output.sdr_only = !egl.reads_in_place();
+        output.sdr_only = !output.layered() || !egl.reads_in_place();
+        let gpu = File::options().read(true).write(true).open("/dev/dri/renderD128").ok().filter(|_| !output.layered());
         let shared = Rc::new(Shared {
             egl,
+            layered: output.layered(),
+            gpu,
             ui_size: Cell::new(output.ui_size),
             ui_visible: Cell::new(true),
             held: Cell::new(false),
@@ -286,6 +295,11 @@ impl Screen {
 
     pub fn hdmi_port(&self) -> Option<u32> {
         self.0.hdmi.get()
+    }
+
+    /// The display shows the film and the backdrop under the UI; else the GPU draws them with it.
+    pub fn layered(&self) -> bool {
+        self.0.layered
     }
 
     pub fn plugged(&self) -> bool {

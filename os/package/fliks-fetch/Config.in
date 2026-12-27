@@ -2,4 +2,4 @@ config BR2_PACKAGE_FLIKS_FETCH
 	bool "fliks-fetch"
 	default y
 	help
-	  Downloads system updates, from the aarch64 binary named by FLIKS_FETCH_BINARY.
+	  Downloads system updates, from the binary named by FLIKS_FETCH_BINARY.

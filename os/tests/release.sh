@@ -90,6 +90,10 @@ for slot in a:A b:B; do
 	slot=${slot%:*}
 	mkdir "$t/$slot"
 	mcopy -s -n -i "$images/boot-$slot.vfat" '::*' "$t/$slot/"
+	if [ -f "$t/$slot/args.cfg" ]; then # a PC: GRUB names the root
+		grep -Eq 'console=ttyS|debug_shell' "$t/$slot/args.cfg" && fail "serial console or shell, boot $slot"
+		continue
+	fi
 	grep -Eq "(^| )root=/dev/mmcblk0p$n( |\$)" "$t/$slot/cmdline.txt" || fail "boot $slot does not start root$(echo "$slot" | tr ab AB)"
 	grep -Eq 'console=(serial|ttyS|ttyAMA)|debug_shell' "$t/$slot/cmdline.txt" && fail "serial console or shell, boot $slot"
 	grep -Eqs '^enable_uart=1|^dtoverlay=dwc2' "$t/$slot/config.txt" && fail "serial port or USB gadget, boot $slot"

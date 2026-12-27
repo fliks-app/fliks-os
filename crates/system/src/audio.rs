@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::os::fd::AsRawFd;
+use std::path::Path;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
@@ -232,7 +234,7 @@ pub fn changes(bus: &Connection) -> Option<Changes> {
 /// The outputs of a box. `hdmi` is the port the screen is on, from 1; `bus` the system bus.
 pub fn list(hdmi: Option<u32>, bus: Option<&Connection>) -> Vec<Output> {
     let cards = fs::read_to_string("/proc/asound/cards").unwrap_or_default();
-    let tv = hdmi.and_then(|port| tv(port, &cards));
+    let tv = pc_tv(&cards).or_else(|| hdmi.and_then(|port| tv(port, &cards)));
     let mut usb = usb_cards(&cards);
     // A microphone alone is a card too.
     usb.retain(|o| fs::exists(format!("/proc/asound/{}/pcm0p", &o.id["usb:".len()..])).unwrap_or(false));
@@ -265,17 +267,50 @@ fn hdmi_card(port: u32, listing: &str) -> Option<&str> {
 
 fn tv(port: u32, listing: &str) -> Option<Output> {
     let card = hdmi_card(port, listing)?;
-    let (channels, formats) = eld(&fs::read_to_string(format!("/proc/asound/{card}/eld#0")).unwrap_or_default());
-    Some(Output {
-        id: "tv".into(),
-        kind: Kind::Tv,
-        name: String::new(),
-        device: format!("alsa/sysdefault:CARD={card}"),
-        // Only `hdmi:` takes the flags that mark a compressed stream.
-        passthrough_device: format!("alsa/hdmi:CARD={card}"),
-        channels: channels.unwrap_or(2),
-        formats,
-    })
+    let told = fs::read_to_string(format!("/proc/asound/{card}/eld#0")).unwrap_or_default();
+    // Only `hdmi:` takes the flags that mark a compressed stream.
+    Some(tv_output(format!("alsa/sysdefault:CARD={card}"), format!("alsa/hdmi:CARD={card}"), &told))
+}
+
+fn tv_output(device: String, passthrough_device: String, told: &str) -> Output {
+    let (channels, formats) = eld(told);
+    Output { id: "tv".into(), kind: Kind::Tv, name: String::new(), device, passthrough_device, channels: channels.unwrap_or(2), formats }
+}
+
+/// The HDMI or DisplayPort socket of a PC with a screen in it: one sound card has several.
+fn pc_tv(listing: &str) -> Option<Output> {
+    let inputs = fs::read_dir("/sys/class/input").ok()?.flatten();
+    let (card, number) = inputs.filter(|input| input.file_name().to_string_lossy().starts_with("event")).find_map(|input| {
+        let name = fs::read_to_string(input.path().join("device/name")).ok()?;
+        let socket = pc_socket(name.trim(), listing)?;
+        filled(&Path::new("/dev/input").join(input.file_name())).then_some(socket)
+    })?;
+    let files = fs::read_dir(format!("/proc/asound/{card}")).ok()?.flatten();
+    let told = files.filter(|f| f.file_name().to_string_lossy().starts_with("eld#")).filter_map(|f| fs::read_to_string(f.path()).ok());
+    let told = told.into_iter().find(|t| t.lines().any(|l| l.split_whitespace().eq(["monitor_present", "1"])));
+    let device = format!("alsa/hdmi:CARD={card},DEV={number}");
+    Some(tv_output(device.clone(), device, &told.unwrap_or_default()))
+}
+
+/// The card and ALSA's `hdmi` number of a socket the kernel names, such as "HDA Intel PCH HDMI/DP,pcm=3".
+fn pc_socket<'a>(name: &str, listing: &'a str) -> Option<(&'a str, u32)> {
+    let (card, pcm) = name.split_once(" HDMI/DP,pcm=")?;
+    let (id, _) = cards(listing).find(|(_, name)| name.strip_prefix("HDA-Intel - ") == Some(card))?;
+    // The HDMI devices of these cards are 3, then 7 and up.
+    match pcm.parse().ok()? {
+        3 => Some((id, 0)),
+        pcm => Some((id, u32::checked_sub(pcm, 6)?)),
+    }
+}
+
+/// Whether something is plugged in a socket.
+fn filled(socket: &Path) -> bool {
+    // EVIOCGSW: the state of the switches, two bytes of them.
+    const SWITCHES: libc::Ioctl = 0x8002_451b_u32 as libc::Ioctl;
+    let Ok(file) = fs::File::open(socket) else { return false };
+    let mut state = 0u16;
+    // SAFETY: the kernel writes at most the two bytes its size names.
+    unsafe { libc::ioctl(file.as_raw_fd(), SWITCHES, &raw mut state) >= 0 && state != 0 }
 }
 
 /// PCM channels and compressed formats of what the TV says it accepts, as ALSA prints its ELD.
@@ -474,6 +509,15 @@ mod tests {
         assert_eq!(eld(""), (None, Vec::new()));
         let stream = "Playback:\n  Altset 1\n    Channels: 2\n  Altset 2\n    Channels: 6\nCapture:\n    Channels: 8\n";
         assert_eq!((stream_channels(stream), stream_channels("Capture:\n    Channels: 8\n")), (6, 2));
+    }
+
+    #[test]
+    fn a_pc_has_several_sockets_on_one_card() {
+        let listing = " 0 [PCH            ]: HDA-Intel - HDA Intel PCH\n                      HDA Intel PCH at 0x1 irq 1\n";
+        assert_eq!(pc_socket("HDA Intel PCH HDMI/DP,pcm=3", listing), Some(("PCH", 0)));
+        assert_eq!(pc_socket("HDA Intel PCH HDMI/DP,pcm=8", listing), Some(("PCH", 2)));
+        assert_eq!(pc_socket("HDA Intel PCH Headphone", listing), None);
+        assert_eq!(pc_socket("HDA NVidia HDMI/DP,pcm=3", listing), None);
     }
 
     #[test]
