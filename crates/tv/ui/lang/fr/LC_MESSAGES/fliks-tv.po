@@ -980,9 +980,6 @@ msgstr "Mettre à jour"
 msgid "The box restarts when it is ready"
 msgstr "La box redémarrera quand ce sera prêt"
 
-msgid "App version"
-msgstr "Version de l’application"
-
 msgid "OK"
 msgstr "OK"
 

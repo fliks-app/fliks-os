@@ -65,7 +65,6 @@ impl AboutPage {
         });
         rows.push(header(Head::Software));
         rows.push(line(Title::SystemVersion, cx.sys.updates().read().installed));
-        rows.push(line(Title::AppVersion, env!("CARGO_PKG_VERSION").into()));
         rows.extend(hardware::kernel().map(|kernel| line(Title::Kernel, kernel)));
         rows.push(Row { title: Title::Leaves, chevron: true, ..row() });
         rows
