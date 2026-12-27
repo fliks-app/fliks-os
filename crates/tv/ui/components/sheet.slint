@@ -6,7 +6,7 @@ import { Button } from "button.slint";
 import { KeyName, RemoteKey } from "remote.slint";
 
 // `plain`: a row of a list that cannot be pressed.
-export enum RowKind { card, item, header, plain }
+export enum RowKind { card, item, header, plain, fade-above, fade-below }
 export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, language, name, address, gateway, dns, mode, version, film, show, disc, song, playlist, screen, speaker, collection, heart, history, folder }
 export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, audio-track, subtitles, tv, time, updates, help, episodes, actions, own-server, disks, folders, hardware, software }
 export enum Sub {
@@ -60,7 +60,7 @@ export struct Row {
     value: Title, value-text: string, switch: bool, on: bool, stepper: bool,
     // Names the row in place of a title.
     key: RemoteKey,
-    // Cut from it where the list goes on: it fades out there.
+    // Cut from it where the list goes on.
     above: length, below: length,
 }
 
@@ -534,7 +534,8 @@ export component Sheet inherits Rectangle {
         private property <length> top: row.y;
         private property <length> above: row.above;
         private property <length> below: row.below;
-        private property <length> body: row.kind == RowKind.header ? 36px : 104px;
+        private property <bool> fades: row.kind == RowKind.fade-above || row.kind == RowKind.fade-below;
+        private property <length> body: row.kind == RowKind.header ? 36px : self.fades ? 64px : 104px;
         x: row.x;
         y: self.top + self.above;
         width: row.w;
@@ -543,20 +544,16 @@ export component Sheet inherits Rectangle {
         opacity: row.shown ? 1 : 0;
         visible: self.opacity > 0;
         animate top, above, below, opacity { duration: Motion.base; easing: Motion.enter; }
-        RowView {
+        if !line.fades: RowView {
             x: 0;
             y: -line.above;
             width: line.width;
             height: line.body;
             data: row;
         }
-        if line.above > 0: Rectangle {
-            opacity: min(1, line.above / 16px);
-            background: @linear-gradient(0deg, root.ground.transparentize(1) 0%, root.ground 100%);
-        }
-        if line.below > 0: Rectangle {
-            opacity: min(1, line.below / 16px);
-            background: @linear-gradient(180deg, root.ground.transparentize(1) 0%, root.ground 100%);
+        if line.fades: Rectangle {
+            background: row.kind == RowKind.fade-above ? @linear-gradient(0deg, root.ground.transparentize(1) 0%, root.ground 100%)
+                : @linear-gradient(180deg, root.ground.transparentize(1) 0%, root.ground 100%);
         }
     }
     HorizontalLayout {

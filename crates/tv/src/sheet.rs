@@ -5,14 +5,13 @@ use crate::{Btn, Head, Row, RowKind, SheetButton};
 const PITCH: f32 = 112.0;
 /// A row without the gap under it.
 const BODY: f32 = 104.0;
+const GAP: f32 = PITCH - BODY;
 /// Above a header that follows rows: it belongs to those under it.
 const SECTION: f32 = 28.0;
-/// What shows, at least, of the row a list goes on with.
-const PEEK: f32 = 56.0;
-/// What is cut from it, at least.
-const CUT: f32 = 16.0;
+/// How far a list fades out where it goes on. The focused row stays clear of it.
+const FADE: f32 = 64.0;
 const SCREEN: f32 = 1080.0;
-/// Between the last row and the bottom of the screen.
+/// Between a list with nothing under it and the bottom of the screen.
 const MARGIN: f32 = 54.0;
 
 #[derive(Default)]
@@ -59,19 +58,18 @@ impl Sheet {
     }
 
     /// Focusable rows and their headers, `visible` rows high; `offset` follows the focused one.
-    /// Where the list goes on, up or down, its next row is cut and fades out.
     pub fn list(&mut self, rows: Vec<Row>, focus: Option<usize>, visible: usize, offset: &mut f32) {
-        self.scroll(rows, focus, visible as f32 * PITCH, 0.0, offset);
+        self.scroll(rows, focus, visible as f32 * PITCH - GAP, offset);
     }
 
-    /// A `list` with nothing under it: it goes on to the bottom of the screen. `top` is where the sheet starts.
+    /// A `list` with nothing under it, down to the page's margin. `top` is where the sheet starts.
     pub fn fill(&mut self, rows: Vec<Row>, focus: Option<usize>, top: f32, offset: &mut f32) {
-        self.scroll(rows, focus, SCREEN - top - self.y, MARGIN - (PITCH - BODY), offset);
+        self.scroll(rows, focus, SCREEN - MARGIN - top - self.y, offset);
     }
 
-    /// `rest` stays empty under the last row; without it, something follows the list.
-    fn scroll(&mut self, rows: Vec<Row>, focus: Option<usize>, room: f32, rest: f32, offset: &mut f32) {
-        let tall = |row: &Row| if row.kind == RowKind::Header { 52.0 } else { PITCH };
+    /// Whatever the offset, the list is cut and faded at the same two places, where its first and last rows stop.
+    fn scroll(&mut self, rows: Vec<Row>, focus: Option<usize>, room: f32, offset: &mut f32) {
+        let body = |row: &Row| if row.kind == RowKind::Header { 36.0 } else { BODY };
         let mut total = 0.0;
         let mut tops = Vec::with_capacity(rows.len());
         for row in &rows {
@@ -79,45 +77,31 @@ impl Sheet {
                 total += SECTION;
             }
             tops.push(total);
-            total += tall(row);
+            total += if row.kind == RowKind::Header { 52.0 } else { PITCH };
         }
-        let height = (total + rest).min(room);
-        let last = total + rest - height;
-        *offset = offset.min(last).max(0.0);
-        // Only a row is cut, never a header.
-        let items: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].kind != RowKind::Header).collect();
-        let focus = focus.filter(|&f| f < rows.len());
-        if let Some(focus) = focus {
-            let before = items.iter().rfind(|&&i| i < focus).map_or(0.0, |&i| tops[i] + BODY - PEEK);
-            let after = items.iter().find(|&&i| i > focus).map_or(total + rest, |&i| tops[i] + PEEK);
-            *offset = offset.min(before).max(after - height).min(tops[focus]).min(last).max(0.0);
+        let end = (total - GAP).max(0.0);
+        let height = end.min(room);
+        if let Some(focus) = focus.filter(|&f| f < rows.len()) {
+            // Its header comes along.
+            let first = if focus > 0 && rows[focus - 1].kind == RowKind::Header { focus - 1 } else { focus };
+            *offset = offset.min(tops[first] - FADE).max(tops[focus] + BODY + FADE - height);
         }
-        // The first row in sight touches the top: any room left goes to the bottom.
-        if let Some(&i) = items.iter().find(|&&i| tops[i] + BODY - PEEK >= *offset).filter(|_| *offset > 0.0) {
-            *offset = offset.max(tops[i] + CUT).min(focus.map_or(f32::MAX, |f| tops[f]));
-        }
-        let (start, mut end) = (*offset, *offset + height);
-        // The screen cuts anywhere; above something else, enough of the row has to show.
-        let peek = if rest > 0.0 { 0.0 } else { PEEK };
-        if let Some(&i) = items.iter().rfind(|&&i| tops[i] + peek <= end).filter(|_| end < total - (PITCH - BODY)) {
-            let header = rest > 0.0 && end > tops[i] + PITCH + SECTION;
-            end = if header { end } else { end.min(tops[i] + BODY - CUT) };
-        }
-        // A list too short for both keeps the focused row whole.
-        if let Some(focus) = focus {
-            end = end.max(tops[focus] + BODY);
-        }
-        let top = self.y;
+        *offset = offset.min(end - height).max(0.0);
+        let (top, width) = (self.y, self.width);
         for (i, row) in rows.into_iter().enumerate() {
-            let at = tops[i] - *offset;
-            let body = if row.kind == RowKind::Header { 36.0 } else { BODY };
-            let (above, below) = ((start - tops[i]).clamp(0.0, body), (tops[i] + body - end).clamp(0.0, body));
-            let shown = above < body && below < body;
+            let (at, body) = (tops[i] - *offset, body(&row));
+            let (above, below) = ((-at).clamp(0.0, body), (at + body - height).clamp(0.0, body));
             let kind = if matches!(row.kind, RowKind::Header | RowKind::Plain) { row.kind } else { RowKind::Item };
+            let shown = above < body && below < body;
             let row = Row { kind, focused: focus == Some(i), shown, above, below, ..row };
-            self.place(row, 0.0, top + at, self.width);
+            self.place(row, 0.0, top + at, width);
         }
-        self.y = top + height;
+        if end > height {
+            let fade = |kind, shown| Row { kind, shown, ..row() };
+            self.place(fade(RowKind::FadeAbove, *offset > 0.0), 0.0, top, width);
+            self.place(fade(RowKind::FadeBelow, *offset < end - height), 0.0, top + height - FADE, width);
+        }
+        self.y = top + height + GAP;
     }
 
     pub fn height(&self) -> f32 {
@@ -154,56 +138,42 @@ mod tests {
     }
 
     #[test]
-    fn a_list_that_goes_on_shows_a_part_of_its_next_row() {
+    fn a_list_fades_where_its_first_and_last_rows_stop() {
         let header = || Row { kind: RowKind::Header, ..row() };
         for sections in [1, 2, 3, 12] {
             let rows: Vec<Row> = (0..12).flat_map(|i| (i % sections == 0).then(header).into_iter().chain([row()])).collect();
             let stops: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].kind != RowKind::Header).collect();
-            for visible in 4..8 {
+            for visible in 3..8 {
                 let mut offset = 0.0;
+                let bottom = visible as f32 * PITCH - GAP;
                 for &focus in stops.iter().chain(stops.iter().rev()) {
                     let mut sheet = Sheet::new(100.0);
                     sheet.list(rows.clone(), Some(focus), visible, &mut offset);
-                    let shown: Vec<&Row> = sheet.rows.iter().filter(|r| r.shown).collect();
-                    let (first, last) = (shown[0], shown[shown.len() - 1]);
-                    let on = &sheet.rows[focus];
-                    assert!(on.shown && on.above == 0.0 && on.below == 0.0, "the focused row is whole");
-                    assert!(first.y + first.above < 1.0, "nothing empty at the top");
-                    assert_eq!(first.above > 0.0, !sheet.rows[0].shown || sheet.rows[0].above > 0.0);
-                    assert_eq!(last.below > 0.0, focus != stops[11] && !sheet.rows.last().is_some_and(|r| r.shown && r.below == 0.0));
-                    assert!(shown.iter().all(|r| r.kind != RowKind::Header || r.above + r.below == 0.0), "a header is whole");
-                    assert!(shown.iter().all(|r| BODY - r.above - r.below >= PEEK), "enough of a row to see it");
-                    assert!(shown.iter().all(|r| r.y + r.above >= 0.0 && r.y - r.below + 36.0 <= sheet.height()));
+                    let (all, fades) = sheet.rows.split_at(rows.len());
+                    assert!(fades[0].kind == RowKind::FadeAbove && fades[1].kind == RowKind::FadeBelow);
+                    assert_eq!((fades[0].y, fades[1].y + FADE), (0.0, bottom), "always at the same place");
+                    let (first, on, last) = (&all[0], &all[focus], &all[all.len() - 1]);
+                    assert!(fades[0].shown || first.y == 0.0, "the first row stops where the list fades");
+                    assert!(fades[1].shown || last.y + BODY == bottom, "and so does the last");
+                    assert!(on.above == 0.0 && on.below == 0.0, "the focused row is whole");
+                    assert!(!fades[0].shown || on.y >= FADE, "and clear of the fade above");
+                    assert!(!fades[1].shown || on.y + BODY <= bottom - FADE, "and of the one below");
                 }
             }
         }
     }
 
     #[test]
-    fn a_list_with_nothing_under_it_reaches_the_bottom_of_the_screen() {
-        let header = || Row { kind: RowKind::Header, ..row() };
-        let rows: Vec<Row> = (0..12).flat_map(|i| (i % 3 == 0).then(header).into_iter().chain([row()])).collect();
-        let stops: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].kind != RowKind::Header).collect();
-        for top in [178.0, 250.0] {
-            let mut offset = 0.0;
-            for &focus in stops.iter().chain(stops.iter().rev()) {
-                let mut sheet = Sheet::new(100.0);
-                sheet.fill(rows.clone(), Some(focus), top, &mut offset);
-                let on = &sheet.rows[focus];
-                assert!(on.shown && on.above == 0.0 && on.below == 0.0, "the focused row is whole");
-                let last = sheet.rows.iter().rfind(|r| r.shown).unwrap();
-                let end = top + last.y + if last.kind == RowKind::Header { 36.0 } else { BODY } - last.below;
-                let done = sheet.rows.last().is_some_and(|r| r.shown && r.below == 0.0);
-                assert!(done || end >= SCREEN - (CUT + PITCH - BODY + SECTION), "focus {focus}: ends at {end}");
-                assert!(focus != stops[11] || done);
-            }
-        }
+    fn a_list_with_nothing_under_it_stops_at_the_margin() {
+        let mut sheet = Sheet::new(100.0);
+        sheet.fill(vec![row(); 12], Some(11), 178.0, &mut 0.0);
+        assert_eq!(178.0 + sheet.rows[11].y + BODY, SCREEN - MARGIN);
     }
 
     #[test]
     fn a_list_that_fits_is_whole() {
         let mut sheet = Sheet::new(100.0);
         sheet.list(vec![row(), row(), row()], Some(2), 3, &mut 0.0);
-        assert!(sheet.rows.iter().all(|r| r.shown && r.above == 0.0 && r.below == 0.0));
+        assert!(sheet.rows.len() == 3 && sheet.rows.iter().all(|r| r.shown && r.above == 0.0 && r.below == 0.0));
     }
 }
