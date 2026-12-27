@@ -1,15 +1,19 @@
 //! Commands from the other Fliks apps, applied as the same actions a remote control takes.
 
+use std::rc::Rc;
+
 use fliks_core::keyboard;
 use fliks_core::models::{Kind, Media};
 use fliks_core::music;
 use fliks_core::music::player::Start;
 use fliks_core::playback::Status;
 use fliks_core::remote::{self, Action, Answer, Asked, Event, Listen, Load, ScreenState, TypedField};
+use fliks_core::watch_queue;
+use slint::Timer;
 
 use super::volume::Level;
 use super::{App, with};
-use crate::pages::player::{Leave, Target};
+use crate::pages::player::{AGAIN, Ahead, Leave, Target};
 use crate::pages::{Field, title};
 use crate::{Failure, Screen, Transition};
 
@@ -33,7 +37,10 @@ impl App {
                 self.cx.music.iter().for_each(|m| m.music.taken_over(&sid));
                 return self.playing.iter().for_each(|p| p.taken_over(&sid));
             }
+            Event::QueueChanged => return self.read_queue(),
             Event::Reachable => {
+                self.cx.client.accept_queue();
+                self.read_queue();
                 self.cx.images.retry_failed();
                 return self.ask_again(std::time::Duration::ZERO);
             }
@@ -53,8 +60,6 @@ impl App {
             Action::Load(load) => {
                 self.bar = None;
                 self.dismiss();
-                // Another app's title leaves the list.
-                self.playing.iter_mut().for_each(|p| p.queue = None);
                 self.begin(id, Target { media: load.media, episode: load.episode }, load);
             }
             // Never over a player; the sender does not wait for an answer.
@@ -90,6 +95,7 @@ impl App {
                     None => self.music_command(action).map(|()| None),
                 };
                 if let Ok(Some(Leave::Next(target))) = done {
+                    self.playing.iter_mut().for_each(|p| p.pass(target));
                     return self.begin(id, target, Load::default());
                 }
                 let refused = done.as_ref().err().copied();
@@ -100,6 +106,41 @@ impl App {
                 self.settle(id, refused);
             }
         }
+    }
+
+    /// Reads the account's queue again, for the pages and the player; a failure keeps what was read.
+    fn read_queue(&mut self) {
+        self.queue_reads += 1;
+        let (read, client) = (self.queue_reads, self.cx.client.clone());
+        std::thread::spawn(move || {
+            let turn = client.turn();
+            let queue = watch_queue::read(&client);
+            let _ = slint::invoke_from_event_loop(move || {
+                with(|a| {
+                    // A later read is on its way.
+                    if a.queue_reads != read {
+                        return;
+                    }
+                    let queue = match queue {
+                        Ok(queue) => queue.map(|q| Rc::new(Ahead::of(q))),
+                        Err(e) if e.passes() => {
+                            return Timer::single_shot(AGAIN, move || {
+                                with(|a| {
+                                    if a.queue_reads == read {
+                                        a.read_queue()
+                                    }
+                                })
+                            });
+                        }
+                        Err(_) => return,
+                    };
+                    // A home left open shows it at its next rest.
+                    a.nav.due_again(0);
+                    a.cx.queue = queue.clone().map(|q| (turn, q));
+                    a.playing.iter_mut().for_each(|p| p.read_ahead(queue.clone()));
+                });
+            });
+        });
     }
 
     /// The text field on screen and its id.

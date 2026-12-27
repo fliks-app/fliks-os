@@ -1,11 +1,14 @@
 //! What a film's and a show's page both hold, read and do.
 
-use fliks_core::api::{Client, Result};
+use fliks_core::api::{Client, Error, Result};
 use fliks_core::models::{ContinueItem, Likes, List, Media, Resume};
+use fliks_core::watch_queue::{self, Add, Added};
 
 use super::cast::Cast;
+use super::player::Target;
 use super::report::{self, Report};
 use super::{Cmd, Cx, Page};
+use crate::{Message, Title};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TitleButton {
@@ -13,6 +16,8 @@ pub enum TitleButton {
     Like,
     Watched,
     Restart,
+    /// Adds to the account's queue.
+    Queue,
     Unresume,
     Cast,
     Report,
@@ -69,6 +74,8 @@ pub struct TitleState {
     pub started: bool,
     /// The server takes problem reports.
     pub reportable: bool,
+    /// The server has a queue.
+    pub queue: bool,
     pub cast: Cast,
     pub buttons: Buttons,
     pub asked: Option<Asked>,
@@ -84,6 +91,7 @@ impl TitleState {
             resume: None,
             started: false,
             reportable: false,
+            queue: false,
             cast: Cast::default(),
             buttons: Buttons::new(buttons),
             asked: None,
@@ -91,12 +99,13 @@ impl TitleState {
     }
 
     /// What is known later, in its order.
-    pub fn later(&self, restart: bool, report: bool) -> Vec<TitleButton> {
+    pub fn later(&self, restart: bool, has_file: bool) -> Vec<TitleButton> {
         let later = [
             (TitleButton::Restart, restart),
+            (TitleButton::Queue, self.queue && has_file),
             (TitleButton::Unresume, self.started),
             (TitleButton::Cast, !self.cast.is_empty()),
-            (TitleButton::Report, self.reportable && report),
+            (TitleButton::Report, self.reportable && has_file),
         ];
         later.into_iter().filter_map(|(button, shown)| shown.then_some(button)).collect()
     }
@@ -149,6 +158,7 @@ pub fn load<P: TitlePage>(page: &mut P, cx: &mut Cx) {
 
 fn parts<P: TitlePage>(page: &mut P, cx: &mut Cx) {
     let id = page.state().media.id;
+    page.state().queue = cx.client.has_queue();
     ask_liked::<P>(cx, id);
     cx.extra(
         move |c| in_row(c, id),
@@ -190,6 +200,43 @@ pub fn like<P: TitlePage>(page: &mut P, cx: &mut Cx) {
         return ask_liked::<P>(cx, id);
     };
     cx.like(id, !liked, |page: &mut P| page.state().liked.get_or_insert_default());
+}
+
+/// OK on the queue button, or on a row of its list: a title already queued leaves the queue.
+pub fn enqueue<P: TitlePage>(page: &mut P, cx: &mut Cx, what: Add) {
+    let media = page.state().media.id;
+    let target = match what {
+        Add::Media(id) => Some(Target { media: id, episode: None }),
+        Add::Episode(id) => Some(Target { media, episode: Some(id) }),
+        Add::Season(_) => None,
+    };
+    if let Some((list, row)) = target.and_then(|t| cx.queued(t)) {
+        return cx.changing(
+            move |c| watch_queue::remove(c, list, row),
+            |_: &mut P, cx, done| {
+                cx.cmds.push(match done {
+                    Ok(()) => Cmd::Toast(Message::Unqueued),
+                    Err(Error::SignedOut) => Cmd::SignIn,
+                    Err(_) => Cmd::ActionFailed,
+                })
+            },
+        );
+    }
+    let name = cx.title_text(Title::Queue);
+    cx.changing(
+        move |c| watch_queue::add(c, &name, what),
+        |page: &mut P, cx, added| {
+            cx.cmds.push(match added {
+                Ok(Added::Yes) => Cmd::Toast(Message::Queued),
+                Ok(Added::Already) => Cmd::Toast(Message::AlreadyQueued),
+                Err(Error::SignedOut) => Cmd::SignIn,
+                Ok(Added::NoQueue) => Cmd::Toast(Message::QueueUnsupported),
+                Err(_) => Cmd::ActionFailed,
+            });
+            page.state().queue = cx.client.has_queue();
+            page.lay();
+        },
+    );
 }
 
 /// OK on "Remove from Continue watching".

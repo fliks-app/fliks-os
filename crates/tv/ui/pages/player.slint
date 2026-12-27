@@ -39,6 +39,8 @@ export global PlayerData {
     // -1: the progress bar
     in property <int> button: -1;
     in property <bool> has-next;
+    /// It comes from the account's queue.
+    in property <bool> next-queued;
     in property <PlayerChoice> audio;
     in property <PlayerChoice> subtitle;
     in property <image> preview;
@@ -264,7 +266,7 @@ component Controls inherits Rectangle {
         if PlayerData.has-next: Button {
             has-icon: true;
             icon: @image-url("../icons/fast-forward.svg");
-            hint: PlayerData.next-season < 0 ? @tr("Next film") : @tr("Next episode");
+            hint: PlayerData.next-queued ? @tr("Play next") : PlayerData.next-season < 0 ? @tr("Next film") : @tr("Next episode");
             focused: PlayerData.button == 1;
         }
         if PlayerData.cursor >= 0: Label { text: @tr("OK: go to {}", Format.time(PlayerData.cursor)); }
@@ -512,7 +514,7 @@ export component PlayerPage inherits Rectangle {
                 y: 24px;
                 height: 44px;
                 text: PlayerData.next-waits == 2 ? @tr("Are you still watching?")
-                    : PlayerData.next-waits == 1 ? (card.film ? @tr("Next film") : @tr("Next episode"))
+                    : PlayerData.next-waits == 1 ? (PlayerData.next-queued ? @tr("Play next") : card.film ? @tr("Next film") : @tr("Next episode"))
                     : card.film ? @tr("Next film in {} s", max(0, PlayerData.next-in))
                     : @tr("Next episode in {} s", max(0, PlayerData.next-in));
             }
