@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use fliks_core::api::Client;
 use fliks_core::{memory, tracks};
 use fliks_system::audio;
+use fliks_system::cec::Tuner;
 use fliks_system::remotes::UserMaps;
 use fliks_system::tvs::{Tv, TvApp};
 use serde::de::DeserializeOwned;
@@ -39,6 +40,8 @@ pub struct Settings {
     pub playback: Playback,
     pub power: crate::app::standby::Power,
     pub tv_apps: TvApps,
+    /// The TV's own channels have a tile on the home page.
+    pub channels: Option<Channels>,
     /// How the libraries are sorted, by [`fliks_core::memory::account`].
     pub sorts: BTreeMap<String, u8>,
     /// A mode chosen by hand and the screen it was kept on; automatic when absent.
@@ -67,6 +70,20 @@ pub struct TvApps {
     pub shown: Vec<TvApp>,
     /// The setup has offered them: it does so once.
     pub offered: bool,
+}
+
+/// The TV this was tried on, when it says which it is, and what it took.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Channels {
+    pub tv: Option<u64>,
+    pub way: Tuner,
+}
+
+impl Channels {
+    /// A TV that is off may say nothing of itself: only another one is turned down.
+    pub fn of(self, tv: Option<u64>) -> bool {
+        tv.is_none() || self.tv.is_none() || tv == self.tv
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -316,6 +333,14 @@ mod tests {
         assert!(props.contains(&("sub-font-size", "34".into())));
         assert!(!props.iter().any(|p| p.0 == "sub-scale" || p.0 == "sub-pos"));
         assert!(props.contains(&("sub-border-style", "background-box".into())));
+    }
+
+    #[test]
+    fn the_channels_are_those_of_the_tv_they_were_tried_on() {
+        let kept: Settings = serde_json::from_str(r#"{"channels":{"tv":7,"way":"channel-up"}}"#).unwrap();
+        let channels = kept.channels.unwrap();
+        assert!(channels.way == Tuner::ChannelUp && channels.of(Some(7)) && channels.of(None) && !channels.of(Some(8)));
+        assert!(Settings::default().channels.is_none(), "off until tried");
     }
 
     #[test]

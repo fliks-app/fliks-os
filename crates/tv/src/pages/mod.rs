@@ -56,8 +56,10 @@ use fliks_core::music::queue::{Queue, Song};
 use fliks_core::remote::Asked;
 use fliks_screen::mpv::redact;
 use fliks_system::audio;
+use fliks_system::cec::{Cec, Tuner};
 use fliks_system::input;
 use fliks_system::remotes::{DeviceId, UserMaps};
+use fliks_system::tvs::TvApp;
 use slint::{ComponentHandle, Timer, TimerMode, Weak};
 
 pub use about::AboutPage;
@@ -88,7 +90,7 @@ use crate::first_start::Step;
 use crate::images::{Images, Spec};
 use crate::prefs::Prefs;
 use crate::system::System;
-use crate::{AppWindow, Failure, Message, Motion, RemoteKey, Screen, Theme};
+use crate::{AppWindow, Failure, Message, Motion, RemoteKey, Screen, Theme, tiles};
 
 /// Where the top bar leads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -325,6 +327,8 @@ pub struct Cx {
     pub music: Option<music::Playing>,
     pub sought: Sought,
     pub sys: Arc<dyn System>,
+    /// What the TV is told over HDMI.
+    pub cec: Cec,
     /// The box's display; `None` in a window.
     pub screen: Option<fliks_screen::Screen>,
     pub prefs: Prefs,
@@ -346,6 +350,18 @@ impl Cx {
     /// Where a page scrolls its row in focus to: lower while the open top bar needs the top.
     pub fn high(&self) -> f32 {
         if self.bar_open { 178.0 } else { 56.0 }
+    }
+
+    /// How this TV shows its own channels, once tried and kept.
+    pub fn channels(&self) -> Option<Tuner> {
+        let tv = self.screen.as_ref().and_then(fliks_screen::Screen::tv);
+        self.prefs.settings.channels.filter(|c| c.of(tv)).map(|c| c.way)
+    }
+
+    /// What of the TV the home page shows: its channels, then its apps.
+    pub fn tv_tiles(&self) -> Vec<TvApp> {
+        let channels = self.channels().map(|_| TvApp { id: tiles::CHANNELS.into(), title: "TV".into(), ..TvApp::default() });
+        channels.into_iter().chain(self.prefs.settings.tv_apps.shown.iter().cloned()).collect()
     }
 
     pub fn song(&self) -> Option<&Song> {
@@ -748,6 +764,7 @@ impl Cx {
             plays: false,
             music: None,
             sought: Sought::default(),
+            cec: fliks_system::cec::start(sys.cec()).0,
             sys,
             screen: None,
             prefs: Prefs::open(dir, "Test"),

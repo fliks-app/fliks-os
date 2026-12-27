@@ -1679,6 +1679,21 @@ msgstr "Refusé sur la TV"
 msgid "The TV is not answering"
 msgstr "La TV ne répond pas"
 
+msgid "TV channels on the home page"
+msgstr "Chaînes TV sur l’accueil"
+
+msgid "The TV is switching to its channels"
+msgstr "La TV passe sur ses chaînes"
+
+msgid "Did the TV channels show up?"
+msgstr "Les chaînes TV se sont affichées ?"
+
+msgid "Tested for 15 s when turned on"
+msgstr "Un essai de 15 s à l’activation"
+
+msgid "Fliks can't switch this TV to its channels"
+msgstr "Fliks ne peut pas passer cette TV sur ses chaînes"
+
 msgid "This TV can't open its apps from Fliks"
 msgstr "Cette TV ne peut pas ouvrir ses applications depuis Fliks"
 

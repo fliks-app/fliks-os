@@ -46,7 +46,7 @@ export enum Title {
     next-episode, skip-intro, skip-credits, still-watching,
     hide-spoilers,
     // power
-    off, screen-saver, saver-background, saver-films, saver-picture, saver-black, saver-clock, saver-now, sleep-idle, pause-with-tv, wake-tv, home-takes-tv, tv-volume, tv-apps,
+    off, screen-saver, saver-background, saver-films, saver-picture, saver-black, saver-clock, saver-now, sleep-idle, pause-with-tv, wake-tv, home-takes-tv, tv-volume, tv-apps, channels, channels-trial, channels-seen,
     // system
     time-zone, fan, no-fan, check-now, update-now, try-again, sleep-now, restart, automatic-updates, channel, box-restarts,
     up-to-date, update-available, update-checking, update-ready, update-refused, update-no-source,
@@ -259,6 +259,9 @@ export global TitleText {
             : title == Title.home-takes-tv ? @tr("Return to Fliks with the Home button")
             : title == Title.tv-volume ? @tr("Control the TV's volume")
             : title == Title.tv-apps ? @tr("TV apps")
+            : title == Title.channels ? @tr("TV channels on the home page")
+            : title == Title.channels-trial ? @tr("The TV is switching to its channels")
+            : title == Title.channels-seen ? @tr("Did the TV channels show up?")
             // system
             : title == Title.time-zone ? @tr("Time zone")
             : title == Title.check-now ? @tr("Check for updates")
@@ -338,6 +341,7 @@ export global RowHint {
             : title == Title.home-takes-tv ? @tr("When the TV shows another input")
             : title == Title.tv-volume ? @tr("With the volume buttons of the remote")
             : title == Title.tv-apps ? @tr("Launch the apps installed on your TV from FliksOS")
+            : title == Title.channels ? @tr("Tested for 15 s when turned on")
             : title == Title.fan ? @tr("Select the pin used by the fan")
             : title == Title.automatic-updates ? @tr("Installed once the box has not been used for 2 h")
             : title == Title.channel ? @tr("Less tested versions, sometimes with faults")

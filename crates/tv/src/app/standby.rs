@@ -2,6 +2,7 @@
 
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant, SystemTime};
 
 use fliks_core::api::{Client, VIDEOS};
@@ -10,7 +11,7 @@ use fliks_core::models::{Kind as Title, List, Media};
 use fliks_core::music::queue::random;
 use fliks_core::playback::{Player, Position};
 use fliks_system::audio::Kind;
-use fliks_system::cec::{self, Cec, Event};
+use fliks_system::cec::Event;
 use fliks_system::input::Action;
 use fliks_system::remotes::DeviceId;
 use fliks_system::updates::State;
@@ -19,7 +20,6 @@ use slint::{ComponentHandle, Image, Timer, TimerMode};
 
 use super::{APP, App, with};
 use crate::images::{Fit, Spec};
-use crate::system::System;
 use crate::{Failure, Message, Screen, StandbyData};
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -63,7 +63,6 @@ const UNSEEN: &str = "/api/media/recently-added?mode=file&limit=50&excludeWatche
 pub(crate) const SLEEP: u16 = 142;
 
 pub struct Standby {
-    pub(super) cec: Cec,
     pub(super) asleep: bool,
     /// Asleep because the TV went off: the TV coming back ends it.
     by_tv: bool,
@@ -100,8 +99,8 @@ pub struct Standby {
 }
 
 impl Standby {
-    pub fn start(sys: &dyn System) -> Self {
-        let (cec, heard) = cec::start(sys.cec());
+    /// `heard`: what the TV says.
+    pub fn start(heard: Receiver<Event>) -> Self {
         std::thread::spawn(move || {
             for event in heard {
                 let _ = slint::invoke_from_event_loop(move || with(|a| a.tv(event)));
@@ -118,9 +117,7 @@ impl Standby {
         let (lit, moved, clock_out) = (false, false, None);
         let (played, busy, told, turned) = (now, now, now, now);
         let (films, turn, pictured) = (None, 0, false);
-        let (cec, _timer) = (cec, timer);
         Self {
-            cec,
             asleep,
             by_tv,
             saver,
@@ -139,7 +136,7 @@ impl Standby {
             moved,
             clock_out,
             pictured,
-            _timer,
+            _timer: timer,
         }
     }
 }
@@ -427,7 +424,7 @@ impl App {
         // Asked once: it remembers that this start was seen.
         let powered = self.cx.sys.powered_on();
         if powered && self.cx.prefs.settings.power.wake_tv {
-            self.standby.cec.claim();
+            self.cx.cec.claim();
         }
         powered
     }
@@ -455,7 +452,7 @@ impl App {
             return;
         }
         (self.standby.asleep, self.standby.saver, self.standby.by_tv) = (true, false, false);
-        self.standby.cec.set_asleep(true);
+        self.cx.cec.set_asleep(true);
         self.switch_output(false);
         self.dismiss();
         self.hold_film();
@@ -474,7 +471,7 @@ impl App {
         let was_asleep = self.standby.asleep;
         self.sleep();
         if turns_tv_off(was_asleep, self.cx.prefs.settings.power.wake_tv) {
-            self.standby.cec.off();
+            self.cx.cec.off();
         }
     }
 
@@ -514,7 +511,7 @@ impl App {
         if standby.asleep {
             self.leave_standby();
             if self.cx.prefs.settings.power.wake_tv {
-                self.standby.cec.wake();
+                self.cx.cec.wake();
             }
         }
         true
@@ -533,7 +530,7 @@ impl App {
     /// The one way out of standby, whoever ends it.
     fn leave_standby(&mut self) {
         (self.standby.asleep, self.standby.refused) = (false, false);
-        self.standby.cec.set_asleep(false);
+        self.cx.cec.set_asleep(false);
         self.switch_output(true);
         self.ask_again(super::RETRY);
         // The page slept with the box: read again if it is old.
@@ -545,7 +542,7 @@ impl App {
     /// Before `stirs`, which spends the button on the saver: it is often there by the time a cast ends.
     pub(super) fn take_tv(&self, key: Option<Key>, action: Action) {
         if takes_tv(self.cx.prefs.settings.power.home_takes_tv, self.standby.asleep, key, action) {
-            self.standby.cec.take();
+            self.cx.cec.take();
         }
     }
 
@@ -618,7 +615,7 @@ impl App {
             // Ends the standby the TV began, and leaves the input alone.
             Event::Asked if self.standby.asleep && self.standby.by_tv => {
                 self.leave_standby();
-                self.standby.cec.answer();
+                self.cx.cec.answer();
                 self.used();
             }
             Event::Asked => {}
@@ -655,7 +652,7 @@ impl App {
         // A headset or a USB card has its own level.
         let sent = self.heard_on_tv() && self.cx.prefs.settings.power.tv_volume && !self.standby.refused;
         if sent {
-            self.standby.cec.volume(key);
+            self.cx.cec.volume(key);
         }
         sent
     }

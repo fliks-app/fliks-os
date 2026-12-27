@@ -49,7 +49,7 @@ use crate::prefs::Prefs;
 use crate::system::{System, hear};
 use crate::typing::Typing;
 use crate::video::Video;
-use crate::{AppWindow, Ask, Failure, Message, RemoteKey, Screen, StageState, Transition, Ui};
+use crate::{AppWindow, Ask, Failure, Message, RemoteKey, Screen, StageState, Transition, Ui, tiles};
 
 thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
 
@@ -148,6 +148,7 @@ pub fn start(
             }
         }
     });
+    let (cec, heard) = fliks_system::cec::start(sys.cec());
     let cx = Cx {
         id: 0,
         client,
@@ -166,6 +167,7 @@ pub fn start(
         music: None,
         sought: Sought::default(),
         sys,
+        cec,
         screen: screen.clone(),
         prefs,
         name,
@@ -178,7 +180,7 @@ pub fn start(
     };
     cx.apply_look();
     let volume = Volume::new();
-    let standby = standby::Standby::start(cx.sys.as_ref());
+    let standby = standby::Standby::start(heard);
     let mut app = App {
         nav: Nav::default(),
         cx,
@@ -876,6 +878,7 @@ impl App {
                     Cmd::Music(act) => self.act(act),
                     Cmd::Restart(target) => self.launch(target, None, Load { at: Some(0.0), ..Load::default() }, None),
                     Cmd::PlayList(queue, at) => self.play_list(queue, at),
+                    Cmd::TvApp(id) if id == tiles::CHANNELS => self.show_channels(),
                     Cmd::TvApp(id) => self.open_tv_app(id),
                     Cmd::Unavailable => self.show_toast(Message::Unavailable),
                     Cmd::ActionFailed => self.show_toast(Message::Failed),

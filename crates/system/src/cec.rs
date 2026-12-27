@@ -11,6 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use fliks_core::focus::Key;
+use serde::{Deserialize, Serialize};
 
 const TV: u8 = 0;
 /// A soundbar or an amplifier: it takes the volume when there is one.
@@ -42,6 +43,7 @@ const GIVE_AUDIO_STATUS: u8 = 0x71;
 const AUDIO_STATUS: u8 = 0x7a;
 const GIVE_SYSTEM_AUDIO_MODE_STATUS: u8 = 0x7d;
 const SYSTEM_AUDIO_MODE_STATUS: u8 = 0x7e;
+const INACTIVE_SOURCE: u8 = 0x9d;
 /// Said to the box and needing no answer; anything else directed at it is turned down.
 const TAKEN: [u8; 12] = [
     FEATURE_ABORT,
@@ -82,10 +84,31 @@ pub trait Adapter: Send + Sync + 'static {
     fn address(&self) -> Option<(u8, u16)>;
     /// True when the destination acknowledged the message.
     fn transmit(&self, message: &[u8]) -> bool;
+    /// `transmit`, false too when the destination turns it down within a second.
+    fn offer(&self, message: &[u8]) -> bool {
+        self.transmit(message)
+    }
     /// The first byte of the `reply` it answered with, within a second.
     fn ask(&self, message: &[u8], reply: u8) -> Option<u8>;
     /// Waits about a second for a message.
     fn receive(&self) -> Option<Vec<u8>>;
+}
+
+/// How to have a TV show its own channels: none is taken by every brand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Tuner {
+    /// The box says it has nothing to show.
+    Released,
+    /// The TV itself is named as what plays.
+    Named,
+    /// The button that picks digital terrestrial.
+    Broadcast,
+    ChannelUp,
+}
+
+impl Tuner {
+    pub const ALL: [Self; 4] = [Self::Released, Self::Named, Self::Broadcast, Self::ChannelUp];
 }
 
 enum Command {
@@ -95,6 +118,7 @@ enum Command {
     Take,
     Off,
     Volume(Key),
+    Tuner(Tuner, Sender<bool>),
 }
 
 /// A TV coming on may name another source before it shows the box.
@@ -166,6 +190,7 @@ impl State {
 }
 
 /// Sends happen on a thread: the bus is slow.
+#[derive(Clone)]
 pub struct Cec(Sender<Command>, Arc<State>);
 
 impl Cec {
@@ -199,6 +224,13 @@ impl Cec {
         if !self.1.volume.swap(true, Ordering::SeqCst) {
             let _ = self.0.send(Command::Volume(key));
         }
+    }
+
+    /// Has the TV show its own channels, waiting for it; false when it turned that down.
+    pub fn tuner(&self, way: Tuner) -> bool {
+        let (answer, sent) = channel();
+        let _ = self.0.send(Command::Tuner(way, answer));
+        sent.recv().unwrap_or(false)
     }
 
     pub fn set_asleep(&self, asleep: bool) {
@@ -243,6 +275,15 @@ pub fn start(adapter: Arc<dyn Adapter>) -> (Cec, Receiver<Event>) {
                     shared.claiming();
                     shared.active.store(true, Ordering::SeqCst);
                     takes = None;
+                }
+                Command::Tuner(way, answer) => {
+                    let sent = tuner(bus.as_ref(), way);
+                    // Not every TV says that it left the box.
+                    if sent {
+                        shared.active.store(false, Ordering::SeqCst);
+                        let _ = refused.send(Event::Left);
+                    }
+                    let _ = answer.send(sent);
                 }
                 Command::Volume(key) => {
                     let taken = volume(bus.as_ref(), &mut takes, key);
@@ -330,6 +371,25 @@ fn take(bus: &dyn Adapter, state: &State) {
     }
     // Even then: not every TV says that it left the box.
     claim(bus);
+}
+
+fn tuner(bus: &dyn Adapter, way: Tuner) -> bool {
+    let Some((own, physical)) = bus.address() else { return false };
+    let [high, low] = physical.to_be_bytes();
+    let tv = own << 4 | TV;
+    let press = |button: &[u8]| {
+        let taken = bus.transmit(&[&[tv, KEY_PRESSED], button].concat());
+        if taken {
+            bus.transmit(&[tv, KEY_RELEASED]);
+        }
+        taken
+    };
+    match way {
+        Tuner::Released => bus.offer(&[tv, INACTIVE_SOURCE, high, low]),
+        Tuner::Named => bus.transmit(&[own << 4 | BROADCAST, ACTIVE_SOURCE, 0, 0]),
+        Tuner::Broadcast => press(&[0x56, 0x60]),
+        Tuner::ChannelUp => press(&[0x30]),
+    }
 }
 
 fn volume(bus: &dyn Adapter, takes: &mut Option<u8>, key: Key) -> bool {
@@ -493,9 +553,9 @@ impl Device {
 }
 
 impl Device {
-    fn send(&self, message: &[u8], reply: u8) -> Option<Msg> {
+    /// Waits for `reply` unless `timeout` is 0.
+    fn send(&self, message: &[u8], reply: u8, timeout: u32) -> Option<Msg> {
         let file = self.open()?;
-        let timeout = if reply == 0 { 0 } else { REPLY_MS };
         let mut msg = Msg { len: message.len() as u32, timeout, reply, ..Msg::default() };
         msg.msg[..message.len()].copy_from_slice(message);
         // SAFETY: the request's own struct.
@@ -518,11 +578,16 @@ impl Adapter for Device {
     }
 
     fn transmit(&self, message: &[u8]) -> bool {
-        self.send(message, 0).is_some_and(|msg| msg.tx_status & TX_OK != 0)
+        self.send(message, 0, 0).is_some_and(|msg| msg.tx_status & TX_OK != 0)
+    }
+
+    fn offer(&self, message: &[u8]) -> bool {
+        let sent = self.send(message, FEATURE_ABORT, REPLY_MS);
+        sent.is_some_and(|msg| msg.tx_status & TX_OK != 0 && msg.rx_status & RX_FEATURE_ABORT == 0)
     }
 
     fn ask(&self, message: &[u8], reply: u8) -> Option<u8> {
-        self.send(message, reply).filter(|msg| msg.rx_status & (RX_OK | RX_FEATURE_ABORT) == RX_OK).map(|msg| msg.msg[2])
+        self.send(message, reply, REPLY_MS).filter(|msg| msg.rx_status & (RX_OK | RX_FEATURE_ABORT) == RX_OK).map(|msg| msg.msg[2])
     }
 
     fn receive(&self) -> Option<Vec<u8>> {
@@ -585,6 +650,28 @@ mod tests {
         bus.sent.lock().unwrap().clear();
         off(&bus);
         assert_eq!(*bus.sent.lock().unwrap(), [vec![0x40, 0x36]]);
+    }
+
+    #[test]
+    fn each_way_to_the_channels_says_its_own_thing() {
+        let sent = |way, takes: &[u8]| {
+            let bus = Bus { takes: takes.to_vec(), ..Bus::default() };
+            (tuner(&bus, way), bus.sent.into_inner().unwrap())
+        };
+        assert_eq!(sent(Tuner::Released, &[TV]), (true, vec![vec![0x40, 0x9d, 0x20, 0x00]]));
+        assert_eq!(sent(Tuner::Named, &[BROADCAST]), (true, vec![vec![0x4f, 0x82, 0x00, 0x00]]));
+        assert_eq!(sent(Tuner::Broadcast, &[TV]), (true, vec![vec![0x40, 0x44, 0x56, 0x60], vec![0x40, 0x45]]));
+        assert_eq!(sent(Tuner::ChannelUp, &[]), (false, vec![vec![0x40, 0x44, 0x30]]));
+    }
+
+    #[test]
+    fn showing_the_channels_leaves_the_box() {
+        let (cec, heard) = start(Arc::new(Bus { takes: vec![TV], ..Bus::default() }));
+        cec.take();
+        assert!(cec.tuner(Tuner::Released));
+        assert!(!cec.1.active.load(Ordering::SeqCst));
+        assert_eq!(heard.recv_timeout(Duration::from_secs(5)), Ok(Event::Left));
+        assert!(!cec.tuner(Tuner::Named), "nobody took it");
     }
 
     #[test]
