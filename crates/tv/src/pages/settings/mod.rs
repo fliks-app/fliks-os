@@ -23,8 +23,8 @@ use slint::{ComponentHandle, Timer, TimerMode, VecModel};
 
 use super::{Cmd, Cx, Page, Section};
 use crate::draw::sync;
-use crate::sheet::Sheet;
-use crate::{AppWindow, Note, Row, Screen, SettingsData, SheetButton};
+use crate::sheet::{Sheet, Shown};
+use crate::{AppWindow, Note, Screen, SettingsData};
 
 /// Where the rows of a section start.
 pub const TOP: f32 = 178.0;
@@ -77,8 +77,7 @@ pub struct SettingsPage {
     timer: Timer,
     ticks: u32,
     sections: Rc<VecModel<i32>>,
-    rows: Rc<VecModel<Row>>,
-    buttons: Rc<VecModel<SheetButton>>,
+    sheet: Shown,
 }
 
 impl Default for SettingsPage {
@@ -100,8 +99,7 @@ impl Default for SettingsPage {
             timer: Timer::default(),
             ticks: 0,
             sections: Rc::default(),
-            rows: Rc::default(),
-            buttons: Rc::default(),
+            sheet: Shown::default(),
         }
     }
 }
@@ -196,11 +194,7 @@ impl Page for SettingsPage {
         data.set_section(self.section as i32);
         data.set_inside(self.inside);
         data.set_focused(cx.focused);
-        sync(&self.rows, sheet.rows);
-        sync(&self.buttons, sheet.buttons);
-        data.set_rows(self.rows.clone().into());
-        data.set_buttons(self.buttons.clone().into());
-        data.set_buttons_y(sheet.buttons_y);
+        data.set_sheet(self.sheet.show(sheet));
         data.set_note(note);
         data.set_waiting(waiting);
         data.set_last_key(cx.last);

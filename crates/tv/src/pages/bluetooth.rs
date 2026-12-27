@@ -156,7 +156,7 @@ mod tests {
             assert!(pane.cursor.current() == Some(&Item::Learn));
             let mut sheet = Sheet::new(728.0);
             assert!(pane.draw(&mut sheet, true) == Note::None);
-            assert!(sheet.rows.len() == 1 && sheet.rows[0].title == Title::Buttons && sheet.rows[0].focused);
+            assert!(sheet.list.len() == 1 && sheet.list[0].title == Title::Buttons && sheet.list[0].focused);
         }
     }
 }

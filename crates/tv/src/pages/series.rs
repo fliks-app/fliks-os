@@ -16,10 +16,10 @@ use super::{Cmd, Cx, Page, Sought, confirmed};
 use crate::cursor::Cursor;
 use crate::draw::{self, scroll, slots, sync};
 use crate::images::{Fit, Spec};
-use crate::sheet::{Sheet, row};
+use crate::sheet::{Sheet, Shown, row};
 use crate::{AppWindow, EpisodeRow, Head, Row, Screen, SeriesData, Title};
 
-const SLOTS: usize = 8;
+const SLOTS: usize = 12;
 const EPISODES: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,7 +73,7 @@ pub struct SeriesPage {
     /// The focus is the person's: a new next episode does not take it.
     held: bool,
     first: usize,
-    pick_rows: Rc<VecModel<Row>>,
+    pick_rows: Shown,
     episode_rows: Rc<VecModel<EpisodeRow>>,
 }
 
@@ -107,7 +107,7 @@ impl SeriesPage {
             armed: None,
             held: false,
             first: 0,
-            pick_rows: Rc::default(),
+            pick_rows: Shown::default(),
             episode_rows: Rc::default(),
         }
     }
@@ -511,9 +511,7 @@ impl SeriesPage {
         }
         sheet.list(rows, focus, 7, &mut self.picks_offset);
         data.set_picks_seasons(list == List::Seasons);
-        data.set_picks_height(sheet.height());
-        sync(&self.pick_rows, sheet.rows);
-        data.set_picks(self.pick_rows.clone().into());
+        data.set_picks(self.pick_rows.show(sheet));
     }
 }
 
@@ -636,7 +634,8 @@ impl Page for SeriesPage {
         data.set_season(self.state.media.seasons.get(self.season).map_or(0, |s| s.season_number));
         data.set_season_episodes(episodes.len() as i32);
         data.set_season_watched(episodes.iter().filter(|e| self.seen(e.id)).count() as i32);
-        let start = self.first.saturating_sub(1);
+        // A fast scroll is still up to three rows behind.
+        let start = self.first.saturating_sub(3);
         let user = cx.client.user();
         let rows = slots(start, episodes.len(), SLOTS).into_iter().map(|index| {
             let Some((i, episode)) = index.and_then(|i| Some((i, episodes.get(i)?))) else { return EpisodeRow::default() };

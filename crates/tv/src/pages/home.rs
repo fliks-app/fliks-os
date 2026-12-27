@@ -599,7 +599,6 @@ impl Page for HomePage {
             data.set_playable(Self::playable(item));
             data.set_resume_seconds(item.resume.as_ref().map_or(0, |r| r.seconds as i32));
         }
-        data.set_on_top(self.on_top && !self.rows.is_empty());
         data.set_button(if self.on_top && cx.focused { self.button.max(self.first_button()) as i32 } else { -1 });
 
         let mut shelves = std::mem::take(&mut self.shelves);
@@ -611,7 +610,7 @@ impl Page for HomePage {
             let here = !self.on_top && r == row;
             tops.push(y);
             y += HEAD + POSTERS + SPACE + if here && !line.squares() { CAPTION } else { 0.0 };
-            let near = r <= row + 2 && r + 1 >= row;
+            let near = near(row, r);
             if line.squares() {
                 let things = line.items.iter().map(|item| Thing::from(&item.media)).chain(line.apps.iter().map(Thing::from));
                 let things = things.map(|thing| Thing { picture: thing.picture.filter(|_| near), ..thing }).collect::<Vec<_>>();
@@ -631,15 +630,16 @@ impl Page for HomePage {
                 shelf.caption.meta.overview = words.into();
             }
         }
-        let from = if self.on_top { LOW } else { cx.high() - tops.get(row).copied().unwrap_or(0.0) };
+        data.set_high(cx.high());
+        data.set_scroll(if self.on_top { 0.0 } else { LOW + tops.get(row).copied().unwrap_or(0.0) - cx.high() });
         let rows = self.rows.iter().zip(shelves.iter().zip(&self.covers)).enumerate().map(|(r, (line, (shelf, covers)))| HomeRow {
             kind: line.kind,
             name: line.name.as_str().into(),
             cards: ModelRc::from(shelf.cards.clone()),
             covers: covers.covers.clone().into(),
             scroll: if line.squares() { covers.scroll } else { shelf.scroll },
-            y: from + tops[r],
-            shown: r >= row && r <= row + 2,
+            y: LOW + tops[r],
+            shown: near(row, r),
             dim: !self.on_top && r != row,
             caption: shelf.caption.clone(),
         });
@@ -647,6 +647,11 @@ impl Page for HomePage {
         self.shelves = shelves;
         data.set_rows(self.model.clone().into());
     }
+}
+
+/// Whether row `r` has its cards while `row` has the focus.
+fn near(row: usize, r: usize) -> bool {
+    r <= row + 2 && r + 1 >= row
 }
 
 /// Of an empty home: whether this account adds films, and whether this box's own server shows it how.

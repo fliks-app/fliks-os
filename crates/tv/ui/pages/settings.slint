@@ -1,7 +1,7 @@
 import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
 import { Heading, Icon, Label } from "../components/basics.slint";
-import { Sheet, Row, SheetButton } from "../components/sheet.slint";
+import { Sheet, SheetView } from "../components/sheet.slint";
 import { StatusLine, Note } from "../components/status.slint";
 import { Spinner } from "../components/spinner.slint";
 import { Remote, RemoteKey, KeyName } from "../components/remote.slint";
@@ -15,9 +15,7 @@ export global SettingsData {
     in property <[int]> sections;
     // Whether focus is in the right pane.
     in property <bool> inside;
-    in property <[Row]> rows;
-    in property <[SheetButton]> buttons;
-    in property <length> buttons-y;
+    in property <SheetView> sheet;
     in property <Note> note;
     in property <bool> waiting;
     in property <RemoteKey> last-key;
@@ -73,9 +71,7 @@ export component SettingsPage inherits Rectangle {
         x: 640px;
         y: Theme.page-top;
         width: root.width - 736px;
-        rows: SettingsData.rows;
-        buttons: SettingsData.buttons;
-        buttons-y: SettingsData.buttons-y;
+        view: SettingsData.sheet;
     }
     if SettingsData.waiting: Spinner { x: 640px + (root.width - 736px - self.width) / 2; y: Theme.page-top + 408px; }
     StatusLine { x: 640px; y: 986px; width: root.width - 736px; note: SettingsData.note; }

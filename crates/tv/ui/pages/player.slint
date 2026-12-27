@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { Scroll } from "../components/scroll.slint";
 import { Motion, StageState } from "../motion.slint";
 import { Icon, Label, Heading, Languages } from "../components/basics.slint";
 import { Button, ButtonRow } from "../components/button.slint";
@@ -387,35 +388,23 @@ component Choices inherits Rectangle {
         icon: @image-url("../icons/settings.svg");
         focused: PlayerData.menu-row == PlayerData.rows.length;
     }
-    Rectangle {
+    Scroll {
         x: 20px;
         y: 100px;
         width: parent.width - 40px;
         height: parent.height - 120px;
-        clip: true;
-        Rectangle {
+        offset: PlayerData.menu-first * root.pitch;
+        pace: PlayerData.menu-moves ? Motion.base : 0ms;
+        extent: PlayerData.rows.length * root.pitch - 8px;
+        fade: root.pitch - 8px;
+        ground: Theme.s1;
+        for row[i] in PlayerData.rows: Rectangle {
             x: 0;
-            y: -PlayerData.menu-first * root.pitch;
-            height: 0;
-            animate y { duration: PlayerData.menu-moves ? Motion.base : 0ms; easing: Motion.enter; }
-            for row[i] in PlayerData.rows: Rectangle {
-                x: 0;
-                y: i * root.pitch;
-                width: parent.width;
-                height: root.pitch - 8px;
-                if !PlayerData.menu-pictures: ChoiceRow { choice: row; at: i; }
-                if PlayerData.menu-pictures: ChapterRow { choice: row; focused: PlayerData.menu-row == i; }
-            }
-        }
-        if PlayerData.menu-first > 0: Rectangle {
-            y: 0;
+            y: i * root.pitch;
+            width: root.width - 40px;
             height: root.pitch - 8px;
-            background: @linear-gradient(0deg, Theme.s1.transparentize(1) 0%, Theme.s1 100%);
-        }
-        if PlayerData.menu-first + PlayerData.menu-visible < PlayerData.rows.length: Rectangle {
-            y: parent.height - self.height;
-            height: root.pitch - 8px;
-            background: @linear-gradient(180deg, Theme.s1.transparentize(1) 0%, Theme.s1 100%);
+            if !PlayerData.menu-pictures: ChoiceRow { choice: row; at: i; }
+            if PlayerData.menu-pictures: ChapterRow { choice: row; focused: PlayerData.menu-row == i; }
         }
     }
 }

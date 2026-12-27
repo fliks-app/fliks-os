@@ -2,9 +2,10 @@ import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
 import { Icon, Label, Progress, FocusRing } from "../components/basics.slint";
 import { Button, ButtonRow, LikeButton } from "../components/button.slint";
-import { Row } from "../components/sheet.slint";
+import { SheetView } from "../components/sheet.slint";
 import { Choices, DropName } from "../components/choices.slint";
 import { Meta, TitleArt, MetaLine, Overview } from "../components/meta.slint";
+import { Scroll } from "../components/scroll.slint";
 import { Reveal } from "../components/reveal.slint";
 
 export struct EpisodeRow { number: int, title: string, overview: string, image: image, minutes: int, progress: float, watched: bool, available: bool, focused: bool, index: int, shown: bool }
@@ -39,8 +40,7 @@ export global SeriesData {
     // The list over the page: the seasons, or what the menu button opens.
     in property <bool> picking;
     in property <bool> picks-seasons;
-    in property <[Row]> picks;
-    in property <length> picks-height;
+    in property <SheetView> picks;
 }
 
 component Episode inherits Rectangle {
@@ -221,21 +221,21 @@ export component SeriesPage inherits Rectangle {
     if SeriesData.loaded: Reveal {
         index: 4;
         rise: 90px;
-        Rectangle {
+        scroll := Scroll {
             x: 800px;
-            y: 188px - SeriesData.first * 211px;
-            width: 0;
-            height: 0;
-            animate y { duration: Motion.base; easing: Motion.enter; }
+            y: 188px;
+            width: root.width - self.x - Theme.page-margin;
+            height: root.height - self.y;
+            offset: SeriesData.first * 211px;
+            pad: Theme.ring-offset;
+            spill: 200px;
             for ep in SeriesData.episodes: Episode {
                 x: 0;
                 y: ep.index * 211px;
-                width: root.width - 800px - Theme.page-margin;
+                width: scroll.width;
                 ep: ep;
-                // The one after the last whole row says that the list goes on.
-                opacity: !ep.shown || ep.index < SeriesData.first ? 0 : ep.index >= SeriesData.first + 4 ? 0.3 : ep.available ? 1 : 0.7;
+                opacity: !ep.shown ? 0 : scroll.seen(self.y, self.height) * (ep.available ? 1 : 0.7);
                 visible: self.opacity > 0;
-                animate opacity { duration: Motion.base; easing: Motion.enter; }
             }
         }
     }
@@ -253,7 +253,6 @@ export component SeriesPage inherits Rectangle {
         width: SeriesData.picks-seasons ? 520px : 680px;
         top: SeriesData.picks-seasons ? 164px : 84px;
         open: SeriesData.picking;
-        rows: SeriesData.picks;
-        room: SeriesData.picks-height;
+        sheet: SeriesData.picks;
     }
 }

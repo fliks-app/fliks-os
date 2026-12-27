@@ -1,6 +1,11 @@
 //! Places the rows and buttons of a pane or a list page, top to bottom.
 
-use crate::{Btn, Head, Row, RowKind, SheetButton};
+use std::rc::Rc;
+
+use slint::VecModel;
+
+use crate::draw::sync;
+use crate::{Btn, Head, Row, RowKind, SheetButton, SheetView};
 
 const PITCH: f32 = 112.0;
 /// A row without the gap under it.
@@ -21,8 +26,41 @@ pub struct Sheet {
     width: f32,
     y: f32,
     pub rows: Vec<Row>,
+    /// Those that scroll, from the top of their list.
+    pub list: Vec<Row>,
+    /// Where the list is, what it shows of itself, from where, and all it has.
+    top: f32,
+    room: f32,
+    offset: f32,
+    extent: f32,
     pub buttons: Vec<SheetButton>,
-    pub buttons_y: f32,
+    buttons_y: f32,
+}
+
+/// The sheet on screen, whose rows are kept from one drawing to the next.
+#[derive(Default)]
+pub struct Shown {
+    rows: Rc<VecModel<Row>>,
+    list: Rc<VecModel<Row>>,
+    buttons: Rc<VecModel<SheetButton>>,
+}
+
+impl Shown {
+    pub fn show(&self, sheet: Sheet) -> SheetView {
+        sync(&self.rows, sheet.rows);
+        sync(&self.list, sheet.list);
+        sync(&self.buttons, sheet.buttons);
+        SheetView {
+            rows: self.rows.clone().into(),
+            list: self.list.clone().into(),
+            top: sheet.top,
+            height: sheet.room,
+            offset: sheet.offset,
+            extent: sheet.extent,
+            buttons: self.buttons.clone().into(),
+            buttons_y: sheet.buttons_y,
+        }
+    }
 }
 
 impl Sheet {
@@ -36,14 +74,14 @@ impl Sheet {
     }
 
     pub fn header(&mut self, head: Head) {
-        let row = Row { kind: RowKind::Header, head, shown: true, battery: -1, ..Row::default() };
+        let row = Row { kind: RowKind::Header, head, battery: -1, ..Row::default() };
         self.place(row, 0.0, self.y, self.width);
         self.y += 52.0;
     }
 
     /// Information that cannot be focused; `half` is its column of two.
     pub fn card(&mut self, row: Row, half: Option<usize>) {
-        let row = Row { kind: RowKind::Card, shown: true, ..row };
+        let row = Row { kind: RowKind::Card, ..row };
         match half {
             Some(col) => {
                 let w = (self.width - 20.0) / 2.0;
@@ -70,7 +108,7 @@ impl Sheet {
         self.scroll(rows, focus, SCREEN - MARGIN - top - self.y, offset);
     }
 
-    /// Whatever the offset, the list is cut and faded at the same two places, where its first and last rows stop.
+    /// The list moves as little as the focused row needs to be clear of both fades.
     fn scroll(&mut self, rows: Vec<Row>, focus: Option<usize>, room: f32, offset: &mut f32) {
         let mut total = 0.0;
         let mut tops = Vec::with_capacity(rows.len());
@@ -89,22 +127,12 @@ impl Sheet {
             *offset = offset.min(tops[first] - FADE).max(tops[focus] + body(&rows[focus]) + FADE - height);
         }
         *offset = offset.min(end - height).max(0.0);
-        let (top, width) = (self.y, self.width);
         for (i, row) in rows.into_iter().enumerate() {
             let kind = if matches!(row.kind, RowKind::Header | RowKind::Plain) { row.kind } else { RowKind::Item };
-            let row = Row { kind, focused: focus == Some(i), shown: true, from: top, to: top + height, ..row };
-            self.place(row, 0.0, top + tops[i] - *offset, width);
+            self.list.push(Row { kind, focused: focus == Some(i), y: tops[i], w: self.width, ..row });
         }
-        if end > height {
-            let fade = |kind, shown| Row { kind, shown, ..row() };
-            self.place(fade(RowKind::FadeAbove, *offset > 0.0), 0.0, top, width);
-            self.place(fade(RowKind::FadeBelow, *offset < end - height), 0.0, top + height - FADE, width);
-        }
-        self.y = top + height + GAP;
-    }
-
-    pub fn height(&self) -> f32 {
-        self.y
+        (self.top, self.room, self.offset, self.extent) = (self.y, height, *offset, end);
+        self.y += height + GAP;
     }
 
     pub fn gap(&mut self) {
@@ -135,13 +163,13 @@ mod tests {
         let header = || Row { kind: RowKind::Header, ..row() };
         let mut sheet = Sheet::new(100.0);
         sheet.list(vec![header(), row(), header(), row()], None, 7, &mut 0.0);
-        let tops: Vec<f32> = sheet.rows.iter().map(|r| r.y).collect();
+        let tops: Vec<f32> = sheet.list.iter().map(|r| r.y).collect();
         assert_eq!(tops, [0.0, 52.0, 52.0 + PITCH + SECTION, 104.0 + PITCH + SECTION]);
-        assert_eq!(sheet.height(), 104.0 + 2.0 * PITCH + SECTION);
+        assert_eq!(sheet.y, 104.0 + 2.0 * PITCH + SECTION);
     }
 
     #[test]
-    fn a_list_fades_where_its_first_and_last_rows_stop() {
+    fn the_focused_row_is_clear_of_both_fades() {
         let header = || Row { kind: RowKind::Header, ..row() };
         for sections in [1, 2, 3, 12] {
             let rows: Vec<Row> = (0..12).flat_map(|i| (i % sections == 0).then(header).into_iter().chain([row()])).collect();
@@ -152,16 +180,11 @@ mod tests {
                 for &focus in stops.iter().chain(stops.iter().rev()) {
                     let mut sheet = Sheet::new(100.0);
                     sheet.list(rows.clone(), Some(focus), visible, &mut offset);
-                    let (all, fades) = sheet.rows.split_at(rows.len());
-                    assert!(fades[0].kind == RowKind::FadeAbove && fades[1].kind == RowKind::FadeBelow);
-                    assert_eq!((fades[0].y, fades[1].y + FADE), (0.0, bottom), "always at the same place");
-                    let (first, on, last) = (&all[0], &all[focus], &all[all.len() - 1]);
-                    assert!(fades[0].shown || first.y == 0.0, "the first row stops where the list fades");
-                    assert!(fades[1].shown || last.y + BODY == bottom, "and so does the last");
-                    assert!(on.y >= on.from && on.y + BODY <= on.to, "the focused row is whole");
-                    assert!(all.iter().all(|r| (r.from, r.to) == (0.0, bottom)));
-                    assert!(!fades[0].shown || on.y >= FADE, "and clear of the fade above");
-                    assert!(!fades[1].shown || on.y + BODY <= bottom - FADE, "and of the one below");
+                    assert_eq!(sheet.room, bottom);
+                    let (on, last) = (sheet.list[focus].y - offset, sheet.list.last().unwrap().y - offset);
+                    assert!(on >= 0.0 && on + BODY <= bottom, "whole");
+                    assert!(offset == 0.0 || on >= FADE, "clear of the fade above");
+                    assert!(last + BODY == bottom || on + BODY <= bottom - FADE, "and of the one below");
                 }
             }
         }
@@ -171,20 +194,20 @@ mod tests {
     fn a_list_with_nothing_under_it_stops_at_the_margin() {
         let mut sheet = Sheet::new(100.0);
         sheet.fill(vec![row(); 12], Some(11), 178.0, &mut 0.0);
-        assert_eq!(178.0 + sheet.rows[11].y + BODY, SCREEN - MARGIN);
+        assert_eq!(178.0 + sheet.list[11].y - sheet.offset + BODY, SCREEN - MARGIN);
     }
 
     #[test]
     fn a_tall_row_moves_the_next_ones_down() {
         let mut sheet = Sheet::new(100.0);
         sheet.list(vec![Row { tall: true, ..row() }, row()], Some(1), 2, &mut 0.0);
-        assert!(sheet.rows.len() == 2 && sheet.rows[1].y == PITCH + LINE && sheet.height() == 2.0 * PITCH + LINE);
+        assert!(sheet.list.len() == 2 && sheet.list[1].y == PITCH + LINE && sheet.y == 2.0 * PITCH + LINE);
     }
 
     #[test]
     fn a_list_that_fits_is_whole() {
         let mut sheet = Sheet::new(100.0);
         sheet.list(vec![row(), row(), row()], Some(2), 3, &mut 0.0);
-        assert!(sheet.rows.len() == 3 && sheet.rows.iter().all(|r| r.y >= r.from && r.y + BODY <= r.to));
+        assert!(sheet.list.len() == 3 && sheet.offset == 0.0 && sheet.room == sheet.extent);
     }
 }

@@ -425,13 +425,7 @@ impl Page for SearchPage {
             let here = self.in_results && self.focus.row() == r;
             let (at, focused) = (self.focus.col_of(r), here && cx.focused);
             let images = &mut cx.images;
-            let mut row = SearchRow {
-                found,
-                y,
-                dim: self.in_results && !here,
-                gone: self.in_results && r < self.focus.row(),
-                ..SearchRow::default()
-            };
+            let mut row = SearchRow { found, y, dim: self.in_results && !here, ..SearchRow::default() };
             if here && r > 0 {
                 raised = y - high;
             }
@@ -487,6 +481,7 @@ impl Page for SearchPage {
         sync(&self.rows, rows);
         data.set_rows(self.rows.clone().into());
         data.set_raised(raised);
+        data.set_high(high);
     }
 
     fn keyboard(&mut self) -> Option<&mut Keyboard> {

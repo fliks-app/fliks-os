@@ -78,10 +78,10 @@ export component DiscPage inherits Rectangle {
             x: 726px;
             y: 118px;
             width: root.width - self.x - 72px;
-            height: 0;
+            height: root.height - self.y;
             covers: !root.album;
             songs: DiscData.songs;
-            scroll: DiscData.scroll;
+            offset: DiscData.scroll;
         }
     }
     if DiscData.loaded && DiscData.count == 0: Label {

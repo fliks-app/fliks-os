@@ -90,7 +90,6 @@ impl SongList {
             let Some(i) = index else { return Song::default() };
             let (l, y) = (line(i), places.top(i));
             let (image, loaded) = draw::ready(images, l.cover.filter(|_| covers).map(|url| draw::cover(url, 68, 10)));
-            let above = if l.disc > 0 { DISC } else { 0.0 };
             Song {
                 number: l.number,
                 disc: l.disc,
@@ -103,7 +102,7 @@ impl SongList {
                 now: now == Some(l.item),
                 missing: l.missing,
                 y,
-                shown: y - above >= self.scroll - 1.0 && y + places.pitch <= self.scroll + room + 1.0,
+                shown: true,
                 focused: focused && i == at,
             }
         });

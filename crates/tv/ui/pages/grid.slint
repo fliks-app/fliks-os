@@ -5,8 +5,9 @@ import { Button } from "../components/button.slint";
 import { Card, Tile } from "../components/tile.slint";
 import { Cover, CoverKind, CoverView } from "../components/covers.slint";
 import { Song, Songs } from "../components/music.slint";
-import { Row, Title, TitleText } from "../components/sheet.slint";
+import { SheetView, Title, TitleText } from "../components/sheet.slint";
 import { Choices, DropName } from "../components/choices.slint";
+import { Scroll } from "../components/scroll.slint";
 import { Spinner } from "../components/spinner.slint";
 import { Reveal } from "../components/reveal.slint";
 
@@ -32,16 +33,14 @@ export global GridData {
     in property <bool> can-sort;
     in property <bool> filter-focused;
     in property <bool> picking;
-    in property <[Row]> choices;
-    in property <length> choices-height;
+    in property <SheetView> choices;
 
     // The part of the library on screen, and its name; `none` when there is only one.
     in property <View> view;
     in property <Title> name;
     in property <bool> view-focused;
     in property <bool> view-picking;
-    in property <[Row]> views;
-    in property <length> views-height;
+    in property <SheetView> views;
     in property <bool> can-shuffle;
     in property <bool> shuffle-focused;
     in property <bool> shuffling;
@@ -57,168 +56,170 @@ export global GridData {
 export component GridPage inherits Rectangle {
     private property <bool> several: GridData.name != Title.none;
     if !GridData.loaded && !GridData.leaving: Spinner { }
-    for id in GridData.turn: Rectangle {
-        private property <float> p: root.several ? 0 : 1;
-        animate p { duration: Motion.base; easing: Motion.enter; }
-        init => { p = 1; }
-        // In rows from the first one on screen: the cards are made over a few frames, the nearest first.
-        private property <float> made;
-        Timer {
-            interval: 16ms;
-            running: GridData.loaded && made < 3;
-            triggered => { made += 0.1; }
-        }
-        private property <float> gone: GridData.leaving ? 1 : 0;
-        animate gone { duration: Motion.quick; easing: Motion.leave; }
-        y: (1 - self.p) * Motion.slide - self.gone * Motion.slide / 2;
+    scroll := Scroll {
         width: root.width;
         height: root.height;
-        opacity: self.p * (1 - self.gone);
-        Rectangle {
-            x: Theme.page-margin;
-            y: -GridData.scroll;
-            width: parent.width - 2 * Theme.page-margin;
-            height: 0;
-            animate y { duration: Motion.base; easing: Motion.enter; }
-            if GridData.loaded: Reveal {
-                // Its whole place from the start: a layer that grows with each card is made again each time.
+        pad: 200px;
+        offset: GridData.scroll;
+        // What reaches into the open bar (its names end at 144) leaves.
+        edge: GridData.under-bar ? 150px : -GridData.pitch-y;
+        animate edge { duration: Motion.base; easing: Motion.enter; }
+        for id in GridData.turn: Rectangle {
+            private property <float> p: root.several ? 0 : 1;
+            animate p { duration: Motion.base; easing: Motion.enter; }
+            init => { p = 1; }
+            // In rows from the first one on screen: the cards are made over a few frames, the nearest first.
+            private property <float> made;
+            Timer {
+                interval: 16ms;
+                running: GridData.loaded && made < 3;
+                triggered => { made += 0.1; }
+            }
+            private property <float> gone: GridData.leaving ? 1 : 0;
+            animate gone { duration: Motion.quick; easing: Motion.leave; }
+            y: (1 - self.p) * Motion.slide - self.gone * Motion.slide / 2;
+            width: root.width;
+            height: root.height;
+            opacity: self.p * (1 - self.gone);
+            Rectangle {
+                x: Theme.page-margin;
                 y: 0;
-                height: 1080px;
-                for card in GridData.cells: Rectangle {
-                    x: card.x;
-                    y: 266px + card.row * GridData.pitch-y;
-                    width: GridData.cell-width;
-                    height: GridData.pitch-y - 28px;
-                    visible: card.shown;
-                    // A row reaching into the open bar (its names end at 144) leaves.
-                    opacity: GridData.under-bar && 266px + card.row * GridData.pitch-y - GridData.scroll < 150px ? 0 : 1;
-                    animate opacity { duration: Motion.base; easing: Motion.enter; }
-                    if made >= 3 || made > abs(card.row - GridData.scroll / GridData.pitch-y) + card.x / root.width: Rectangle {
-                        Tile { x: 0; y: 0; width: parent.width; height: parent.height - 66px; card: card; edge: true; }
-                        Label {
-                            x: 0;
-                            // Under a focused tile the text moves out of the ring.
-                            y: parent.height - 66px + (card.focused ? 24px : 14px);
-                            width: parent.width;
-                            // Two lines under the focused one: the films of a saga differ at the end.
-                            height: card.focused ? 60px : 34px;
-                            vertical-alignment: top;
-                            wrap: card.focused ? word-wrap : no-wrap;
-                            text: card.episode > 0 ? @tr("S{} E{}", card.season, card.episode) + " · " + card.title : card.title;
-                            font-size: Theme.caption;
-                            color: card.focused ? Theme.tx : Theme.mu;
-                            overflow: elide;
-                            animate y { duration: Motion.quick; easing: Motion.enter; }
+                width: parent.width - 2 * Theme.page-margin;
+                height: 0;
+                if GridData.loaded: Reveal {
+                    // Its whole place from the start: a layer that grows with each card is made again each time.
+                    y: 0;
+                    height: 1080px;
+                    for card in GridData.cells: Rectangle {
+                        x: card.x;
+                        y: 266px + card.row * GridData.pitch-y;
+                        width: GridData.cell-width;
+                        height: GridData.pitch-y - 28px;
+                        visible: card.shown;
+                        opacity: scroll.above(self.y);
+                        if made >= 3 || made > abs(card.row - GridData.scroll / GridData.pitch-y) + card.x / root.width: Rectangle {
+                            Tile { x: 0; y: 0; width: parent.width; height: parent.height - 66px; card: card; edge: true; }
+                            Label {
+                                x: 0;
+                                // Under a focused tile the text moves out of the ring.
+                                y: parent.height - 66px + (card.focused ? 24px : 14px);
+                                width: parent.width;
+                                // Two lines under the focused one: the films of a saga differ at the end.
+                                height: card.focused ? 60px : 34px;
+                                vertical-alignment: top;
+                                wrap: card.focused ? word-wrap : no-wrap;
+                                text: card.episode > 0 ? @tr("S{} E{}", card.season, card.episode) + " · " + card.title : card.title;
+                                font-size: Theme.caption;
+                                color: card.focused ? Theme.tx : Theme.mu;
+                                overflow: elide;
+                                animate y { duration: Motion.quick; easing: Motion.enter; }
+                            }
+                        }
+                    }
+                    for cover in GridData.covers: Rectangle {
+                        x: cover.x;
+                        y: 266px + cover.row * GridData.pitch-y;
+                        width: GridData.cell-width;
+                        height: GridData.pitch-y - 28px;
+                        visible: cover.shown;
+                        opacity: scroll.above(self.y);
+                        if made >= 3 || made > abs(cover.row - GridData.scroll / GridData.pitch-y) + cover.x / root.width: CoverView {
+                            width: 100%;
+                            height: 100%;
+                            kind: GridData.view == View.artists ? CoverKind.round : CoverKind.cover;
+                            data: cover;
                         }
                     }
                 }
-                for cover in GridData.covers: Rectangle {
-                    x: cover.x;
-                    y: 266px + cover.row * GridData.pitch-y;
-                    width: GridData.cell-width;
-                    height: GridData.pitch-y - 28px;
-                    visible: cover.shown;
-                    opacity: GridData.under-bar && 266px + cover.row * GridData.pitch-y - GridData.scroll < 150px ? 0 : 1;
-                    animate opacity { duration: Motion.base; easing: Motion.enter; }
-                    if made >= 3 || made > abs(cover.row - GridData.scroll / GridData.pitch-y) + cover.x / root.width: CoverView {
-                        width: 100%;
-                        height: 100%;
-                        kind: GridData.view == View.artists ? CoverKind.round : CoverKind.cover;
-                        data: cover;
-                    }
+            }
+            if GridData.loaded && GridData.view == View.songs: Songs {
+                x: Theme.page-margin - 18px;
+                y: 266px;
+                width: root.width - 2 * self.x;
+                height: root.height - self.y;
+                covers: true;
+                songs: GridData.songs;
+                offset: GridData.songs-scroll;
+            }
+            if root.several && GridData.loaded && GridData.count == 0: Label {
+                x: Theme.page-margin;
+                y: 266px;
+                height: 64px;
+                color: Theme.mu;
+                text: GridData.unwatched ? @tr("All watched") : @tr("Nothing here yet");
+            }
+        }
+        Rectangle {
+            x: Theme.page-margin;
+            y: Theme.page-top;
+            width: root.width - 2 * Theme.page-margin;
+            height: 64px;
+            opacity: scroll.above(self.y);
+            if root.several: HorizontalLayout {
+                x: 0;
+                width: self.preferred-width;
+                height: 64px;
+                // The name grows when focused.
+                spacing: 56px;
+                DropName { text: TitleText.of(GridData.name, ""); focused: GridData.view-focused; }
+                if GridData.loaded && GridData.view == View.titles && GridData.count > 0: Label {
+                    color: Theme.mu;
+                    text: @tr("{n} title" | "{n} titles" % GridData.count);
                 }
             }
-        }
-        if GridData.loaded && GridData.view == View.songs: Songs {
-            x: Theme.page-margin - 18px;
-            y: 266px;
-            width: root.width - 2 * self.x;
-            height: 0;
-            covers: true;
-            songs: GridData.songs;
-            scroll: GridData.songs-scroll;
-        }
-        if root.several && GridData.loaded && GridData.count == 0: Label {
-            x: Theme.page-margin;
-            y: 266px;
-            height: 64px;
-            color: Theme.mu;
-            text: GridData.unwatched ? @tr("All watched") : @tr("Nothing here yet");
-        }
-    }
-    Rectangle {
-        x: Theme.page-margin;
-        y: Theme.page-top - GridData.scroll;
-        width: parent.width - 2 * Theme.page-margin;
-        height: 64px;
-        opacity: GridData.under-bar && GridData.scroll > 0px ? 0 : 1;
-        animate y, opacity { duration: Motion.base; easing: Motion.enter; }
-        if root.several: HorizontalLayout {
-            x: 0;
-            width: self.preferred-width;
-            height: 64px;
-            // The name grows when focused.
-            spacing: 56px;
-            DropName { text: TitleText.of(GridData.name, ""); focused: GridData.view-focused; }
-            if GridData.loaded && GridData.view == View.titles && GridData.count > 0: Label {
+            if GridData.heading != "": Label {
+                x: 0;
+                width: parent.width - 320px;
+                height: 64px;
+                font-size: Theme.heading;
+                font-weight: 700;
+                overflow: elide;
+                text: GridData.heading;
+            }
+            if !root.several && GridData.loaded: Label {
+                x: GridData.heading == "" ? 0px : parent.width - self.width;
+                height: 64px;
                 color: Theme.mu;
-                text: @tr("{n} title" | "{n} titles" % GridData.count);
+                text: GridData.count == 0 ? @tr("Nothing here yet") : @tr("{n} title" | "{n} titles" % GridData.count);
             }
-        }
-        if GridData.heading != "": Label {
-            x: 0;
-            width: parent.width - 320px;
-            height: 64px;
-            font-size: Theme.heading;
-            font-weight: 700;
-            overflow: elide;
-            text: GridData.heading;
-        }
-        if !root.several && GridData.loaded: Label {
-            x: GridData.heading == "" ? 0px : parent.width - self.width;
-            height: 64px;
-            color: Theme.mu;
-            text: GridData.count == 0 ? @tr("Nothing here yet") : @tr("{n} title" | "{n} titles" % GridData.count);
-        }
-        if root.several || GridData.loaded: HorizontalLayout {
-            x: parent.width - self.width;
-            width: self.preferred-width;
-            height: 64px;
-            spacing: 48px;
-            if GridData.can-shuffle: Button {
+            if root.several || GridData.loaded: HorizontalLayout {
+                x: parent.width - self.width;
+                width: self.preferred-width;
                 height: 64px;
-                has-icon: true;
-                quiet: true;
-                icon: @image-url("../icons/shuffle.svg");
-                focused: GridData.shuffle-focused;
-                busy: GridData.shuffling;
-                text: GridData.surprise ? @tr("Surprise me") : @tr("Shuffle");
-            }
-            if GridData.can-sort: Button {
-                private property <string> order: TitleText.of(GridData.sort, "");
-                private property <string> narrowed: !GridData.unwatched ? GridData.genre
-                    : GridData.genre == "" ? @tr("Not watched") : @tr("Not watched") + " · " + GridData.genre;
-                height: 64px;
-                has-icon: true;
-                quiet: true;
-                icon: @image-url("../icons/sliders-horizontal.svg");
-                focused: GridData.filter-focused;
-                text-max: 560px;
-                text: self.narrowed == "" ? (GridData.sorted ? self.order : @tr("Sort and filter"))
-                    : GridData.sorted ? self.narrowed + " · " + self.order : self.narrowed;
+                spacing: 48px;
+                if GridData.can-shuffle: Button {
+                    height: 64px;
+                    has-icon: true;
+                    quiet: true;
+                    icon: @image-url("../icons/shuffle.svg");
+                    focused: GridData.shuffle-focused;
+                    busy: GridData.shuffling;
+                    text: GridData.surprise ? @tr("Surprise me") : @tr("Shuffle");
+                }
+                if GridData.can-sort: Button {
+                    private property <string> order: TitleText.of(GridData.sort, "");
+                    private property <string> narrowed: !GridData.unwatched ? GridData.genre
+                        : GridData.genre == "" ? @tr("Not watched") : @tr("Not watched") + " · " + GridData.genre;
+                    height: 64px;
+                    has-icon: true;
+                    quiet: true;
+                    icon: @image-url("../icons/sliders-horizontal.svg");
+                    focused: GridData.filter-focused;
+                    text-max: 560px;
+                    text: self.narrowed == "" ? (GridData.sorted ? self.order : @tr("Sort and filter"))
+                        : GridData.sorted ? self.narrowed + " · " + self.order : self.narrowed;
+                }
             }
         }
     }
     Choices {
         x: Theme.page-margin - 20px;
         open: GridData.view-picking;
-        rows: GridData.views;
-        room: GridData.views-height;
+        sheet: GridData.views;
     }
     Choices {
         x: parent.width - Theme.page-margin - self.width;
         open: GridData.picking;
-        rows: GridData.choices;
-        room: GridData.choices-height;
+        sheet: GridData.choices;
     }
 }

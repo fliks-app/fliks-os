@@ -15,7 +15,7 @@ use crate::covers::{Thing, cover};
 use crate::cursor::Cursor;
 use crate::draw::{self, slots, sync};
 use crate::prefs;
-use crate::sheet::{Sheet, row};
+use crate::sheet::{Sheet, Shown, row};
 use crate::shelf::Follow;
 use crate::songs::{Line, SongList, WITH_COVER};
 use crate::{AppWindow, Card, Cover, CoverKind, GridData, Head, Row, RowIcon, RowKind, Screen, Title, View};
@@ -183,8 +183,8 @@ pub struct GridPage {
     cells: Rc<VecModel<Card>>,
     covers: Rc<VecModel<Cover>>,
     songs: SongList,
-    choices: Rc<VecModel<Row>>,
-    names: Rc<VecModel<Row>>,
+    choices: Shown,
+    names: Shown,
 }
 
 /// How many columns of about `wanted` fit the page, and how wide they are.
@@ -237,8 +237,8 @@ impl GridPage {
             cells: Rc::default(),
             covers: Rc::default(),
             songs: SongList::default(),
-            choices: Rc::default(),
-            names: Rc::default(),
+            choices: Shown::default(),
+            names: Shown::default(),
         }
     }
 
@@ -594,14 +594,10 @@ impl GridPage {
         sheet.list(rows, focus, 6, &mut self.offset);
         // Each list keeps its rows while it fades.
         if zone == Zone::View {
-            data.set_views_height(sheet.height());
-            sync(&self.names, sheet.rows);
+            data.set_views(self.names.show(sheet));
         } else {
-            data.set_choices_height(sheet.height());
-            sync(&self.choices, sheet.rows);
+            data.set_choices(self.choices.show(sheet));
         }
-        data.set_views(self.names.clone().into());
-        data.set_choices(self.choices.clone().into());
     }
 
     fn draw_items(&mut self, data: &GridData, cx: &mut Cx, focused: bool) {

@@ -1,17 +1,13 @@
 //! What a titled page with one sheet shows.
 
-use std::rc::Rc;
+use slint::ComponentHandle;
 
-use slint::{ComponentHandle, VecModel};
-
-use crate::draw::sync;
-use crate::sheet::Sheet;
-use crate::{AppWindow, Board, ListData, Note, Row, SheetButton, Title};
+use crate::sheet::{Sheet, Shown};
+use crate::{AppWindow, Board, ListData, Note, Title};
 
 #[derive(Default)]
 pub struct ListView {
-    rows: Rc<VecModel<Row>>,
-    buttons: Rc<VecModel<SheetButton>>,
+    sheet: Shown,
 }
 
 #[derive(Default)]
@@ -50,10 +46,6 @@ impl ListView {
         data.set_empty(head.empty);
         data.set_board(head.board);
         data.set_pin(head.pin.into());
-        sync(&self.rows, sheet.rows);
-        sync(&self.buttons, sheet.buttons);
-        data.set_rows(self.rows.clone().into());
-        data.set_buttons(self.buttons.clone().into());
-        data.set_buttons_y(sheet.buttons_y);
+        data.set_sheet(self.sheet.show(sheet));
     }
 }

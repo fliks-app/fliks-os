@@ -1,4 +1,5 @@
 // The content of a settings pane or list page: rows and buttons at the places Rust gives them.
+import { Scroll } from "scroll.slint";
 import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
 import { Icon, Label, Languages } from "basics.slint";
@@ -6,7 +7,7 @@ import { Button } from "button.slint";
 import { KeyName, RemoteKey } from "remote.slint";
 
 // `plain`: a row of a list that cannot be pressed.
-export enum RowKind { card, item, header, plain, fade-above, fade-below }
+export enum RowKind { card, item, header, plain }
 export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, name, address, gateway, dns, mode, version, film, show, disc, song, playlist, screen, speaker, collection, heart, history, folder }
 export enum Head { none, connection, nearby, remotes, sound, others, server, device, genre, sort, audio-track, subtitles, updates, help, power, episodes, actions, own-server, disks, folders, hardware, software, watched }
 export enum Sub {
@@ -57,19 +58,22 @@ export enum Title {
 export struct Row {
     kind: RowKind, x: length, y: length, w: length,
     icon: RowIcon, title: Title, text: string, head: Head, sub: Sub, detail: string,
-    lock: bool, chevron: bool, check: bool, battery: int, focused: bool, shown: bool,
+    lock: bool, chevron: bool, check: bool, battery: int, focused: bool,
     // On the right: the current value of a choice or stepper row (`value-text` wins), or a switch.
     value: Title, value-text: string, switch: bool, on: bool, stepper: bool,
     // Names the row in place of a title.
     key: RemoteKey,
     // Its hint takes two lines.
     tall: bool,
-    // Where its list starts and ends: nothing of it shows outside. `to` is 0 for a row of no list.
-    from: length, to: length,
 }
 
 export enum Btn { none, connect, forget, rename, cancel, other-network, advanced, sign-out, done, search-again, continue, apply, reset-buttons, undo, yes, no, disconnect-tv, add-network }
 export struct SheetButton { label: Btn, focused: bool }
+/// The rows that stay in place, the `list` that scrolls under them, then the buttons.
+export struct SheetView {
+    rows: [Row], list: [Row], top: length, height: length, offset: length, extent: length,
+    buttons: [SheetButton], buttons-y: length,
+}
 
 // Static titles of rows and pages; `text` wins when it holds a name.
 export global TitleText {
@@ -544,46 +548,38 @@ export component RowView inherits Rectangle {
     }
 }
 
+component PlacedRow inherits RowView {
+    x: self.data.x;
+    y: self.data.y;
+    width: self.data.w;
+    height: self.data.kind == RowKind.header ? 36px : self.data.tall ? 136px : 104px;
+    animate y { duration: Motion.base; easing: Motion.enter; }
+}
+
 export component Sheet inherits Rectangle {
-    in property <[Row]> rows;
-    in property <[SheetButton]> buttons;
-    in property <length> buttons-y;
+    in property <SheetView> view;
     /// What is behind the rows: they fade into it.
     in property <color> ground: Theme.bg;
-    for row in root.rows: line := Rectangle {
-        private property <length> top: row.y;
-        private property <bool> fades: row.kind == RowKind.fade-above || row.kind == RowKind.fade-below;
-        private property <length> body: row.kind == RowKind.header ? 36px : self.fades ? 64px : row.tall ? 136px : 104px;
-        // From where the row is now: a fast scroll does not outrun them.
-        private property <length> above: row.to > 0 ? clamp(row.from - self.top, 0px, self.body) : 0px;
-        private property <length> below: row.to > 0 ? clamp(self.top + self.body - row.to, 0px, self.body) : 0px;
-        x: row.x;
-        y: self.top + self.above;
-        width: row.w;
-        height: max(0px, self.body - self.above - self.below);
-        clip: self.above + self.below > 0;
-        opacity: row.shown ? 1 : 0;
-        visible: self.opacity > 0 && self.height > 0;
-        animate top, opacity { duration: Motion.base; easing: Motion.enter; }
-        if !line.fades: RowView {
-            x: 0;
-            y: -line.above;
-            width: line.width;
-            height: line.body;
-            data: row;
-        }
-        if line.fades: Rectangle {
-            background: row.kind == RowKind.fade-above ? @linear-gradient(0deg, root.ground.transparentize(1) 0%, root.ground 100%)
-                : @linear-gradient(180deg, root.ground.transparentize(1) 0%, root.ground 100%);
-        }
+    for row in root.view.rows: PlacedRow { data: row; }
+    Scroll {
+        x: 0;
+        y: root.view.top;
+        width: root.width;
+        height: root.view.height;
+        offset: root.view.offset;
+        extent: root.view.extent;
+        fade: 64px;
+        ground: root.ground;
+        animate y { duration: Motion.base; easing: Motion.enter; }
+        for row in root.view.list: PlacedRow { data: row; }
     }
     HorizontalLayout {
         x: 0;
-        y: root.buttons-y;
+        y: root.view.buttons-y;
         width: self.preferred-width;
         height: 76px;
         spacing: 20px;
-        for button in root.buttons: Button {
+        for button in root.view.buttons: Button {
             focused: button.focused;
             text: button.label == Btn.connect ? @tr("Connect")
                 : button.label == Btn.forget ? @tr("Forget")

@@ -1,7 +1,7 @@
 // A titled page holding one sheet: a network or device, the search for one, addressing, the first-start steps.
 import { Theme } from "../theme.slint";
 import { Heading, Label } from "../components/basics.slint";
-import { Sheet, Row, SheetButton, Title, TitleText } from "../components/sheet.slint";
+import { Sheet, SheetView, Title, TitleText } from "../components/sheet.slint";
 import { StatusLine, Note } from "../components/status.slint";
 import { Board, BoardView } from "../components/board.slint";
 import { Setup } from "../components/setup.slint";
@@ -11,9 +11,7 @@ export global ListData {
     in property <Title> title;
     in property <string> name;
     in property <string> subtitle;
-    in property <[Row]> rows;
-    in property <[SheetButton]> buttons;
-    in property <length> buttons-y;
+    in property <SheetView> sheet;
     in property <Note> note;
     in property <bool> waiting;
     // Nothing found: the note is in the middle, the rows under it.
@@ -63,9 +61,7 @@ export component ListPage inherits Rectangle {
         x: ListData.setup ? 924px : ListData.board != Board.none ? Theme.page-margin : 368px;
         y: ListData.setup ? 240px : ListData.empty ? 560px : 250px;
         width: ListData.setup ? 900px : 1184px;
-        rows: ListData.rows;
-        buttons: ListData.buttons;
-        buttons-y: ListData.buttons-y;
+        view: ListData.sheet;
     }
     if ListData.board != Board.none: BoardView { x: 1000px; y: 124px; board: ListData.board; pin: ListData.pin; }
     if ListData.waiting: Spinner { x: ListData.setup ? 924px : (parent.width - self.width) / 2; y: ListData.setup ? 240px : 504px; }
