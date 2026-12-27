@@ -10,6 +10,7 @@ use super::network::{self, Item, Joined, NetworkPane, Snapshot};
 use super::{Cmd, Cx, Page};
 use crate::cursor::Cursor;
 use crate::first_start::Step;
+use crate::prefs::LANGUAGES;
 use crate::sheet::{Sheet, row};
 use crate::{AppWindow, Btn, Note, Row, RowIcon, Screen, Title};
 
@@ -27,7 +28,7 @@ impl Page for LanguagePage {
     }
 
     fn load(&mut self, _cx: &mut Cx) {
-        self.cursor.set(vec!["fr", "en"], Vec::new());
+        self.cursor.set(LANGUAGES.map(|(code, _)| code).into(), Vec::new());
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
@@ -50,10 +51,10 @@ impl Page for LanguagePage {
         if !self.moved {
             self.cursor.focus(if cx.prefs.french() { &"fr" } else { &"en" });
         }
-        let rows = ["Français", "English"].map(|name| Row { icon: RowIcon::Language, text: name.into(), ..row() });
+        let rows = LANGUAGES.map(|(_, name)| Row { icon: RowIcon::Language, text: name.into(), ..row() });
         let mut sheet = Sheet::new(ListView::SETUP);
-        let focus = usize::from(self.cursor.current() == Some(&"en"));
-        sheet.list(rows.into(), Some(focus), 2, &mut 0.0);
+        let focus = LANGUAGES.iter().position(|(code, _)| self.cursor.current() == Some(code));
+        sheet.list(rows.into(), focus, 2, &mut 0.0);
         self.view.draw(window, Head { title: Title::ChooseLanguage, setup: true, ..Head::default() }, sheet);
     }
 }
