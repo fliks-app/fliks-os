@@ -46,10 +46,11 @@ export component HostPage inherits Rectangle {
         width: setup.side-width;
         height: self.preferred-height;
         spacing: 36px;
+        Label { font-size: Theme.lead; color: Theme.mu; text: @tr("What it takes:"); }
         Todo { icon: @image-url("../icons/disc.svg"); text: @tr("A disk with your films"); hint: @tr("USB or NAS"); }
         Todo { icon: @image-url("../icons/network.svg"); text: @tr("An Internet connection"); hint: @tr("The download takes a few minutes"); }
         Todo { icon: @image-url("../icons/user.svg"); text: @tr("A phone or a computer"); hint: @tr("To create your account"); }
-        Todo { icon: @image-url("../icons/power.svg"); text: @tr("Keep the box plugged in"); hint: @tr("The server keeps running while it sleeps"); }
+        Todo { icon: @image-url("../icons/power.svg"); text: @tr("Keep the box plugged in"); hint: @tr("The server has to keep running, even while the TV sleeps"); }
         Rectangle { height: 12px; }
         HorizontalLayout {
             alignment: start;

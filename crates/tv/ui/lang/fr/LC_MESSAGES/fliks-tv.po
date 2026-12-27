@@ -1097,8 +1097,8 @@ msgstr "Réinitialiser la box ?"
 msgid "Storage damaged"
 msgstr "Stockage abîmé"
 
-msgid "Erases the account, Wi-Fi and remote"
-msgstr "Efface le compte, le Wi-Fi et la télécommande"
+msgid "All the accounts and settings of the box will be erased"
+msgstr "Tous les comptes et réglages de la box seront effacés"
 
 msgid "Erase"
 msgstr "Effacer"
@@ -2086,10 +2086,13 @@ msgid "To create your account"
 msgstr "Pour créer votre compte"
 
 msgid "Keep the box plugged in"
-msgstr "Laissez la box branchée"
+msgstr "Laisser la box branchée"
 
-msgid "The server keeps running while it sleeps"
-msgstr "Le serveur continue de fonctionner en veille"
+msgid "The server has to keep running, even while the TV sleeps"
+msgstr "Le serveur doit continuer de fonctionner même si la TV est en veille"
+
+msgid "What it takes:"
+msgstr "Nécessite :"
 
 msgid "Install"
 msgstr "Installer"
