@@ -1,5 +1,5 @@
 #!/bin/sh
-# Points a channel of os.fliks.media at a published release: pointer.sh beta|stable vX.Y.Z
+# Points a channel of fliksos-ota-manifest.fliks.media at a published release: pointer.sh beta|stable vX.Y.Z
 # server-vX.Y.Z is the box's own server, with its channels beside those of the system.
 # The site is the gh-pages branch; only the manifest and its signature move.
 set -eu
@@ -42,7 +42,7 @@ fi
 mkdir -p "$site/v1/$model/$channel"
 cp "$t/$model.manifest" "$site/v1/$model/$channel/manifest"
 cp "$t/$model.manifest.sig" "$site/v1/$model/$channel/manifest.sig"
-echo os.fliks.media > "$site/CNAME"
+echo fliksos-ota-manifest.fliks.media > "$site/CNAME"
 touch "$site/.nojekyll"
 git -C "$site" add -A
 git -C "$site" diff --cached --quiet && { echo "$channel is already at $tag"; exit 0; }

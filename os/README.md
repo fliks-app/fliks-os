@@ -359,7 +359,7 @@ The owner creates these in the repository's settings before the signing key goes
 
 Then the secrets `UPDATE_SIGNING_KEY` and `UPDATE_SIGNING_KEY_PASS` in `release`, the public keys
 as `os/keys/update.pub` and `os/keys/update-spare.pub`, and GitHub Pages on the `gh-pages` branch
-for `os.fliks.media`. The spare key never goes to GitHub.
+for `fliksos-ota-manifest.fliks.media`. The spare key never goes to GitHub.
 
 ## Tests
 
