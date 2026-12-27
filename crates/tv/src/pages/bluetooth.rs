@@ -52,8 +52,18 @@ impl BluetoothPane {
         self.state = Some(state);
         self.learnable = !inputs.is_empty();
         let devices = self.paired().iter().map(|d| Item::Device(d.address.clone())).collect();
-        let buttons = if self.learnable { vec![Item::Add, Item::Learn] } else { vec![Item::Add] };
+        let buttons = self.buttons().into_iter().map(|b| b.0).collect();
         self.cursor.set(devices, buttons);
+    }
+
+    /// No Bluetooth here: nothing to add, but a remote may still have buttons to set.
+    pub fn missing(&self) -> bool {
+        self.state.as_ref().is_some_and(bt::missing)
+    }
+
+    fn buttons(&self) -> Vec<(Item, Btn)> {
+        let add = (!self.missing()).then_some((Item::Add, Btn::AddDevice));
+        add.into_iter().chain(self.learnable.then_some((Item::Learn, Btn::Learn))).collect()
     }
 
     pub fn waiting(&self) -> bool {
@@ -105,22 +115,47 @@ impl BluetoothPane {
         }
         let empty = rows.is_empty();
         sheet.list(rows, focus, 6, &mut self.offset);
-        sheet.gap();
-        let labels: &[Btn] = if self.learnable { &[Btn::AddDevice, Btn::Learn] } else { &[Btn::AddDevice] };
-        sheet.buttons(
-            labels,
-            match current {
-                Some(Item::Add) => Some(Btn::AddDevice),
-                Some(Item::Learn) => Some(Btn::Learn),
-                _ => None,
-            },
-        );
+        if !empty {
+            sheet.gap();
+        }
+        let buttons = self.buttons();
+        let labels: Vec<Btn> = buttons.iter().map(|b| b.1).collect();
+        sheet.buttons(&labels, buttons.iter().find(|b| current == Some(&b.0)).map(|b| b.1));
         match &self.state {
+            _ if self.missing() => Note::None,
             Some(Err(e)) => notes::bluetooth(e),
-            Some(Ok(s)) if s.powered.is_none() => Note::BluetoothMissing,
             _ if self.note != Note::None => self.note,
             Some(Ok(_)) if empty => Note::NoDevice,
             _ => Note::None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fliks_system::remotes::DeviceId;
+
+    use super::*;
+
+    #[test]
+    fn without_bluetooth_only_the_buttons_are_left_to_set() {
+        let remote = input::Device {
+            node: Default::default(),
+            name: "TV".into(),
+            id: DeviceId { vendor: 1, product: 1 },
+            address: String::new(),
+            cec: true,
+            navigates: true,
+            headset: false,
+            gamepad: false,
+        };
+        let mut pane = BluetoothPane::default();
+        for state in [Err(bt::Error::Unavailable), Ok(bt::State { powered: None, discovering: false, devices: vec![] })] {
+            pane.update(state, vec![remote.clone()]);
+            assert!(pane.cursor.current() == Some(&Item::Learn));
+            let mut sheet = Sheet::new(728.0);
+            assert!(pane.draw(&mut sheet, true) == Note::None);
+            assert_eq!(sheet.buttons.iter().map(|b| b.label).collect::<Vec<_>>(), [Btn::Learn]);
         }
     }
 }

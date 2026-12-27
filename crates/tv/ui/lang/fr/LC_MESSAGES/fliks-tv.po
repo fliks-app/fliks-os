@@ -805,9 +805,6 @@ msgstr "Audiodescription"
 msgid "For text placed at the top"
 msgstr "Pour le texte placé en haut"
 
-msgid "For films that have one"
-msgstr "Pour les films qui en ont une"
-
 msgid "Original version"
 msgstr "Version originale"
 
@@ -1130,9 +1127,6 @@ msgstr "Rien à afficher"
 msgid "No connection. Choose your network"
 msgstr "Pas de connexion. Choisissez votre réseau"
 
-msgid "Choose Wi-Fi"
-msgstr "Choisir le Wi-Fi"
-
 msgid "Or press OK on the TV’s remote"
 msgstr "Ou appuyez sur OK sur la télécommande de la TV"
 
@@ -1180,9 +1174,6 @@ msgstr "Nom de la box"
 
 msgid "This box"
 msgstr "Cette box"
-
-msgid "Answering"
-msgstr "Répond"
 
 msgid "Not answering"
 msgstr "Ne répond pas"
@@ -1289,12 +1280,6 @@ msgstr "Passer en {}, plus léger"
 msgid "Back: close"
 msgstr "Retour : fermer"
 
-msgid "Subtitles when going back"
-msgstr "Sous-titres en revenant en arrière"
-
-msgid "Even when off, shown after going back up to 30 s"
-msgstr "Même désactivés, ils s’affichent après un retour de 30 s au plus"
-
 msgid "Hide spoilers"
 msgstr "Masquer les spoilers"
 
@@ -1379,9 +1364,6 @@ msgstr "Versions moins éprouvées, avec parfois des défauts"
 
 msgid "Listen on"
 msgstr "Écouter sur"
-
-msgid "Lower it if playback often stops"
-msgstr "À baisser si la lecture se coupe souvent"
 
 msgid "Manual"
 msgstr "Manuelle"
@@ -2057,3 +2039,12 @@ msgstr "Autre réseau…"
 
 msgid "Or plug in a network cable"
 msgstr "Ou branchez un câble réseau"
+
+msgid "Plug in a network cable"
+msgstr "Branchez un câble réseau"
+
+msgid "Remotes"
+msgstr "Télécommandes"
+
+msgid "A voice describes what is on screen, for blind viewers"
+msgstr "Une voix décrit les images, pour les malvoyants"

@@ -36,12 +36,10 @@ pub(crate) fn raised(margin: u32, way: i32, max: u32) -> u32 {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Item {
-    Quality,
     Audio,
     Described,
     Mode,
     Language,
-    Replay,
     Hearing,
     Size,
     Color,
@@ -56,13 +54,11 @@ enum Item {
     Spoilers,
 }
 
-const ITEMS: [Item; 18] = [
-    Item::Quality,
+const ITEMS: [Item; 16] = [
     Item::Audio,
     Item::Described,
     Item::Mode,
     Item::Language,
-    Item::Replay,
     Item::Hearing,
     Item::Size,
     Item::Color,
@@ -96,7 +92,6 @@ impl Default for Playback {
 
 fn switched(item: Item, settings: &mut Settings) -> Option<(Title, &mut bool)> {
     match item {
-        Item::Replay => Some((Title::ReplaySubtitles, &mut settings.replay_subtitles)),
         Item::NextEpisode => Some((Title::NextEpisode, &mut settings.next_episode)),
         Item::SkipIntro => Some((Title::SkipIntro, &mut settings.skip_intro)),
         Item::SkipCredits => Some((Title::SkipCredits, &mut settings.skip_credits)),
@@ -142,29 +137,8 @@ fn subtitle_languages(current: Option<&str>) -> Vec<Row> {
     rows
 }
 
-/// Automatic, three heights the server maps to what a film has, and the kept one when it is another.
-fn qualities(kept: Option<&str>) -> Vec<Option<&str>> {
-    let mut all = vec![None, Some("1080p"), Some("720p"), Some("480p")];
-    if !all.contains(&kept) {
-        all.push(kept);
-    }
-    all
-}
-
-/// `eco-720p-hdr` is named like the player does: its height, then "Slow connection".
-fn quality_row(id: Option<&str>) -> Row {
-    let Some(id) = id else { return Row { title: Title::Automatic, ..row() } };
-    let id = id.strip_suffix("-hdr").unwrap_or(id);
-    let (title, height) = id.strip_prefix("eco-").map_or((Title::None, id), |height| (Title::QualityEco, height));
-    Row { title, text: height.into(), ..row() }
-}
-
-fn options(item: Item, tracks: &Prefs, style: &SubtitleStyle, quality: Option<&str>) -> (Title, Vec<Row>) {
+fn options(item: Item, tracks: &Prefs, style: &SubtitleStyle) -> (Title, Vec<Row>) {
     match item {
-        Item::Quality => {
-            let rows = qualities(quality).into_iter().map(|q| Row { check: q == quality, ..quality_row(q) });
-            (Title::Quality, rows.collect())
-        }
         Item::Audio => (Title::AudioLanguage, audio_languages(&tracks.audio)),
         Item::Mode => {
             let current = SUBTITLE_MODES.iter().position(|m| m.0 == tracks.subtitle_mode).unwrap_or(0);
@@ -264,7 +238,7 @@ impl Pane for Playback {
             }
             Key::Ok if !matches!(item, Item::Height | Item::Top) => {
                 let (tracks, playback) = (cx.prefs.tracks(&prefs::account(&cx.client)), &cx.prefs.settings.playback);
-                let (title, rows) = options(item, &tracks, &playback.subtitles, playback.quality.as_deref());
+                let (title, rows) = options(item, &tracks, &playback.subtitles);
                 self.open = item;
                 cx.cmds.push(Cmd::Open(Box::new(ChoicePage::new(title, rows))));
                 true
@@ -305,7 +279,6 @@ impl Pane for Playback {
             if let Some((title, &mut on)) = switched(item, &mut settings) {
                 // With no idle delay the box stays on, and only the playback stops.
                 let sub = match item {
-                    Item::Replay => Sub::Replay,
                     Item::StillWatching if cx.prefs.settings.power.sleep_idle > 0 => Sub::AsksThenSleeps,
                     Item::StillWatching => Sub::AsksThenStops,
                     _ => Sub::None,
@@ -313,7 +286,7 @@ impl Pane for Playback {
                 rows.push(Row { title, switch: true, on, sub, ..row() });
                 continue;
             }
-            let (title, choices) = options(item, &tracks, &style, settings.quality.as_deref());
+            let (title, choices) = options(item, &tracks, &style);
             rows.push(match item {
                 Item::Height => Row { title, stepper: true, value_text: format!("{} %", style.margin).into(), ..row() },
                 Item::Top => Row { title, stepper: true, value_text: format!("{} %", style.top).into(), ..row() },
@@ -328,11 +301,6 @@ impl Pane for Playback {
         let account = prefs::account(&cx.client);
         let shown = cx.prefs.tracks(&account);
         let playback = &mut cx.prefs.settings.playback;
-        if self.open == Item::Quality {
-            let kept = qualities(playback.quality.as_deref()).get(index).copied().flatten().map(str::to_owned);
-            playback.quality = kept;
-            return cx.save_prefs();
-        }
         pick(self.open, index, playback.languages.entry(account).or_insert(shown), &mut playback.subtitles);
         cx.save_prefs();
     }
@@ -345,15 +313,15 @@ mod tests {
     #[test]
     fn what_is_picked_is_what_stays_checked() {
         let (mut tracks, mut style) = (Prefs::default(), SubtitleStyle::default());
-        for item in ITEMS.into_iter().skip(1).take_while(|&i| i != Item::Height) {
-            let count = options(item, &tracks, &style, None).1.len();
+        for item in ITEMS.into_iter().take_while(|&i| i != Item::Height) {
+            let count = options(item, &tracks, &style).1.len();
             for index in 0..count {
                 // "Not chosen" leaves the list once a language is.
-                if index >= options(item, &tracks, &style, None).1.len() {
+                if index >= options(item, &tracks, &style).1.len() {
                     continue;
                 }
                 pick(item, index, &mut tracks, &mut style);
-                let checked = options(item, &tracks, &style, None).1.iter().position(|o| o.check);
+                let checked = options(item, &tracks, &style).1.iter().position(|o| o.check);
                 assert_eq!(checked, Some(index), "item {} index {index}", item as usize);
             }
         }
@@ -363,7 +331,7 @@ mod tests {
     fn what_an_older_choice_kept_is_shown_and_left_alone() {
         let kept = |audio| Prefs { audio, ..Prefs::default() };
         let shown = |tracks: &Prefs| {
-            let rows = options(Item::Audio, tracks, &SubtitleStyle::default(), None).1;
+            let rows = options(Item::Audio, tracks, &SubtitleStyle::default()).1;
             (rows.iter().position(|r| r.check), rows.len())
         };
         let mut first = kept(AudioMode::First);
@@ -372,17 +340,5 @@ mod tests {
         pick(Item::Audio, rows - 1, &mut first, &mut SubtitleStyle::default());
         assert_eq!(first.audio, AudioMode::First);
         assert_eq!(shown(&kept(AudioMode::Language(String::new()))).0, Some(1), "the original version");
-    }
-
-    #[test]
-    fn the_kept_quality_is_shown_and_can_be_left() {
-        let checked = |kept| {
-            let rows = options(Item::Quality, &Prefs::default(), &SubtitleStyle::default(), kept).1;
-            (rows.iter().position(|r| r.check), rows.len())
-        };
-        assert_eq!((checked(None), checked(Some("720p")), checked(Some("eco-720p"))), ((Some(0), 4), (Some(2), 4), (Some(4), 5)));
-        assert_eq!(qualities(Some("720p"))[0], None);
-        let eco = quality_row(Some("eco-720p-hdr"));
-        assert!(eco.title == Title::QualityEco && eco.text == "720p");
     }
 }

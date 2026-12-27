@@ -132,6 +132,8 @@ impl Page for SettingsPage {
     fn load(&mut self, cx: &mut Cx) {
         cx.after(&self.timer, TimerMode::Repeated, Duration::from_secs(1), Self::refresh);
         self.refresh(cx);
+        // Its name in the list depends on what it finds.
+        self.panes[BLUETOOTH].refresh(1, cx);
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
@@ -182,6 +184,7 @@ impl Page for SettingsPage {
         let note = pane.draw(&mut sheet, focused, cx);
         let waiting = pane.waiting();
         let data = window.global::<SettingsData>();
+        data.set_bluetooth(!self.pane::<bluetooth::Bluetooth>().missing());
         sync(&self.sections, (0..self.panes.len()).filter(|&i| self.panes[i].shown()).map(|i| i as i32).collect());
         data.set_sections(self.sections.clone().into());
         data.set_section(self.section as i32);

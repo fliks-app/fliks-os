@@ -22,6 +22,12 @@ pub enum Item {
     Continue,
 }
 
+impl Item {
+    fn needs_wifi(&self) -> bool {
+        matches!(self, Self::Network(_) | Self::Other | Self::Save)
+    }
+}
+
 pub type Joined = (Link, Option<Vec<u8>>);
 
 pub struct Snapshot {
@@ -30,6 +36,11 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// False on a machine without a Wi-Fi card; an unread state does not say so.
+    fn wifi(&self) -> bool {
+        self.state.as_ref().map_or(true, |s| s.wifi.is_some())
+    }
+
     pub fn online(&self) -> bool {
         self.state.as_ref().is_ok_and(|s| s.active.is_some())
     }
@@ -56,8 +67,6 @@ pub struct NetworkPane {
     note: Note,
     /// A sign-in page was found on the network joined. A note only: it may be a false alarm.
     pub sign_in_page: bool,
-    /// Whether the Fliks server answers, once known.
-    pub server: Option<bool>,
     /// The person pressed a key: the focus is where they put it.
     moved: bool,
 }
@@ -82,10 +91,11 @@ fn signal(strength: u8) -> (RowIcon, Sub) {
 
 impl NetworkPane {
     pub fn update(&mut self, snapshot: Snapshot, buttons: &[Item]) {
+        let buttons = buttons.iter().filter(|b| snapshot.wifi() || !b.needs_wifi()).cloned().collect();
         // The first networks take the focus from the button that was alone on the page.
         let arrived = self.nearby.is_empty() && !self.moved;
         self.nearby = merge(&self.nearby, snapshot.nearby.clone());
-        self.cursor.set(self.nearby.iter().map(|n| Item::Network(n.ssid.clone())).collect(), buttons.to_vec());
+        self.cursor.set(self.nearby.iter().map(|n| Item::Network(n.ssid.clone())).collect(), buttons);
         if arrived && let Some(first) = self.nearby.first() {
             self.cursor.focus(&Item::Network(first.ssid.clone()));
         }
@@ -95,6 +105,11 @@ impl NetworkPane {
     /// Nothing to show yet.
     pub fn waiting(&self) -> bool {
         self.snapshot.is_none()
+    }
+
+    /// Whether to speak of Wi-Fi: not before the first look, nor without a card.
+    pub fn wifi(&self) -> bool {
+        self.snapshot.as_ref().is_some_and(Snapshot::wifi)
     }
 
     pub fn online(&self) -> Option<bool> {
@@ -135,13 +150,14 @@ impl NetworkPane {
     fn cards(&self, sheet: &mut Sheet) {
         let Some(Ok(state)) = self.snapshot.as_ref().map(|s| s.state.as_ref()) else { return };
         sheet.header(Head::Connection);
-        let wifi = state.wifi.as_ref();
-        let connected = wifi.and_then(|w| w.connected.as_ref());
-        let (icon, sub) = connected.map_or((RowIcon::Wifi, Sub::NotConnected), |c| signal(c.signal));
-        let name = connected.map(|c| String::from_utf8_lossy(&c.ssid).into_owned()).unwrap_or_default();
-        let detail = wifi.and_then(|w| w.ip.addresses.first()).map(|a| a.0.to_string()).unwrap_or_default();
-        let title = if connected.is_some() { Title::None } else { Title::Wifi };
-        sheet.card(Row { icon, title, sub, text: name.into(), detail: detail.into(), check: connected.is_some(), ..row() }, Some(0));
+        if let Some(wifi) = &state.wifi {
+            let connected = wifi.connected.as_ref();
+            let (icon, sub) = connected.map_or((RowIcon::Wifi, Sub::NotConnected), |c| signal(c.signal));
+            let name = connected.map(|c| String::from_utf8_lossy(&c.ssid).into_owned()).unwrap_or_default();
+            let detail = wifi.ip.addresses.first().map(|a| a.0.to_string()).unwrap_or_default();
+            let title = if connected.is_some() { Title::None } else { Title::Wifi };
+            sheet.card(Row { icon, title, sub, text: name.into(), detail: detail.into(), check: connected.is_some(), ..row() }, None);
+        }
         let cable = state.ethernet.as_ref();
         let sub = match cable {
             Some(e) if e.connected => Sub::Connected,
@@ -150,11 +166,7 @@ impl NetworkPane {
         };
         let detail = cable.and_then(|e| e.ip.addresses.first()).map(|a| a.0.to_string()).unwrap_or_default();
         let card = Row { icon: RowIcon::Ethernet, title: Title::Wired, sub, detail: detail.into(), ..row() };
-        sheet.card(Row { check: sub == Sub::Connected, ..card }, Some(1));
-        if let Some(server) = self.server {
-            let sub = if server { Sub::Reachable } else { Sub::Unreachable };
-            sheet.card(Row { icon: RowIcon::Server, title: Title::Server, sub, check: server, ..row() }, None);
-        }
+        sheet.card(Row { check: sub == Sub::Connected, ..card }, None);
         sheet.gap();
     }
 
@@ -163,6 +175,19 @@ impl NetworkPane {
         if cards {
             self.cards(sheet);
         }
+        if self.wifi() {
+            self.networks(sheet, focused, rows);
+        }
+        match self.snapshot.as_ref().map(|s| s.state.as_ref()) {
+            None => Note::Searching,
+            Some(Err(e)) => notes::network(e),
+            Some(Ok(s)) if s.wifi.as_ref().is_some_and(|w| !w.enabled) => Note::WifiOff,
+            Some(Ok(_)) if self.sign_in_page => Note::SignInPage,
+            Some(Ok(_)) => self.note,
+        }
+    }
+
+    fn networks(&mut self, sheet: &mut Sheet, focused: bool, rows: usize) {
         sheet.header(Head::Nearby);
         let current = self.cursor.current().filter(|_| focused);
         let list = self.nearby.iter().map(|n| Row {
@@ -182,18 +207,11 @@ impl NetworkPane {
         });
         let focus = self.nearby.iter().position(|n| current == Some(&Item::Network(n.ssid.clone())));
         sheet.list(list.collect(), focus, rows, &mut self.offset);
-        match self.snapshot.as_ref().map(|s| s.state.as_ref()) {
-            None => Note::Searching,
-            Some(Err(e)) => notes::network(e),
-            Some(Ok(s)) if s.wifi.is_none() => Note::Unavailable,
-            Some(Ok(s)) if s.wifi.as_ref().is_some_and(|w| !w.enabled) => Note::WifiOff,
-            Some(Ok(_)) if self.sign_in_page => Note::SignInPage,
-            Some(Ok(_)) => self.note,
-        }
     }
 
     /// The buttons under the list.
     pub fn buttons(&self, sheet: &mut Sheet, buttons: &[(Item, Btn)], focused: bool) {
+        let buttons: Vec<_> = buttons.iter().filter(|b| self.wifi() || !b.0.needs_wifi()).collect();
         let labels: Vec<Btn> = buttons.iter().map(|b| b.1).collect();
         let focus = buttons.iter().find(|b| focused && self.cursor.current() == Some(&b.0)).map(|b| b.1);
         sheet.buttons(&labels, focus);
@@ -229,6 +247,20 @@ mod tests {
         };
         assert!(found(false) == Some(Item::Network(b"a".to_vec())));
         assert!(found(true) == Some(Item::Other));
+    }
+
+    #[test]
+    fn without_a_card_nothing_speaks_of_wifi() {
+        let mut pane = NetworkPane::default();
+        let cable = net::Ethernet { plugged: true, connected: true, ip: net::Ip::default() };
+        let state = net::State { ethernet: Some(cable), wifi: None, active: Some(Link::Ethernet) };
+        pane.update(Snapshot { state: Ok(state), nearby: vec![] }, &[Item::Other, Item::Save, Item::Advanced]);
+        assert!(pane.cursor.current() == Some(&Item::Advanced) && !pane.cursor.press(Key::Right));
+        let mut sheet = Sheet::new(1184.0);
+        assert!(pane.draw(&mut sheet, true, true, 3) == Note::None);
+        assert_eq!(sheet.rows.iter().map(|r| r.title).collect::<Vec<_>>(), [Title::None, Title::Wired], "the header, the cable");
+        pane.buttons(&mut sheet, &[(Item::Other, Btn::OtherNetwork), (Item::Advanced, Btn::Advanced)], true);
+        assert_eq!(sheet.buttons.iter().map(|b| b.label).collect::<Vec<_>>(), [Btn::Advanced]);
     }
 
     #[test]

@@ -460,11 +460,6 @@ impl Client {
         Some((old, new))
     }
 
-    /// Whether the stored server answers now.
-    pub fn reachable(&self) -> bool {
-        self.server().is_some_and(|server| self.probe(&server).is_ok())
-    }
-
     // ---- accounts ----
 
     /// Everyone signed in on this device, by name.

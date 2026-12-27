@@ -8,10 +8,10 @@ import { KeyName, RemoteKey } from "remote.slint";
 // `plain`: a row of a list that cannot be pressed.
 export enum RowKind { card, item, header, plain }
 export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, language, name, address, gateway, dns, mode, version, film, show, disc, song, playlist, screen, speaker, collection, heart, history, folder }
-export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, output, audio-track, subtitles, tv, time, updates, help, episodes, actions, own-server, disks, folders }
+export enum Head { none, connection, nearby, remotes, sound, others, language, server, device, genre, sort, audio-track, subtitles, tv, time, updates, help, episodes, actions, own-server, disks, folders }
 export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
-    reachable, unreachable, auto, fixed, going-back, replay, hides-spoilers, set-on, asks-then-sleeps, asks-then-stops,
+    unreachable, auto, fixed, going-back, hides-spoilers, set-on, asks-then-sleeps, asks-then-stops,
     ready, starting, updating, free, unreadable, denied, nas, computer, already-added, no-folder,
     encrypted, damaged, bad-format, folder-gone, other-device, for-password, out-of-range,
     fastest, other-machine, from-disks,
@@ -26,22 +26,22 @@ export enum Title {
     library, seasons, first-season, all-seasons,
     problem, problem-picture, problem-sound, problem-subtitles, problem-playback, problem-other,
     // the box's own server
-    choose, with-phone, with-remote, choose-network, add-tv-apps, accept-on-tv, pick-tv-apps, later,
+    choose, with-phone, with-remote, choose-network, plug-cable, add-tv-apps, accept-on-tv, pick-tv-apps, later,
     place, place-existing, place-here, host-unavailable, host-box-old, host-no-internet, host-not-starting,
     web-page, disk, disk-writable, disk-eject, network-folder, share-add, share-type, share-accept, share-remove, share-host, share-path, share-user, share-password, server-delete, admin-name, server-sees, other-account, ask-password,
     // One block per settings section: add under its own comment.
     // picture
     resolution, automatic, match-rate, hdr, reduce-motion, contrast, keep-picture, manual,
     // sound
-    tv-screen, speakers, sound-auto, stereo, surround, passthrough, night, voices, level, connect-headset,
+    output, tv-screen, speakers, sound-auto, stereo, surround, passthrough, night, voices, level, connect-headset,
     // playback
-    quality, quality-eco, audio-language, subtitle-mode, subtitle-language, hearing, sub-size, sub-color, sub-background, sub-height,
+    audio-language, subtitle-mode, subtitle-language, hearing, sub-size, sub-color, sub-background, sub-height,
     language-code, audio-default, audio-original, first-track, not-chosen, audio-description,
     never, forced-only, when-needed, always, avoid, either, prefer,
     very-small, small, medium, large, very-large, huge, largest, white, yellow, green, cyan, no-background, translucent, black,
     sub-edge, sub-top, no-edge, drop-shadow, outline, raised,
     next-episode, skip-intro, skip-credits, still-watching,
-    replay-subtitles, hide-spoilers,
+    hide-spoilers,
     // power
     off, screen-saver, sleep-idle, pause-with-tv, wake-tv, home-takes-tv, tv-volume, tv-apps,
     // system
@@ -105,6 +105,7 @@ export global TitleText {
             : title == Title.with-phone ? @tr("With a phone")
             : title == Title.with-remote ? @tr("On this device")
             : title == Title.choose-network ? @tr("Choose your Wi-Fi")
+            : title == Title.plug-cable ? @tr("Plug in a network cable")
             : title == Title.add-tv-apps ? @tr("Add your TV’s apps?")
             : title == Title.accept-on-tv ? @tr("Accept on the TV")
             : title == Title.pick-tv-apps ? @tr("Choose the apps")
@@ -164,6 +165,7 @@ export global TitleText {
             : title == Title.keep-picture ? @tr("Does the picture look right?")
             : title == Title.manual ? @tr("Manual")
             // sound
+            : title == Title.output ? @tr("Listen on")
             : title == Title.tv-screen ? @tr("TV")
             : title == Title.speakers ? @tr("Number of channels")
             : title == Title.sound-auto ? @tr("Automatic")
@@ -175,8 +177,6 @@ export global TitleText {
             : title == Title.connect-headset ? @tr("Connect a headset")
             : title == Title.level ? @tr("Even volume")
             // playback
-            : title == Title.quality ? @tr("Quality")
-            : title == Title.quality-eco ? text + " · " + @tr("Slow connection")
             : title == Title.audio-language ? @tr("Audio language")
             : title == Title.subtitle-language ? @tr("Subtitle language")
             : title == Title.subtitle-mode ? @tr("When to show them")
@@ -222,7 +222,6 @@ export global TitleText {
             : title == Title.skip-intro ? @tr("Skip intros")
             : title == Title.skip-credits ? @tr("Skip end credits")
             : title == Title.still-watching ? @tr("Ask if you are still watching")
-            : title == Title.replay-subtitles ? @tr("Subtitles when going back")
             : title == Title.hide-spoilers ? @tr("Hide spoilers")
             // power
             : title == Title.off ? @tr("Off")
@@ -287,7 +286,6 @@ export global RowHint {
             : title == Title.night ? @tr("Less difference between voices and explosions")
             : title == Title.voices ? @tr("Dialogue stands out more")
             : title == Title.level ? @tr("Less difference from one film to the next")
-            : title == Title.quality ? @tr("Lower it if playback often stops")
             : title == Title.audio-default ? @tr("The one chosen by the film's file")
             : title == Title.audio-original ? @tr("The language it was filmed in, else the first")
             : title == Title.forced-only ? @tr("Only what is spoken in another language")
@@ -295,7 +293,7 @@ export global RowHint {
             : title == Title.hearing ? @tr("They also describe noises and music")
             : title == Title.sub-height ? @tr("Above the bottom of the picture")
             : title == Title.sub-top ? @tr("For text placed at the top")
-            : title == Title.audio-description ? @tr("For films that have one")
+            : title == Title.audio-description ? @tr("A voice describes what is on screen, for blind viewers")
             : title == Title.next-episode ? @tr("It starts after a 10 s countdown")
             : title == Title.skip-intro ? @tr("As soon as they start, when Fliks has found them")
             : title == Title.skip-credits ? @tr("Straight to the next episode, or to the scene after them")
@@ -331,7 +329,6 @@ export component RowView inherits Rectangle {
         : data.sub == Sub.no-password ? @tr("No password")
         : data.sub == Sub.unsupported ? @tr("Not supported")
         : data.sub == Sub.saved ? @tr("Saved")
-        : data.sub == Sub.reachable ? @tr("Answering")
         : data.sub == Sub.unreachable ? @tr("Not answering")
         : data.sub == Sub.auto ? @tr("Automatic")
         : data.sub == Sub.fixed ? @tr("Fixed address")
@@ -356,7 +353,6 @@ export component RowView inherits Rectangle {
         : data.sub == Sub.out-of-range ? @tr("Out of range")
         : data.sub == Sub.for-password ? @tr("To delete, turn off, reset or write on a disk")
         : data.sub == Sub.going-back ? @tr("Going back in {} s", data.text)
-        : data.sub == Sub.replay ? @tr("Even when off, shown after going back up to 30 s")
         : data.sub == Sub.hides-spoilers ? @tr("For films and episodes not watched yet, on all your devices")
         : data.sub == Sub.set-on ? data.text == "" ? @tr("Set on a remote that is off") : @tr("Set on “{}”", data.text)
         : data.sub == Sub.asks-then-sleeps ? @tr("After 3 episodes or 4 h without a button. With no answer, the box turns off later")
@@ -388,7 +384,6 @@ export component RowView inherits Rectangle {
             : data.head == Head.device ? @tr("This box")
             : data.head == Head.genre ? @tr("Genre")
             : data.head == Head.sort ? @tr("Sort by")
-            : data.head == Head.output ? @tr("Listen on")
             : data.head == Head.audio-track ? @tr("Audio")
             : data.head == Head.subtitles ? @tr("Subtitles")
             : data.head == Head.tv ? @tr("TV")

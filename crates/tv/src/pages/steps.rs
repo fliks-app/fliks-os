@@ -179,13 +179,19 @@ impl Page for NetworkStep {
 
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let mut sheet = Sheet::new(ListView::SETUP);
-        let mut note = self.pane.draw(&mut sheet, false, cx.focused, 5);
-        if note == Note::None && self.pane.online() == Some(false) {
+        let (wifi, waiting) = (self.pane.wifi(), self.pane.waiting());
+        // Without a Wi-Fi card, the cable is all there is to show.
+        let mut note = self.pane.draw(&mut sheet, !wifi, cx.focused, 5);
+        if wifi && note == Note::None && self.pane.online() == Some(false) {
             note = Note::Cable;
         }
         self.pane.buttons(&mut sheet, self.buttons(), cx.focused);
-        let waiting = self.pane.waiting();
-        self.view.draw(window, Head { title: Title::ChooseNetwork, note, setup: true, waiting, ..Head::default() }, sheet);
+        let title = match self.pane.online() {
+            _ if wifi => Title::ChooseNetwork,
+            Some(false) => Title::PlugCable,
+            _ => Title::Network,
+        };
+        self.view.draw(window, Head { title, note, setup: true, waiting, ..Head::default() }, sheet);
     }
 }
 

@@ -3,6 +3,8 @@
 use crate::{Btn, Head, Row, RowKind, SheetButton};
 
 const PITCH: f32 = 112.0;
+/// Above a header that follows rows: it belongs to those under it.
+const SECTION: f32 = 28.0;
 
 #[derive(Default)]
 pub struct Sheet {
@@ -50,8 +52,15 @@ impl Sheet {
     /// Focusable rows and their headers, `visible` rows high; `offset` follows the focused one.
     pub fn list(&mut self, rows: Vec<Row>, focus: Option<usize>, visible: usize, offset: &mut f32) {
         let tall = |row: &Row| if row.kind == RowKind::Header { 52.0 } else { PITCH };
-        let tops: Vec<f32> = rows.iter().scan(0.0, |y, row| Some(std::mem::replace(y, *y + tall(row)))).collect();
-        let total: f32 = rows.iter().map(tall).sum();
+        let mut total = 0.0;
+        let mut tops = Vec::with_capacity(rows.len());
+        for row in &rows {
+            if row.kind == RowKind::Header && total > 0.0 {
+                total += SECTION;
+            }
+            tops.push(total);
+            total += tall(row);
+        }
         let height = total.min(visible as f32 * PITCH);
         *offset = offset.min(total - height).max(0.0);
         if let Some(focus) = focus.filter(|&f| f < rows.len()) {
@@ -87,4 +96,19 @@ impl Sheet {
 /// A row without a place yet.
 pub fn row() -> Row {
     Row { battery: -1, ..Row::default() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_section_stands_apart_from_the_one_before() {
+        let header = || Row { kind: RowKind::Header, ..row() };
+        let mut sheet = Sheet::new(100.0);
+        sheet.list(vec![header(), row(), header(), row()], None, 7, &mut 0.0);
+        let tops: Vec<f32> = sheet.rows.iter().map(|r| r.y).collect();
+        assert_eq!(tops, [0.0, 52.0, 52.0 + PITCH + SECTION, 104.0 + PITCH + SECTION]);
+        assert_eq!(sheet.height(), 104.0 + 2.0 * PITCH + SECTION);
+    }
 }
