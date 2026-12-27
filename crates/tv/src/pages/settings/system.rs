@@ -6,12 +6,14 @@ use super::Pane;
 use crate::cursor::Cursor;
 use crate::pages::entry::EntryPage;
 use crate::pages::{AboutPage, ChoicePage, Cmd, Cx, TextPage, choice};
+use crate::prefs::LANGUAGES;
 use crate::sheet::{Sheet, row};
 use crate::{Board, Head, Note, Row, RowIcon, RowKind, Title};
 
 #[derive(Clone, PartialEq)]
 enum Item {
-    Language(&'static str),
+    /// Its place in [`LANGUAGES`].
+    Language(usize),
     Zone,
     Name,
     Fan,
@@ -50,7 +52,8 @@ pub struct System {
 
 fn items(update: &Update, fan: bool) -> Vec<Item> {
     use Item::*;
-    let mut all = vec![Language("fr"), Language("en"), Zone, Name];
+    let mut all: Vec<Item> = (0..LANGUAGES.len()).map(Language).collect();
+    all.extend([Zone, Name]);
     if fan {
         all.push(Fan);
     }
@@ -137,8 +140,8 @@ impl System {
         let plain = |title| Row { title, ..row() };
         match item {
             Item::Language(language) => {
-                let text = if *language == "fr" { "Français" } else { "English" };
-                Row { icon: RowIcon::Language, text: text.into(), check: (*language == "fr") == french, ..row() }
+                let (code, name) = LANGUAGES[*language];
+                Row { icon: RowIcon::Language, text: name.into(), check: (code == "fr") == french, ..row() }
             }
             Item::Zone => Row { title: Title::TimeZone, value_text: cx.prefs.time_zone().replace('_', " ").into(), chevron: true, ..row() },
             Item::Name => Row { icon: RowIcon::Name, title: Title::DeviceName, detail: cx.prefs.name().into(), chevron: true, ..row() },
@@ -181,7 +184,7 @@ impl Pane for System {
         let updates = cx.sys.updates();
         let done = match item {
             Item::Language(language) => {
-                cx.prefs.settings.language = Some(language.into());
+                cx.prefs.settings.language = Some(LANGUAGES[language].0.into());
                 cx.prefs.apply_language();
                 cx.save_prefs();
                 Ok(())
@@ -244,7 +247,7 @@ impl Pane for System {
         let mut focus = None;
         for item in items(&self.update, !self.pins.is_empty()) {
             let head = match item {
-                Item::Language("fr") => Some(Head::Language),
+                Item::Language(0) => Some(Head::Language),
                 Item::Zone => Some(Head::Time),
                 Item::Name => Some(Head::Device),
                 Item::CheckNow => Some(Head::Updates),

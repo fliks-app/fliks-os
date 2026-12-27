@@ -14,6 +14,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// The languages of the interface in the order shown, by their own names.
+pub const LANGUAGES: [(&str, &str); 2] = [("en", "English"), ("fr", "Français")];
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
