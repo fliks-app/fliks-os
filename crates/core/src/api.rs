@@ -690,14 +690,6 @@ impl Client {
         res.body_mut().read_to_vec().map_err(|e| Error::Offline(e.to_string()))
     }
 
-    /// The body unread, from byte `from`: for files too large to hold.
-    pub fn download(&self, path: &str, from: u64, whole: Duration) -> Result<Response<ureq::Body>> {
-        let range = format!("bytes={from}-");
-        let extra = [("Range", range.as_str()), ("Accept-Encoding", "identity")];
-        let extra = if from > 0 { &extra[..] } else { &extra[1..] };
-        self.authed_with(KINDS, self.turn(), "GET", path, None, extra, Some(whole))
-    }
-
     /// `size`: `thumb`, `medium` or `full`. Images need no session.
     pub fn image(&self, path: &str, size: &str) -> Result<Vec<u8>> {
         let path = if path.starts_with("http") {
@@ -733,21 +725,6 @@ impl Client {
     }
 
     fn authed_for(&self, kinds: &str, turn: u64, method: &str, path: &str, body: Option<&Value>) -> Result<Response<ureq::Body>> {
-        self.authed_with(kinds, turn, method, path, body, &[], None)
-    }
-
-    /// `whole` replaces the 20 s bound on an answer with its body.
-    #[allow(clippy::too_many_arguments)]
-    fn authed_with(
-        &self,
-        kinds: &str,
-        turn: u64,
-        method: &str,
-        path: &str,
-        body: Option<&Value>,
-        extra: &[(&str, &str)],
-        whole: Option<Duration>,
-    ) -> Result<Response<ureq::Body>> {
         // Ties a playback to this device, for the apps that drive it.
         let connection = self.target().map(|t| format!("polled:{t}"));
         let mut replayed = false;
@@ -760,8 +737,7 @@ impl Client {
             let bearer = format!("Bearer {token}");
             let mut headers = vec![("Authorization", bearer.as_str()), ("X-Fliks-Kinds", kinds)];
             headers.extend(connection.as_deref().map(|c| ("X-Fliks-Sse-Connection", c)));
-            headers.extend_from_slice(extra);
-            let res = self.send_within(whole, method, &url, &headers, body)?;
+            let res = self.send(method, &url, &headers, body)?;
             if Uri::try_from(url.as_str()).is_ok_and(|asked| asked.host() != res.get_uri().host()) {
                 return Err(Error::NotTheServer);
             }
@@ -780,18 +756,7 @@ impl Client {
     }
 
     fn send(&self, method: &str, url: &str, headers: &[(&str, &str)], body: Option<&Value>) -> Result<Response<ureq::Body>> {
-        self.send_within(None, method, url, headers, body)
-    }
-
-    fn send_within(
-        &self,
-        whole: Option<Duration>,
-        method: &str,
-        url: &str,
-        headers: &[(&str, &str)],
-        body: Option<&Value>,
-    ) -> Result<Response<ureq::Body>> {
-        send_within(&self.agent, whole, method, url, headers, body).inspect_err(|e| {
+        send(&self.agent, method, url, headers, body).inspect_err(|e| {
             if matches!(e, Error::Offline(_)) {
                 self.local.doubt();
             }
@@ -809,17 +774,6 @@ fn log_out(agent: &ureq::Agent, server: String, tokens: Tokens) {
 }
 
 fn send(agent: &ureq::Agent, method: &str, url: &str, headers: &[(&str, &str)], body: Option<&Value>) -> Result<Response<ureq::Body>> {
-    send_within(agent, None, method, url, headers, body)
-}
-
-fn send_within(
-    agent: &ureq::Agent,
-    whole: Option<Duration>,
-    method: &str,
-    url: &str,
-    headers: &[(&str, &str)],
-    body: Option<&Value>,
-) -> Result<Response<ureq::Body>> {
     let mut req = Request::builder().method(method).uri(url).header("X-Fliks-Client", CLIENT);
     for (name, value) in headers {
         req = req.header(*name, *value);
@@ -829,13 +783,7 @@ fn send_within(
             // The likes route takes a body on DELETE.
             agent.run(agent.configure_request(r).allow_non_standard_methods(true).build())
         }),
-        None => req.body(()).map(|r| match whole {
-            Some(whole) => {
-                let config = agent.configure_request(r).timeout_recv_response(Some(Duration::from_secs(20)));
-                agent.run(config.timeout_global(Some(whole)).build())
-            }
-            None => agent.run(r),
-        }),
+        None => req.body(()).map(|r| agent.run(r)),
     };
     sent.map_err(|e| Error::Decode(e.to_string()))?.map_err(|e| Error::Offline(e.to_string()))
 }

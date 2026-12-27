@@ -48,7 +48,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// The updater asks as root: a session refreshed by root would be unreadable to the app.
+/// The updater asks as root: what the network answers is read as the app's user.
 fn probe_as_owner(cfg: &Config) -> ExitCode {
     if rustix::process::geteuid().is_root()
         && let Ok(owner) = std::fs::metadata(Path::new(&cfg.data))
