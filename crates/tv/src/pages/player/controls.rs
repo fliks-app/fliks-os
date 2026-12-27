@@ -10,8 +10,8 @@ const REST: Duration = Duration::from_millis(700);
 /// Presses closer than this are one held key.
 const HELD: Duration = Duration::from_millis(200);
 const COUNTDOWN: f64 = 10.0;
-/// The buttons every title has; `Next episode` (when there is one) and `More` follow.
-const FIXED: usize = 3;
+/// The last button; `Next episode`, when there is one, comes after the first and moves the others.
+const LAST: usize = 3;
 /// Episodes, or hours, that chain without a key before the player asks.
 const EPISODES: u32 = 3;
 const HOURS: Duration = Duration::from_secs(4 * 3600);
@@ -268,11 +268,13 @@ impl Controls {
         }
         match key {
             Key::Ok => match self.button {
-                Some(1) => return self.open(Menu::Audio),
-                Some(2) => return self.open(Menu::Subtitles),
-                Some(FIXED) if cx.next => return Some(Action::Next),
-                Some(b) if b == FIXED + usize::from(cx.next) => return self.open(Menu::More),
-                _ => return Some(Action::Toggle),
+                Some(1) if cx.next => return Some(Action::Next),
+                button => match button.map_or(0, |b| b.saturating_sub(cx.next.into())) {
+                    1 => return self.open(Menu::Audio),
+                    2 => return self.open(Menu::Subtitles),
+                    LAST => return self.open(Menu::More),
+                    _ => return Some(Action::Toggle),
+                },
             },
             Key::PlayPause => {
                 self.cursor = None;
@@ -291,7 +293,7 @@ impl Controls {
                 } else {
                     1
                 };
-                self.button = self.button.map(|b| b.saturating_add_signed(way).min(FIXED + usize::from(cx.next)));
+                self.button = self.button.map(|b| b.saturating_add_signed(way).min(LAST + usize::from(cx.next)));
             }
             Key::Left | Key::Rewind => self.move_cursor(-1.0, at, cx),
             Key::Right | Key::Forward => self.move_cursor(1.0, at, cx),
@@ -447,15 +449,16 @@ mod tests {
         let cx = Context { next: true, ..CX };
         c.countdown.tick(true, true, false, Duration::from_secs(1));
         c.key(Key::Down, start, cx, 0);
-        c.key(Key::Right, start, cx, 0);
-        c.key(Key::Right, start, cx, 0);
+        (0..3).for_each(|_| {
+            c.key(Key::Right, start, cx, 0);
+        });
         assert_eq!(c.key(Key::Ok, start, cx, 0), Some(Action::Open(Menu::Subtitles)));
         c.menu = None;
         (0..9).for_each(|_| {
             c.key(Key::Right, start, cx, 0);
         });
         assert_eq!((c.button, c.key(Key::Ok, start, cx, 0)), (Some(4), Some(Action::Open(Menu::More))));
-        (c.menu, c.button) = (None, Some(3));
+        (c.menu, c.button) = (None, Some(1));
         assert_eq!(c.key(Key::Ok, start, cx, 0), Some(Action::Next));
         (0..9).for_each(|_| {
             c.key(Key::Right, start, CX, 0);
@@ -485,7 +488,7 @@ mod tests {
     #[test]
     fn a_double_press_on_next_episode_goes_one_forward_and_does_not_pause() {
         let (start, next) = (Instant::now(), Context { next: true, ..CX });
-        let mut c = Controls { shown: true, button: Some(FIXED), ..Controls::default() };
+        let mut c = Controls { shown: true, button: Some(1), ..Controls::default() };
         assert_eq!(c.key(Key::Ok, start, next, 0), Some(Action::Next));
         let mut c = Controls::following();
         assert!(!c.shown);

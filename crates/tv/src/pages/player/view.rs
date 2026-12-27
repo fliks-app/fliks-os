@@ -17,8 +17,8 @@ use crate::video::Video;
 use crate::{AppWindow, PlayerChoice, PlayerData, Title};
 
 /// How many rows the panel has room for, and how many with a picture.
-const MENU_ROWS: usize = 9;
-const PICTURE_ROWS: usize = 6;
+const MENU_ROWS: usize = 8;
+const PICTURE_ROWS: usize = 5;
 
 /// The row a list starts at; `first` is where the list before it was left.
 /// The first and last rows shown fade when more follow, so the focus stays between them.

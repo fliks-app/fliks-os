@@ -52,7 +52,7 @@ export global PlayerData {
     in property <[PlayerChoice]> rows;
     in-out property <int> menu-first;
     // How many rows the panel shows at most; the chapters may have pictures.
-    in property <int> menu-visible: 9;
+    in property <int> menu-visible: 8;
     in property <bool> menu-pictures;
     // A gear, or an arrow back, over the list, focused as the row after its last.
     in property <bool> has-settings;
@@ -258,40 +258,39 @@ component Controls inherits Rectangle {
             icon: PlayerData.paused ? @image-url("../icons/play.svg") : @image-url("../icons/pause.svg");
             focused: PlayerData.button == 0;
         }
+        if PlayerData.has-next: Button {
+            has-icon: true;
+            icon: @image-url("../icons/fast-forward.svg");
+            hint: PlayerData.next-season < 0 ? @tr("Next film") : @tr("Next episode");
+            focused: PlayerData.button == 1;
+        }
+        if PlayerData.cursor >= 0: Label { text: @tr("OK: go to {}", Format.time(PlayerData.cursor)); }
+    }
+    // Under the menus they open.
+    ButtonRow {
+        private property <int> first: PlayerData.has-next ? 2 : 1;
+        x: root.width - Theme.page-margin - self.width;
+        y: 932px;
         Button {
             has-icon: true;
             icon: @image-url("../icons/volume-2.svg");
             text: Format.choice(PlayerData.audio);
             text-max: 300px;
-            focused: PlayerData.button == 1;
+            focused: PlayerData.button == parent.first;
         }
         Button {
             has-icon: true;
             icon: @image-url("../icons/captions.svg");
             text: Format.choice(PlayerData.subtitle);
             text-max: 300px;
-            focused: PlayerData.button == 2;
-        }
-        if PlayerData.has-next: Button {
-            has-icon: true;
-            icon: @image-url("../icons/fast-forward.svg");
-            hint: PlayerData.next-season < 0 ? @tr("Next film") : @tr("Next episode");
-            focused: PlayerData.button == 3;
+            focused: PlayerData.button == parent.first + 1;
         }
         Button {
             has-icon: true;
             icon: @image-url("../icons/menu.svg");
             text: @tr("Options");
-            focused: PlayerData.button == (PlayerData.has-next ? 4 : 3);
+            focused: PlayerData.button == parent.first + 2;
         }
-    }
-    if PlayerData.cursor >= 0: Label {
-        x: root.width - 596px;
-        y: 950px;
-        width: 500px;
-        height: 40px;
-        horizontal-alignment: right;
-        text: @tr("OK: go to {}", Format.time(PlayerData.cursor));
     }
 }
 
@@ -480,9 +479,9 @@ export component PlayerPage inherits Rectangle {
     }
     Fading {
         x: root.width - Theme.page-margin - self.width;
-        y: 96px;
+        // Over the progress bar, and as tall as its rows.
+        y: root.foot + 828px - self.height;
         width: 700px;
-        // As tall as its rows, up to the buttons.
         height: 112px + min(PlayerData.rows.length, PlayerData.menu-visible) * (PlayerData.menu-pictures ? 120px : 80px);
         animate height { duration: Motion.base; easing: Motion.enter; }
         rise: Motion.shift;
