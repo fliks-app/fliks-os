@@ -19,6 +19,11 @@ case $step in
 	want "the app's first page is on screen" yes "$([ -e /run/fliks/healthy ] && echo yes || echo no)"
 	journalctl -b --no-pager -o cat -u fliks-app | tail -15
 	want "failed units" "" "$(systemctl list-units --failed --plain --no-legend | awk '{ print $1 }' | tr '\n' ' ')"
+	# Without the rule, then with it: the kernel must hold a unit to both.
+	runs() { systemd-run --wait --quiet "$@" >/dev/null 2>&1 && echo yes || echo no; }
+	want "a unit kept from the box's own address" "yes no" "$(runs ping -c1 -W2 127.0.0.1) $(runs -p IPAddressDeny=localhost ping -c1 -W2 127.0.0.1)"
+	want "a unit kept from the disks" "yes no" "$(runs head -c1 "$(part data)") $(runs -p DevicePolicy=closed head -c1 "$(part data)")"
+	want "BPF for root alone" 2 "$(cat /proc/sys/kernel/unprivileged_bpf_disabled)"
 	echo "=== errors"; journalctl -b -p err --no-pager -o short-monotonic | tail -20
 	echo "=== picture"; sleep 8 # pc.sh takes it
 	dd if="$(part rootA)" of="$(part rootB)" bs=4M 2>/dev/null
