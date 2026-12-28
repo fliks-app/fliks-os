@@ -35,7 +35,7 @@ use controls::{Action, Context, Controls, Menu, Watching, seek_step};
 use freeze::Freeze;
 use preview::Sheet;
 use queue::Aside;
-pub use queue::{Ahead, Queue, Queued};
+pub use queue::{AGAIN, Ahead, Queue, Queued};
 use stalls::Stalls;
 
 /// What to play: a film, or an episode of a series.
@@ -467,9 +467,18 @@ impl Session {
     /// The viewer moves on from a queued title: it leaves the queue.
     pub fn pass(&mut self, next: Target) {
         if next != self.target
-            && let Some((list, row)) = self.row()
+            && let Some(row) = self.row()
         {
-            self.left = Some((list, row));
+            self.left = Some(row);
+        }
+        self.put_by(next);
+    }
+
+    /// Another title over a queued one: it stays in the queue and no longer follows by itself.
+    pub fn put_by(&mut self, next: Target) {
+        if next != self.target
+            && let Some((_, row)) = self.row()
+        {
             self.gone.push(row);
         }
     }
@@ -1413,6 +1422,14 @@ mod tests {
         alone.gone = vec![40];
         assert_eq!(alone.next(), Some(film(9).target), "a row without a file is not offered again");
         assert_eq!(after(&mut alone).next(), None, "a film leaves nothing waiting");
+
+        let mut over = Session::new(5, film(8).target);
+        over.ahead = ahead(&[(40, film(8)), (41, film(9))]);
+        over.put_by(film(3).target);
+        let mut picked = Session::new(6, film(3).target);
+        picked.continues(&over);
+        picked.ahead = over.ahead.clone();
+        assert_eq!((picked.next(), over.left), (Some(film(9).target), None), "picked over: kept, and not chained");
 
         let mut queued_film = Session::new(4, film(8).target);
         queued_film.aside = Some(Aside::Next(Some(item(7, Some(71)))));

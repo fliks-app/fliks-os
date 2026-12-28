@@ -42,6 +42,9 @@ pub enum Aside {
     After(Target),
 }
 
+/// A failed read of the queue or of what follows is asked again after this.
+pub const AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The account's queue as last read, row by row.
 #[derive(Clone)]
 pub struct Ahead {
