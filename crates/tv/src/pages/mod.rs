@@ -743,10 +743,11 @@ fn slowed(delay: Duration, tries: u32) -> Duration {
 impl Cx {
     /// A page's surroundings with no window, no server and the fake box.
     pub fn test() -> Self {
-        let dir = std::env::temp_dir().join(format!("fliks-tv-cx-{}", std::process::id()));
+        let fake = crate::system::Fake::new("", Default::default());
+        let dir = fake.folder().join("app");
         std::fs::create_dir_all(&dir).expect("temp dir");
         let client = Arc::new(Client::open(dir.join("session.json")).expect("session"));
-        let sys: Arc<dyn System> = Arc::new(crate::system::Fake::new("", Default::default()));
+        let sys: Arc<dyn System> = Arc::new(fake);
         Self {
             id: 1,
             images: Images::new(client.clone(), &sys.abilities(), || {}),
