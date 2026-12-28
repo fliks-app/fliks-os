@@ -30,6 +30,7 @@ failures=0
 fail() { echo "FAIL: $*"; failures=$((failures + 1)); }
 # want <what> <expected> <got>
 want() { [ "$2" = "$3" ] || fail "$1: '$3', not '$2'"; }
+as() { su -s /bin/sh fliks -c "$1" 2>&1; }
 active() { for u; do want "$u" active "$(systemctl is-active "$u")"; done; }
 systemctl start --no-block multi-user.target timers.target
 sleep 40
@@ -98,7 +99,6 @@ repart --definitions=/etc/repart.d || fail "systemd-repart cannot start on it"
 want "the card after that start" "$sum" "$(sha256sum /tmp/odd.img)"
 echo "=== root is read-only"; ! touch /usr/x 2>&1 || fail "root is writable"
 echo "=== rights of fliks"
-as() { su -s /bin/sh fliks -c "$1" 2>&1; }
 may() { pkcheck --action-id "$1" --process "$(systemctl show -P MainPID fliks-app)" >/dev/null 2>&1 && echo yes || echo no; }
 for a in network-control settings.modify.system wifi.scan; do want "$a" yes "$(may org.freedesktop.NetworkManager.$a)"; done
 for a in enable-disable-wifi settings.modify.hostname; do want "$a" no "$(may org.freedesktop.NetworkManager.$a)"; done
