@@ -1,7 +1,5 @@
 //! The setup itself: one thread for the phone, the pairing and what the TV shows. It never waits on the server.
 
-use std::fs::File;
-use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -62,8 +60,7 @@ pub struct Flow {
 impl Flow {
     pub fn new(config: Config, events: Sender<Event>, statuses: Sender<Status>, approved: Sender<Approval>) -> Result<Self, Fault> {
         let shared = Arc::<Mutex<Shared>>::default();
-        let state = State { v: protocol::VERSION, check: check_number().ok_or(Fault::Unavailable)?, ..State::default() };
-        let state = State { host: config.host.own().is_some(), ..state };
+        let state = State { v: protocol::VERSION, host: config.host.own().is_some(), ..State::default() };
         let on_air = OnAir::start(config.bus, &config.product, shared.clone(), events.clone()).map_err(|_| Fault::Unavailable)?;
         let mut flow = Self {
             network: config.network,
@@ -158,7 +155,6 @@ impl Flow {
             step,
             error: self.state.error.or(refusing).or(lost),
             name: self.on_air.name.clone(),
-            check: Code(self.state.check.clone()),
             chosen: self.chosen.clone(),
             ethernet: self.state.ethernet,
             wifi: self.state.wifi.clone(),
@@ -317,10 +313,4 @@ fn progress(stage: Stage, error: Option<Fault>) -> [Progress; 3] {
         (Stage::Ready, Some(f @ Fault::CodeExpired)) => [Done, Done, Failed(f)],
         (Stage::Ready, _) => [Waiting, Waiting, Waiting],
     }
-}
-
-fn check_number() -> Option<String> {
-    let mut bytes = [0; 4];
-    File::open("/dev/urandom").ok()?.read_exact(&mut bytes).ok()?;
-    Some(format!("{:04}", u32::from_le_bytes(bytes) % 10_000))
 }

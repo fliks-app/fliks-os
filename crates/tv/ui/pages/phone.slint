@@ -1,4 +1,4 @@
-// The first page, then setup from a phone: how to start, the two codes, the three steps, the end.
+// The first page, then setup from a phone: how to start, the code, the phone's turn, the three steps, the end.
 import { Theme } from "../theme.slint";
 import { Icon, Label } from "../components/basics.slint";
 import { Button } from "../components/button.slint";
@@ -21,7 +21,6 @@ export global PhoneData {
     in property <string> name;
     in property <[string]> digits;
     in property <int> seconds;
-    in property <[string]> check;
     in property <[PhoneLine]> lines;
     in property <string> wifi;
     in property <bool> ethernet;
@@ -62,16 +61,16 @@ export component PhonePage inherits Rectangle {
         title: view == PhoneView.remote ? @tr("Connect a remote")
             : view == PhoneView.waiting ? @tr("Open Fliks on your phone")
             : view == PhoneView.code ? @tr("Bluetooth code")
-            : view == PhoneView.connected ? @tr("Fliks code")
+            : view == PhoneView.connected ? @tr("Setting up from your phone")
             : view == PhoneView.progress ? @tr("Setting up")
             : view == PhoneView.done ? @tr("All set")
             : @tr("Setup stopped");
         text: view == PhoneView.waiting ? @tr("“This device” menu, then “Add a Fliks device”")
             : view == PhoneView.code ? @tr("Enter it in your phone's Bluetooth window")
-            : view == PhoneView.connected ? @tr("Enter it in the Fliks app")
+            : view == PhoneView.connected ? @tr("Continue in the Fliks app")
             : view == PhoneView.progress ? (root.failed ? @tr("Try again on your phone")
                 : PhoneData.error == PhoneFault.phone-lost ? PhoneData.reason(PhoneData.error)
-                : PhoneData.approval ? @tr("Approve in the Fliks app, with this code:")
+                : PhoneData.approval ? @tr("Approve in the Fliks app")
                 : @tr("Keep your phone close"))
             : view == PhoneView.stopped ? PhoneData.reason(PhoneData.error)
             : "";
@@ -100,7 +99,7 @@ export component PhonePage inherits Rectangle {
         Pairing { width: 860px; device: PhoneData.remote-name; note: PhoneData.note; code: PhoneData.passkey; }
     }
     if view == PhoneView.remote: Remote { x: 1920px - 218px - self.width; y: 95px; height: 900px; hot: RemoteKey.home; }
-    if view == PhoneView.waiting: Rectangle {
+    if view == PhoneView.waiting || view == PhoneView.connected: Rectangle {
         Image { x: 994px; y: 240px; width: 760px; height: 532px; source: @image-url("../device.png"); }
         Label { x: setup.side; y: 790px; width: setup.side-width; height: 48px; horizontal-alignment: center; overflow: elide; font-size: Theme.lead; color: Theme.mu; text: PhoneData.name; }
     }
@@ -108,11 +107,7 @@ export component PhonePage inherits Rectangle {
         Digits { x: setup.side; y: setup.top; digits: PhoneData.digits; }
         Label { x: setup.side; y: 440px; height: 40px; color: Theme.mu; text: @tr("Expires in {} s", PhoneData.seconds); }
     }
-    if view == PhoneView.connected: Rectangle {
-        Digits { x: setup.side; y: setup.top; digits: PhoneData.check; }
-        if PhoneData.error != PhoneFault.none: Label { x: setup.side; y: 440px; height: 40px; color: Theme.error; text: PhoneData.reason(PhoneData.error); }
-    }
-    if view == PhoneView.progress && PhoneData.approval: Digits { x: Theme.page-margin; y: 440px; digits: PhoneData.check; }
+    if view == PhoneView.connected && PhoneData.error != PhoneFault.none: Label { x: Theme.page-margin; y: 440px; height: 40px; color: Theme.error; text: PhoneData.reason(PhoneData.error); }
     if view == PhoneView.progress: Rectangle {
         for line[i] in PhoneData.lines: row := Rectangle {
             property <bool> bad: line.fault != PhoneFault.none;

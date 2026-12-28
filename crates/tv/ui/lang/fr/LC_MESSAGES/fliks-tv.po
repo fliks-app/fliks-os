@@ -1898,11 +1898,11 @@ msgstr "Code Bluetooth"
 msgid "Enter it in your phone's Bluetooth window"
 msgstr "À saisir dans la fenêtre Bluetooth du téléphone"
 
-msgid "Fliks code"
-msgstr "Code Fliks"
+msgid "Setting up from your phone"
+msgstr "Configuration en cours sur votre téléphone"
 
-msgid "Enter it in the Fliks app"
-msgstr "À saisir dans l’app Fliks"
+msgid "Continue in the Fliks app"
+msgstr "Continuez dans l’app Fliks"
 
 msgid "Setting up"
 msgstr "Configuration en cours"
@@ -1916,8 +1916,8 @@ msgstr "Configuration interrompue"
 msgid "Try again on your phone"
 msgstr "Réessayez sur votre téléphone"
 
-msgid "Approve in the Fliks app, with this code:"
-msgstr "Acceptez dans l’app Fliks, avec ce code :"
+msgid "Approve in the Fliks app"
+msgstr "Acceptez dans l’app Fliks"
 
 msgid "Keep your phone close"
 msgstr "Gardez votre téléphone à proximité"

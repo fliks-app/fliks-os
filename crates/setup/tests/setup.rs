@@ -47,8 +47,7 @@ fn a_box_is_set_up_from_the_phone() {
     let state = fake.read();
     assert_eq!((&state["step"], &state["id"]), (&json!("ready"), &json!(0)));
     assert_eq!(state["nets"], json!([{"ssid": "home", "signal": 70, "secure": true}, {"ssid": "cafe", "signal": 30, "secure": false}]));
-    let connected = until(&statuses, |s| s.step == Step::Connected);
-    assert_eq!(state["check"].as_str().unwrap(), connected.check.0);
+    until(&statuses, |s| s.step == Step::Connected);
 
     // A wrong password: said on both sides, the box stays where it was.
     fake.outcome(120, 7);
@@ -220,7 +219,6 @@ fn past_five_codes_new_phones_are_refused_and_the_bonded_one_carries_on() {
     }
     let refused = until(&statuses, |s| s.error == Some(Fault::TooManyCodes));
     assert_eq!((&refused.step, fake.pairable()), (&Step::Waiting, false));
-    assert!(!format!("{refused:?}").contains(&refused.check.0));
     fake.write(&setup(1, &fake.server, None));
     until(&statuses, |s| matches!(s.step, Step::Approval(_)));
 }

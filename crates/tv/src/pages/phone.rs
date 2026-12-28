@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use fliks_core::api::{Approval, Client};
 use fliks_core::focus::Key;
-use fliks_setup::{Code, Fault, Progress, Status, Step};
+use fliks_setup::{Fault, Progress, Status, Step};
 use fliks_system::input::Event;
 use slint::{ComponentHandle, Timer, TimerMode, VecModel};
 
@@ -30,9 +30,8 @@ pub type Started = Result<(Receiver<Status>, Option<Receiver<Approval>>), Fault>
 fn sample(which: &str) -> Status {
     use Fault as F;
     use Progress::{Done, Failed, Running, Waiting};
-    let code = |c: &str| Code(c.into());
-    let mut s =
-        Status { name: "Fliks Box 4F2A".into(), check: code("4821"), ethernet: which == "cable", wifi: Some("Maison".into()), ..blank() };
+    let code = |c: &str| fliks_setup::Code(c.into());
+    let mut s = Status { name: "Fliks Box 4F2A".into(), ethernet: which == "cable", wifi: Some("Maison".into()), ..blank() };
     (s.step, s.progress, s.error) = match which {
         "code" => (Step::PairingCode(code("305871"), Instant::now() + Duration::from_secs(30)), s.progress, None),
         "refusing" => (Step::Waiting, s.progress, Some(F::TooManyCodes)),
@@ -59,7 +58,6 @@ fn blank() -> Status {
         step: Step::Waiting,
         error: None,
         name: String::new(),
-        check: Code(String::new()),
         chosen: None,
         ethernet: false,
         wifi: None,
@@ -117,7 +115,6 @@ pub struct PhonePage {
     /// The focused button, when there are two.
     at: usize,
     digits: Rc<VecModel<slint::SharedString>>,
-    check: Rc<VecModel<slint::SharedString>>,
     lines: Rc<VecModel<PhoneLine>>,
     timer: Timer,
     /// When the last screen appeared.
@@ -149,7 +146,6 @@ impl PhonePage {
             status,
             at: 0,
             digits: Rc::default(),
-            check: Rc::default(),
             lines: Rc::default(),
             timer: Timer::default(),
             done: None,
@@ -318,9 +314,7 @@ impl Page for PhonePage {
             }
             _ => "",
         };
-        let boxes = |code: &str| code.chars().map(|d| d.to_string().into()).collect();
-        sync(&self.digits, boxes(code));
-        sync(&self.check, boxes(&status.check.0));
+        sync(&self.digits, code.chars().map(|d| d.to_string().into()).collect());
         let lines = status.progress.iter().map(|p| match *p {
             Progress::Waiting => PhoneLine { running: false, done: false, fault: PhoneFault::None },
             Progress::Running => PhoneLine { running: true, done: false, fault: PhoneFault::None },
@@ -332,7 +326,6 @@ impl Page for PhonePage {
         data.set_digits(self.digits.clone().into());
         data.set_lines(self.lines.clone().into());
         data.set_name(status.name.as_str().into());
-        data.set_check(self.check.clone().into());
         data.set_wifi(status.wifi.as_deref().unwrap_or_default().into());
         data.set_ethernet(status.ethernet);
         data.set_approval(matches!(status.step, Step::Approval(_)));

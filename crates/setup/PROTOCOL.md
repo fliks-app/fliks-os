@@ -1,7 +1,7 @@
 # Phone setup over Bluetooth LE, version 1
 
 The box is the peripheral, the Fliks app (Android, iOS) the central. `tests/messages.json` holds one example of every
-message. The app keeps an identical copy (`client/src/app/features/fliks-setup/messages.json`): change both together.
+message. The app keeps an identical copy (`client/src/app/features/appliance-setup/messages.json`): change both together.
 
 ## Service
 
@@ -29,12 +29,10 @@ that is another phone's command, and the app leaves the box to it.
 
 ## State
 
-`{"v":1,"id":…,"step":…,"check":"4821","ethernet":bool,"wifi":"…","nets":[{ssid,signal,secure}],"code":"…","error":"…"}`
+`{"v":1,"id":…,"step":…,"ethernet":bool,"wifi":"…","nets":[{ssid,signal,secure}],"code":"…","error":"…"}`
 
 - `id`: the last command taken. Until it equals the app's, the rest is about an older command.
 - `host`: this box can be the server. Left out when it cannot, as an older box does.
-- `check`: 4 digits drawn when the service starts, on the TV while a phone is connected. The user types them in the app,
-  and no `setup` or approval leaves the phone unless they match. The app drops the command it holds if the number changes.
 - `step`: `ready` (waiting for a command) → `joining` → (`downloading` → `starting`, with `host`) → `checking` (server) → `approve` (`code` = quick-connect code the
   app approves with `/api/auth/pairing/lookup` then `approve`) → `done`.
 - `wifi` (joined network), `code` and `error` are left out when empty. `nets`: strongest first, as many as fit.
@@ -51,12 +49,9 @@ A retry is a new `setup`. After `server_unreachable` or `code_expired` it needs 
 - **LE Secure Connections with passkey entry**, the system's own pairing. The box is `DisplayOnly`: the TV shows 6 digits,
   typed in the phone's pairing dialog (the app has no code page). Both characteristics require that authenticated link, so
   a neighbour cannot read or write them; a "Just Works" pairing is refused. No cryptography of ours.
-- **Impostor box**: a fake peripheral could skip pairing, and apps cannot ask the OS how a link was secured. Hence
-  `check`: a fake box cannot know the number the user reads on the TV.
-- **Not covered**: an attacker who is in range during the setup, poses as the box and relays. If the phone accepts LE
-  *legacy* pairing from it, it can work out the typed code, pair with the real box in the same 30 s, read `check` and
-  pose as the box on the retry. Closing this takes a secret carried outside Bluetooth (a QR code on the TV) and a vetted
-  cryptography library.
+- **Not covered, accepted for a setup with one code**: an impostor box. A fake peripheral in range during the setup, and
+  picked by the user, could skip pairing: apps cannot ask the OS how a link was secured. It would get the Wi-Fi password
+  and the approval of a sign-in. Closing this takes a secret carried outside Bluetooth, such as a QR code on the TV.
 - At most 5 pairing codes per session, then new phones are refused (`Pairable` off) and a bonded one carries on.
 - The service is on air only while the box is not set up, or opened from its settings. It stops 30 s after `done`, or
   15 minutes after it started or after the last attempt ended, never while a phone is connected or an attempt runs. The
@@ -79,6 +74,6 @@ stack's limit), join 60 s, quick-connect code 10 minutes (server's), start of th
 ## What the TV gets
 
 `Status`: `step` (`Waiting`, `PairingCode(code, until)`, `Connected`, `Joining`, `Checking`, `Approval`, `Done`,
-`Stopped`; `Done` wins over a pairing code), `progress` (Wi-Fi, server, account: waiting, running, done or failed with its reason), `name`, `check`,
+`Stopped`; `Done` wins over a pairing code), `progress` (Wi-Fi, server, account: waiting, running, done or failed with its reason), `name`,
 `chosen` (name and language as last sent: apply at `Done`), `ethernet`, `wifi`, `error` (`TooManyCodes` while the box stays
 on air), and `remote_allowed()`.
