@@ -53,6 +53,11 @@ CONFIG_NFS_V4_1=y
 CONFIG_NFS_V4_2=y
 CONFIG_NFS_SWAP=n
 
+# What systemd holds a unit's IPAddressDeny, DevicePolicy and PrivateDevices with; for root alone.
+CONFIG_BPF_SYSCALL=y
+CONFIG_CGROUP_BPF=y
+CONFIG_BPF_UNPRIV_DEFAULT_OFF=y
+
 # Not in this box
 CONFIG_MEDIA_USB_SUPPORT=n
 CONFIG_NETFILTER=n
