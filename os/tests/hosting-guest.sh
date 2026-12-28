@@ -262,8 +262,12 @@ t=/run/both; mkdir -p $t/etc/fliks $t/dt $t/work
 # The restart notes where the server stands when it is asked for.
 printf '#!/bin/sh\n{ cat /data/server/update/state; ls /data/server/update/trial /run/fliks-server.installing; } >/run/at-restart 2>/dev/null\ntrue\n' > $t/reboot
 chmod 755 $t/reboot
-dt() { printf "\000\000\000\00$1" > $t/dt/partition; printf "\000\000\000\00$2" > $t/dt/tryboot; }
-system() { FLIKS_ETC=$t/etc FLIKS_DT=$t/dt FLIKS_WORK=$t/work FLIKS_REBOOT=$t/reboot "$@"; }
+# The slot's boot partition and whether it is a trial, as the Raspberry Pi's firmware says it, then as GRUB does.
+dt() {
+	printf "\000\000\000\00$1" > $t/dt/partition; printf "\000\000\000\00$2" > $t/dt/tryboot
+	echo "root=none fliks.slot=$(echo "$1" | tr 23 ab) fliks.trial=$2" > $t/cmdline
+}
+system() { FLIKS_ETC=$t/etc FLIKS_DT=$t/dt FLIKS_CMDLINE=$t/cmdline FLIKS_WORK=$t/work FLIKS_REBOOT=$t/reboot "$@"; }
 dt 2 0; give again.tar
 until_ok 120 '[ -e /run/fliks-server.installing ]' || fail "the server update did not start"
 system fliks-update install $t/b.tar || fail "the system update"

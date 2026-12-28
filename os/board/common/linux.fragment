@@ -19,6 +19,9 @@ CONFIG_FONT_8x16=y
 CONFIG_FONT_TER16x32=y
 CONFIG_LOGO=n
 
+# The memory limit of the box's own server, off by default on a PC
+CONFIG_MEMCG=y
+
 # The box's hardware
 CONFIG_CEC_CORE=y
 CONFIG_RC_CORE=y

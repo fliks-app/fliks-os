@@ -2,7 +2,8 @@
 # Boots a release image in QEMU and runs a test in it: qemu.sh [BOARD] [SUITE], where SUITE is
 # guest, raspi3b, storage, hosting, own-disk, own-disk-first or trial-data. Needs a finished release build.
 # storage: tests/storage-guest.sh, with USB disks and a NAS.
-# hosting: tests/hosting-guest.sh, with the server file named by FLIKS_SERVER_FILE.
+# hosting: tests/hosting-guest.sh, with the server file named by FLIKS_SERVER_FILE. The only one for the board x86,
+# on the image's own kernel; pc.sh starts that image as a PC does.
 # own-disk: tests/own-disk-guest.sh, the card as an SD card and its twin on USB;
 # own-disk-first: the same on the partitions of the first cards.
 # trial-data: a system on trial whose /data does not mount restarts without touching it.
@@ -14,6 +15,13 @@ set -eu
 os=$(cd "$(dirname "$0")/.." && pwd)
 board=${1:-rpi} suite=${2:-guest} machine=virt
 [ "$suite" != raspi3b ] || machine=raspi3b suite=guest
+cpu=aarch64 server=server-arm64 package=qemu-system-arm size=4G kvm=
+if [ "$board" = x86 ]; then
+	[ "$suite" = hosting ] || { echo "qemu.sh: only hosting for x86" >&2; exit 1; }
+	machine=q35 cpu=x86_64 server=server-x86_64 package="qemu-system-x86 mtools" size=8G
+	[ ! -w /dev/kvm ] || kvm="--device /dev/kvm --group-add $(stat -c %g /dev/kvm)"
+fi
+tools=fliks-os-qemu-$cpu:trixie
 cache=${BR_CACHE:-$HOME/.cache/fliks-os/buildroot}
 q=$cache/qemu
 images=${IMAGES:-$cache/output-$board-release/images}
@@ -57,7 +65,7 @@ if [ -n "$kernel" ] && [ ! -f "$q/$kernel" ]; then
 fi
 [ "$suite" != kernel ] || exit 0
 cp "$images/sdcard.img" "$q/disk.img"
-truncate -s 4G "$q/disk.img"   # a bigger card: the data partition must grow
+truncate -s $size "$q/disk.img" # a bigger card: the data partition must grow
 # The guest script, after the lines given.
 guest_disk() {
 	name=${suite%-first}
@@ -69,15 +77,16 @@ guest_disk() {
 	} > "$q/guest.sh"
 	truncate -s 1M "$q/guest.sh"
 }
-docker build -q -t fliks-os-qemu:trixie - >/dev/null <<'DOCKER'
+docker build -q --build-arg package="$package" -t "$tools" - >/dev/null <<'DOCKER'
 FROM debian:trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends qemu-system-arm ffmpeg \
+ARG package
+RUN apt-get update && apt-get install -y --no-install-recommends $package ffmpeg \
 	samba dosfstools exfatprogs ntfs-3g e2fsprogs fdisk netbase rpcbind nfs-ganesha nfs-ganesha-mem && rm -rf /var/lib/apt/lists/*
 DOCKER
 set --
 if [ "$suite" = guest ]; then
 	# A short film and a tune for the guest to play.
-	docker run --rm --user "$(id -u):$(id -g)" -v "$q:/q" fliks-os-qemu:trixie sh -ec '
+	docker run --rm --user "$(id -u):$(id -g)" -v "$q:/q" "$tools" sh -ec '
 		ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=160x120:rate=25 -f lavfi -i sine -t 2 -c:v libx264 -pix_fmt yuv420p -c:a aac /q/film.mkv
 		ffmpeg -loglevel error -y -f lavfi -i sine -t 2 /q/music.flac'
 	set -- "FILM=$(base64 -w0 < "$q/film.mkv")" "MUSIC=$(base64 -w0 < "$q/music.flac")"
@@ -97,11 +106,20 @@ if [ $machine = raspi3b ]; then
 	cmd=$(run_cmd ttyAMA1 'tr -d \\000 </dev/disk/by-partlabel/spare >/run/guest.sh; sh /run/guest.sh >/dev/console 2>&1' systemd.watchdog_sec=0)
 	set -- -M raspi3b -kernel /q/Image-raspi3b -dtb /q/bcm2710-rpi-3-b.dtb -drive if=sd,file=/q/disk.img,format=raw
 else
+	tty=ttyAMA0 disk=virtio-blk-device
+	set -- -M virt -cpu cortex-a72
+	if [ $machine = q35 ]; then
+		tty=ttyS0 disk=virtio-blk-pci kernel=bzImage
+		boot=$(sfdisk -d "$q/disk.img" | sed -n 's/.*start= *\([0-9]*\),.*name="bootA".*/\1/p')
+		docker run --rm --user "$(id -u):$(id -g)" -v "$q:/q" "$tools" mcopy -n -o -i "/q/disk.img@@$((boot * 512))" ::bzImage /q/bzImage
+		set -- -M q35 -accel tcg -cpu max
+		[ -z "$kvm" ] || set -- -M q35 -accel kvm -cpu host
+	fi
 	# The guest script is found by its first bytes: virtio disks have no stable order.
-	cmd=$(run_cmd ttyAMA0 'for d in /dev/vd?; do [ "$(head -c6 $d)" = "#guest" ] && tr -d \\000 <$d >/run/guest.sh; done; sh /run/guest.sh >/dev/ttyAMA0 2>&1')
-	set -- -M virt -cpu cortex-a72 -smp 4 -m 2048 -kernel "/q/$kernel" \
-		-drive if=none,file=/q/disk.img,format=raw,id=d0 -device virtio-blk-device,drive=d0 \
-		-drive if=none,file=/q/guest.sh,format=raw,id=d1,readonly=on -device virtio-blk-device,drive=d1
+	cmd=$(run_cmd $tty 'for d in /dev/vd?; do [ "$(head -c6 $d)" = "#guest" ] && tr -d \\000 <$d >/run/guest.sh; done; sh /run/guest.sh >/dev/'$tty' 2>&1')
+	set -- "$@" -smp 4 -m 2048 -kernel "/q/$kernel" \
+		-drive if=none,file=/q/disk.img,format=raw,id=d0 -device $disk,drive=d0 \
+		-drive if=none,file=/q/guest.sh,format=raw,id=d1,readonly=on -device $disk,drive=d1
 fi
 if [ "${suite%-first}" = own-disk ]; then
 	if [ "$suite" = own-disk-first ]; then
@@ -123,7 +141,7 @@ if [ "${suite%-first}" = own-disk ]; then
 	if [ "$suite" = own-disk-first ]; then
 		blocks=1024
 		rm -f "$q/data-first.ext4"
-		docker run --rm --user "$(id -u):$(id -g)" -v "$q:/q" fliks-os-qemu:trixie \
+		docker run --rm --user "$(id -u):$(id -g)" -v "$q:/q" "$tools" \
 			/sbin/mke2fs -q -t ext4 -L data -b $blocks -E root_owner=0:0 /q/data-first.ext4 64M
 		for p in select:"$images/select.vfat" bootA:"$images/boot-a.vfat" bootB:"$images/boot-b.vfat" rootA:"$images/rootfs.squashfs" data:"$q/data-first.ext4"; do
 			dd if="${p#*:}" of="$q/disk.img" bs=512 seek="$(start "${p%:*}")" conv=notrunc 2>/dev/null
@@ -148,7 +166,7 @@ if [ "${suite%-first}" = own-disk ]; then
 			at=$(($(start data) / 2048))
 			for mb in $at $((at + 8)) $((at + 128)); do dd if=/dev/zero of="$q/disk.img" bs=1M seek=$mb count=1 conv=notrunc 2>/dev/null; done
 		fi
-		docker run --rm --name fliks-os-qemu --user "$(id -u):$(id -g)" -v "$q:/q" fliks-os-qemu:trixie \
+		docker run --rm --name fliks-os-qemu --user "$(id -u):$(id -g)" -v "$q:/q" "$tools" \
 			timeout 1500 qemu-system-aarch64 "$@" -nographic -no-reboot -append "$cmd" | tee "$q/boot-$suite-$phase.log"
 		grep -q "=== end: 0 failures" "$q/boot-$suite-$phase.log"
 		cmp "$q/twin.img" "$q/twin.orig" || { echo "FAIL: the USB disk was written (phase $phase)"; exit 1; }
@@ -164,7 +182,7 @@ if [ "$suite" = trial-data ]; then
 	# No superblock left, and the box told it is on trial.
 	dd if=/dev/zero of="$q/disk.img" bs=1 seek=$((data + 1024)) count=1024 conv=notrunc 2>/dev/null
 	cp "$q/disk.img" "$q/disk.orig"
-	docker run --rm --name fliks-os-qemu --user "$(id -u):$(id -g)" -v "$q:/q" fliks-os-qemu:trixie \
+	docker run --rm --name fliks-os-qemu --user "$(id -u):$(id -g)" -v "$q:/q" "$tools" \
 		timeout 600 qemu-system-aarch64 "$@" -nic none -nographic -no-reboot -append "$cmd systemd.setenv=FLIKS_BOOT=/bin/true" |
 		tee "$q/boot-trial-data.log"
 	grep -q "Restarting system" "$q/boot-trial-data.log" || { echo "FAIL: no restart"; exit 1; }
@@ -177,7 +195,7 @@ fi
 if [ "$suite" = storage ]; then
 	# Root in the container for the NAS, whose folders are in memory.
 	docker run --rm --name fliks-os-qemu-storage --tmpfs /nas \
-		-v "$q:/q:ro" -v "$os/tests/storage-host.sh:/host.sh:ro" --tmpfs /tmp fliks-os-qemu:trixie \
+		-v "$q:/q:ro" -v "$os/tests/storage-host.sh:/host.sh:ro" --tmpfs /tmp "$tools" \
 		sh /host.sh "$@" -append "$cmd" | tee "$q/boot-storage.log"
 	grep -q "=== end: 0 failures" "$q/boot-storage.log"
 	exit
@@ -187,16 +205,17 @@ if [ "$suite" = hosting ]; then
 	# A port of its own and a stick, so that what the server shows and reads can be looked at.
 	log=$q/boot-hosting.log name=fliks-os-qemu-hosting
 	file=$(realpath "${FLIKS_SERVER_FILE:?the server file, a squashfs}")
-	"$os/tests/hosting-updates.sh" "$file" "$images" "$q/updates.img"
+	"$os/tests/hosting-updates.sh" "$file" "$images" "$q/updates.img" "$server"
 	truncate -s 64M "$q/stick.img"
-	docker run --rm --user "$(id -u):$(id -g)" -v "$q:/q" fliks-os-qemu:trixie sh -c '/sbin/mkfs.vfat -F 32 -n STICK /q/stick.img >/dev/null'
-	set -- "$@" -drive if=none,file=/server.squashfs,format=raw,id=d2,readonly=on -device virtio-blk-device,drive=d2 \
-		-drive if=none,file=/q/updates.img,format=raw,id=d3,readonly=on -device virtio-blk-device,drive=d3 \
+	docker run --rm --user "$(id -u):$(id -g)" -v "$q:/q" "$tools" sh -c '/sbin/mkfs.vfat -F 32 -n STICK /q/stick.img >/dev/null'
+	set -- "$@" -drive if=none,file=/server.squashfs,format=raw,id=d2,readonly=on -device $disk,drive=d2 \
+		-drive if=none,file=/q/updates.img,format=raw,id=d3,readonly=on -device $disk,drive=d3 \
 		-device qemu-xhci -drive if=none,id=u0,file=/q/stick.img,format=raw -device usb-storage,drive=u0 \
 		-netdev user,id=n0 -device virtio-net-pci,netdev=n0,romfile=
 elif [ $machine = virt ]; then
 	set -- "$@" -nic none
 fi
-docker run --rm --name "$name" --user "$(id -u):$(id -g)" -v "$q:/q" ${file:+-v "$file:/server.squashfs:ro"} fliks-os-qemu:trixie \
-	timeout "${QEMU_TIMEOUT:-3000}" qemu-system-aarch64 "$@" -nographic -no-reboot -append "$cmd" | tee "$log"
+# shellcheck disable=SC2086
+docker run --rm --name "$name" --user "$(id -u):$(id -g)" $kvm -v "$q:/q" ${file:+-v "$file:/server.squashfs:ro"} "$tools" \
+	timeout "${QEMU_TIMEOUT:-3000}" qemu-system-$cpu "$@" -nographic -no-reboot -append "$cmd" | tee "$log"
 grep -q "=== end: 0 failures" "$log"
