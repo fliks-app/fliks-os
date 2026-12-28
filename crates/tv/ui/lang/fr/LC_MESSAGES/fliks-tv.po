@@ -1865,6 +1865,12 @@ msgstr "Ventilateur"
 msgid "Select the pin used by the fan"
 msgstr "Sélectionner la broche utilisée par le ventilateur"
 
+msgid "Test the fan"
+msgstr "Tester le ventilateur"
+
+msgid "The fan should speed up"
+msgstr "Le ventilateur doit accélérer"
+
 msgid "Pin {}"
 msgstr "Broche {}"
 

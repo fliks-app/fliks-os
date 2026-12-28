@@ -177,7 +177,8 @@ The app writes the number in `/data/fliks/fan`; `fliks-fan` hands the kernel the
 `/usr/lib/fliks-fan`, at once and at each start. Nothing is written to the boot partitions.
 
 The fan starts at 55 °C and goes faster at 60, 67.5 and 75 °C (`os/package/fliks-fan/fan.dts`). A factory reset
-forgets the pin. A dev image has its console on GPIO 14, the pin many cases use: move the wire to another one there.
+forgets the pin. "Test the fan" writes `/data/fliks/fan-test`: `fliks-fan` takes the fan through its four speeds, 2 s each,
+then hands it back to the kernel. A dev image has its console on GPIO 14, the pin many cases use: move the wire to another one there.
 
 ## Disks and network folders
 

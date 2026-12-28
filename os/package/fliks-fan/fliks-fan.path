@@ -4,6 +4,7 @@ After=fliks-data.service
 
 [Path]
 PathChanged=/data/fliks/fan
+PathExists=/data/fliks/fan-test
 
 [Install]
 WantedBy=multi-user.target

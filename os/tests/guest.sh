@@ -71,6 +71,11 @@ for sensor in /sys/bus/platform/drivers/bcm2*_thermal/*thermal; do
 	as "echo 18 > /data/fliks/fan"; sleep 10
 	want "the fan of a cold chip" 0 "$(pwm)"
 	want "what cools the chip" pwm-fan "$(cat /sys/class/thermal/thermal_zone0/cdev0/type)"
+	as "touch /data/fliks/fan-test"
+	speeds=; for _ in $(seq 12); do s=$(pwm); [ "$s" = "${speeds##* }" ] || speeds="$speeds $s"; sleep 1; done
+	want "the speeds of a test" " 0 114 152 204 255 0" "$speeds"
+	want "the test asked for" taken "$([ -e /data/fliks/fan-test ] && echo there || echo taken)"
+	want "the fan after a test" 0 "$(pwm)"
 	as "echo 14 > /data/fliks/fan"; sleep 10
 	want "the fan's pin" fliks-fan-14 "$(ls /sys/kernel/config/device-tree/overlays)"
 	as ": > /data/fliks/fan"; sleep 10

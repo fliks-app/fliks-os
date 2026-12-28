@@ -1,27 +1,56 @@
 #!/bin/sh
 # Puts the fan on the pin the app wrote, a GPIO number; anything else is no fan. The kernel does the rest.
+# With a file `fan-test` beside it, the fan first goes through its speeds.
 set -eu
 file=${FLIKS_FAN:-/data/fliks/fan}
 all=/usr/lib/fliks-fan
 overlays=/sys/kernel/config/device-tree/overlays
 
-pin=$(head -c 2 "$file" 2>/dev/null | tr -cd 0-9) || pin=
-[ -e "$all/$pin.dtbo" ] || pin=
+chosen() {
+	p=$(head -c 2 "$file" 2>/dev/null | tr -cd 0-9) || p=
+	[ ! -e "$all/$p.dtbo" ] || echo "$p"
+}
+pin=$(chosen)
 now=
 for o in "$overlays"/fliks-fan-*; do [ ! -d "$o" ] || now=${o##*-}; done
-[ "$pin" != "$now" ] || exit 0
+# Removed before anything can fail: fliks-fan.path starts this again as long as it is there.
+try=
+[ ! -e "$file-test" ] || { rm -f "$file-test"; try=$pin; }
+[ "$pin" != "$now" ] || [ -n "$try" ] || exit 0
 
 # The kernel reads the temperature steps only when the driver of the sensor starts.
 sensor=
 for s in /sys/bus/platform/drivers/bcm2*_thermal/*thermal; do [ ! -e "$s" ] || sensor=$s; done
 [ -n "$sensor" ] || { echo "fliks-fan: no temperature sensor" >&2; exit 1; }
 driver=${sensor%/*}
-trap 'echo "${sensor##*/}" > "$driver/bind"' EXIT
+rebind() { echo "${sensor##*/}" > "$driver/bind"; }
+trap rebind EXIT
+trap 'exit 1' TERM
 echo "${sensor##*/}" > "$driver/unbind"
-[ -z "$now" ] || rmdir "$overlays/fliks-fan-$now"
-[ -n "$pin" ] || { echo "fliks-fan: none"; exit 0; }
-o=$overlays/fliks-fan-$pin
-mkdir "$o"
-cat "$all/$pin.dtbo" > "$o/dtbo" || true
-[ "$(cat "$o/status")" = applied ] || { rmdir "$o"; echo "fliks-fan: GPIO $pin refused" >&2; exit 1; }
-echo "fliks-fan: GPIO $pin"
+if [ "$pin" != "$now" ]; then
+	[ -z "$now" ] || rmdir "$overlays/fliks-fan-$now"
+	[ -n "$pin" ] || { echo "fliks-fan: none"; exit 0; }
+	o=$overlays/fliks-fan-$pin
+	mkdir "$o"
+	cat "$all/$pin.dtbo" > "$o/dtbo" || true
+	[ "$(cat "$o/status")" = applied ] || { rmdir "$o"; echo "fliks-fan: GPIO $pin refused" >&2; exit 1; }
+	echo "fliks-fan: GPIO $pin"
+fi
+[ -n "$try" ] || exit 0
+
+# Without the sensor, the kernel leaves the speed alone. The fan's driver may still be loading.
+i=0
+while set -- /sys/bus/platform/drivers/pwm-fan/fliks-fan/hwmon/hwmon*/pwm1; [ ! -e "$1" ]; do
+	[ $i -lt 5 ] || { echo "fliks-fan: no fan to test" >&2; exit 1; }
+	i=$((i + 1)); sleep 1
+done
+echo "fliks-fan: test on GPIO $pin"
+# The cooling-levels of fan.dts
+for speed in 114 152 204 255; do
+	[ "$(chosen)" = "$pin" ] || break
+	echo "$speed" > "$1"
+	sleep 2
+done
+echo 0 > "$1"
+# fliks-fan.path does not see a pin written while this runs.
+[ "$(chosen)" = "$pin" ] || { trap - EXIT; rebind; exec "$0"; }
