@@ -55,6 +55,12 @@ impl ChoicePage {
         self.cursor.current().copied()
     }
 
+    /// Opens on this row in place of the checked one.
+    pub fn with_focus(mut self, at: usize) -> Self {
+        self.cursor.focus(&at);
+        self
+    }
+
     /// A line under the list.
     pub fn with_note(self, note: Note) -> Self {
         Self { note, ..self }

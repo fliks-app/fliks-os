@@ -49,7 +49,7 @@ export enum Title {
     // power
     off, screen-saver, saver-background, saver-films, saver-picture, saver-black, saver-clock, saver-now, sleep-idle, pause-with-tv, wake-tv, home-takes-tv, tv-volume, tv-apps, channels, channels-trial, channels-seen,
     // system
-    time-zone, fan, no-fan, check-now, update-now, try-again, sleep-now, restart, automatic-updates, channel, box-restarts,
+    time-zone, fan, no-fan, test-fan, check-now, update-now, try-again, sleep-now, restart, automatic-updates, channel, box-restarts,
     up-to-date, update-available, update-checking, update-ready, update-refused, update-no-source,
     update-install-failed, update-server-old, update-server-away, update-no-space, update-download-failed,
     update-damaged, update-installing, update-after-playback, update-back-app, update-back-storage,
@@ -113,6 +113,7 @@ export global TitleText {
             : title == Title.name-box ? @tr("Name your box")
             : title == Title.fan ? @tr("Fan")
             : title == Title.no-fan ? @tr("None")
+            : title == Title.test-fan ? @tr("Test the fan")
             : title == Title.language ? @tr("Language")
             : title == Title.version ? @tr("Version")
             : title == Title.wired ? @tr("Network cable")

@@ -1,14 +1,15 @@
 use fliks_core::focus::Key;
 use fliks_system::updates::{Reason, State, Update, Why};
-use fliks_system::{clock, fan, health};
+use fliks_system::{clock, health};
 
 use super::Pane;
+use super::fan::{FanPage, fans};
 use crate::cursor::Cursor;
 use crate::pages::EntryPage;
 use crate::pages::{AboutPage, ChoicePage, Cmd, Cx, TextPage, choice};
 use crate::prefs::LANGUAGES;
 use crate::sheet::{Sheet, row};
-use crate::{Board, Head, Note, Row, RowIcon, RowKind, Title};
+use crate::{Head, Note, Row, RowIcon, RowKind, Title};
 
 #[derive(Clone, PartialEq)]
 enum Item {
@@ -121,22 +122,6 @@ fn languages(french: bool) -> Vec<Row> {
     LANGUAGES.map(|(code, name)| Row { text: name.into(), check: (code == "fr") == french, ..row() }).into()
 }
 
-/// No fan first, then every pin.
-fn fans(pins: &[u8], current: Option<u8>) -> Vec<Row> {
-    let none = Row { title: Title::NoFan, check: current.is_none(), ..row() };
-    let pin = |&p: &u8| Row { text: format!("GPIO {p}").into(), check: current == Some(p), ..row() };
-    std::iter::once(none).chain(pins.iter().map(pin)).collect()
-}
-
-/// The one drawn, from the name its device tree gives.
-fn board(model: &str) -> Board {
-    match model {
-        m if m.starts_with("Raspberry Pi 3 Model B") => Board::Pi3,
-        m if m.starts_with("Raspberry Pi 4 Model B") => Board::Pi4,
-        _ => Board::Other,
-    }
-}
-
 fn region(zone: &str) -> &str {
     zone.split_once('/').map_or(zone, |z| z.0)
 }
@@ -211,10 +196,8 @@ impl Pane for System {
                 Ok(())
             }
             Item::Fan => {
-                let page = ChoicePage::new(Title::Fan, fans(&self.pins, self.fan));
-                let places = std::iter::once(0).chain(self.pins.iter().map(|&p| fan::place(p))).collect();
                 self.choosing = Choosing::Fan(self.pins.clone());
-                cx.cmds.push(Cmd::Open(Box::new(page.with_board(board(&cx.sys.fan().model()), places))));
+                cx.cmds.push(Cmd::Open(Box::new(FanPage::new(&self.pins, self.fan, &cx.sys.fan().model()))));
                 Ok(())
             }
             Item::CheckNow => updates.check(),
@@ -339,13 +322,6 @@ mod tests {
     fn the_licences_show_only_when_the_image_has_them() {
         assert!(items(&Update::default(), false, true).contains(&Item::Licences));
         assert!(!items(&Update::default(), false, false).contains(&Item::Licences));
-    }
-
-    #[test]
-    fn the_first_choice_is_no_fan() {
-        assert!(fans(&[4, 18], None)[0].check);
-        let rows = fans(&[4, 18], Some(18));
-        assert!(rows[2].check && !rows[0].check && rows[2].text == "GPIO 18");
     }
 
     #[test]

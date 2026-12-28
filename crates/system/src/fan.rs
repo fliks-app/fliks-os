@@ -48,6 +48,11 @@ impl Fan {
     pub fn set(&self, pin: Option<u8>) -> io::Result<()> {
         fs::write(&self.file, pin.map_or(String::new(), |p| p.to_string()))
     }
+
+    /// Asks `fliks-fan.service` to take the fan through its speeds once.
+    pub fn test(&self) -> io::Result<()> {
+        fs::write(self.file.with_file_name("fan-test"), "")
+    }
 }
 
 #[cfg(test)]
