@@ -192,6 +192,8 @@ pub struct Session {
     pub left: Option<(i64, i64)>,
     /// Items without a file passed to get here; `None` when this one was picked by hand.
     passed: Option<u8>,
+    /// The last title of the sitting that showed a picture before this one.
+    played: Option<Target>,
     /// The file the page under the player expects this to be.
     pub likely_file: Option<i64>,
     /// The server takes problem reports.
@@ -255,6 +257,7 @@ impl Session {
             gone: Vec::new(),
             left: None,
             passed: None,
+            played: None,
             likely_file: None,
             reportable: false,
             resumes: false,
@@ -266,6 +269,7 @@ impl Session {
     pub fn continues(&mut self, old: &Session) {
         (self.speed, self.zoom, self.watching, self.stats) = (old.speed, old.zoom, old.watching, old.stats);
         self.gone = old.gone.clone();
+        self.played = old.picture_since.map(|_| old.target).or(old.played);
         let again = old.target == self.target;
         let listed = old.queue.as_ref().is_some_and(|q| q.items.iter().any(|i| i.target == self.target));
         let show = |q: &Queued| q.target.media == self.target.media;
@@ -446,7 +450,12 @@ impl Session {
         if !(passes && self.follows()) {
             return None;
         }
-        self.next()
+        let next = self.next()?;
+        // A list never plays a title twice in a row, rows without a file aside.
+        match &self.queue {
+            Some(list) if self.queued_next().is_none() && self.played == Some(next) => list.after(next).map(|q| q.target),
+            _ => Some(next),
+        }
     }
 
     /// Whether what follows is played by itself, were someone watching: always for the queue.
@@ -1371,6 +1380,14 @@ mod tests {
         let third = after(&second);
         assert_eq!(third.skips(&PlaybackError::FileMissing), Some(item(4).target));
         assert_eq!(after(&third).skips(&PlaybackError::FileMissing), None, "several in a row");
+
+        // Item 4 played from the queue, ahead of rows that turn out to have no file.
+        let mut played = picked(4, true);
+        played.picture_since = Some(Instant::now());
+        played.aside = Some(Aside::Next(Some(item(2))));
+        let missing = after(&played);
+        assert_eq!(missing.skips(&PlaybackError::FileMissing), Some(item(3).target));
+        assert_eq!(after(&missing).skips(&PlaybackError::FileMissing), Some(item(5).target), "not twice in a row");
 
         let mut held = picked(1, false);
         held.picture_since = Some(Instant::now());

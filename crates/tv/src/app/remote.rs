@@ -2,7 +2,6 @@
 
 use std::rc::Rc;
 
-use fliks_core::api::Error;
 use fliks_core::keyboard;
 use fliks_core::models::{Kind, Media};
 use fliks_core::music;
@@ -124,7 +123,7 @@ impl App {
                     }
                     let queue = match queue {
                         Ok(queue) => queue.map(|q| Rc::new(Ahead::of(q))),
-                        Err(Error::Offline(_) | Error::Status(500..)) => {
+                        Err(e) if e.passes() => {
                             return Timer::single_shot(AGAIN, move || {
                                 with(|a| {
                                     if a.queue_reads == read {
