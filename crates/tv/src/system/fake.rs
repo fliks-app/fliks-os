@@ -1,6 +1,8 @@
 //! A believable network and a few devices, all invented. Nothing here reaches the system.
 
 use std::fs;
+#[cfg(test)]
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -56,12 +58,24 @@ pub struct Fake {
     phone: bool,
     cec: bool,
     /// Stands for `/data` and `/run`.
-    folder: PathBuf,
+    folder: Scratch,
+}
+
+/// Each fake's own, gone with it: tests run side by side in one process.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 /// A box with an update on offer; `damaged` for storage that cannot be read.
-fn folder(damaged: bool) -> PathBuf {
-    let folder = std::env::temp_dir().join(format!("fliks-fake-{}", std::process::id()));
+fn folder(damaged: bool) -> Scratch {
+    static MADE: AtomicU64 = AtomicU64::new(0);
+    let made = MADE.fetch_add(1, Ordering::Relaxed);
+    let folder = std::env::temp_dir().join(format!("fliks-fake-{}-{made}", std::process::id()));
+    let _ = fs::remove_dir_all(&folder);
     let _ = fs::create_dir_all(&folder);
     let _ = fs::write(folder.join("release"), "VERSION=1.0.0\n");
     let _ = fs::write(folder.join("status"), "state=idle\nversion=1.1.0\n");
@@ -73,7 +87,7 @@ fn folder(damaged: bool) -> PathBuf {
     if damaged {
         let _ = fs::write(folder.join("state"), "state=damaged\n");
     }
-    folder
+    Scratch(folder)
 }
 
 /// A TV on CEC that turns the volume buttons down, and says once that its menus are in French when asked to.
@@ -177,6 +191,11 @@ impl Fake {
             cec: !has("nocec"),
             folder: folder(has("damaged")),
         }
+    }
+
+    #[cfg(test)]
+    pub fn folder(&self) -> &Path {
+        &self.folder.0
     }
 
     fn lock(&self) -> MutexGuard<'_, World> {
@@ -436,15 +455,15 @@ impl System for Fake {
     }
 
     fn storage(&self) -> Storage {
-        Storage { data: self.folder.clone(), state: self.folder.join("state") }
+        Storage { data: self.folder.0.clone(), state: self.folder.0.join("state") }
     }
 
     fn fan(&self) -> Fan {
-        Fan { pins: self.folder.join("pins"), file: self.folder.join("fan"), model: self.folder.join("model") }
+        Fan { pins: self.folder.0.join("pins"), file: self.folder.0.join("fan"), model: self.folder.0.join("model") }
     }
 
     fn updates(&self) -> Updates {
-        let at = |name| self.folder.join(name);
+        let at = |name| self.folder.0.join(name);
         let (flags, status, result, release) = (at("update"), at("status"), at("result"), at("release"));
         Updates { flags, status, result, release, installing: at("installing") }
     }
@@ -469,7 +488,7 @@ impl System for Fake {
     }
 
     fn server_updates(&self) -> Updates {
-        let at = |name| self.folder.join("server").join(name);
+        let at = |name| self.folder.0.join("server").join(name);
         Updates { flags: at("flags"), status: at("status"), result: at("result"), installing: at("installing"), ..Updates::server() }
     }
 
@@ -651,11 +670,11 @@ impl System for Fake {
                 }
             }
             "server" => {
-                let _ = fs::create_dir_all(self.folder.join("server"));
-                let _ = fs::write(self.folder.join("server/status"), arg.replace(',', "\n"));
+                let _ = fs::create_dir_all(self.folder.0.join("server"));
+                let _ = fs::write(self.folder.0.join("server/status"), arg.replace(',', "\n"));
                 // Heard, as the one that brings the updates does.
                 for flag in ["check", "now", "retry"] {
-                    let _ = fs::remove_file(self.folder.join("server/flags").join(flag));
+                    let _ = fs::remove_file(self.folder.0.join("server/flags").join(flag));
                 }
             }
             "press" => self.press(arg.parse().unwrap_or(0), 0),
