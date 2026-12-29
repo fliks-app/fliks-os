@@ -6,7 +6,7 @@ use fliks_system::network::{self as net, Link, Nearby, Security};
 use super::actions::{ActionsPage, Target};
 use super::addressing::AddressingPage;
 use super::join::JoinPage;
-use super::{Cmd, Cx};
+use super::{Cmd, Cx, settings};
 use crate::cursor::Cursor;
 use crate::sheet::{Sheet, row};
 use crate::system::System;
@@ -55,7 +55,6 @@ pub struct NetworkPane {
     nearby: Vec<Nearby>,
     pub cursor: Cursor<Item>,
     offset: f32,
-    note: Note,
     /// The person pressed a key: the focus is where they put it.
     moved: bool,
 }
@@ -109,15 +108,13 @@ impl NetworkPane {
     pub fn key(&mut self, key: Key, cx: &mut Cx) -> bool {
         self.moved = true;
         if key != Key::Ok {
-            let moved = self.cursor.press(key);
-            self.note = if moved { Note::None } else { self.note };
-            return moved;
+            return self.cursor.press(key);
         }
         match self.cursor.current() {
             Some(Item::Network(ssid)) => {
                 let Some(network) = self.nearby.iter().find(|n| &n.ssid == ssid).cloned() else { return true };
                 if network.security == Security::Unsupported {
-                    self.note = Note::Unsupported;
+                    // Its row says so.
                 } else if network.known || network.connected {
                     cx.cmds.push(Cmd::Open(Box::new(ActionsPage::new(Target::Network(network)))));
                 } else {
@@ -159,8 +156,8 @@ impl NetworkPane {
         sheet.gap();
     }
 
-    /// `cards`: with the state of the links above the list, `rows` high.
-    pub fn draw(&mut self, sheet: &mut Sheet, cards: bool, focused: bool, rows: usize) -> Note {
+    /// `cards`: with the state of the links above the list, which is `rows` high, or goes down to the margin of the settings.
+    pub fn draw(&mut self, sheet: &mut Sheet, cards: bool, focused: bool, rows: Option<usize>) -> Note {
         if cards {
             self.cards(sheet);
         }
@@ -171,11 +168,11 @@ impl NetworkPane {
             None => Note::Searching,
             Some(Err(e)) => notes::network(e),
             Some(Ok(s)) if s.wifi.as_ref().is_some_and(|w| !w.enabled) => Note::WifiOff,
-            Some(Ok(_)) => self.note,
+            Some(Ok(_)) => Note::None,
         }
     }
 
-    fn networks(&mut self, sheet: &mut Sheet, focused: bool, rows: usize) {
+    fn networks(&mut self, sheet: &mut Sheet, focused: bool, rows: Option<usize>) {
         sheet.header(Head::Nearby);
         let current = self.cursor.current().filter(|_| focused);
         let list = self.nearby.iter().map(|n| Row {
@@ -194,7 +191,11 @@ impl NetworkPane {
             ..row()
         });
         let focus = self.nearby.iter().position(|n| current == Some(&Item::Network(n.ssid.clone())));
-        sheet.list(list.collect(), focus, rows, &mut self.offset);
+        if let Some(rows) = rows {
+            return sheet.list(list.collect(), focus, rows, &mut self.offset);
+        }
+        sheet.fill_above_buttons(list.collect(), focus, settings::TOP, &mut self.offset);
+        sheet.gap();
     }
 
     /// The buttons under the list.
@@ -245,7 +246,7 @@ mod tests {
         pane.update(Snapshot { state: Ok(state), nearby: vec![] }, &[Item::Other, Item::Save, Item::Advanced]);
         assert!(pane.cursor.current() == Some(&Item::Advanced) && !pane.cursor.press(Key::Right));
         let mut sheet = Sheet::new(1184.0);
-        assert!(pane.draw(&mut sheet, true, true, 3) == Note::None);
+        assert!(pane.draw(&mut sheet, true, true, None) == Note::None);
         assert_eq!(sheet.rows.iter().map(|r| r.title).collect::<Vec<_>>(), [Title::None, Title::Wired], "the header, the cable");
         pane.buttons(&mut sheet, &[(Item::Other, Btn::OtherNetwork), (Item::Advanced, Btn::Advanced)], true);
         assert_eq!(sheet.buttons.iter().map(|b| b.label).collect::<Vec<_>>(), [Btn::Advanced]);
