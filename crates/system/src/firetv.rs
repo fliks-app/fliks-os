@@ -372,8 +372,9 @@ pub(crate) fn open(tv: &Tv, id: &str, ended: impl FnOnce() + Send + 'static) -> 
     let screen = Screen::default();
     screen.away.store(true, Ordering::SeqCst);
     let shown = screen.away.clone();
+    let live = id.starts_with("channel/");
     thread::spawn(move || {
-        obey(&mut door, &shown, &todo);
+        obey(&mut door, live, &shown, &todo);
         shown.store(false, Ordering::SeqCst);
         ended();
     });
@@ -398,12 +399,12 @@ pub(crate) fn listen(mut tv: Tv, watched: &Watched, pressed: &dyn Fn()) {
 }
 
 /// Returns once the TV went away, or nobody presses any more.
-fn obey(door: &mut Door, away: &AtomicBool, todo: &Receiver<Order>) {
+fn obey(door: &mut Door, live: bool, away: &AtomicBool, todo: &Receiver<Order>) {
     loop {
         let done = match todo.recv_timeout(LOOK) {
             // Late: it would be for something else by now.
             Ok(Order::Press(_, at)) if at.elapsed() > LATE || !away.load(Ordering::SeqCst) => Ok(()),
-            Ok(Order::Press(key, _)) => button(key).map_or(Ok(()), |code| door.run(&format!("input keyevent {code}")).map(drop)),
+            Ok(Order::Press(key, _)) => button(key, live).map_or(Ok(()), |code| door.run(&format!("input keyevent {code}")).map(drop)),
             // The box takes the screen over HDMI.
             Ok(Order::Back) => Ok(()),
             Ok(Order::Off) => door.run("input keyevent 223").map(drop),
@@ -419,8 +420,11 @@ fn obey(door: &mut Door, away: &AtomicBool, todo: &Receiver<Order>) {
     }
 }
 
-fn button(key: Key) -> Option<u8> {
+/// On a `live` channel, which cannot be wound, Forward and Rewind go to the next and the one before.
+fn button(key: Key, live: bool) -> Option<u8> {
     Some(match key {
+        Key::Forward if live => 166,
+        Key::Rewind if live => 167,
         Key::Up => 19,
         Key::Down => 20,
         Key::Left => 21,
@@ -567,7 +571,7 @@ mod tests {
     fn a_button_is_sent_unless_it_is_late_and_it_ends_when_the_tv_hangs_up() {
         let (tell, told) = channel();
         let mut door = tv(move |mut tv| {
-            for _ in 0..2 {
+            for _ in 0..3 {
                 tell.send(answer(&mut tv, "")).unwrap();
             }
         });
@@ -576,9 +580,14 @@ mod tests {
         orders.send(Order::Press(Key::Up, now - 2 * LATE)).unwrap();
         orders.send(Order::Press(Key::Home, now)).unwrap();
         orders.send(Order::Press(Key::Down, now)).unwrap();
+        orders.send(Order::Press(Key::Forward, now)).unwrap();
         orders.send(Order::Off).unwrap();
-        obey(&mut door, &AtomicBool::new(true), &todo);
-        assert_eq!(told.iter().collect::<Vec<_>>(), ["shell:input keyevent 20\0", "shell:input keyevent 223\0"]);
+        obey(&mut door, true, &AtomicBool::new(true), &todo);
+        assert_eq!(button(Key::Forward, false), Some(90));
+        assert_eq!(
+            told.iter().collect::<Vec<_>>(),
+            ["shell:input keyevent 20\0", "shell:input keyevent 166\0", "shell:input keyevent 223\0"]
+        );
     }
 
     #[test]
