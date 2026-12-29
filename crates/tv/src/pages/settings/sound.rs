@@ -3,6 +3,7 @@ use fliks_system::audio::{Channels, Kind, Output};
 use fliks_system::bluetooth;
 
 use super::{Pane, run};
+use crate::app::standby::VolumeButtons;
 use crate::cursor::Cursor;
 use crate::pages::{AddPage, ChoicePage, Cmd, Cx, choice as choice_row};
 use crate::sheet::{Sheet, row};
@@ -12,7 +13,7 @@ use crate::{Note, Row, RowIcon, Title};
 enum Item {
     Output,
     AddHeadset,
-    TvVolume,
+    VolumeButtons,
     Channels,
     Passthrough,
     Night,
@@ -35,7 +36,7 @@ fn items(outputs: usize, headset: bool, cec: bool, passthrough: bool) -> Vec<Ite
     let all = [
         (Item::Output, outputs > 1),
         (Item::AddHeadset, headset),
-        (Item::TvVolume, cec),
+        (Item::VolumeButtons, cec),
         (Item::Channels, true),
         (Item::Passthrough, passthrough),
         (Item::Night, true),
@@ -49,7 +50,7 @@ fn setting_row(item: &Item, cx: &Cx) -> Row {
     let choice = &cx.prefs.settings.sound;
     let switch = |title, on| Row { title, switch: true, on, ..row() };
     match item {
-        Item::TvVolume => switch(Title::TvVolume, cx.prefs.settings.power.tv_volume),
+        Item::VolumeButtons => choice_row(Title::VolumeButtons, &volume_buttons(cx)),
         Item::Passthrough => switch(Title::Passthrough, choice.passthrough),
         Item::Night => switch(Title::Night, choice.night),
         Item::Voices => switch(Title::Voices, choice.voices),
@@ -73,6 +74,14 @@ fn layouts(cx: &Cx) -> Vec<(Channels, Row)> {
 
 fn options(cx: &Cx) -> Vec<Row> {
     layouts(cx).into_iter().map(|(_, row)| row).collect()
+}
+
+const VOLUME_BUTTONS: [(VolumeButtons, Title); 3] =
+    [(VolumeButtons::Tv, Title::VolumeTv), (VolumeButtons::Box, Title::VolumeBox), (VolumeButtons::Nothing, Title::VolumeNothing)];
+
+fn volume_buttons(cx: &Cx) -> Vec<Row> {
+    let chosen = cx.prefs.settings.power.volume_buttons;
+    VOLUME_BUTTONS.map(|(buttons, title)| Row { title, check: buttons == chosen, ..row() }).into()
 }
 
 fn outputs(cx: &Cx) -> Vec<Row> {
@@ -134,10 +143,7 @@ impl Pane for Sound {
                 self.choose(Item::Output, Title::Output, outputs(cx), cx);
             }
             Some(Item::Channels) => self.choose(Item::Channels, Title::Speakers, options(cx), cx),
-            Some(Item::TvVolume) => {
-                cx.prefs.settings.power.tv_volume ^= true;
-                cx.save_prefs();
-            }
+            Some(Item::VolumeButtons) => self.choose(Item::VolumeButtons, Title::VolumeButtons, volume_buttons(cx), cx),
             Some(Item::Passthrough) => {
                 choice.passthrough ^= true;
                 Self::changed(cx);
@@ -176,6 +182,10 @@ impl Pane for Sound {
                 let Some(id) = self.listed.get(index) else { return };
                 cx.sound.pick(id, choice);
             }
+            Some(Item::VolumeButtons) => {
+                let Some(&(buttons, _)) = VOLUME_BUTTONS.get(index) else { return };
+                cx.prefs.settings.power.volume_buttons = buttons;
+            }
             _ => {
                 let Some(&(layout, _)) = layouts(cx).get(index) else { return };
                 cx.prefs.settings.sound.channels = layout;
@@ -193,6 +203,6 @@ mod tests {
     fn a_row_is_there_only_when_it_can_do_something() {
         use Item::*;
         assert!(items(1, false, false, false) == [Channels, Night, Voices, Level], "one output is no choice");
-        assert!(items(2, true, true, true) == [Output, AddHeadset, TvVolume, Channels, Passthrough, Night, Voices, Level]);
+        assert!(items(2, true, true, true) == [Output, AddHeadset, VolumeButtons, Channels, Passthrough, Night, Voices, Level]);
     }
 }

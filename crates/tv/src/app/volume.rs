@@ -5,6 +5,7 @@ use std::time::Duration;
 use fliks_core::focus::Key;
 use slint::{Timer, TimerMode};
 
+use super::standby::VolumeButtons;
 use super::{App, with};
 use crate::{Message, Sent, Ui};
 
@@ -79,7 +80,7 @@ impl App {
 
     /// A headset or a USB card has its own level.
     fn on_tv(&self) -> bool {
-        self.cx.prefs.settings.power.tv_volume && self.heard_on_tv()
+        self.volume_buttons() != VolumeButtons::Box && self.heard_on_tv()
     }
 
     /// Acts on a volume button, wherever the user is; false for any other.
@@ -133,7 +134,8 @@ impl App {
 
     /// A file is about to load: the only time the level may jump to full.
     pub fn level_for_new_file(&mut self) {
-        self.volume.full = self.cx.prefs.settings.tv_takes_volume && self.heard_on_tv();
+        let by_remote = self.volume_buttons() == VolumeButtons::Nothing;
+        self.volume.full = (by_remote || self.cx.prefs.settings.tv_takes_volume) && self.heard_on_tv();
         self.load_volume();
     }
 

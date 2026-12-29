@@ -1295,8 +1295,17 @@ msgctxt "round"
 msgid "“{}” is set"
 msgstr "« {} » : enregistré"
 
-msgid "Control the TV's volume"
+msgid "Volume buttons"
+msgstr "Boutons de volume"
+
+msgid "Change the TV's volume"
 msgstr "Régler le volume de la TV"
+
+msgid "Change the box's volume"
+msgstr "Régler le volume de la box"
+
+msgid "Do nothing"
+msgstr "Ne rien faire"
 
 msgid "The one chosen by the film's file"
 msgstr "Celle choisie par le fichier du film"
@@ -2132,8 +2141,14 @@ msgstr "Et quand elle passe sur une autre source"
 msgid "On the box’s remote, when the TV shows another input"
 msgstr "Avec la télécommande de la box, quand la TV affiche une autre source"
 
-msgid "With the volume buttons of the remote"
-msgstr "Avec les touches de volume de la télécommande"
+msgid "What the box does when you press them"
+msgstr "Ce que fait la box quand vous appuyez dessus"
+
+msgid "The TV's volume does not move"
+msgstr "Le volume de la TV ne bouge pas"
+
+msgid "If the remote already changes the TV's volume by itself"
+msgstr "Si la télécommande règle déjà la TV toute seule"
 
 msgid "Launch the apps installed on your TV from FliksOS"
 msgstr "Lancer les applications installées sur votre TV depuis FliksOS"

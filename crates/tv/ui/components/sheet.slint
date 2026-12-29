@@ -47,7 +47,7 @@ export enum Title {
     next-episode, skip-intro, skip-credits, still-watching,
     hide-spoilers,
     // power
-    off, screen-saver, saver-background, saver-films, saver-picture, saver-black, saver-clock, saver-now, sleep-idle, pause-with-tv, wake-tv, home-takes-tv, tv-home, tv-debugging, tv-volume, tv-apps, tv-channels, select-all, channels, channels-trial, channels-seen,
+    off, screen-saver, saver-background, saver-films, saver-picture, saver-black, saver-clock, saver-now, sleep-idle, pause-with-tv, wake-tv, home-takes-tv, tv-home, tv-debugging, volume-buttons, volume-tv, volume-box, volume-nothing, tv-apps, tv-channels, select-all, channels, channels-trial, channels-seen,
     // system
     time-zone, fan, no-fan, test-fan, check-now, update-now, try-again, sleep-now, restart, automatic-updates, channel, box-restarts,
     up-to-date, update-available, update-checking, update-ready, update-refused, update-no-source,
@@ -265,7 +265,10 @@ export global TitleText {
             : title == Title.pause-with-tv ? @tr("Pause when the TV turns off")
             : title == Title.wake-tv ? @tr("Turn the TV on and off with the box")
             : title == Title.home-takes-tv ? @tr("Return to Fliks with the Home button")
-            : title == Title.tv-volume ? @tr("Control the TV's volume")
+            : title == Title.volume-buttons ? @tr("Volume buttons")
+            : title == Title.volume-tv ? @tr("Change the TV's volume")
+            : title == Title.volume-box ? @tr("Change the box's volume")
+            : title == Title.volume-nothing ? @tr("Do nothing")
             : title == Title.tv-apps ? @tr("TV apps")
             : title == Title.tv-channels ? @tr("TV channels")
             : title == Title.tv-debugging ? @tr("Allow debugging")
@@ -356,7 +359,9 @@ export global RowHint {
             : title == Title.home-takes-tv ? @tr("On the box’s remote, when the TV shows another input")
             : title == Title.tv-debugging ? @tr("Fire TV: channels, apps, Home button")
             : title == Title.tv-home ? @tr("Always opens Fliks")
-            : title == Title.tv-volume ? @tr("With the volume buttons of the remote")
+            : title == Title.volume-buttons ? @tr("What the box does when you press them")
+            : title == Title.volume-box ? @tr("The TV's volume does not move")
+            : title == Title.volume-nothing ? @tr("If the remote already changes the TV's volume by itself")
             : title == Title.tv-apps ? @tr("Launch the apps installed on your TV from FliksOS")
             : title == Title.tv-channels ? @tr("One tile per channel")
             : title == Title.channels ? @tr("Tested for 15 s when turned on")

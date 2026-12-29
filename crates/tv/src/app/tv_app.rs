@@ -3,6 +3,7 @@
 use fliks_core::focus::Key;
 use fliks_system::tvs::{HomeButton, Offer, Problem, Relay, Tv};
 
+use super::standby::VolumeButtons;
 use super::{App, with};
 use crate::Message;
 
@@ -139,7 +140,7 @@ impl App {
                 self.tv_screen.relay.take().filter(|_| off).into_iter().for_each(Relay::turn_off);
                 self.sleep();
             }
-            Key::VolumeUp | Key::VolumeDown | Key::Mute if self.tv_volume(key) => {}
+            Key::VolumeUp | Key::VolumeDown | Key::Mute if self.volume_buttons() != VolumeButtons::Tv || self.tv_volume(key) => {}
             _ => self.press_on_tv(key),
         }
         true
