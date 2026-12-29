@@ -1742,9 +1742,6 @@ msgstr "Cette TV ne peut pas ouvrir ses applications depuis Fliks"
 msgid "No TV found to import apps from.\nOnly Fire TV and some LG and Samsung models are supported."
 msgstr "Aucune télévision permettant d’importer des applications trouvée.\nSeules les Fire TV et certains modèles LG et Samsung sont compatibles."
 
-msgid "Opening on the TV…"
-msgstr "Ouverture sur la TV…"
-
 msgid "Connect the TV again in the settings"
 msgstr "Reconnectez la TV dans les paramètres"
 

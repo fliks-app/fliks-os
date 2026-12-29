@@ -36,7 +36,6 @@ impl App {
             let opened = sys.open_tv_app(&tv, &id, Box::new(ended));
             let _ = slint::invoke_from_event_loop(move || with(|a| a.tv_app_opened(number, opened)));
         });
-        self.show_toast(Message::TvOpening);
     }
 
     /// Opens a tile of the TV's channels, or the last one watched; nothing where the home page has none.
@@ -59,7 +58,6 @@ impl App {
                 let _ = slint::invoke_from_event_loop(|| with(|a| a.show_toast(Message::TvSilent)));
             }
         });
-        self.show_toast(Message::TvOpening);
     }
 
     fn tv_app_opened(&mut self, number: u64, opened: Result<Relay, Problem>) {
@@ -70,7 +68,6 @@ impl App {
                 self.cx.prefs.settings.keep_tv(relay.tv.clone());
                 self.cx.save_prefs();
                 self.tv_screen.relay = Some(relay);
-                self.toast.1 = false;
             }
             Err(problem) => {
                 eprintln!("TV app not opened: {problem:?}");
