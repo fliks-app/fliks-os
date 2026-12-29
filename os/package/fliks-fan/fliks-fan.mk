@@ -6,9 +6,10 @@ FLIKS_FAN_DEPENDENCIES = host-dtc
 # Free on the 40-pin header of every board: 0 to 3 are for HATs and I2C.
 FLIKS_FAN_PINS = $(shell seq 4 27)
 
+# No -@: the kernel refuses an overlay that exports a label the board has, as `fan` on a Pi 5.
 define FLIKS_FAN_BUILD_CMDS
 	for pin in $(FLIKS_FAN_PINS); do \
-		sed "s/@PIN@/$$pin/" $(@D)/fan.dts | $(HOST_DIR)/bin/dtc -@ -O dtb -o $(@D)/$$pin.dtbo - || exit 1; \
+		sed "s/@PIN@/$$pin/" $(@D)/fan.dts | $(HOST_DIR)/bin/dtc -O dtb -o $(@D)/$$pin.dtbo - || exit 1; \
 	done
 endef
 define FLIKS_FAN_INSTALL_TARGET_CMDS
