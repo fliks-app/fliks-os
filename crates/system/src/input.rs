@@ -344,11 +344,11 @@ fn hex(text: &str) -> u16 {
     u16::from_str_radix(text, 16).unwrap_or(0)
 }
 
-/// Arrows, or media and navigation buttons; a lone power button or a mouse is not a control.
+/// Arrows, or media, navigation and power buttons, the board's own included; a mouse is not a control.
 fn is_control(bitmap: &str) -> bool {
     let has = key_bits(bitmap);
-    // Arrows; or play/pause, home page, back, play CD, OK.
-    [103, 108, 105, 106].into_iter().all(&has) || [164, 172, 158, 200, 352].into_iter().any(has)
+    // Arrows; or power, play/pause, home page, back, play CD, OK.
+    [103, 108, 105, 106].into_iter().all(&has) || [116, 164, 172, 158, 200, 352].into_iter().any(has)
 }
 
 /// Arrows, and one of Enter, keypad Enter, OK, Select.
@@ -397,7 +397,7 @@ mod tests {
     fn controls_are_told_from_other_devices() {
         assert!(is_control(&bitmap(&[103, 108, 105, 106, 96])));
         assert!(is_control(&bitmap(&[115, 164])));
-        assert!(!is_control(&bitmap(&[116])), "power button");
+        assert!(is_control(&bitmap(&[116])) && !navigates(&bitmap(&[116])), "power button of a board");
         assert!(!is_control(&bitmap(&[272, 273, 274])), "mouse");
         assert!(!is_control("0"));
         assert!(navigates(&bitmap(&[103, 108, 105, 106, 96])));
