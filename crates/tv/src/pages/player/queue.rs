@@ -13,6 +13,19 @@ pub struct Queued {
     pub name: String,
     /// Season, number and name of an episode.
     pub episode: Option<(i32, i32, Option<String>)>,
+    pub look: Look,
+}
+
+/// What the queue's panel shows of a row beside its name.
+#[derive(Clone, Default)]
+pub struct Look {
+    pub year: Option<i32>,
+    /// The episode's own frame, then the title's picture.
+    pub still: Option<String>,
+    pub art: Option<String>,
+    /// From 0 to 1, none once watched.
+    pub progress: f32,
+    pub watched: bool,
 }
 
 impl Queued {
@@ -25,13 +38,21 @@ impl Queued {
         let target = Target { media: media.id, episode: episode.as_ref().map(|e| e.episode.id) };
         let episode =
             episode.as_ref().map(|e| (e.season.as_ref().map_or(0, |s| s.season_number), e.episode.episode_number, e.episode.title.clone()));
-        Some(Self { target, name: media.title.clone(), episode })
+        let look = Look {
+            year: media.year,
+            still: entry.episode.as_ref().and_then(|e| e.episode.still_url.clone()),
+            art: media.fanart_url.clone().or_else(|| media.poster_url.clone()),
+            progress: if entry.watched { 0.0 } else { entry.progress_percent / 100.0 },
+            watched: entry.watched,
+        };
+        Some(Self { target, name: media.title.clone(), episode, look })
     }
 
     /// The episode `next` of the show `media`.
     pub fn episode(media: i64, name: String, next: &NextEpisode) -> Self {
         let target = Target { media, episode: Some(next.episode_id) };
-        Self { target, name, episode: Some((next.season_number, next.episode_number, next.title.clone())) }
+        let episode = Some((next.season_number, next.episode_number, next.title.clone()));
+        Self { target, name, episode, look: Look::default() }
     }
 }
 

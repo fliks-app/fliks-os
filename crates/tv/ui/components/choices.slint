@@ -45,9 +45,3 @@ export component Choices inherits Rectangle {
     animate y, opacity { duration: root.open ? Motion.base : Motion.quick; easing: Motion.enter; }
     Sheet { x: 20px; y: 20px; width: root.width - 40px; view: root.sheet; ground: Theme.s1; }
 }
-
-// The queue's panel, over whatever is on screen.
-export global QueueData {
-    in property <bool> open;
-    in property <SheetView> sheet;
-}

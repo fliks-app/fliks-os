@@ -9,7 +9,8 @@ import { Card } from "components/tile.slint";
 import { Meta } from "components/meta.slint";
 import { TopBar } from "components/topbar.slint";
 import { Notice } from "components/notice.slint";
-import { Choices, QueueData } from "components/choices.slint";
+import { Choices } from "components/choices.slint";
+import { QueueData, QueuePanelView } from "components/queue.slint";
 import { Dialog, Toast, VolumePopup } from "components/overlay.slint";
 import { SleepNotice, StandbyCover, StandbyData } from "components/standby.slint";
 import { Stage, Backdrop } from "components/stage.slint";
@@ -109,12 +110,11 @@ export component AppWindow inherits Window {
         width: root.width;
         height: root.height;
     }
-    Choices {
+    QueuePanelView {
         x: frame.width - Theme.page-margin - self.width;
-        width: 640px;
         top: 160px;
         open: QueueData.open;
-        sheet: QueueData.sheet;
+        view: QueueData.view;
     }
     Dialog { }
     Toast {

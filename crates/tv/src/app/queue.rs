@@ -1,13 +1,14 @@
 //! The queue's panel, over a page or the player.
 
 use fliks_core::focus::Key;
-use fliks_core::watch_queue;
+use fliks_core::{spoiler, watch_queue};
 use slint::ComponentHandle;
 
 use super::App;
+use crate::images::{Fit, Spec};
 use crate::pages::player::{Ahead, Queued, Target};
 use crate::pages::{Cmd, Picked, QueuePanel, Section, title};
-use crate::{AppWindow, QueueData, Title, TitleText};
+use crate::{AppWindow, QueueData, QueueRow, TitleText, draw};
 
 /// The rows the panel lists: all but what plays.
 fn waiting(queue: &Ahead, playing: Option<Target>) -> Vec<(i64, &Queued)> {
@@ -77,16 +78,27 @@ impl App {
         if self.bar == Some(Section::Queue) && !self.has_queued() {
             self.open_bar();
         }
-        if let (Some(panel), Some(queue)) = (&mut self.queue_panel, self.cx.queue()) {
+        let user = self.cx.client.user();
+        let queue = self.cx.queue().cloned();
+        let images = &mut self.cx.images;
+        if let (Some(panel), Some(queue)) = (&mut self.queue_panel, &queue) {
             let rows = waiting(queue, playing);
             if !rows.is_empty() {
                 let text = window.global::<TitleText>();
-                let name = |q: &Queued| match q.episode {
-                    Some((season, episode, _)) => text.invoke_numbered(season, episode, q.name.as_str().into()),
-                    None => q.name.as_str().into(),
-                };
-                let head = text.invoke_of(Title::Queue, "".into());
-                data.set_sheet(panel.draw(&rows, playing.is_none(), head, name));
+                let view = panel.draw(&rows, playing.is_none(), |q, near| {
+                    let hidden = spoiler::hidden(user.as_ref(), q.look.watched);
+                    let (line, still) = match &q.episode {
+                        Some((season, episode, name)) => {
+                            let name = name.as_deref().filter(|_| !hidden.title).unwrap_or_default();
+                            (text.invoke_numbered(*season, *episode, name.into()), q.look.still.as_ref().filter(|_| !hidden.still))
+                        }
+                        None => (q.look.year.map(|y| y.to_string()).unwrap_or_default().into(), None),
+                    };
+                    let spec = still.or(q.look.art.as_ref()).filter(|_| near).map(|u| Spec::new(u, 304, 171, Fit::Cover(12)));
+                    let (art, has_art) = draw::ready(images, spec);
+                    QueueRow { title: q.name.as_str().into(), line, art, has_art, progress: q.look.progress, ..QueueRow::default() }
+                });
+                data.set_view(view);
                 return data.set_open(true);
             }
         }

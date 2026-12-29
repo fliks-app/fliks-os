@@ -1,3 +1,4 @@
+import { QueueData } from "queue.slint";
 import { Theme } from "../theme.slint";
 import { Motion, StageState } from "../motion.slint";
 import { Ui } from "../ui.slint";
@@ -130,7 +131,7 @@ export component TopBar inherits Rectangle {
             font-size: Theme.caption;
             font-weight: 600;
             text: @tr("Queue");
-            opacity: Ui.queue-focus && !NowData.popup ? 1 : 0;
+            opacity: Ui.queue-focus && !NowData.popup && !QueueData.open ? 1 : 0;
             animate opacity { duration: Motion.quick; easing: Motion.enter; }
         }
     }
