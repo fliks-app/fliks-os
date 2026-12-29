@@ -35,6 +35,8 @@ pub struct Power {
     pub pause_with_tv: bool,
     pub wake_tv: bool,
     pub home_takes_tv: bool,
+    /// So does the Home button of a Fire TV's own remote.
+    pub tv_home: bool,
     pub tv_volume: bool,
 }
 
@@ -48,6 +50,7 @@ impl Default for Power {
             pause_with_tv: true,
             wake_tv: true,
             home_takes_tv: true,
+            tv_home: true,
             tv_volume: true,
         }
     }
@@ -259,6 +262,7 @@ impl App {
         self.watch_current(now);
         self.watch_card(now);
         self.watch_offer(now);
+        self.follow_tv_home();
         // A film left paused, or stopped on an error, does not keep the box busy.
         let film = self.playing.as_ref().is_some_and(|s| s.runs()) && !self.standby.asleep && !self.video.position().paused;
         let music = heard(self.cx.music.as_ref().map(|m| m.music.position()));

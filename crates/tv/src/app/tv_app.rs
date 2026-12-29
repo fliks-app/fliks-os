@@ -1,7 +1,7 @@
-//! An app of the TV, opened from here: the box's remote drives it until Home, or until the TV shows the box again.
+//! An app or a channel of the TV, opened from here: the box's remote drives it until Home, or until the TV shows the box again.
 
 use fliks_core::focus::Key;
-use fliks_system::tvs::{Problem, Relay};
+use fliks_system::tvs::{HomeButton, Offer, Problem, Relay, Tv};
 
 use super::{App, with};
 use crate::Message;
@@ -12,6 +12,8 @@ pub struct TvScreen {
     /// Numbers the openings: what comes late is for one that is over.
     number: u64,
     opening: bool,
+    /// The TV whose own Home button is listened to.
+    home: Option<(Tv, Option<HomeButton>)>,
 }
 
 impl App {
@@ -20,8 +22,8 @@ impl App {
         self.tv_screen.relay.as_ref().is_some_and(Relay::on_screen)
     }
 
-    pub(super) fn open_tv_app(&mut self, id: String) {
-        let Some(tv) = self.cx.prefs.settings.tv_apps.tv.clone() else { return self.show_toast(Message::TvRefused) };
+    pub(super) fn open_tv_app(&mut self, offer: Offer, id: String) {
+        let Some(tv) = self.cx.prefs.settings.tv(offer).cloned() else { return self.show_toast(Message::TvRefused) };
         if std::mem::replace(&mut self.tv_screen.opening, true) {
             return;
         }
@@ -35,7 +37,7 @@ impl App {
         self.show_toast(Message::TvOpening);
     }
 
-    /// Has the TV show its own channels; Home brings it back.
+    /// Has a TV known only over HDMI show its own channels; Home brings it back.
     pub(super) fn show_channels(&mut self) {
         let Some(way) = self.cx.channels() else { return self.show_toast(Message::Failed) };
         let cec = self.cx.cec.clone();
@@ -52,7 +54,7 @@ impl App {
         match opened {
             Ok(_) if number != self.tv_screen.number => {}
             Ok(relay) => {
-                self.cx.prefs.settings.tv_apps.tv = Some(relay.tv.clone());
+                self.cx.prefs.settings.keep_tv(relay.tv.clone());
                 self.cx.save_prefs();
                 self.tv_screen.relay = Some(relay);
                 self.toast.1 = false;
@@ -62,6 +64,7 @@ impl App {
                 self.show_toast(match problem {
                     Problem::Refused => Message::TvRefused,
                     Problem::Unreachable => Message::TvSilent,
+                    Problem::Closed => Message::TvClosed,
                     Problem::Failed | Problem::Unsupported => Message::Failed,
                 });
             }
@@ -72,6 +75,32 @@ impl App {
         if number == self.tv_screen.number {
             self.used();
             self.drop_tv_app();
+        }
+    }
+
+    /// Listens to the Home button of the TV's own remote while it is to bring the box back.
+    pub(super) fn follow_tv_home(&mut self) {
+        let settings = &self.cx.prefs.settings;
+        let tv = settings.fire_tv.tv.as_ref().filter(|_| settings.power.tv_home && !self.asleep());
+        if self.tv_screen.home.as_ref().map(|(tv, _)| tv) == tv {
+            return;
+        }
+        self.tv_screen.home = tv.cloned().map(|tv| {
+            let pressed = || drop(slint::invoke_from_event_loop(|| with(App::tv_home_pressed)));
+            let button = self.cx.sys.tv_home_button(&tv, Box::new(pressed));
+            (tv, button)
+        });
+    }
+
+    /// Does what Home does on the box's own remote.
+    fn tv_home_pressed(&mut self) {
+        // Pressed just before the box slept or the setting was turned off.
+        if self.tv_screen.home.is_some() && !self.asleep() {
+            if !self.on_tv_app() {
+                self.drop_tv_app();
+                self.cx.cec.claim();
+            }
+            self.key(Key::Home);
         }
     }
 

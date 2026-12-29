@@ -17,6 +17,8 @@ const LINE: f32 = 32.0;
 const SECTION: f32 = 28.0;
 /// How far a list fades out where it goes on. The focused row stays clear of it.
 const FADE: f32 = 64.0;
+/// From the end of a list to the end of the buttons under it.
+const BUTTONS: f32 = GAP + 24.0 + 12.0 + 76.0;
 const SCREEN: f32 = 1080.0;
 /// Between a list with nothing under it and the bottom of the screen.
 const MARGIN: f32 = 54.0;
@@ -134,6 +136,11 @@ impl Sheet {
         self.y += height + GAP;
     }
 
+    /// A `fill` that leaves room for a `gap` and `buttons`.
+    pub fn fill_above_buttons(&mut self, rows: Vec<Row>, focus: Option<usize>, top: f32, offset: &mut f32) {
+        self.fill(rows, focus, top + BUTTONS, offset);
+    }
+
     pub fn gap(&mut self) {
         self.y += 24.0;
     }
@@ -192,6 +199,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_buttons_under_a_long_list_stop_at_the_margin() {
+        let mut sheet = Sheet::new(100.0);
+        sheet.fill_above_buttons(vec![row(); 12], None, 250.0, &mut 0.0);
+        sheet.gap();
+        sheet.buttons(&[Btn::Done], None);
+        assert_eq!(250.0 + sheet.buttons_y + 76.0, SCREEN - MARGIN);
     }
 
     #[test]

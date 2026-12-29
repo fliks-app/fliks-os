@@ -98,6 +98,8 @@ pub trait Adapter: Send + Sync + 'static {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Tuner {
+    /// The button that opens the guide of the TV's channels.
+    Guide,
     /// The box says it has nothing to show.
     Released,
     /// The TV itself is named as what plays.
@@ -108,7 +110,8 @@ pub enum Tuner {
 }
 
 impl Tuner {
-    pub const ALL: [Self; 4] = [Self::Released, Self::Named, Self::Broadcast, Self::ChannelUp];
+    /// `Released` comes after `Guide`: a Fire TV then asks to go to its other HDMI input, and waits for an answer.
+    pub const ALL: [Self; 5] = [Self::Guide, Self::Released, Self::Named, Self::Broadcast, Self::ChannelUp];
 }
 
 enum Command {
@@ -385,6 +388,7 @@ fn tuner(bus: &dyn Adapter, way: Tuner) -> bool {
         taken
     };
     match way {
+        Tuner::Guide => press(&[0x53]),
         Tuner::Released => bus.offer(&[tv, INACTIVE_SOURCE, high, low]),
         Tuner::Named => bus.transmit(&[own << 4 | BROADCAST, ACTIVE_SOURCE, 0, 0]),
         Tuner::Broadcast => press(&[0x56, 0x60]),
@@ -658,6 +662,7 @@ mod tests {
             let bus = Bus { takes: takes.to_vec(), ..Bus::default() };
             (tuner(&bus, way), bus.sent.into_inner().unwrap())
         };
+        assert_eq!(sent(Tuner::Guide, &[TV]), (true, vec![vec![0x40, 0x44, 0x53], vec![0x40, 0x45]]));
         assert_eq!(sent(Tuner::Released, &[TV]), (true, vec![vec![0x40, 0x9d, 0x20, 0x00]]));
         assert_eq!(sent(Tuner::Named, &[BROADCAST]), (true, vec![vec![0x4f, 0x82, 0x00, 0x00]]));
         assert_eq!(sent(Tuner::Broadcast, &[TV]), (true, vec![vec![0x40, 0x44, 0x56, 0x60], vec![0x40, 0x45]]));

@@ -47,7 +47,7 @@ export enum Title {
     next-episode, skip-intro, skip-credits, still-watching,
     hide-spoilers,
     // power
-    off, screen-saver, saver-background, saver-films, saver-picture, saver-black, saver-clock, saver-now, sleep-idle, pause-with-tv, wake-tv, home-takes-tv, tv-volume, tv-apps, channels, channels-trial, channels-seen,
+    off, screen-saver, saver-background, saver-films, saver-picture, saver-black, saver-clock, saver-now, sleep-idle, pause-with-tv, wake-tv, home-takes-tv, tv-home, tv-debugging, tv-volume, tv-apps, tv-channels, select-all, channels, channels-trial, channels-seen,
     // system
     time-zone, fan, no-fan, test-fan, check-now, update-now, try-again, sleep-now, restart, automatic-updates, channel, box-restarts,
     up-to-date, update-available, update-checking, update-ready, update-refused, update-no-source,
@@ -66,6 +66,8 @@ export struct Row {
     key: RemoteKey,
     // Its hint takes two lines.
     tall: bool,
+    // Of no use for now: the focus passes it over.
+    dim: bool,
 }
 
 export enum Btn { none, connect, forget, rename, cancel, other-network, advanced, sign-out, done, search-again, continue, apply, reset-buttons, undo, yes, no, disconnect-tv, add-network }
@@ -263,7 +265,11 @@ export global TitleText {
             : title == Title.home-takes-tv ? @tr("Return to Fliks with the Home button")
             : title == Title.tv-volume ? @tr("Control the TV's volume")
             : title == Title.tv-apps ? @tr("TV apps")
-            : title == Title.channels ? @tr("TV channels on the home page")
+            : title == Title.tv-channels ? @tr("TV channels")
+            : title == Title.tv-debugging ? @tr("Allow debugging")
+            : title == Title.tv-home ? @tr("Home button of the TV’s remote")
+            : title == Title.select-all ? @tr("Select all")
+            : title == Title.channels ? @tr("Shortcut to the TV’s channels")
             : title == Title.channels-trial ? @tr("The TV is switching to its channels")
             : title == Title.channels-seen ? @tr("Did the TV channels show up?")
             // system
@@ -345,9 +351,12 @@ export global RowHint {
             : title == Title.screen-saver ? @tr("After a time without activity")
             : title == Title.saver-films ? @tr("Added recently to your Fliks server and not watched yet")
             : title == Title.pause-with-tv ? @tr("And when it switches to another input")
-            : title == Title.home-takes-tv ? @tr("When the TV shows another input")
+            : title == Title.home-takes-tv ? @tr("On the box’s remote, when the TV shows another input")
+            : title == Title.tv-debugging ? @tr("Fire TV: channels, apps, Home button")
+            : title == Title.tv-home ? @tr("Always opens Fliks")
             : title == Title.tv-volume ? @tr("With the volume buttons of the remote")
             : title == Title.tv-apps ? @tr("Launch the apps installed on your TV from FliksOS")
+            : title == Title.tv-channels ? @tr("One tile per channel")
             : title == Title.channels ? @tr("Tested for 15 s when turned on")
             : title == Title.fan ? @tr("Select the pin used by the fan")
             : title == Title.automatic-updates ? @tr("Installed once the box has not been used for 2 h")
@@ -440,6 +449,7 @@ export component RowView inherits Rectangle {
             : "";
     }
     if data.kind != RowKind.header: Rectangle {
+        opacity: data.dim ? 0.4 : 1;
         border-radius: Theme.radius-key;
         background: data.focused ? Theme.tx : root.plain ? transparent : root.idle;
         animate background { duration: Motion.quick; easing: Motion.enter; }

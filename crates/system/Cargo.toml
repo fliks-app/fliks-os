@@ -6,6 +6,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+aws-lc-sys = "0.48"
 base64 = "0.23"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }

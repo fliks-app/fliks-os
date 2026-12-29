@@ -7,6 +7,7 @@ pub mod cec;
 pub mod clock;
 pub mod device;
 pub mod fan;
+mod firetv;
 pub mod hardware;
 pub mod health;
 pub mod hosting;

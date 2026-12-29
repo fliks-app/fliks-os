@@ -10,7 +10,7 @@ use fliks_core::{memory, tracks};
 use fliks_system::audio;
 use fliks_system::cec::Tuner;
 use fliks_system::remotes::UserMaps;
-use fliks_system::tvs::{Tv, TvApp};
+use fliks_system::tvs::{Brand, Offer, Tv, TvApp};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -40,7 +40,8 @@ pub struct Settings {
     pub playback: Playback,
     pub power: crate::app::standby::Power,
     pub tv_apps: TvApps,
-    /// The TV's own channels have a tile on the home page.
+    pub fire_tv: FireTv,
+    /// Without `fire_tv`: the TV's own channels have one tile on the home page.
     pub channels: Option<Channels>,
     /// How the libraries are sorted, by [`fliks_core::memory::account`].
     pub sorts: BTreeMap<String, u8>,
@@ -64,7 +65,35 @@ pub struct Settings {
     pub other: serde_json::Map<String, Value>,
 }
 
-/// The TV connected to the box, and those of its apps the home page shows.
+impl Settings {
+    /// The TV whose apps or channels are opened over the network.
+    pub fn tv(&self, offer: Offer) -> Option<&Tv> {
+        let fire = self.fire_tv.tv.as_ref();
+        if offer == Offer::Apps { self.tv_apps.tv.as_ref().or(fire) } else { fire }
+    }
+
+    /// Those of its apps or channels the home page shows.
+    pub fn shown(&self, offer: Offer) -> &Vec<TvApp> {
+        if offer == Offer::Apps { &self.tv_apps.shown } else { &self.fire_tv.channels }
+    }
+
+    pub fn shown_mut(&mut self, offer: Offer) -> &mut Vec<TvApp> {
+        if offer == Offer::Apps { &mut self.tv_apps.shown } else { &mut self.fire_tv.channels }
+    }
+
+    pub fn keep_tv(&mut self, tv: Tv) {
+        let kept = if tv.brand == Brand::Fire { &mut self.fire_tv.tv } else { &mut self.tv_apps.tv };
+        *kept = Some(tv);
+    }
+
+    /// Lets go of the TV of `offer`, not of what was chosen on it.
+    pub fn drop_tv(&mut self, offer: Offer) {
+        let own = offer == Offer::Apps && self.tv_apps.tv.is_some();
+        *(if own { &mut self.tv_apps.tv } else { &mut self.fire_tv.tv }) = None;
+    }
+}
+
+/// An LG or Samsung connected to the box, and the apps the home page shows: those of the Fire TV without one.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TvApps {
@@ -72,6 +101,14 @@ pub struct TvApps {
     pub shown: Vec<TvApp>,
     /// The setup has offered them: it does so once.
     pub offered: bool,
+}
+
+/// The Fire TV that accepted the box, and those of its channels the home page shows.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FireTv {
+    pub tv: Option<Tv>,
+    pub channels: Vec<TvApp>,
 }
 
 /// The TV this was tried on, when it says which it is, and what it took.

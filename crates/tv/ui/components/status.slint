@@ -8,7 +8,7 @@ export enum Note {
     searching, pairing, passkey, trusting, linking, waiting-input, ready, no-input, connect-failed, pairing-refused,
     busy, last-control, no-device, bluetooth-missing, saved, reset-again, cable, black-screen, no-press,
     please-wait, share-denied, share-not-found, share-unreachable, share-unsupported, share-taken, disk-busy, disk-ejected, no-machine,
-    accept-on-tv, refused-on-tv, tv-away, tv-unsupported, no-tv, no-channels, pair-headset, server-off, not-admin, too-many, starting, updating, not-answering, no-account, already-used,
+    accept-on-tv, refused-on-tv, tv-away, allow-on-tv, tv-unsupported, tv-closed, no-tv, no-fire-tv, no-channels, pair-headset, server-off, not-admin, too-many, starting, updating, not-answering, no-account, already-used,
 }
 
 export component StatusLine inherits Label {
@@ -72,10 +72,13 @@ export component StatusLine inherits Label {
         : note == Note.disk-ejected ? @tr("You can unplug the disk")
         : note == Note.no-machine ? @tr("No network disk found")
         : note == Note.accept-on-tv ? @tr("Accept on the TV, with its own remote")
+        : note == Note.allow-on-tv ? @tr("On the TV, tick “Always allow” and accept")
+        : note == Note.tv-closed ? @tr("Turn on ADB debugging on the TV,\nin its developer options")
+        : note == Note.no-fire-tv ? @tr("No Fire TV found")
         : note == Note.refused-on-tv ? @tr("Not accepted on the TV")
         : note == Note.tv-away ? @tr("The TV is not answering")
         : note == Note.tv-unsupported ? @tr("This TV can't open its apps from Fliks")
-        : note == Note.no-tv ? @tr("No TV found to import apps from.\nOnly some LG and Samsung models are supported.")
+        : note == Note.no-tv ? @tr("No TV found to import apps from.\nOnly Fire TV and some LG and Samsung models are supported.")
         : note == Note.no-channels ? @tr("Fliks can't switch this TV to its channels")
         : note == Note.pair-headset ? @tr("Put the headset in pairing mode")
         : "";

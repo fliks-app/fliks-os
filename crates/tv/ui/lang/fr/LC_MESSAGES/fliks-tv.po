@@ -1667,6 +1667,39 @@ msgstr "Aucun disque réseau trouvé"
 msgid "TV apps"
 msgstr "Applications TV"
 
+msgid "TV channels"
+msgstr "Chaînes TV"
+
+msgid "One tile per channel"
+msgstr "Une tuile par chaîne"
+
+msgid "Allow debugging"
+msgstr "Autoriser le débogage"
+
+msgid "Fire TV: channels, apps, Home button"
+msgstr "Fire TV : chaînes, applications, bouton Accueil"
+
+msgid "Home button of the TV’s remote"
+msgstr "Bouton Accueil de la télécommande TV"
+
+msgid "Always opens Fliks"
+msgstr "Ouvre toujours Fliks"
+
+msgid "Turn on debugging on the TV"
+msgstr "Activez le débogage sur la TV"
+
+msgid "On the TV, tick “Always allow” and accept"
+msgstr "Sur la TV, cochez « Toujours autoriser » puis acceptez"
+
+msgid "Turn on ADB debugging on the TV,\nin its developer options"
+msgstr "Activez le débogage ADB sur la TV,\ndans ses options pour développeurs"
+
+msgid "Select all"
+msgstr "Tout sélectionner"
+
+msgid "No Fire TV found"
+msgstr "Aucune Fire TV trouvée"
+
 msgid "Disconnect the TV"
 msgstr "Déconnecter la TV"
 
@@ -1679,8 +1712,8 @@ msgstr "Refusé sur la TV"
 msgid "The TV is not answering"
 msgstr "La TV ne répond pas"
 
-msgid "TV channels on the home page"
-msgstr "Chaînes TV sur l’accueil"
+msgid "Shortcut to the TV’s channels"
+msgstr "Raccourci vers les chaînes de la TV"
 
 msgid "The TV is switching to its channels"
 msgstr "La TV passe sur ses chaînes"
@@ -1697,8 +1730,8 @@ msgstr "Fliks ne peut pas passer cette TV sur ses chaînes"
 msgid "This TV can't open its apps from Fliks"
 msgstr "Cette TV ne peut pas ouvrir ses applications depuis Fliks"
 
-msgid "No TV found to import apps from.\nOnly some LG and Samsung models are supported."
-msgstr "Aucune télévision permettant d’importer des applications trouvée.\nSeuls certains modèles LG et Samsung sont compatibles."
+msgid "No TV found to import apps from.\nOnly Fire TV and some LG and Samsung models are supported."
+msgstr "Aucune télévision permettant d’importer des applications trouvée.\nSeules les Fire TV et certains modèles LG et Samsung sont compatibles."
 
 msgid "Opening on the TV…"
 msgstr "Ouverture sur la TV…"
@@ -2096,8 +2129,8 @@ msgstr "Après une période d’inactivité"
 msgid "And when it switches to another input"
 msgstr "Et quand elle passe sur une autre source"
 
-msgid "When the TV shows another input"
-msgstr "Quand la TV affiche une autre source"
+msgid "On the box’s remote, when the TV shows another input"
+msgstr "Avec la télécommande de la box, quand la TV affiche une autre source"
 
 msgid "With the volume buttons of the remote"
 msgstr "Avec les touches de volume de la télécommande"

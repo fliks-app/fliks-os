@@ -212,7 +212,7 @@ pub fn open(tv: &Tv, app: &str, ended: impl FnOnce() + Send + 'static) -> Result
     let home = before["appId"].as_str().filter(|id| id.starts_with(HDMI)).unwrap_or_default().to_string();
     let buttons = session.buttons()?;
     session.launch(app)?;
-    let watched = Watched::new(&session.line)?;
+    let watched = Watched::new(&session.line.raw)?;
     let (orders, todo) = channel();
     let screen = Screen::default();
     let (shown, watching, known, back) = (screen.clone(), watched.clone(), tv.clone(), home.clone());
@@ -275,11 +275,11 @@ fn watch(mut session: Session, mut tv: Tv, home: &str, screen: &Screen, watched:
             said = session.line.next().map(|said| said.map(|said| said["payload"].clone()));
         }
         // Lost after a while: the network, maybe. At once: the TV wants none of it.
-        if since.elapsed() < STEADY || !watched.renew(&session.line) {
+        if since.elapsed() < STEADY || !watched.renew(&session.line.raw) {
             return;
         }
         let Ok(again) = Session::open(&mut tv) else { return };
-        if !watched.renew(&again.line) {
+        if !watched.renew(&again.line.raw) {
             return;
         }
         session = again;
@@ -408,7 +408,7 @@ mod tests {
             show("com.webos.app.hdmi2");
             let _ = s.read();
         });
-        let watched = Watched::new(&session.line).unwrap();
+        let watched = Watched::new(&session.line.raw).unwrap();
         watch(session, Tv::default(), "com.webos.app.hdmi2", &screen, &watched);
         assert!(screen.away.load(Ordering::SeqCst));
     }
@@ -430,7 +430,7 @@ mod tests {
                     }
                 }
             });
-            let watched = Watched::new(&session.line).unwrap();
+            let watched = Watched::new(&session.line.raw).unwrap();
             let screen = Screen::default();
             *screen.pressed.lock().unwrap() = pressed.then(Instant::now);
             watch(session, Tv::default(), "com.webos.app.hdmi2", &screen, &watched);

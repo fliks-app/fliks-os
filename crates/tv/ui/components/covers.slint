@@ -9,7 +9,8 @@ export enum Standing { none, askable, requested, held }
 
 // `count` replaces `sub` when it is a number of titles; -1 for none.
 export struct Cover {
-    title: string, sub: string, count: int, standing: Standing, image: image, loaded: bool, now: bool,
+    // `number`, of a TV channel, is drawn in place of the picture.
+    title: string, sub: string, count: int, number: string, standing: Standing, image: image, loaded: bool, now: bool,
     x: length, row: int, shown: bool, focused: bool,
 }
 
@@ -44,7 +45,15 @@ export component CoverView inherits Rectangle {
         radius: root.kind == CoverKind.round ? self.width / 2 : Theme.radius-poster;
         card: root.card;
         strength: root.strength;
-        if !root.data.loaded: Icon {
+        if root.data.number != "": Label {
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            font-size: Theme.title;
+            font-weight: 600;
+            opacity: root.strength;
+            text: root.data.number;
+        }
+        if !root.data.loaded && root.data.number == "": Icon {
             size: root.side * 0.36;
             source: root.kind == CoverKind.round ? @image-url("../icons/user.svg") : @image-url("../icons/disc.svg");
             opacity: 0.35 * root.strength;
