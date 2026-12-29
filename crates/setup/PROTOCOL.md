@@ -66,7 +66,7 @@ A retry is a new `setup`. After `server_unreachable` or `code_expired` it needs 
 
 ## Timeouts and drops
 
-The Pi 4 has one radio chip for Wi-Fi and Bluetooth, and the link may drop while Wi-Fi joins. The box carries on by
+The Pi 4 and 5 have one radio chip for Wi-Fi and Bluetooth, and the link may drop while Wi-Fi joins. The box carries on by
 itself; the app reconnects for 60 s before saying the box is out of reach. Box: pairing code 30 s (the Bluetooth
 stack's limit), join 60 s, quick-connect code 10 minutes (server's), start of the box's own server 20 minutes, "phone lost" on TV after 15 s without a read. App:
 60 s for the first read (the user types the code), 10 s after.

@@ -1,4 +1,4 @@
-# One image for the Raspberry Pi 3 (3B, 3B+) and 4 (4B, 400, CM4)
+# One image for the Raspberry Pi 3 (3B, 3B+), 4 (4B, 400, CM4) and 5 (5B, 500, CM5)
 BR2_aarch64=y
 BR2_cortex_a72_a53=y
 BR2_ARM_FPU_VFPV4=y
@@ -10,14 +10,15 @@ BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_FLIKS_OS_PATH)/board/rpi/post-image
 BR2_LINUX_KERNEL=y
 BR2_LINUX_KERNEL_CUSTOM_TARBALL=y
 BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="$(call github,raspberrypi,linux,ffa063910ce57d4d61d31097eb8e5bf2439d336c)/linux-ffa063910ce57d4d61d31097eb8e5bf2439d336c.tar.gz"
+# Every board of the image, the Pi 5 with 4K pages; bcm2712 differs by its 16K ones
 BR2_LINUX_KERNEL_DEFCONFIG="bcm2711"
 BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_FLIKS_OS_PATH)/board/common/linux-hardening.fragment $(BR2_EXTERNAL_FLIKS_OS_PATH)/board/common/linux.fragment $(BR2_EXTERNAL_FLIKS_OS_PATH)/board/rpi/linux/family.fragment $(BR2_EXTERNAL_FLIKS_OS_PATH)/board/rpi/linux/pi3.fragment $(BR2_EXTERNAL_FLIKS_OS_PATH)/board/rpi/linux/pi4.fragment"
 BR2_LINUX_KERNEL_DTS_SUPPORT=y
-BR2_LINUX_KERNEL_INTREE_DTS_NAME="broadcom/bcm2710-rpi-3-b broadcom/bcm2710-rpi-3-b-plus broadcom/bcm2711-rpi-4-b broadcom/bcm2711-rpi-400 broadcom/bcm2711-rpi-cm4"
+BR2_LINUX_KERNEL_INTREE_DTS_NAME="broadcom/bcm2710-rpi-3-b broadcom/bcm2710-rpi-3-b-plus broadcom/bcm2711-rpi-4-b broadcom/bcm2711-rpi-400 broadcom/bcm2711-rpi-cm4 broadcom/bcm2712-rpi-5-b broadcom/bcm2712d0-rpi-5-b broadcom/bcm2712-rpi-500 broadcom/bcm2712-rpi-cm5-cm5io broadcom/bcm2712-rpi-cm5l-cm5io"
 BR2_LINUX_KERNEL_NEEDS_HOST_OPENSSL=y
 BR2_PACKAGE_RPI_FIRMWARE=y
 BR2_PACKAGE_RPI_FIRMWARE_CONFIG_FILE="$(BR2_EXTERNAL_FLIKS_OS_PATH)/board/rpi/config.txt"
-# The Pi 3 has no boot code of its own: bootcode.bin and start.elf from the card
+# The Pi 3 has no boot code of its own: bootcode.bin and start.elf from the card. The Pi 5 has all of it.
 BR2_PACKAGE_RPI_FIRMWARE_BOOTCODE_BIN=y
 BR2_PACKAGE_RPI_FIRMWARE_VARIANT_PI=y
 BR2_PACKAGE_RPI_FIRMWARE_VARIANT_PI4=y
