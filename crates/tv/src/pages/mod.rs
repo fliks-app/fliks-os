@@ -194,6 +194,8 @@ pub enum Cmd {
     /// Opens this app on the TV.
     TvApp(Offer, String),
     AskRestart,
+    /// Asks before the TV's channels are read, which puts an app on it, then opens their page.
+    AskImportChannels,
     /// Asks before a proposed title leaves its row: the page on top is told with `chosen`.
     AskDismiss {
         name: String,

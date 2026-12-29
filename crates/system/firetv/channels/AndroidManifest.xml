@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="media.fliks.channels">
+    <uses-sdk android:minSdkVersion="25" android:targetSdkVersion="34" />
+    <uses-permission android:name="android.permission.READ_TV_LISTINGS" />
+    <application android:label="Fliks" />
+    <instrumentation android:name=".Channels" android:targetPackage="media.fliks.channels" />
+</manifest>

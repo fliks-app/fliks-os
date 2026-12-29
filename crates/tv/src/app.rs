@@ -45,7 +45,7 @@ use crate::images::{Images, Spec};
 use crate::nav::{LastOk, Nav};
 use crate::pages::{
     Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, PhonePage, QueuePanel, SearchPage, Section, SettingsPage, Sought,
-    WhoPage, player, proof_for, remote_key,
+    TvAppsPage, WhoPage, player, proof_for, remote_key,
 };
 use crate::prefs::Prefs;
 use crate::system::{System, hear};
@@ -598,6 +598,7 @@ impl App {
             }
             Ask::Restart | Ask::Card => return self.restart(),
             Ask::Replace => return,
+            Ask::ImportChannels => return self.cx.cmds.push(Cmd::Open(Box::new(TvAppsPage::channels()))),
             Ask::Update => {
                 if self.cx.sys.updates().install_now().is_ok() {
                     return self.show_toast(Message::Updating);
@@ -944,6 +945,7 @@ impl App {
                     Cmd::Standby => self.sleep_by_choice(),
                     Cmd::Saver => self.start_saver(Instant::now()),
                     Cmd::AskRestart => self.confirm = Some(Question::new(Ask::Restart)),
+                    Cmd::AskImportChannels => self.confirm = Some(Question::new(Ask::ImportChannels)),
                     Cmd::ShowQueue(on) => self.open_queue(on),
                     Cmd::ReadQueue => self.read_queue(),
                     Cmd::AskDismiss { name } => self.confirm = Some(Question { title: name, ..Question::new(Ask::Dismiss) }),

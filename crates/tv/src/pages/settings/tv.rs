@@ -158,7 +158,9 @@ impl Pane for Tv {
                 return true;
             }
             Item::TvChannels => {
-                cx.cmds.push(Cmd::Open(Box::new(TvAppsPage::channels())));
+                // Accepted before, for the channels already chosen.
+                let known = !cx.prefs.settings.fire_tv.channels.is_empty();
+                cx.cmds.push(if known { Cmd::Open(Box::new(TvAppsPage::channels())) } else { Cmd::AskImportChannels });
                 return true;
             }
             // Off at once; on through a trial.
@@ -240,6 +242,12 @@ mod tests {
         assert!(!apps(&[Brand::Fire], &cx.prefs.settings));
         pane.refresh(0, &mut cx);
         assert!(pane.cursor.list().contains(&Item::TvChannels));
+        // Reading them puts an app on the TV: asked once, before the first are chosen.
+        pane.cursor.focus(&Item::TvChannels);
+        pane.key(Key::Ok, &mut cx);
+        cx.prefs.settings.fire_tv.channels = vec![Default::default()];
+        pane.key(Key::Ok, &mut cx);
+        assert!(matches!(cx.cmds.as_slice(), [Cmd::AskImportChannels, Cmd::Open(_)]));
     }
 
     #[test]

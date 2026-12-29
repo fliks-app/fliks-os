@@ -146,7 +146,7 @@ fn list(line: &mut Line) -> Result<Vec<TvApp>> {
 fn installed(tiles: &Value) -> Vec<TvApp> {
     let text = |tile: &Value, key: &str| tile[key].as_str().unwrap_or_default().to_string();
     let app =
-        |tile: &Value| TvApp { id: text(tile, "appId"), title: text(tile, "title"), color: String::new(), icon: text(tile, "iconPath") };
+        |tile: &Value| TvApp { id: text(tile, "appId"), title: text(tile, "title"), icon: text(tile, "iconPath"), ..TvApp::default() };
     let kept = |app: &TvApp| (app.id.starts_with("d/") || app.id == "s/livetv@TVPLUS") && !app.title.is_empty();
     tiles.as_array().into_iter().flatten().map(app).filter(kept).collect()
 }

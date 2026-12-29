@@ -199,7 +199,7 @@ fn installed(said: &Value) -> Vec<TvApp> {
     let app = |p: &Value| {
         let color = [text(p, "iconColor"), text(p, "bgColor")].into_iter().find(|c| !c.is_empty()).unwrap_or_default();
         let icon = [text(p, "largeIcon"), text(p, "icon")].into_iter().find(|i| i.contains("://")).unwrap_or_default();
-        TvApp { id: text(p, "id"), title: text(p, "title"), color, icon }
+        TvApp { id: text(p, "id"), title: text(p, "title"), color, icon, ..TvApp::default() }
     };
     kept.map(app).filter(|a| !a.id.is_empty() && !a.title.is_empty()).collect()
 }

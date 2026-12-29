@@ -1682,6 +1682,15 @@ msgstr "Chaînes TV"
 msgid "One tile per channel"
 msgstr "Une tuile par chaîne"
 
+msgid "Import the channels?"
+msgstr "Importer les chaînes ?"
+
+msgid "An app will be installed on the TV, then removed"
+msgstr "Une app sera installée sur la TV, puis retirée"
+
+msgid "Import"
+msgstr "Importer"
+
 msgid "Allow debugging"
 msgstr "Autoriser le débogage"
 

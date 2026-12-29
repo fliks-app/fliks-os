@@ -36,10 +36,8 @@ impl From<&Media> for Thing {
 
 impl From<&TvApp> for Thing {
     fn from(a: &TvApp) -> Self {
-        match a.id.strip_prefix("channel/") {
-            Some(number) => Self { title: a.title.clone(), number: number.into(), ..Self::default() },
-            None => Self { title: a.title.clone(), picture: Some(tiles::url(a)), ..Self::default() },
-        }
+        let picture = a.number.is_empty().then(|| tiles::url(a));
+        Self { title: a.title.clone(), number: a.number.clone(), picture, ..Self::default() }
     }
 }
 

@@ -102,6 +102,9 @@ pub struct Tv {
 pub struct TvApp {
     pub id: String,
     pub title: String,
+    /// Of a channel, on its tile.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub number: String,
     /// Behind its icon, such as `#000000`.
     pub color: String,
     /// Where the TV keeps it.
