@@ -15,7 +15,7 @@ use fliks_system::cec::Event;
 use fliks_system::input::Action;
 use fliks_system::remotes::DeviceId;
 use fliks_system::updates::State;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use slint::{ComponentHandle, Image, Timer, TimerMode};
 
 use super::{APP, App, with};
@@ -37,7 +37,34 @@ pub struct Power {
     pub home_takes_tv: bool,
     /// So does the Home button of a Fire TV's own remote.
     pub tv_home: bool,
-    pub tv_volume: bool,
+    #[serde(alias = "tv_volume", deserialize_with = "volume_buttons")]
+    pub volume_buttons: VolumeButtons,
+}
+
+/// What the box does with the volume buttons while the sound is on the TV.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VolumeButtons {
+    #[default]
+    Tv,
+    Box,
+    /// The remote drives the TV by itself: passed on, each press would count twice.
+    Nothing,
+}
+
+/// It was once a switch: on for the TV, off for the box.
+fn volume_buttons<'de, D: Deserializer<'de>>(from: D) -> Result<VolumeButtons, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Kept {
+        Switch(bool),
+        Choice(VolumeButtons),
+    }
+    Ok(match Kept::deserialize(from)? {
+        Kept::Switch(true) => VolumeButtons::Tv,
+        Kept::Switch(false) => VolumeButtons::Box,
+        Kept::Choice(choice) => choice,
+    })
 }
 
 impl Default for Power {
@@ -51,7 +78,7 @@ impl Default for Power {
             wake_tv: true,
             home_takes_tv: true,
             tv_home: true,
-            tv_volume: true,
+            volume_buttons: VolumeButtons::Tv,
         }
     }
 }
@@ -651,14 +678,24 @@ impl App {
         is_tv(self.cx.sound.current().map(|o| o.kind))
     }
 
+    pub(super) fn volume_buttons(&self) -> VolumeButtons {
+        self.cx.prefs.settings.power.volume_buttons
+    }
+
     /// Sends a volume button to the TV; false when the box has to act on it.
     pub(super) fn tv_volume(&mut self, key: Key) -> bool {
         // A headset or a USB card has its own level.
-        let sent = self.heard_on_tv() && self.cx.prefs.settings.power.tv_volume && !self.standby.refused;
-        if sent {
-            self.cx.cec.volume(key);
+        if !self.heard_on_tv() {
+            return false;
         }
-        sent
+        match self.volume_buttons() {
+            VolumeButtons::Nothing => true,
+            VolumeButtons::Tv if !self.standby.refused => {
+                self.cx.cec.volume(key);
+                true
+            }
+            _ => false,
+        }
     }
 
     pub(super) fn restart(&mut self) {
@@ -832,6 +869,16 @@ mod tests {
         assert!(!file.exists());
         say_idle(&file, false);
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn the_old_switch_of_the_volume_buttons_is_still_read() {
+        let kept = |json| serde_json::from_str::<Power>(json).unwrap().volume_buttons;
+        assert_eq!(kept("{}"), VolumeButtons::Tv);
+        assert_eq!(kept(r#"{"tv_volume":true}"#), VolumeButtons::Tv);
+        assert_eq!(kept(r#"{"tv_volume":false}"#), VolumeButtons::Box);
+        let saved = serde_json::to_string(&Power { volume_buttons: VolumeButtons::Nothing, ..Power::default() }).unwrap();
+        assert_eq!(kept(&saved), VolumeButtons::Nothing);
     }
 
     #[test]
