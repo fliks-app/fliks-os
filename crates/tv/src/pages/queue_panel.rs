@@ -79,6 +79,14 @@ impl QueuePanel {
         panel
     }
 
+    /// The row in focus, `None` on "Clear queue".
+    pub fn focused(&self) -> Option<i64> {
+        match self.spots.current() {
+            Some(&Spot::Row(id)) => Some(id),
+            _ => None,
+        }
+    }
+
     /// The rows as listed: a carried one is where it was taken to.
     fn listed<'a>(&self, rows: &[(i64, &'a Queued)]) -> Vec<(i64, &'a Queued)> {
         let mut rows = rows.to_vec();
@@ -123,6 +131,11 @@ impl QueuePanel {
                         }
                     }
                 },
+                // Whatever button is armed, on a row.
+                Key::PlayPause => {
+                    let queued = rows.iter().find(|r| Some(r.0) == self.focused())?.1;
+                    return Some(Picked::Play(queued.target));
+                }
                 Key::Left | Key::Right => {
                     let offered = acts(rows.len(), details);
                     let at = offered.iter().position(|&a| a == self.act).unwrap_or(0);
@@ -266,6 +279,15 @@ mod tests {
         assert!(keys(&mut panel, &rows, &[Key::Down, Key::Down, Key::Ok, Key::Ok]).is_none(), "No is in focus");
         assert!(matches!(keys(&mut panel, &rows, &[Key::Ok, Key::Right, Key::Ok]), Some(Picked::Clear)));
         assert!(matches!(keys(&mut panel, &rows, &[Key::Back]), Some(Picked::Close)));
+    }
+
+    #[test]
+    fn play_pause_plays_the_row_in_focus_whatever_is_armed() {
+        let (a, b) = (queued(1), queued(2));
+        let rows = [(10, &a), (20, &b)];
+        let mut panel = QueuePanel::new(&rows, Some(20));
+        assert!(matches!(keys(&mut panel, &rows, &[Key::Right, Key::PlayPause]), Some(Picked::Play(t)) if t.media == 2));
+        assert!(keys(&mut panel, &rows, &[Key::Down, Key::PlayPause]).is_none(), "not on Clear");
     }
 
     #[test]

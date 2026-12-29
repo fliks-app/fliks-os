@@ -358,10 +358,9 @@ pub struct App {
     offer_until: Option<Instant>,
     /// When the last key came.
     pressed: Instant,
-    /// Its screen: the page, whether the player is up, whether the saver or its notice was on.
-    last_ok: LastOk<(Option<u64>, bool, bool)>,
+    last_ok: LastOk<queue::OkScreen>,
     confirm: Option<Question>,
-    queue_panel: Option<QueuePanel>,
+    queue_panel: Option<(queue::Surface, QueuePanel)>,
     /// Which message, and whether it is up.
     pub toast: (Message, bool),
     toast_timer: Timer,
@@ -453,7 +452,7 @@ impl App {
     }
 
     fn reset(&mut self, page: Box<dyn Page>) {
-        (self.bar, self.queue_panel) = (None, None);
+        self.bar = None;
         self.cx.libraries.clear();
         self.dismiss();
         self.close_player();
@@ -1142,7 +1141,7 @@ impl App {
             return;
         }
         // A double press would start the film of a page not seen yet, or the one just stopped.
-        let screen = (self.nav.top().map(|e| e.id), self.playing.is_some(), false);
+        let screen = self.ok_screen(false);
         if self.last_ok.doubles(key, screen, Instant::now()) {
             return;
         }

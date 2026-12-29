@@ -521,7 +521,7 @@ impl App {
     pub(super) fn wake_on(&mut self, key: Option<Key>) -> bool {
         // The second OK of a double press would press what was under the saver, its notice or the dark screen.
         if key == Some(Key::Ok) && (self.standby.saver || self.standby.warned.is_some() || self.standby.asleep) {
-            let screen = (self.nav.top().map(|e| e.id), self.playing.is_some(), true);
+            let screen = self.ok_screen(true);
             self.last_ok.doubles(Key::Ok, screen, Instant::now());
         }
         self.wake()
