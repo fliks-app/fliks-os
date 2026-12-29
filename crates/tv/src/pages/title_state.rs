@@ -1,14 +1,14 @@
 //! What a film's and a show's page both hold, read and do.
 
-use fliks_core::api::{Client, Error, Result};
+use fliks_core::api::{Client, Result};
 use fliks_core::models::{ContinueItem, Likes, List, Media, Resume};
-use fliks_core::watch_queue::{self, Add, Added};
+use fliks_core::watch_queue::Add;
 
 use super::cast::Cast;
 use super::player::Target;
+use super::queue_panel;
 use super::report::{self, Report};
 use super::{Cmd, Cx, Page};
-use crate::{Message, Title};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TitleButton {
@@ -208,35 +208,15 @@ pub fn enqueue<P: TitlePage>(page: &mut P, cx: &mut Cx, what: Add) {
     let target = match what {
         Add::Media(id) => Some(Target { media: id, episode: None }),
         Add::Episode(id) => Some(Target { media, episode: Some(id) }),
-        Add::Season(_) => None,
+        Add::Season(_) | Add::Collection(_) => None,
     };
-    if let Some((list, row)) = target.and_then(|t| cx.queued(t)) {
-        return cx.changing(
-            move |c| watch_queue::remove(c, list, row),
-            |_: &mut P, cx, done| {
-                cx.cmds.push(match done {
-                    Ok(()) => Cmd::Toast(Message::Unqueued),
-                    Err(Error::SignedOut) => Cmd::SignIn,
-                    Err(_) => Cmd::ActionFailed,
-                })
-            },
-        );
+    if let Some(at) = target.and_then(|t| cx.queued(t)) {
+        return queue_panel::remove(cx, Some(at), |_: &mut P, _| {});
     }
-    let name = cx.title_text(Title::Queue);
-    cx.changing(
-        move |c| watch_queue::add(c, &name, what),
-        |page: &mut P, cx, added| {
-            cx.cmds.push(match added {
-                Ok(Added::Yes) => Cmd::Toast(Message::Queued),
-                Ok(Added::Already) => Cmd::Toast(Message::AlreadyQueued),
-                Err(Error::SignedOut) => Cmd::SignIn,
-                Ok(Added::NoQueue) => Cmd::Toast(Message::QueueUnsupported),
-                Err(_) => Cmd::ActionFailed,
-            });
-            page.state().queue = cx.client.has_queue();
-            page.lay();
-        },
-    );
+    queue_panel::add(cx, what, |page: &mut P, cx| {
+        page.state().queue = cx.client.has_queue();
+        page.lay();
+    });
 }
 
 /// OK on "Remove from Continue watching".

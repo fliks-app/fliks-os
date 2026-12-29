@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use fliks_core::api::{Client, Error, Result};
 use fliks_core::keyboard;
 use fliks_core::models::{Kind, Media};
 use fliks_core::music;
@@ -14,7 +15,7 @@ use slint::Timer;
 use super::volume::Level;
 use super::{App, with};
 use crate::pages::player::{AGAIN, Ahead, Leave, Target};
-use crate::pages::{Field, title};
+use crate::pages::{Cmd, Field, title};
 use crate::{Failure, Screen, Transition};
 
 impl App {
@@ -108,8 +109,37 @@ impl App {
         }
     }
 
+    /// The player's change of the queue: shown at once, then what the server holds.
+    pub(crate) fn edit_queue(&mut self, edit: impl FnOnce(&mut Ahead), write: impl FnOnce(&Client) -> Result<()> + Send + 'static) {
+        if let Some(queue) = self.cx.queue() {
+            let mut queue = (**queue).clone();
+            edit(&mut queue);
+            let queue = Rc::new(queue);
+            self.cx.queue = Some((self.cx.client.turn(), queue.clone()));
+            self.playing.iter_mut().for_each(|p| p.read_ahead(Some(queue.clone())));
+        }
+        // A read on its way would show the queue of before.
+        self.queue_reads += 1;
+        let client = self.cx.client.clone();
+        std::thread::spawn(move || {
+            let done = write(&client);
+            let _ = slint::invoke_from_event_loop(move || {
+                with(|a| {
+                    match done {
+                        Ok(()) => {}
+                        Err(Error::SignedOut) => a.cx.cmds.push(Cmd::SignIn),
+                        Err(_) => a.cx.cmds.push(Cmd::ActionFailed),
+                    }
+                    a.read_queue();
+                    // What the page under the panel shows of the queue.
+                    a.changed(0);
+                });
+            });
+        });
+    }
+
     /// Reads the account's queue again, for the pages and the player; a failure keeps what was read.
-    fn read_queue(&mut self) {
+    pub(crate) fn read_queue(&mut self) {
         self.queue_reads += 1;
         let (read, client) = (self.queue_reads, self.cx.client.clone());
         std::thread::spawn(move || {

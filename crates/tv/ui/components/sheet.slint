@@ -9,7 +9,7 @@ import { KeyName, RemoteKey } from "remote.slint";
 // `plain`: a row of a list that cannot be pressed.
 export enum RowKind { card, item, header, plain }
 export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, name, address, gateway, dns, mode, version, film, show, disc, song, playlist, screen, speaker, collection, heart, history, folder }
-export enum Head { none, connection, nearby, remotes, sound, others, server, device, genre, sort, audio-track, subtitles, updates, help, power, episodes, actions, own-server, disks, folders, hardware, software, watched, queue }
+export enum Head { none, connection, nearby, remotes, sound, others, server, device, genre, sort, audio-track, subtitles, updates, help, power, episodes, actions, own-server, disks, folders, hardware, software, watched, queue, home }
 export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
     unreachable, auto, fixed, going-back, hides-spoilers, set-on, asks-then-sleeps, asks-then-stops,
@@ -314,6 +314,9 @@ export global TitleText {
             : title == Title.card-read-only ? @tr("Memory card: nothing can be saved")
             : text;
     }
+    public pure function numbered(season: int, episode: int, name: string) -> string {
+        return @tr("S{} E{}", season, episode) + (name == "" ? "" : " · " + name);
+    }
 }
 
 // The line under a row that needs one; `Row.sub` and `detail` come first.
@@ -433,6 +436,7 @@ export component RowView inherits Rectangle {
             : data.head == Head.episodes ? @tr("Episodes")
             : data.head == Head.watched ? @tr("Mark as watched")
             : data.head == Head.queue ? @tr("Add to queue")
+            : data.head == Head.home ? @tr("Home")
             : "";
     }
     if data.kind != RowKind.header: Rectangle {

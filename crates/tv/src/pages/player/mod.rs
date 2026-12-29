@@ -66,11 +66,14 @@ pub enum Leave {
     Voices,
     /// A problem with what plays, and the reason's row.
     Report(Report, usize),
+    /// The queue's panel, over the picture.
+    Queue,
 }
 
 #[derive(Clone, Copy)]
 enum More {
     Quality,
+    Queue,
     Speed,
     Zoom,
     Chapters,
@@ -469,6 +472,11 @@ impl Session {
         Some((ahead.list, ahead.row_of(self.target)?))
     }
 
+    /// How many titles of the queue wait behind what plays.
+    fn waiting(&self) -> usize {
+        self.ahead.iter().flat_map(|a| &a.rows).filter(|(_, q)| q.target != self.target).count()
+    }
+
     pub fn is_queued(&self) -> bool {
         self.row().is_some()
     }
@@ -822,6 +830,10 @@ impl Session {
                     video.set_zoom(self.zoom);
                     self.controls.menu = Some((Menu::More, row));
                 }
+                Some(More::Queue) => {
+                    self.controls.menu = None;
+                    return Some(Leave::Queue);
+                }
                 Some(More::Stats) => {
                     self.stats = if self.stats.is_some() { None } else { Some(Instant::now() - STATS) };
                 }
@@ -919,7 +931,9 @@ impl Session {
     /// What the More menu holds for this file.
     fn more(&self) -> Vec<More> {
         let Some(info) = self.playback.as_ref().map(Playback::info) else { return Vec::new() };
-        let mut rows = vec![More::Quality, More::Speed, More::Zoom];
+        let mut rows = vec![More::Quality];
+        rows.extend((self.waiting() > 0).then_some(More::Queue));
+        rows.extend([More::Speed, More::Zoom]);
         rows.extend((info.chapters.len() > 1).then_some(More::Chapters));
         rows.extend((info.versions.len() > 1).then_some(More::Versions));
         rows.extend(self.reportable.then_some(More::Report));
@@ -1353,7 +1367,7 @@ mod tests {
 
     #[test]
     fn a_playlist_goes_on_to_its_next_item_and_stops_after_the_last() {
-        let item = |media| Queued { target: Target { media, episode: None }, name: String::new(), episode: None };
+        let item = |media| Queued { target: Target { media, episode: None }, name: String::new(), episode: None, look: Default::default() };
         let list = |autoplay| Rc::new(Queue { items: (1..=5).map(item).collect(), autoplay });
         let picked = |media, autoplay| {
             let mut session = Session::new(1, item(media).target);
@@ -1404,7 +1418,8 @@ mod tests {
 
     #[test]
     fn the_queue_goes_first_and_what_it_came_before_waits() {
-        let item = |media, episode| Queued { target: Target { media, episode }, name: String::new(), episode: None };
+        let item =
+            |media, episode| Queued { target: Target { media, episode }, name: String::new(), episode: None, look: Default::default() };
         let film = |media| item(media, None);
         let ahead = |rows: &[(i64, Queued)]| Some(Rc::new(Ahead { list: 9, rows: rows.to_vec() }));
         let list = Rc::new(Queue { items: [1, 2, 3].map(film).to_vec(), autoplay: false });
@@ -1458,7 +1473,7 @@ mod tests {
     fn a_queued_episode_moves_the_show_forward_only() {
         let numbered = |episode, number| {
             let target = Target { media: 7, episode: Some(episode) };
-            Queued { target, name: String::new(), episode: Some((1, number, None)) }
+            Queued { target, name: String::new(), episode: Some((1, number, None)), look: Default::default() }
         };
         let ahead = |queued: &Queued| Some(Rc::new(Ahead { list: 9, rows: vec![(40, queued.clone())] }));
         let after = |queued: &Queued| {
@@ -1479,7 +1494,7 @@ mod tests {
         assert_eq!(queued.context_next().map(|q| q.target), Some(numbered(60, 6).target), "a playlist row leaves the list in place");
 
         let mut loading = Session::new(1, numbered(50, 5).target);
-        let film = Queued { target: Target { media: 8, episode: None }, name: String::new(), episode: None };
+        let film = Queued { target: Target { media: 8, episode: None }, name: String::new(), episode: None, look: Default::default() };
         loading.ahead = ahead(&film);
         let mut queued = Session::new(2, film.target);
         queued.continues(&loading);

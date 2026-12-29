@@ -7,6 +7,7 @@ mod card;
 mod current;
 mod first_run;
 pub mod music;
+mod queue;
 mod recover;
 mod remote;
 mod sound;
@@ -42,8 +43,8 @@ use crate::home_copy;
 use crate::images::{Images, Spec};
 use crate::nav::{LastOk, Nav};
 use crate::pages::{
-    Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, PhonePage, SearchPage, Section, SettingsPage, Sought, WhoPage, player,
-    proof_for, remote_key,
+    Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, PhonePage, QueuePanel, SearchPage, Section, SettingsPage, Sought,
+    WhoPage, player, proof_for, remote_key,
 };
 use crate::prefs::Prefs;
 use crate::system::{System, hear};
@@ -193,6 +194,7 @@ pub fn start(
         pressed: Instant::now(),
         last_ok: Default::default(),
         confirm: None,
+        queue_panel: None,
         toast: (Message::RemoteConnected, false),
         toast_timer: Timer::default(),
         back_held: Default::default(),
@@ -356,9 +358,9 @@ pub struct App {
     offer_until: Option<Instant>,
     /// When the last key came.
     pressed: Instant,
-    /// Its screen: the page, whether the player is up, whether the saver or its notice was on.
-    last_ok: LastOk<(Option<u64>, bool, bool)>,
+    last_ok: LastOk<queue::OkScreen>,
     confirm: Option<Question>,
+    queue_panel: Option<(queue::Surface, QueuePanel)>,
     /// Which message, and whether it is up.
     pub toast: (Message, bool),
     toast_timer: Timer,
@@ -563,7 +565,8 @@ impl App {
                 Section::Search => Box::new(SearchPage::new()),
                 Section::Settings => Box::new(SettingsPage::default()),
                 Section::Account => Box::new(WhoPage::new(true)),
-                Section::Home | Section::Playing => Box::new(HomePage::new()),
+                // The queue's button opens its panel: it is no section to go to.
+                Section::Home | Section::Playing | Section::Queue => Box::new(HomePage::new()),
             },
         );
         if made {
@@ -600,13 +603,7 @@ impl App {
                 }
                 return self.show_toast(Message::Failed);
             }
-            Ask::Unresume
-            | Ask::UnresumeShow
-            | Ask::DeleteServer
-            | Ask::RequestFilm
-            | Ask::RequestShow
-            | Ask::Dismiss
-            | Ask::ClearQueue => {
+            Ask::Unresume | Ask::UnresumeShow | Ask::DeleteServer | Ask::RequestFilm | Ask::RequestShow | Ask::Dismiss => {
                 return self.chosen(0);
             }
             // The box erases and restarts by itself.
@@ -946,7 +943,8 @@ impl App {
                     Cmd::Standby => self.sleep_by_choice(),
                     Cmd::Saver => self.start_saver(Instant::now()),
                     Cmd::AskRestart => self.confirm = Some(Question::new(Ask::Restart)),
-                    Cmd::AskClearQueue => self.confirm = Some(Question::new(Ask::ClearQueue)),
+                    Cmd::ShowQueue(on) => self.open_queue(on),
+                    Cmd::ReadQueue => self.read_queue(),
                     Cmd::AskDismiss { name } => self.confirm = Some(Question { title: name, ..Question::new(Ask::Dismiss) }),
                     Cmd::AskRequest { name, series } => {
                         let ask = if series { Ask::RequestShow } else { Ask::RequestFilm };
@@ -1143,7 +1141,7 @@ impl App {
             return;
         }
         // A double press would start the film of a page not seen yet, or the one just stopped.
-        let screen = (self.nav.top().map(|e| e.id), self.playing.is_some(), false);
+        let screen = self.ok_screen(false);
         if self.last_ok.doubles(key, screen, Instant::now()) {
             return;
         }
@@ -1153,6 +1151,13 @@ impl App {
         // Play and Pause are one button to the pages; a player is only told what changes it.
         let paused = self.playing.as_ref().map(|s| s.ended() || self.video.position().paused);
         let Some(key) = transport(key, paused) else { return };
+        if key == Key::Home {
+            self.queue_panel = None;
+        }
+        // A dialog over a page comes first; none shows over the player.
+        if (self.playing.is_some() || self.confirm.is_none()) && self.queue_key(key) {
+            return;
+        }
         if self.playing.is_some() {
             if key == Key::Stop {
                 return self.close_player();
@@ -1255,6 +1260,7 @@ impl App {
         self.volume.render(&ui);
         self.render_music(&window);
         stage.set_kind(self.nav.kind());
+        self.render_queue(&window);
         // The pages are neither drawn nor asked for pictures under the player.
         let player = self.render_player();
         self.render_standby();
@@ -1292,7 +1298,7 @@ impl App {
         self.cx.id = entry.id;
         // The card asked about keeps its ring: it says which one.
         let about_a_card = |q: &Question| matches!(q.ask, Ask::Unresume | Ask::UnresumeShow | Ask::Dismiss);
-        self.cx.focused = self.bar.is_none() && self.confirm.as_ref().is_none_or(about_a_card);
+        self.cx.focused = self.bar.is_none() && self.queue_panel.is_none() && self.confirm.as_ref().is_none_or(about_a_card);
         self.cx.bar_open = self.bar.is_some();
         entry.page.render(window, &mut self.cx);
         ui.set_screen(entry.page.screen());

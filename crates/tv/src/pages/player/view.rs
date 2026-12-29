@@ -127,6 +127,7 @@ impl Session {
                         let quality = self.current(Menu::Quality);
                         PlayerChoice { kind: 20, current: false, ..quality }
                     }
+                    More::Queue => PlayerChoice { kind: 22, label: self.waiting().to_string().into(), ..PlayerChoice::default() },
                     More::Speed => PlayerChoice { kind: 2, label: speed(SPEEDS[self.speed]).into(), ..PlayerChoice::default() },
                     More::Zoom => PlayerChoice { kind: 3, current: self.zoom, ..PlayerChoice::default() },
                     More::Chapters => PlayerChoice { kind: 4, ..PlayerChoice::default() },

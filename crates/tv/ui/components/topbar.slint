@@ -1,3 +1,4 @@
+import { QueueData } from "queue.slint";
 import { Theme } from "../theme.slint";
 import { Motion, StageState } from "../motion.slint";
 import { Ui } from "../ui.slint";
@@ -84,20 +85,20 @@ export component TopBar inherits Rectangle {
     TabStrip {
         x: 176px;
         y: root.away + 38px;
-        width: tools.x - self.x - 40px - (NowData.there ? 76px : 0px);
+        width: tools.x - self.x - 40px - (NowData.there ? 76px : 0px) - (Ui.queue-button ? 76px : 0px);
         tabs: Ui.tabs;
         selected: Ui.tab;
         current: Ui.tab-focus;
     }
     Rectangle {
-        x: tools.x - 76px;
+        x: tools.x - (Ui.queue-button ? 152px : 76px);
         y: tools.y;
         width: 64px;
         height: 64px;
         Choice {
             focused: NowData.sign-focused;
             selected: true;
-            passed-over: Ui.tool-focus >= 0;
+            passed-over: Ui.tool-focus >= 0 || Ui.queue-focus;
             MusicSign { }
         }
         CappedLabel {
@@ -109,6 +110,28 @@ export component TopBar inherits Rectangle {
             font-weight: 600;
             text: NowData.title;
             opacity: NowData.sign-focused && !NowData.popup ? 1 : 0;
+            animate opacity { duration: Motion.quick; easing: Motion.enter; }
+        }
+    }
+    if Ui.queue-button: Rectangle {
+        x: tools.x - 76px;
+        y: tools.y;
+        width: 64px;
+        height: 64px;
+        Choice {
+            focused: Ui.queue-focus;
+            passed-over: Ui.tool-focus >= 0 || NowData.sign-focused;
+            Icon { size: 34px; source: @image-url("../icons/list-end.svg"); colorize: Theme.tx; }
+        }
+        CappedLabel {
+            x: (parent.width - self.width) / 2;
+            y: 72px;
+            text-max: 420px;
+            height: 34px;
+            font-size: Theme.caption;
+            font-weight: 600;
+            text: @tr("Queue");
+            opacity: Ui.queue-focus && !NowData.popup && !QueueData.open ? 1 : 0;
             animate opacity { duration: Motion.quick; easing: Motion.enter; }
         }
     }
@@ -127,7 +150,7 @@ export component TopBar inherits Rectangle {
             Choice {
                 focused: Ui.tool-focus == i;
                 selected: Ui.tool == i;
-                passed-over: Ui.tool-focus >= 0 || NowData.sign-focused;
+                passed-over: Ui.tool-focus >= 0 || NowData.sign-focused || Ui.queue-focus;
                 Icon { size: 34px; source: tool.icon; colorize: Theme.tx; }
             }
             CappedLabel {

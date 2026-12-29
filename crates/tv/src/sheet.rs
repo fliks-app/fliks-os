@@ -74,8 +74,7 @@ impl Sheet {
     }
 
     pub fn header(&mut self, head: Head) {
-        let row = Row { kind: RowKind::Header, head, battery: -1, ..Row::default() };
-        self.place(row, 0.0, self.y, self.width);
+        self.place(Row { kind: RowKind::Header, head, battery: -1, ..Row::default() }, 0.0, self.y, self.width);
         self.y += 52.0;
     }
 
@@ -124,7 +123,7 @@ impl Sheet {
         if let Some(focus) = focus.filter(|&f| f < rows.len()) {
             // Its header comes along.
             let first = if focus > 0 && rows[focus - 1].kind == RowKind::Header { focus - 1 } else { focus };
-            *offset = offset.min(tops[first] - FADE).max(tops[focus] + body(&rows[focus]) + FADE - height);
+            follow(offset, tops[first], tops[focus] + body(&rows[focus]), end, height);
         }
         *offset = offset.min(end - height).max(0.0);
         for (i, row) in rows.into_iter().enumerate() {
@@ -147,6 +146,11 @@ impl Sheet {
 
 fn body(row: &Row) -> f32 {
     if row.tall { BODY + LINE } else { BODY }
+}
+
+/// Moves `offset` as little as what goes from `top` to `bottom` needs to be clear of both fades.
+pub fn follow(offset: &mut f32, top: f32, bottom: f32, end: f32, height: f32) {
+    *offset = offset.min(top - FADE).max(bottom + FADE - height).min(end - height).max(0.0);
 }
 
 /// A row without a place yet.

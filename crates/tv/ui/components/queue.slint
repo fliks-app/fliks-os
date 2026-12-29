@@ -1,0 +1,162 @@
+// The queue's panel, over a page or the player: a row per title, the buttons of the focused one.
+import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
+import { Icon, Label } from "basics.slint";
+import { Scroll } from "scroll.slint";
+
+// `act` is what OK does on the focused row: 0 plays it, 1 its page, 2 takes it to move, 3 removes it.
+export struct QueueRow {
+    title: string, line: string, art: image, has-art: bool, progress: float,
+    y: length, focused: bool, act: int, details: bool, movable: bool, carried: bool,
+}
+export struct QueueView {
+    rows: [QueueRow], height: length, offset: length, extent: length,
+    clear-focused: bool, sure: bool, yes: bool,
+}
+
+export global QueueData {
+    in property <bool> open;
+    in property <QueueView> view;
+}
+
+component Act inherits Rectangle {
+    in property <image> icon;
+    in property <bool> focused;
+    /// On the white row, the icons are dark.
+    in property <bool> on-light;
+    width: 64px;
+    height: 64px;
+    border-radius: 32px;
+    background: focused ? Theme.tx : transparent;
+    Icon { size: 30px; source: root.icon; colorize: root.focused || root.on-light ? Theme.bg : Theme.tx; }
+}
+
+component Entry inherits Rectangle {
+    in property <QueueRow> data;
+    property <bool> light: data.carried || (data.focused && data.act == 0);
+    property <color> ink: light ? Theme.bg : Theme.tx;
+    y: data.y;
+    height: 108px;
+    border-radius: Theme.radius-field;
+    background: light ? Theme.tx : data.focused ? Theme.s2 : transparent;
+    animate y { duration: Motion.quick; easing: Motion.enter; }
+    Rectangle {
+        x: 10px;
+        y: 9px;
+        width: 160px;
+        height: 90px;
+        border-radius: 12px;
+        clip: true;
+        background: Theme.s2;
+        if !root.data.has-art: Icon { size: 32px; source: @image-url("../icons/film.svg"); opacity: 0.4; }
+        Image { width: 100%; height: 100%; image-fit: cover; source: root.data.art; }
+        if root.data.progress > 0: Rectangle {
+            y: parent.height - self.height;
+            height: 6px;
+            background: #000000a0;
+            Rectangle { x: 0; width: parent.width * root.data.progress; background: Theme.pr; }
+        }
+    }
+    words := VerticalLayout {
+        x: 190px;
+        width: (root.data.focused ? buttons.x : root.width) - self.x - 16px;
+        alignment: center;
+        spacing: 4px;
+        Label { text: root.data.title; color: root.ink; font-weight: 600; overflow: elide; }
+        Label {
+            text: root.data.carried ? @tr("OK: done")
+                : !root.data.focused || root.data.act == 0 ? root.data.line
+                : root.data.act == 1 ? @tr("Details")
+                : root.data.act == 2 ? @tr("Move")
+                : @tr("Remove from queue");
+            color: root.ink;
+            opacity: 0.7;
+            font-size: Theme.caption;
+            overflow: elide;
+        }
+    }
+    buttons := HorizontalLayout {
+        x: parent.width - self.width - 14px;
+        y: 22px;
+        width: self.preferred-width;
+        height: 64px;
+        spacing: 8px;
+        if root.data.focused && !root.data.carried && root.data.details: Act {
+            icon: @image-url("../icons/clapperboard.svg");
+            focused: root.data.act == 1;
+            on-light: root.light;
+        }
+        if root.data.focused && !root.data.carried && root.data.movable: Act {
+            icon: @image-url("../icons/arrow-up-down.svg");
+            focused: root.data.act == 2;
+            on-light: root.light;
+        }
+        if root.data.focused && !root.data.carried: Act {
+            icon: @image-url("../icons/trash.svg");
+            focused: root.data.act == 3;
+            on-light: root.light;
+        }
+        if root.data.carried: Act { icon: @image-url("../icons/arrow-up-down.svg"); on-light: true; }
+    }
+}
+
+component Choice inherits Rectangle {
+    in property <string> text;
+    in property <bool> focused;
+    height: 72px;
+    border-radius: Theme.radius-field;
+    background: focused ? Theme.tx : Theme.s2;
+    Label { text: root.text; color: root.focused ? Theme.bg : Theme.tx; font-weight: 600; horizontal-alignment: center; }
+}
+
+// It drops from under the top bar. Its rows stay while it fades.
+export component QueuePanelView inherits Rectangle {
+    in property <bool> open;
+    in property <QueueView> view;
+    in property <length> top;
+    y: open ? root.top : root.top - Motion.shift;
+    width: 760px;
+    height: 88px + view.height + 120px;
+    border-radius: Theme.radius-field;
+    background: Theme.s1;
+    drop-shadow-blur: 40px;
+    drop-shadow-color: #00000080;
+    opacity: open ? 1 : 0;
+    visible: self.opacity > 0;
+    animate y, opacity { duration: root.open ? Motion.base : Motion.quick; easing: Motion.enter; }
+    animate height { duration: Motion.quick; easing: Motion.enter; }
+    Label { x: 30px; y: 26px; text: @tr("Queue"); font-size: Theme.subtitle; font-weight: 700; }
+    Label {
+        x: parent.width - self.width - 30px;
+        y: 30px;
+        text: root.view.rows.length;
+        opacity: 0.6;
+    }
+    Scroll {
+        x: 20px;
+        y: 88px;
+        width: root.width - 40px;
+        height: root.view.height;
+        offset: root.view.offset;
+        extent: root.view.extent;
+        fade: 64px;
+        ground: Theme.s1;
+        for row in root.view.rows: Entry { data: row; x: 0; width: parent.width; }
+    }
+    if !root.view.sure: Choice {
+        x: 20px;
+        y: parent.height - self.height - 20px;
+        width: parent.width - 40px;
+        text: @tr("Clear queue");
+        focused: root.view.clear-focused;
+    }
+    if root.view.sure: Rectangle {
+        x: 20px;
+        y: parent.height - self.height - 20px;
+        width: parent.width - 40px;
+        height: 72px;
+        Label { x: 10px; width: parent.width - 340px; text: @tr("Clear the queue?"); font-weight: 600; }
+        Choice { x: parent.width - 320px; width: 150px; text: @tr("No"); focused: !root.view.yes; }
+        Choice { x: parent.width - self.width; width: 150px; text: @tr("Yes"); focused: root.view.yes; }
+    }
+}

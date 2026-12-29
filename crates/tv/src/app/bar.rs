@@ -20,7 +20,8 @@ impl App {
     pub(super) fn sections(&self) -> Vec<Section> {
         let libraries = self.cx.libraries.iter().map(|l| Section::Library(l.id));
         let playing = self.cx.music.iter().map(|_| Section::Playing);
-        std::iter::once(Section::Home).chain(libraries).chain(playing).chain(TOOLS).collect()
+        let queue = self.has_queued().then_some(Section::Queue);
+        std::iter::once(Section::Home).chain(libraries).chain(playing).chain(queue).chain(TOOLS).collect()
     }
 
     /// How many of them are names on the left.
@@ -67,6 +68,7 @@ impl App {
                 self.section(sections[at]);
             }
             Key::Ok | Key::Down if sections[at] == Section::Playing => self.show_playing(),
+            Key::Ok | Key::Down if sections[at] == Section::Queue => self.open_queue(None),
             // Who goes down from the account wants the page, not "Who is watching?".
             Key::Down if sections[at] == Section::Account => self.bar = None,
             // Down opens what it points at, as on a tab.
@@ -103,9 +105,12 @@ impl App {
             ui.set_tabs(ModelRc::new(VecModel::from(tabs)));
         }
         let playing = usize::from(self.cx.music.is_some());
+        let queued = self.has_queued();
+        ui.set_queue_button(queued);
+        ui.set_queue_focus(self.bar == Some(Section::Queue));
         let split = |at: Option<usize>| {
             let tab = at.filter(|&at| at < count).map_or(-1, |at| at as i32);
-            let tool = at.and_then(|at| at.checked_sub(count + playing)).map_or(-1, |at| at as i32);
+            let tool = at.and_then(|at| at.checked_sub(count + playing + usize::from(queued))).map_or(-1, |at| at as i32);
             (tab, tool)
         };
         let (tab, tool) = split(place);

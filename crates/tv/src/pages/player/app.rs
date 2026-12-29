@@ -355,6 +355,7 @@ impl App {
                 self.apply_sound();
             }
             Some(Leave::Report(report, row)) => self.report_problem(report, row),
+            Some(Leave::Queue) => self.open_queue(None),
             Some(Leave::SignIn) => self.expired(),
             None => {}
         }
@@ -441,6 +442,7 @@ impl App {
         session.render(&window, &self.video, self.cx.client.user().as_ref());
         let data = window.global::<PlayerData>();
         let drawn = !self.video.has_picture()
+            || self.queue_shown()
             || data.get_shown()
             || data.get_stats()
             || data.get_loading()

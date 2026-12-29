@@ -26,6 +26,7 @@ mod phone;
 pub mod player;
 mod playing;
 mod proof;
+mod queue_panel;
 mod remote_search;
 mod report;
 mod search;
@@ -74,6 +75,7 @@ pub use host::HostPage;
 pub use phone::PhonePage;
 pub use playing::PlayingPage;
 pub use proof::{ProofPage, proof_for, watch_server};
+pub use queue_panel::{Picked, QueuePanel};
 pub use remote_search::known as known_remote;
 pub use search::SearchPage;
 pub use settings::SettingsPage;
@@ -100,6 +102,8 @@ pub enum Section {
     Library(i64),
     /// The music that plays, while there is some.
     Playing,
+    /// The queue's button, while something is queued: it opens its panel.
+    Queue,
     Search,
     Settings,
     Account,
@@ -195,7 +199,10 @@ pub enum Cmd {
         name: String,
     },
     /// Asks before the queue is emptied: the page on top is told with `chosen`.
-    AskClearQueue,
+    /// Opens the queue's panel, on the row of this title.
+    ShowQueue(Option<player::Target>),
+    /// The queue was changed here: it is read again.
+    ReadQueue,
     /// Asks before a title is requested: the page on top is told with `chosen`.
     AskRequest {
         name: String,
