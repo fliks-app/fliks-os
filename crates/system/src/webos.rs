@@ -329,7 +329,7 @@ fn button(key: Key) -> Option<&'static str> {
         Key::VolumeUp => "VOLUMEUP",
         Key::VolumeDown => "VOLUMEDOWN",
         Key::Mute => "MUTE",
-        Key::PlayPause | Key::Home | Key::Power => return None,
+        Key::PlayPause | Key::Home | Key::Power | Key::Channels => return None,
     })
 }
 

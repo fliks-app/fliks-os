@@ -437,7 +437,7 @@ pub fn remote_key(key: Key) -> RemoteKey {
         Key::VolumeDown => RemoteKey::VolumeDown,
         Key::Mute => RemoteKey::Mute,
         Key::Power => RemoteKey::Power,
-        Key::Stop => RemoteKey::None,
+        Key::Stop | Key::Channels => RemoteKey::None,
     }
 }
 

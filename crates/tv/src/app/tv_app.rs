@@ -1,7 +1,8 @@
 //! An app or a channel of the TV, opened from here: the box's remote drives it until Home, or until the TV shows the box again.
 
 use fliks_core::focus::Key;
-use fliks_system::tvs::{HomeButton, Offer, Problem, Relay, Tv};
+use fliks_system::cec::Tuner;
+use fliks_system::tvs::{HomeButton, LAST, Offer, Problem, Relay, Tv};
 
 use super::standby::VolumeButtons;
 use super::{App, with};
@@ -35,19 +36,28 @@ impl App {
             let opened = sys.open_tv_app(&tv, &id, Box::new(ended));
             let _ = slint::invoke_from_event_loop(move || with(|a| a.tv_app_opened(number, opened)));
         });
-        self.show_toast(Message::TvOpening);
+    }
+
+    /// Opens a tile of the TV's channels, or the last one watched; nothing where the home page has none.
+    pub(super) fn open_channel(&mut self, id: String) {
+        if self.cx.tv_tiles(Offer::Channels).is_empty() {
+            return;
+        }
+        match self.cx.channels().filter(|_| self.cx.prefs.settings.fire_tv.tv.is_none()) {
+            Some(way) => self.show_channels(way),
+            None => self.open_tv_app(Offer::Channels, id),
+        }
     }
 
     /// Has a TV known only over HDMI show its own channels; Home brings it back.
-    pub(super) fn show_channels(&mut self) {
-        let Some(way) = self.cx.channels() else { return self.show_toast(Message::Failed) };
+    fn show_channels(&mut self, way: Tuner) {
+        self.drop_tv_app();
         let cec = self.cx.cec.clone();
         std::thread::spawn(move || {
             if !cec.tuner(way) {
                 let _ = slint::invoke_from_event_loop(|| with(|a| a.show_toast(Message::TvSilent)));
             }
         });
-        self.show_toast(Message::TvOpening);
     }
 
     fn tv_app_opened(&mut self, number: u64, opened: Result<Relay, Problem>) {
@@ -58,7 +68,6 @@ impl App {
                 self.cx.prefs.settings.keep_tv(relay.tv.clone());
                 self.cx.save_prefs();
                 self.tv_screen.relay = Some(relay);
-                self.toast.1 = false;
             }
             Err(problem) => {
                 eprintln!("TV app not opened: {problem:?}");
@@ -141,6 +150,7 @@ impl App {
                 self.sleep();
             }
             Key::VolumeUp | Key::VolumeDown | Key::Mute if self.volume_buttons() != VolumeButtons::Tv || self.tv_volume(key) => {}
+            Key::Channels => self.open_channel(LAST.into()),
             _ => self.press_on_tv(key),
         }
         true

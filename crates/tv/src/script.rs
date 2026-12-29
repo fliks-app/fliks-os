@@ -133,6 +133,7 @@ fn step(window: Weak<AppWindow>, mut steps: VecDeque<String>, after: Duration, s
             "play" => Some(Key::Play),
             "pause" => Some(Key::Pause),
             "stop" => Some(Key::Stop),
+            "channels" => Some(Key::Channels),
             _ => None,
         };
         match (command, key) {

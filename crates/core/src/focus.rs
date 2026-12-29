@@ -20,6 +20,8 @@ pub enum Key {
     Play,
     Pause,
     Stop,
+    /// The TV's own channels.
+    Channels,
 }
 
 /// What Rewind and Forward move by where the list does not count its own.

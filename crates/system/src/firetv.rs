@@ -15,7 +15,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use fliks_core::focus::Key;
 
-use crate::tvs::{ACCEPT, ANSWER, Brand, Card, GUIDE, Offer, Order, Problem, Relay, Result, Screen, Tv, TvApp, Watched, dial, get};
+use crate::tvs::{ACCEPT, ANSWER, Brand, Card, GUIDE, LAST, Offer, Order, Problem, Relay, Result, Screen, Tv, TvApp, Watched, dial, get};
 
 const PORT: u16 = 5555;
 /// Also the one of other brands: only a Fire TV has its card on this port.
@@ -351,6 +351,10 @@ fn command(id: &str) -> Option<String> {
     if id == GUIDE {
         return Some(format!("{VIEW} -n com.amazon.tv.livetv/.GuideWrapperActivity -d livetv://showGuideButtonContent"));
     }
+    // The TV button of any Android remote.
+    if id == LAST {
+        return Some("input keyevent 170".into());
+    }
     if let Some(component) = component(id).filter(|_| !id.starts_with("channel/")) {
         return Some(format!("am start -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -n {component}"));
     }
@@ -372,7 +376,7 @@ pub(crate) fn open(tv: &Tv, id: &str, ended: impl FnOnce() + Send + 'static) -> 
     let screen = Screen::default();
     screen.away.store(true, Ordering::SeqCst);
     let shown = screen.away.clone();
-    let live = id.starts_with("channel/");
+    let live = id == LAST || id.starts_with("channel/");
     thread::spawn(move || {
         obey(&mut door, live, &shown, &todo);
         shown.store(false, Ordering::SeqCst);
@@ -440,7 +444,7 @@ fn button(key: Key, live: bool) -> Option<u8> {
         Key::VolumeUp => 24,
         Key::VolumeDown => 25,
         Key::Mute => 164,
-        Key::PlayPause | Key::Home | Key::Power => return None,
+        Key::PlayPause | Key::Home | Key::Power | Key::Channels => return None,
     })
 }
 
@@ -562,7 +566,7 @@ mod tests {
     #[test]
     fn only_a_number_goes_into_the_command() {
         assert!(command("channel/16").unwrap().contains("&providerId=16&"));
-        assert!(command(GUIDE).is_some());
+        assert!(command(GUIDE).is_some() && command(LAST).is_some());
         assert_eq!(command("channel/1;reboot"), None);
         assert_eq!(command("com.app"), None);
     }
