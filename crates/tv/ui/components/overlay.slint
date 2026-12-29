@@ -35,7 +35,7 @@ export component Dialog inherits Rectangle {
             font-weight: 700;
             overflow: elide;
             text: Ui.ask == Ask.reset || Ui.ask == Ask.reset-server ? @tr("Reset the box?") : Ui.ask == Ask.erase ? @tr("Storage damaged") : Ui.ask == Ask.replace ? @tr("Replace the card")
-                : Ui.ask == Ask.reset-again ? @tr("Reset not finished") : Ui.ask == Ask.update ? @tr("Update the box?") : Ui.ask == Ask.card ? @tr("Memory card problem") : Ui.ask == Ask.restart ? @tr("Restart the box?") : Ui.ask == Ask.delete-server ? @tr("Delete the server?") : root.unresume ? @tr("Remove from Continue watching?")
+                : Ui.ask == Ask.reset-again ? @tr("Reset not finished") : Ui.ask == Ask.update ? @tr("Update the box?") : Ui.ask == Ask.import-channels ? @tr("Import the channels?") : Ui.ask == Ask.card ? @tr("Memory card problem") : Ui.ask == Ask.restart ? @tr("Restart the box?") : Ui.ask == Ask.delete-server ? @tr("Delete the server?") : root.unresume ? @tr("Remove from Continue watching?")
                 : Ui.ask == Ask.dismiss ? @tr("Remove this suggestion?") : Ui.ask == Ask.request-film ? @tr("Request this film?") : Ui.ask == Ask.request-show ? @tr("Request this show?")
                 : !Ui.confirm-remove ? @tr("Sign out?") : Ui.confirm-name != "" ? @tr("Remove {}?", Ui.confirm-name) : @tr("Remove this account?");
         }
@@ -47,7 +47,7 @@ export component Dialog inherits Rectangle {
             horizontal-alignment: center;
             color: Theme.mu;
             text: Ui.ask == Ask.delete-server ? @tr("Its library goes too. Your films stay") : Ui.ask == Ask.sign-out ? @tr("You will need to sign in again to come back.") : Ui.ask == Ask.replace ? @tr("The memory card is damaged")
-                : Ui.ask == Ask.reset-again ? @tr("Some data could not be erased") : Ui.ask == Ask.update ? @tr("A new version is available. The box restarts") : Ui.ask == Ask.card ? @tr("Nothing can be saved. A restart checks the card") : @tr("All the accounts and settings of the box will be erased.");
+                : Ui.ask == Ask.reset-again ? @tr("Some data could not be erased") : Ui.ask == Ask.update ? @tr("A new version is available. The box restarts") : Ui.ask == Ask.import-channels ? @tr("An app will be installed on the TV, then removed") : Ui.ask == Ask.card ? @tr("Nothing can be saved. A restart checks the card") : @tr("All the accounts and settings of the box will be erased.");
         }
         if root.named: Label {
             x: 40px;
@@ -92,7 +92,7 @@ export component Dialog inherits Rectangle {
             Button { text: Ui.ask == Ask.update || Ui.ask == Ask.card ? @tr("Later") : @tr("Cancel"); focused: Ui.confirm == 0; }
             Button {
                 text: Ui.confirm-remove ? @tr("Remove") : Ui.ask == Ask.sign-out ? @tr("Sign out") : Ui.ask == Ask.reset || Ui.ask == Ask.reset-server ? @tr("Reset") : Ui.ask == Ask.erase ? @tr("Erase")
-                    : Ui.ask == Ask.replace ? @tr("OK") : Ui.ask == Ask.reset-again ? @tr("Try again") : Ui.ask == Ask.update ? @tr("Update") : Ui.ask == Ask.delete-server ? @tr("Delete") : root.unresume || Ui.ask == Ask.dismiss ? @tr("Remove") : root.request ? @tr("Request") : @tr("Restart");
+                    : Ui.ask == Ask.replace ? @tr("OK") : Ui.ask == Ask.reset-again ? @tr("Try again") : Ui.ask == Ask.update ? @tr("Update") : Ui.ask == Ask.import-channels ? @tr("Import") : Ui.ask == Ask.delete-server ? @tr("Delete") : root.unresume || Ui.ask == Ask.dismiss ? @tr("Remove") : root.request ? @tr("Request") : @tr("Restart");
                 focused: Ui.confirm == 1;
             }
         }

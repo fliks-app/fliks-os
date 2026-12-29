@@ -89,16 +89,21 @@ impl TvAppsPage {
         }
     }
 
+    /// What the TV is asked for: its apps are enough to know it lets the box in.
+    fn asked_for(&self) -> Offer {
+        if self.debugging { Offer::Apps } else { self.offer }
+    }
+
     /// Asks the connected TV what it has.
     fn ask(&mut self, cx: &mut Cx) {
         let Some(tv) = cx.prefs.settings.tv(self.offer).cloned() else { return };
         let sys = cx.sys.clone();
-        let offer = self.offer;
+        let offer = self.asked_for();
         cx.run(move || sys.tv_apps(&tv, offer), Self::told);
     }
 
     fn pair(&mut self, tv: Tv, cx: &mut Cx) {
-        let offer = self.offer;
+        let offer = self.asked_for();
         let here = Arc::new(());
         let wanted = Arc::downgrade(&here);
         (self.asking, self.note) = (Some(here), if tv.brand == Brand::Fire { Note::AllowOnTv } else { Note::AcceptOnTv });
@@ -110,6 +115,17 @@ impl TvAppsPage {
         let asked = self.asking.take().is_some();
         let settings = &mut cx.prefs.settings;
         self.note = match answer {
+            Ok((tv, _)) if self.debugging => {
+                if settings.tv(self.offer) != Some(&tv) {
+                    settings.keep_tv(tv);
+                    cx.save_prefs();
+                }
+                if asked {
+                    cx.cmds.push(Cmd::Back);
+                }
+                self.apps = Some(Vec::new());
+                Note::None
+            }
             Ok((tv, apps)) => {
                 let before = (settings.tv(self.offer).cloned(), settings.shown(self.offer).clone());
                 settings.keep_tv(tv);
@@ -127,9 +143,6 @@ impl TvAppsPage {
                 });
                 if before != (settings.tv(self.offer).cloned(), settings.shown(self.offer).clone()) {
                     cx.save_prefs();
-                }
-                if self.debugging && asked {
-                    cx.cmds.push(Cmd::Back);
                 }
                 self.apps = Some(apps);
                 Note::None
@@ -414,8 +427,11 @@ mod tests {
         let mut cx = Cx::test();
         let fire = Tv { brand: Brand::Fire, id: "fire".into(), ..Tv::default() };
         let mut page = TvAppsPage { asking: Some(Arc::new(())), ..TvAppsPage::debugging() };
-        page.told(&mut cx, Ok((fire.clone(), Vec::new())));
-        assert!(matches!(cx.cmds.as_slice(), [Cmd::Back]));
+        cx.prefs.settings.fire_tv.channels = vec![TvApp::default()];
+        // Its channels would take an app put on the TV, and it may have none.
+        assert_eq!((page.asked_for(), TvAppsPage::channels().asked_for()), (Offer::Apps, Offer::Channels));
+        page.told(&mut cx, Ok((fire.clone(), vec![TvApp { id: "test-a".into(), ..TvApp::default() }])));
+        assert!(matches!(cx.cmds.as_slice(), [Cmd::Back]) && cx.prefs.settings.fire_tv.channels.len() == 1);
         assert!([Offer::Apps, Offer::Channels].into_iter().all(|offer| cx.prefs.settings.tv(offer) == Some(&fire)));
         assert!(!TvAppsPage::channels().forgets(&cx) && page.forgets(&cx));
         cx.prefs.settings.tv_apps.shown = vec![TvApp::default()];
