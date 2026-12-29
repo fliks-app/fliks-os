@@ -23,7 +23,8 @@ public final class Apps {
         Looper.prepareMainLooper();
         Class<?> thread = Class.forName("android.app.ActivityThread");
         Object main = thread.getMethod("systemMain").invoke(null);
-        PackageManager apps = ((Context) thread.getMethod("getSystemContext").invoke(main)).getPackageManager();
+        Context context = (Context) thread.getMethod("getSystemContext").invoke(main);
+        PackageManager apps = context.getPackageManager();
         if (args.length == 1) {
             Bitmap picture = picture(icon(apps, ComponentName.unflattenFromString(args[0])));
             ByteArrayOutputStream png = new ByteArrayOutputStream();
@@ -33,7 +34,10 @@ public final class Apps {
             Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
             for (ResolveInfo app : apps.queryIntentActivities(home, 0)) {
                 ActivityInfo a = app.activityInfo;
-                System.out.println(new ComponentName(a.packageName, a.name).flattenToShortString() + "\t" + app.loadLabel(apps));
+                // What Android checks when the box opens it, under the same user as this program.
+                if (a.exported && (a.permission == null || context.checkSelfPermission(a.permission) == PackageManager.PERMISSION_GRANTED)) {
+                    System.out.println(new ComponentName(a.packageName, a.name).flattenToShortString() + "\t" + app.loadLabel(apps));
+                }
             }
         }
         System.exit(0);
