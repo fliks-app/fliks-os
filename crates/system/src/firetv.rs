@@ -36,6 +36,10 @@ const MOST: u32 = 256 << 10;
 const LATE: Duration = Duration::from_secs(1);
 /// Built from `firetv/`: the TV's own tools neither give the names and icons of its apps nor hold its home page back.
 const HELPERS: &[u8] = include_bytes!("../firetv/helpers.dex");
+/// Built from `firetv/channels/`: Android gives the TV's channels to an app that asks for them, not to its shell.
+const CHANNELS_APP: &[u8] = include_bytes!("../firetv/channels.apk");
+/// For the TV to install it, run it and take it off.
+const INSTALL: Duration = Duration::from_secs(30);
 /// How often `Home` is told the box is still there.
 const BEAT: Duration = Duration::from_secs(3);
 /// Before a TV that went away is tried again, twice as long each time up to `RARELY`.
@@ -43,35 +47,6 @@ const AGAIN: Duration = Duration::from_secs(10);
 const RARELY: Duration = Duration::from_secs(60);
 /// How often a TV nobody presses anything on is looked at.
 const LOOK: Duration = Duration::from_secs(2);
-
-/// The free channels in France, by number: the TV keeps its own list to itself.
-const FRANCE: [&str; 25] = [
-    "TF1",
-    "France 2",
-    "France 3",
-    "France 4",
-    "France 5",
-    "M6",
-    "Arte",
-    "LCP",
-    "W9",
-    "TMC",
-    "TFX",
-    "Gulli",
-    "BFM TV",
-    "CNews",
-    "LCI",
-    "franceinfo",
-    "CStar",
-    "T18",
-    "Novo19",
-    "TF1 Séries Films",
-    "L’Équipe",
-    "6ter",
-    "RMC Story",
-    "RMC Découverte",
-    "RMC Life",
-];
 
 pub(crate) fn known(ip: Ipv4Addr, card: Card) -> Option<Tv> {
     let told = get(&mut dial(ip, card.port).ok()?, ip, &card.path)?;
@@ -187,11 +162,16 @@ impl Door {
 
     /// Runs a command on the TV and gives what it printed.
     fn run(&mut self, command: &str) -> Result<String> {
+        self.run_within(ANSWER, command)
+    }
+
+    fn run_within(&mut self, limit: Duration, command: &str) -> Result<String> {
+        let _ = self.stream.set_read_timeout(Some(limit));
         self.last += 1;
         let own = self.last;
         self.say(OPEN, own, 0, format!("shell:{command}\0").as_bytes())?;
         let (start, mut told) = (Instant::now(), Vec::new());
-        while start.elapsed() < ANSWER && told.len() < MOST as usize {
+        while start.elapsed() < limit && told.len() < MOST as usize {
             let said = self.hear()?;
             match said.what {
                 _ if said.to != own => {}
@@ -314,6 +294,15 @@ fn helper(class: &str) -> String {
     format!("f=/data/local/tmp/fliks-$$.dex; echo {dex} | base64 -d > $f; CLASSPATH=$f app_process / {class} 2>/dev/null; rm -f $f")
 }
 
+/// Has the TV run the app that reads its channels, and take it off.
+fn channels_app() -> String {
+    let (apk, app) = (STANDARD.encode(CHANNELS_APP), "media.fliks.channels");
+    format!(
+        "f=/data/local/tmp/fliks-$$.apk; echo {apk} | base64 -d > $f; pm install -g $f >/dev/null 2>&1; rm -f $f; \
+         am instrument -w {app}/.Channels; pm uninstall {app} >/dev/null 2>&1"
+    )
+}
+
 /// Goes into a command, between quotes.
 fn component(id: &str) -> Option<String> {
     let plain = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || "._$".contains(c));
@@ -343,18 +332,27 @@ fn list(door: &mut Door, offer: Offer) -> Result<Vec<TvApp>> {
         let apps = installed(&helped(door, "")?);
         return if apps.is_empty() { Err(Problem::Failed) } else { Ok(apps) };
     }
-    // Some TVs have none.
-    if !door.run("pm list features")?.lines().any(|l| l.trim() == "feature:android.hardware.tv.tuner") {
+    let listed = channels(&door.run_within(INSTALL, &channels_app())?).ok_or(Problem::Failed)?;
+    if listed.is_empty() {
         return Err(Problem::Unsupported);
     }
-    Ok(numbered(door.run("getprop persist.sys.timezone")?.trim()))
+    let guide = TvApp { id: GUIDE.into(), title: "Guide".into(), ..TvApp::default() };
+    Ok([guide].into_iter().chain(listed).collect())
 }
 
-fn numbered(zone: &str) -> Vec<TvApp> {
-    let app = |id: String, title: &str| TvApp { id, title: title.into(), ..TvApp::default() };
-    let name = |n: usize| if zone == "Europe/Paris" { FRANCE.get(n - 1).map(|name| (*name).into()) } else { Some(n.to_string()) };
-    let channels = (1..=30).map_while(|n| name(n).map(|name: String| app(format!("channel/{n}"), &name)));
-    std::iter::once(app(GUIDE.into(), "Guide")).chain(channels).collect()
+/// One line for each: its id, number and name; `None` when the app did not run.
+fn channels(told: &str) -> Option<Vec<TvApp>> {
+    let (_, rows) = told.split_once("INSTRUMENTATION_RESULT: channels=")?;
+    let row = |line: &str| {
+        let mut parts = line.trim_end_matches('\r').splitn(3, '\t');
+        let (id, number, name): (u64, _, _) = (parts.next()?.parse().ok()?, parts.next()?, parts.next()?);
+        let title = if name.is_empty() { number } else { name };
+        Some(TvApp { id: format!("channel/{id}"), title: title.into(), number: number.into(), ..TvApp::default() })
+    };
+    let mut all: Vec<_> = rows.lines().filter_map(row).collect();
+    // Such as 5.2 or 5-2 in some countries.
+    all.sort_by_cached_key(|c| c.number.split(|c: char| !c.is_ascii_digit()).map(|n| n.parse().unwrap_or(0)).collect::<Vec<u32>>());
+    Some(all)
 }
 
 /// What has the TV show it; only a number or a component goes into the command.
@@ -371,10 +369,9 @@ fn command(id: &str) -> Option<String> {
     if let Some(component) = component(id).filter(|_| !id.starts_with("channel/")) {
         return Some(format!("am start -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -n {component}"));
     }
-    // ponytail: the TV's own index, which is the number as long as its scan left no gap; its real list is closed to ADB.
-    let number: u16 = id.strip_prefix("channel/")?.parse().ok()?;
+    let own: u64 = id.strip_prefix("channel/")?.parse().ok()?;
     // Its public address, `content://android.media.tv/channel/`, is tuned to again over each channel its remote asks for next.
-    Some(format!("{VIEW} -n {PLAYER} -d 'livetv://tuneByProvider?provider=local.tifid&providerId={number}&source=TIF_CHANNEL_ID'"))
+    Some(format!("{VIEW} -n {PLAYER} -d 'livetv://tuneByProvider?provider=local.tifid&providerId={own}&source=TIF_CHANNEL_ID'"))
 }
 
 pub(crate) fn open(tv: &Tv, id: &str, ended: impl FnOnce() + Send + 'static) -> Result<Relay> {
@@ -554,17 +551,22 @@ mod tests {
     }
 
     #[test]
-    fn only_a_tv_with_a_tuner_has_channels() {
-        let mut door = tv(|mut tv| {
-            answer(&mut tv, "feature:amazon.hardware.fire_tv\r\nfeature:android.hardware.tv.tuner\r\n");
-            assert_eq!(answer(&mut tv, "Europe/Paris\n"), "shell:getprop persist.sys.timezone\0");
-            answer(&mut tv, "feature:amazon.hardware.fire_tv\n");
+    fn the_channels_are_those_of_the_tv_by_number() {
+        let told = "INSTRUMENTATION_RESULT: channels=\r\n27\t31\tCanal 31\r\n70000\t5-10\t\r\n3\t5-2\tNews\r\nx;reboot\t1\tBad\r\nINSTRUMENTATION_CODE: 0\r\n";
+        let mut door = tv(move |mut tv| {
+            let asked = answer(&mut tv, told);
+            assert!(asked.contains("am instrument -w media.fliks.channels/.Channels; pm uninstall media.fliks.channels "));
+            answer(&mut tv, "INSTRUMENTATION_RESULT: channels=\n\nINSTRUMENTATION_CODE: 0\n");
+            answer(&mut tv, "INSTRUMENTATION_STATUS: Error=Unable to find instrumentation info\n");
         });
-        let channels = list(&mut door, Offer::Channels).unwrap();
-        assert_eq!((channels.len(), channels[0].id.as_str()), (26, GUIDE));
-        assert_eq!((channels[16].id.as_str(), channels[16].title.as_str()), ("channel/16", "franceinfo"));
-        assert_eq!(list(&mut door, Offer::Channels), Err(Problem::Unsupported));
-        assert_eq!(numbered("Europe/Berlin").last().unwrap().title, "30");
+        let listed = list(&mut door, Offer::Channels).unwrap();
+        let listed: Vec<_> = listed.iter().map(|c| (c.id.as_str(), c.number.as_str(), c.title.as_str())).collect();
+        assert_eq!(
+            listed,
+            [(GUIDE, "", "Guide"), ("channel/3", "5-2", "News"), ("channel/70000", "5-10", "5-10"), ("channel/27", "31", "Canal 31")]
+        );
+        assert_eq!(list(&mut door, Offer::Channels), Err(Problem::Unsupported), "no tuner, or nothing found with it");
+        assert_eq!(list(&mut door, Offer::Channels), Err(Problem::Failed));
     }
 
     #[test]

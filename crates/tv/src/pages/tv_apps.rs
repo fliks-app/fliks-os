@@ -111,15 +111,21 @@ impl TvAppsPage {
         let settings = &mut cx.prefs.settings;
         self.note = match answer {
             Ok((tv, apps)) => {
-                let before = (settings.tv(self.offer).cloned(), settings.shown(self.offer).len());
+                let before = (settings.tv(self.offer).cloned(), settings.shown(self.offer).clone());
                 settings.keep_tv(tv);
                 let shown = settings.shown_mut(self.offer);
                 // Those the TV no longer has would stay on the home page with no switch to take them off.
-                let (stay, gone): (Vec<_>, Vec<_>) =
-                    std::mem::take(shown).into_iter().partition(|s| apps.is_empty() || apps.iter().any(|a| a.id == s.id));
-                *shown = stay;
-                gone.iter().for_each(tiles::forget);
-                if before != (settings.tv(self.offer).cloned(), settings.shown(self.offer).len()) {
+                shown.retain_mut(|s| {
+                    // Its name there may have changed.
+                    let now = apps.iter().find(|a| a.id == s.id);
+                    now.iter().for_each(|a| (s.title, s.number) = (a.title.clone(), a.number.clone()));
+                    let stays = now.is_some() || apps.is_empty();
+                    if !stays {
+                        tiles::forget(s);
+                    }
+                    stays
+                });
+                if before != (settings.tv(self.offer).cloned(), settings.shown(self.offer).clone()) {
                     cx.save_prefs();
                 }
                 if self.debugging && asked {
@@ -372,6 +378,17 @@ mod tests {
         assert_eq!((shown(&cx), page.rows(&cx)[0].on), (2, true));
         page.key(Key::Ok, &mut cx);
         assert_eq!((shown(&cx), page.rows(&cx)[0].on), (0, false));
+    }
+
+    #[test]
+    fn a_chosen_channel_takes_its_name_from_the_tv_and_goes_with_it() {
+        let mut cx = Cx::test();
+        let channel = |id: &str, title: &str| TvApp { id: id.into(), title: title.into(), ..TvApp::default() };
+        cx.prefs.settings.fire_tv.channels = vec![channel("channel/3", "France 3"), channel("channel/9", "W9")];
+        let now = TvApp { number: "3".into(), ..channel("channel/3", "F3 Paris") };
+        let tv = Tv { brand: Brand::Fire, ..Tv::default() };
+        TvAppsPage::channels().told(&mut cx, Ok((tv, vec![now.clone(), channel("channel/4", "France 4")])));
+        assert_eq!(cx.prefs.settings.fire_tv.channels, [now]);
     }
 
     #[test]

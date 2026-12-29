@@ -596,7 +596,7 @@ impl System for Fake {
             id: format!("fake.{n}"),
             title: title.into(),
             color: format!("#{:06x}", 0x33_55_77 * n),
-            icon: String::new(),
+            ..tvs::TvApp::default()
         };
         Ok((tv.clone(), (1..).zip(["Channels", "Films", "Replay", "Sport", "Kids", "Radio", "News"]).map(app).collect()))
     }
