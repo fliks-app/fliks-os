@@ -581,17 +581,17 @@ impl System for Fake {
         self.cec
     }
 
-    fn find_tvs(&self) -> Vec<tvs::Tv> {
+    fn find_tvs(&self, _offer: tvs::Offer) -> Vec<tvs::Tv> {
         thread::sleep(self.delay);
         vec![tvs::Tv { id: "fake".into(), name: "LG OLED48".into(), address: "192.0.2.8".into(), ..tvs::Tv::default() }]
     }
 
-    fn pair_tv(&self, tv: &tvs::Tv, _wanted: &dyn Fn() -> bool) -> tvs::Result<(tvs::Tv, Vec<tvs::TvApp>)> {
+    fn pair_tv(&self, tv: &tvs::Tv, offer: tvs::Offer, _wanted: &dyn Fn() -> bool) -> tvs::Result<(tvs::Tv, Vec<tvs::TvApp>)> {
         thread::sleep(self.delay);
-        self.tv_apps(&tvs::Tv { key: "fake".into(), ..tv.clone() })
+        self.tv_apps(&tvs::Tv { key: "fake".into(), ..tv.clone() }, offer)
     }
 
-    fn tv_apps(&self, tv: &tvs::Tv) -> tvs::Result<(tvs::Tv, Vec<tvs::TvApp>)> {
+    fn tv_apps(&self, tv: &tvs::Tv, _offer: tvs::Offer) -> tvs::Result<(tvs::Tv, Vec<tvs::TvApp>)> {
         let app = |(n, title): (u32, &str)| tvs::TvApp {
             id: format!("fake.{n}"),
             title: title.into(),

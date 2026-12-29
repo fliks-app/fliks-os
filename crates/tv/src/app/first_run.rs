@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use fliks_system::device;
 use fliks_system::remotes::DeviceId;
-use fliks_system::tvs::Tv;
+use fliks_system::tvs::{Offer, Tv};
 use slint::Timer;
 
 use super::{App, with};
@@ -68,12 +68,12 @@ impl App {
         }
         let (sys, client, heard) = (self.cx.sys.clone(), self.cx.client.clone(), self.cx.heard.clone());
         let (language, named) = (self.cx.prefs.settings.language.is_some(), self.cx.prefs.settings.name.is_some());
-        let kept = &self.cx.prefs.settings.tv_apps;
-        let offers = !kept.offered && kept.tv.is_none();
+        let settings = &self.cx.prefs.settings;
+        let offers = !settings.tv_apps.offered && settings.tv(Offer::Apps).is_none();
         std::thread::spawn(move || {
             let devices = sys.bluetooth().map(|s| s.devices).unwrap_or_default();
             let signed_in = client.signed_in();
-            let tvs = if offers && signed_in { sys.find_tvs() } else { Vec::new() };
+            let tvs = if offers && signed_in { sys.find_tvs(Offer::Apps) } else { Vec::new() };
             let facts = Facts {
                 phone: sys.phone_offered(),
                 control: !controls(&devices, &sys.inputs(), &heard).is_empty(),

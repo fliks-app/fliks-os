@@ -21,6 +21,8 @@ pub struct Thing {
     /// How many songs, instead of `sub`.
     pub count: Option<usize>,
     pub picture: Option<String>,
+    /// Of a TV channel, in place of a picture.
+    pub number: String,
     pub now: bool,
     pub standing: Standing,
 }
@@ -34,7 +36,10 @@ impl From<&Media> for Thing {
 
 impl From<&TvApp> for Thing {
     fn from(a: &TvApp) -> Self {
-        Self { title: a.title.clone(), picture: Some(tiles::url(a)), ..Self::default() }
+        match a.id.strip_prefix("channel/") {
+            Some(number) => Self { title: a.title.clone(), number: number.into(), ..Self::default() },
+            None => Self { title: a.title.clone(), picture: Some(tiles::url(a)), ..Self::default() },
+        }
     }
 }
 
@@ -84,6 +89,7 @@ pub fn cover(images: &mut Images, thing: Thing, kind: CoverKind, width: f32) -> 
         count: thing.count.map_or(-1, |n| n as i32),
         image,
         loaded,
+        number: thing.number.into(),
         now: thing.now,
         standing: thing.standing,
         shown: true,

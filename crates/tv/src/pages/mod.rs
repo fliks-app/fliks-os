@@ -60,7 +60,7 @@ use fliks_system::audio;
 use fliks_system::cec::{Cec, Tuner};
 use fliks_system::input;
 use fliks_system::remotes::{DeviceId, UserMaps};
-use fliks_system::tvs::TvApp;
+use fliks_system::tvs::{GUIDE, Offer, TvApp};
 use slint::{ComponentHandle, Timer, TimerMode, Weak};
 
 pub use about::AboutPage;
@@ -92,7 +92,7 @@ use crate::first_start::Step;
 use crate::images::{Images, Spec};
 use crate::prefs::Prefs;
 use crate::system::System;
-use crate::{AppWindow, Failure, Message, Motion, RemoteKey, Screen, Theme, Title, TitleText, tiles};
+use crate::{AppWindow, Failure, Message, Motion, RemoteKey, Screen, Theme, Title, TitleText};
 
 /// Where the top bar leads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -192,7 +192,7 @@ pub enum Cmd {
     /// The screen saver, at once.
     Saver,
     /// Opens this app on the TV.
-    TvApp(String),
+    TvApp(Offer, String),
     AskRestart,
     /// Asks before a proposed title leaves its row: the page on top is told with `chosen`.
     AskDismiss {
@@ -381,10 +381,13 @@ impl Cx {
         self.prefs.settings.channels.filter(|c| c.of(tv)).map(|c| c.way)
     }
 
-    /// What of the TV the home page shows: its channels, then its apps.
-    pub fn tv_tiles(&self) -> Vec<TvApp> {
-        let channels = self.channels().map(|_| TvApp { id: tiles::CHANNELS.into(), title: "TV".into(), ..TvApp::default() });
-        channels.into_iter().chain(self.prefs.settings.tv_apps.shown.iter().cloned()).collect()
+    /// What of the TV the home page shows.
+    pub fn tv_tiles(&self, offer: Offer) -> Vec<TvApp> {
+        let settings = &self.prefs.settings;
+        if offer == Offer::Channels && settings.fire_tv.tv.is_none() && self.channels().is_some() {
+            return vec![TvApp { id: GUIDE.into(), title: "TV".into(), ..TvApp::default() }];
+        }
+        settings.shown(offer).clone()
     }
 
     pub fn song(&self) -> Option<&Song> {

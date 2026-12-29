@@ -103,6 +103,11 @@ impl<K: Eq + Hash + Clone, V: Clone> Cache<K, V> {
             }
         }
     }
+
+    fn remove(&mut self, gone: impl Fn(&K) -> bool) {
+        self.entries.retain(|key, _| !gone(key));
+        self.bytes = self.entries.values().map(|e| e.1).sum();
+    }
 }
 
 type Queue = Arc<(Mutex<VecDeque<Spec>>, Condvar)>;
@@ -286,6 +291,13 @@ impl Images {
     pub fn forget_files(&mut self) {
         let mut files = lock(&self.files);
         *files = Cache::new(files.budget);
+    }
+
+    /// Another picture is now at this address.
+    pub fn changed(&mut self, url: &str) {
+        self.cache.remove(|spec| spec.url == url);
+        self.failed.0.retain(|spec, _| spec.url != url);
+        lock(&self.files).remove(|(of, _)| of == url);
     }
 
     pub fn retry_failed(&mut self) {
@@ -491,6 +503,8 @@ mod tests {
         assert_eq!((cache.get(&"a"), cache.get(&"b"), cache.get(&"c"), cache.bytes), (Some(1), None, Some(3), 80));
         cache.put("c", 4, 10);
         assert_eq!(cache.bytes, 50);
+        cache.remove(|&key| key == "a");
+        assert_eq!((cache.get(&"a"), cache.get(&"c"), cache.bytes), (None, Some(4), 10));
     }
 
     #[test]

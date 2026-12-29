@@ -12,7 +12,7 @@ use fliks_system::network::{self as net, Address, Link, Nearby, Network, Securit
 use fliks_system::power;
 use fliks_system::remotes::UserMaps;
 use fliks_system::storage::Storage;
-use fliks_system::tvs::{self, Relay, Tv, TvApp};
+use fliks_system::tvs::{self, HomeButton, Offer, Relay, Tv, TvApp};
 use fliks_system::updates::Updates;
 use fliks_system::{cec, clock, device, health, hosting};
 
@@ -221,20 +221,24 @@ impl System for Real {
         cec::present()
     }
 
-    fn find_tvs(&self) -> Vec<Tv> {
-        tvs::find()
+    fn find_tvs(&self, offer: Offer) -> Vec<Tv> {
+        tvs::find(offer)
     }
 
-    fn pair_tv(&self, tv: &Tv, wanted: &dyn Fn() -> bool) -> tvs::Result<(Tv, Vec<TvApp>)> {
-        tvs::pair(tv, wanted)
+    fn pair_tv(&self, tv: &Tv, offer: Offer, wanted: &dyn Fn() -> bool) -> tvs::Result<(Tv, Vec<TvApp>)> {
+        tvs::pair(tv, offer, wanted)
     }
 
-    fn tv_apps(&self, tv: &Tv) -> tvs::Result<(Tv, Vec<TvApp>)> {
-        tvs::apps(tv)
+    fn tv_apps(&self, tv: &Tv, offer: Offer) -> tvs::Result<(Tv, Vec<TvApp>)> {
+        tvs::apps(tv, offer)
     }
 
     fn tv_icon(&self, tv: &Tv, app: &TvApp) -> Option<Vec<u8>> {
         tvs::icon(tv, app)
+    }
+
+    fn tv_home_button(&self, tv: &Tv, pressed: Box<dyn Fn() + Send>) -> Option<HomeButton> {
+        tvs::home_button(tv, pressed)
     }
 
     fn open_tv_app(&self, tv: &Tv, app: &str, ended: Box<dyn FnOnce() + Send>) -> tvs::Result<Relay> {

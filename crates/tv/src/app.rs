@@ -35,6 +35,7 @@ use fliks_system::clock;
 use fliks_system::input::{self, Action};
 use fliks_system::network as net;
 use fliks_system::storage::Storage;
+use fliks_system::tvs::Offer;
 use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
 use volume::Volume;
 
@@ -50,7 +51,7 @@ use crate::prefs::Prefs;
 use crate::system::{System, hear};
 use crate::typing::Typing;
 use crate::video::Video;
-use crate::{AppWindow, Ask, Failure, Message, RemoteKey, Screen, StageState, Transition, Ui, tiles};
+use crate::{AppWindow, Ask, Failure, Message, RemoteKey, Screen, StageState, Transition, Ui};
 
 thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
 
@@ -885,8 +886,8 @@ impl App {
                     Cmd::Music(act) => self.act(act),
                     Cmd::Restart(target) => self.launch(target, None, Load { at: Some(0.0), ..Load::default() }, None),
                     Cmd::PlayList(queue, at) => self.play_list(queue, at),
-                    Cmd::TvApp(id) if id == tiles::CHANNELS => self.show_channels(),
-                    Cmd::TvApp(id) => self.open_tv_app(id),
+                    Cmd::TvApp(Offer::Channels, _) if self.cx.prefs.settings.fire_tv.tv.is_none() => self.show_channels(),
+                    Cmd::TvApp(offer, id) => self.open_tv_app(offer, id),
                     Cmd::Unavailable => self.show_toast(Message::Unavailable),
                     Cmd::ActionFailed => self.show_toast(Message::Failed),
                     Cmd::Toast(message) => self.show_toast(message),

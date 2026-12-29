@@ -9,7 +9,7 @@ use fliks_core::models::{ContinueItem, Entry as ListRow, Kind, Library, List, Me
 use fliks_core::music::Playlist;
 use fliks_core::{spoiler, watch_queue};
 use fliks_screen::mpv::redact;
-use fliks_system::tvs::TvApp;
+use fliks_system::tvs::{Offer, TvApp};
 use serde::Deserialize;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
@@ -84,7 +84,7 @@ struct InQueue {
 
 struct Row {
     key: RowKey,
-    /// 0: continue watching, 1: recently added, 2: a library, 3: recently listened, 4: the albums of a library that has more, 5: `apps`, 6: proposed by `name`, 7: the queue.
+    /// 0: continue watching, 1: recently added, 2: a library, 3: recently listened, 4: the albums of a library that has more, 5: `apps`, 6: proposed by `name`, 7: the queue, 8: channels in `apps`.
     kind: i32,
     name: String,
     items: Vec<Item>,
@@ -125,6 +125,7 @@ enum Source {
     Videos,
     Albums,
     Apps,
+    Channels,
 }
 
 /// What the page asks first; a row that could not be read is `None`.
@@ -392,7 +393,7 @@ impl HomePage {
     /// Shows what has answered, without moving the focus off its card.
     fn lay(&mut self, cx: &mut Cx) {
         let rows = self.parts.iter().map_while(Option::clone).filter(|r| !r.items.is_empty()).collect();
-        let rows = with_apps(rows, &cx.tv_tiles());
+        let rows = with_tv(rows, &cx.tv_tiles(Offer::Channels), &cx.tv_tiles(Offer::Apps));
         self.focus = refocus(&self.rows, &self.focus, &rows);
         self.rows = rows;
         self.loaded = !self.rows.is_empty() || self.parts.iter().all(Option::is_some);
@@ -540,8 +541,9 @@ impl Page for HomePage {
         if changed || self.queue_row != cx.prefs.settings.queue_on_home {
             self.load(cx);
         }
-        let shown = self.rows.iter().find(|r| r.key.0 == Source::Apps).map_or(&[][..], |r| &r.apps);
-        if self.loaded && shown != cx.tv_tiles() {
+        let shown = |source| self.rows.iter().find(|r| r.key.0 == source).map_or(&[][..], |r| &r.apps);
+        let same = shown(Source::Channels) == cx.tv_tiles(Offer::Channels) && shown(Source::Apps) == cx.tv_tiles(Offer::Apps);
+        if self.loaded && !same {
             self.lay(cx);
         }
     }
@@ -588,7 +590,10 @@ impl Page for HomePage {
             return self.top_key(key, cx);
         }
         match key {
-            Key::Ok if self.app().is_some() => cx.cmds.extend(self.app().map(|a| Cmd::TvApp(a.id.clone()))),
+            Key::Ok if self.app().is_some() => {
+                let offer = if self.rows[self.focus.row()].key.0 == Source::Channels { Offer::Channels } else { Offer::Apps };
+                cx.cmds.extend(self.app().map(|a| Cmd::TvApp(offer, a.id.clone())));
+            }
             Key::Ok if self.item(self.at()).is_some_and(|i| i.queued.is_some()) => self.play(cx),
             Key::Ok => self.open(cx),
             Key::PlayPause => self.play(cx),
@@ -722,10 +727,12 @@ fn refocus(old: &[Rc<Row>], focus: &Focus, new: &[Rc<Row>]) -> Focus {
     next
 }
 
-/// The TV's apps go second: the title on top is that of the first row.
-fn with_apps(mut rows: Vec<Rc<Row>>, apps: &[TvApp]) -> Vec<Rc<Row>> {
-    if !rows.is_empty() && !apps.is_empty() {
-        rows.insert(1, Rc::new(Row { apps: apps.to_vec(), ..Row::new((Source::Apps, 0), 5, "", Vec::new()) }));
+/// The TV's channels go second and its apps third: the title on top is that of the first row.
+fn with_tv(mut rows: Vec<Rc<Row>>, channels: &[TvApp], apps: &[TvApp]) -> Vec<Rc<Row>> {
+    for (source, kind, tiles) in [(Source::Apps, 5, apps), (Source::Channels, 8, channels)] {
+        if !rows.is_empty() && !tiles.is_empty() {
+            rows.insert(1, Rc::new(Row { apps: tiles.to_vec(), ..Row::new((source, 0), kind, "", Vec::new()) }));
+        }
     }
     rows
 }
@@ -1012,10 +1019,10 @@ mod tests {
     fn the_apps_of_the_tv_come_second_and_never_alone() {
         let films = |id| row(plain(vec![Media { id, kind: Kind::Movie, ..Media::default() }]));
         let app = |id: &str| TvApp { id: id.into(), ..TvApp::default() };
-        assert!(with_apps(Vec::new(), &[app("a")]).is_empty(), "the title on top needs a film");
-        assert_eq!(with_apps(vec![films(1)], &[]).len(), 1);
+        assert!(with_tv(Vec::new(), &[app("1")], &[app("a")]).is_empty(), "the title on top needs a film");
+        assert_eq!(with_tv(vec![films(1)], &[], &[]).len(), 1);
         let mut page = HomePage::new();
-        page.rows = with_apps(vec![films(1), films(2)], &[app("a"), app("b")]);
+        page.rows = with_tv(vec![films(1), films(2)], &[], &[app("a"), app("b")]);
         page.focus = refocus(&[], &page.focus, &page.rows);
         assert_eq!(page.app(), None);
         page.on_top = false;
@@ -1023,8 +1030,10 @@ mod tests {
         assert_eq!(page.app(), Some(&app("b")));
         assert!(!page.plays() && page.removable().is_none());
         // One less: the focus stays in the row.
-        let next = refocus(&page.rows, &page.focus, &with_apps(vec![films(1), films(2)], &[app("a")]));
+        let next = refocus(&page.rows, &page.focus, &with_tv(vec![films(1), films(2)], &[], &[app("a")]));
         assert_eq!((next.row(), next.col()), (1, 0));
+        let sources: Vec<_> = with_tv(vec![films(1)], &[app("1")], &[app("a")]).iter().map(|r| r.key.0).skip(1).collect();
+        assert_eq!(sources, [Source::Channels, Source::Apps], "each in its own row");
     }
 
     /// A server with one film older than twenty albums, in one library.

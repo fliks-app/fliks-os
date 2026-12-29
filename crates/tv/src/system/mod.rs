@@ -23,7 +23,7 @@ use fliks_system::input;
 use fliks_system::network::{self as net, Address, Link, Nearby, Security};
 use fliks_system::remotes::{DeviceId, UserMaps};
 use fliks_system::storage::Storage;
-use fliks_system::tvs::{self, Relay, Tv, TvApp};
+use fliks_system::tvs::{self, HomeButton, Offer, Relay, Tv, TvApp};
 use fliks_system::updates::Updates;
 
 pub trait System: Send + Sync {
@@ -77,18 +77,22 @@ pub trait System: Send + Sync {
     fn has_cec(&self) -> bool {
         true
     }
-    /// The TVs on the network whose apps the box can open. Takes a few seconds.
-    fn find_tvs(&self) -> Vec<Tv> {
+    /// The TVs on the network whose apps or channels the box can open. Takes a few seconds.
+    fn find_tvs(&self, _offer: Offer) -> Vec<Tv> {
         Vec::new()
     }
     /// Waits until someone accepts it on the TV, a minute at most and while `wanted`. The others wait on the network.
-    fn pair_tv(&self, _tv: &Tv, _wanted: &dyn Fn() -> bool) -> tvs::Result<(Tv, Vec<TvApp>)> {
+    fn pair_tv(&self, _tv: &Tv, _offer: Offer, _wanted: &dyn Fn() -> bool) -> tvs::Result<(Tv, Vec<TvApp>)> {
         Err(tvs::Problem::Unreachable)
     }
-    fn tv_apps(&self, _tv: &Tv) -> tvs::Result<(Tv, Vec<TvApp>)> {
+    fn tv_apps(&self, _tv: &Tv, _offer: Offer) -> tvs::Result<(Tv, Vec<TvApp>)> {
         Err(tvs::Problem::Unreachable)
     }
     fn tv_icon(&self, _tv: &Tv, _app: &TvApp) -> Option<Vec<u8>> {
+        None
+    }
+    /// None for a TV that does not tell.
+    fn tv_home_button(&self, _tv: &Tv, _pressed: Box<dyn Fn() + Send>) -> Option<HomeButton> {
         None
     }
     fn open_tv_app(&self, _tv: &Tv, _app: &str, _ended: Box<dyn FnOnce() + Send>) -> tvs::Result<Relay> {

@@ -5,6 +5,7 @@ use std::net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpStream, UdpSocke
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use fliks_core::focus::Key;
@@ -18,7 +19,7 @@ use serde_json::Value;
 use socket2::{SockRef, TcpKeepalive};
 use tungstenite::{Error, Message, WebSocket};
 
-use crate::{tizen, webos};
+use crate::{firetv, tizen, webos};
 
 pub(crate) const ANSWER: Duration = Duration::from_secs(8);
 /// How long the question stays on the TV.
@@ -28,7 +29,7 @@ const SEARCH: Duration = Duration::from_secs(3);
 pub(crate) const STEADY: Duration = Duration::from_secs(10);
 /// An app list, or a picture.
 const MOST: usize = 4 << 20;
-/// A Samsung may still name the box while it opens the app.
+/// Another TV may still name the box while it opens the app.
 const OPENING: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +41,8 @@ pub enum Problem {
     Failed,
     /// It does not share its apps.
     Unsupported,
+    /// A Fire TV whose owner has not turned ADB debugging on.
+    Closed,
 }
 
 pub type Result<T> = std::result::Result<T, Problem>;
@@ -50,7 +53,19 @@ pub enum Brand {
     #[default]
     Lg,
     Samsung,
+    Fire,
 }
+
+/// What of a TV the home page shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Offer {
+    #[default]
+    Apps,
+    Channels,
+}
+
+/// The guide, among the channels of a TV; no app has a space in its id.
+pub const GUIDE: &str = "fliks guide";
 
 impl Brand {
     /// What its TVs answer to in a search.
@@ -58,6 +73,7 @@ impl Brand {
         match self {
             Self::Lg => &[webos::SERVICE],
             Self::Samsung => &tizen::SERVICES,
+            Self::Fire => &[firetv::SERVICE],
         }
     }
 }
@@ -129,9 +145,12 @@ impl Tv {
     }
 }
 
-/// The TVs that are on. Takes a few seconds.
-pub fn find() -> Vec<Tv> {
-    search(&[Brand::Lg, Brand::Samsung])
+/// The TVs that are on and may have it. Takes a few seconds.
+pub fn find(offer: Offer) -> Vec<Tv> {
+    search(match offer {
+        Offer::Apps => &[Brand::Lg, Brand::Samsung, Brand::Fire],
+        Offer::Channels => &[Brand::Fire],
+    })
 }
 
 fn search(brands: &[Brand]) -> Vec<Tv> {
@@ -163,6 +182,7 @@ fn search(brands: &[Brand]) -> Vec<Tv> {
     let known = |(ip, brand, card): (Ipv4Addr, Brand, Card)| match brand {
         Brand::Lg => Some(webos::known(ip, card)),
         Brand::Samsung => tizen::known(ip),
+        Brand::Fire => firetv::known(ip, card),
     };
     found.into_iter().filter_map(known).collect()
 }
@@ -183,6 +203,8 @@ fn said(answer: &str) -> Option<(Brand, Card)> {
     let service = header("ST")?;
     let brand = if service == webos::SERVICE {
         Brand::Lg
+    } else if service == firetv::SERVICE {
+        Brand::Fire
     } else if tizen::SERVICES.contains(&service) && header("SERVER")?.to_ascii_lowercase().contains("samsung") {
         Brand::Samsung
     } else {
@@ -191,23 +213,28 @@ fn said(answer: &str) -> Option<(Brand, Card)> {
     let id = header("USN")?.strip_prefix("uuid:")?.split("::").next()?;
     let (host, path) = header("LOCATION")?.strip_prefix("http://")?.split_once('/')?;
     let port = host.rsplit_once(':').map_or(Some(80), |(_, p)| p.parse().ok())?;
+    if brand == Brand::Fire && port != firetv::CARD_PORT {
+        return None;
+    }
     let plain = |s: &str| s.chars().all(|c| c.is_ascii_graphic());
     (!id.is_empty() && plain(id) && plain(path)).then(|| (brand, Card { id: id.into(), port, path: format!("/{path}") }))
 }
 
 /// Asks to be let in: someone accepts it on the TV, within a minute and while it is `wanted`.
-pub fn pair(tv: &Tv, wanted: &dyn Fn() -> bool) -> Result<(Tv, Vec<TvApp>)> {
+pub fn pair(tv: &Tv, offer: Offer, wanted: &dyn Fn() -> bool) -> Result<(Tv, Vec<TvApp>)> {
     match tv.brand {
         Brand::Lg => webos::pair(tv, wanted),
         Brand::Samsung => tizen::pair(tv, wanted),
+        Brand::Fire => firetv::pair(tv, offer, wanted),
     }
 }
 
-/// Its apps, and the TV as it now is.
-pub fn apps(tv: &Tv) -> Result<(Tv, Vec<TvApp>)> {
+/// Its apps or its channels, and the TV as it now is.
+pub fn apps(tv: &Tv, offer: Offer) -> Result<(Tv, Vec<TvApp>)> {
     match tv.brand {
         Brand::Lg => webos::apps(tv),
         Brand::Samsung => tizen::apps(tv),
+        Brand::Fire => firetv::offered(tv, offer),
     }
 }
 
@@ -216,14 +243,16 @@ pub fn icon(tv: &Tv, app: &TvApp) -> Option<Vec<u8>> {
     match tv.brand {
         Brand::Lg => webos::icon(tv, app),
         Brand::Samsung => tizen::icon(tv, app),
+        Brand::Fire => firetv::icon(tv, app),
     }
 }
 
-/// Opens an app; `ended` runs once it is no longer driven.
+/// Opens an app or a channel; `ended` runs once it is no longer driven.
 pub fn open(tv: &Tv, app: &str, ended: impl FnOnce() + Send + 'static) -> Result<Relay> {
     match tv.brand {
         Brand::Lg => webos::open(tv, app, ended),
         Brand::Samsung => tizen::open(tv, app, ended),
+        Brand::Fire => firetv::open(tv, app, ended),
     }
 }
 
@@ -405,26 +434,59 @@ impl Drop for Relay {
     }
 }
 
-/// The connection that says what is on screen; none once let go.
-pub(crate) struct Watched(Mutex<Option<TcpStream>>);
+/// Has the Home button of a TV's own remote until dropped.
+pub struct HomeButton(Arc<Watched>);
+
+impl Drop for HomeButton {
+    fn drop(&mut self) {
+        self.0.cut();
+    }
+}
+
+/// The TV no longer opens its home page: `pressed` runs instead. Only a Fire TV lets that be done.
+pub fn home_button(tv: &Tv, pressed: impl Fn() + Send + 'static) -> Option<HomeButton> {
+    if tv.brand != Brand::Fire {
+        return None;
+    }
+    let (tv, watched) = (tv.clone(), Arc::new(Watched::default()));
+    let listening = watched.clone();
+    thread::spawn(move || firetv::listen(tv, &listening, &pressed));
+    Some(HomeButton(watched))
+}
+
+#[derive(Default)]
+struct Kept {
+    socket: Option<TcpStream>,
+    over: bool,
+}
+
+/// The connection of the one who listens to the TV.
+#[derive(Default)]
+pub(crate) struct Watched(Mutex<Kept>);
 
 impl Watched {
-    pub fn new(line: &Line) -> Result<Arc<Self>> {
-        Ok(Arc::new(Self(Mutex::new(Some(line.raw.try_clone().map_err(|_| Problem::Failed)?)))))
+    pub fn new(socket: &TcpStream) -> Result<Arc<Self>> {
+        let watched = Arc::new(Self::default());
+        if watched.renew(socket) { Ok(watched) } else { Err(Problem::Failed) }
     }
 
-    fn cut(&self) {
-        if let Some(socket) = self.0.lock().unwrap_or_else(|e| e.into_inner()).take() {
+    pub fn cut(&self) {
+        let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        kept.over = true;
+        if let Some(socket) = kept.socket.take() {
             let _ = socket.shutdown(Shutdown::Both);
         }
     }
 
+    pub fn over(&self) -> bool {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).over
+    }
+
     /// False when it was let go meanwhile.
-    pub fn renew(&self, line: &Line) -> bool {
+    pub fn renew(&self, socket: &TcpStream) -> bool {
         let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let renewed = kept.is_some().then(|| line.raw.try_clone().ok()).flatten();
-        *kept = renewed;
-        kept.is_some()
+        kept.socket = if kept.over { None } else { socket.try_clone().ok() };
+        kept.socket.is_some()
     }
 }
 
@@ -454,7 +516,7 @@ impl Relay {
 
     /// Heard over HDMI: the TV shows the box. True when that ends it: an LG tells more, and by itself.
     pub fn shows_box(&self) -> bool {
-        self.tv.brand == Brand::Samsung && self.opened.elapsed() >= OPENING
+        self.tv.brand != Brand::Lg && self.opened.elapsed() >= OPENING
     }
 
     /// Shows the box again.
@@ -514,6 +576,9 @@ mod tests {
         assert_eq!(said(&answer(tizen::SERVICES[1], "SHP, UPnP/1.0, Samsung UPnP SDK/1.0")), Some((Brand::Samsung, card())));
         assert_eq!(said(&answer(tizen::SERVICES[1], "Linux UPnP/1.0 Sonos")), None, "any speaker offers that service");
         assert_eq!(said(&answer("upnp:rootdevice", "Samsung")), None);
+        let fire = answer(firetv::SERVICE, "Linux/2.6 UPnP/1.1 quick_ssdp/1.1");
+        assert_eq!(said(&fire), None, "a stick of another brand");
+        assert_eq!(said(&fire.replace("1298", "60000")).map(|(brand, _)| brand), Some(Brand::Fire));
         assert_eq!(said("HTTP/1.1 200 OK"), None);
     }
 
@@ -538,13 +603,13 @@ mod tests {
     }
 
     #[test]
-    fn only_a_samsung_that_had_time_to_open_the_app_is_believed_over_hdmi() {
+    fn a_tv_that_had_time_to_open_the_app_is_believed_over_hdmi_but_an_lg() {
         let relay = |brand, since: u64| {
             let mut relay = Relay::new(Tv { brand, ..Tv::default() }, channel().0, Screen::default(), None);
             relay.opened = Instant::now() - Duration::from_secs(since);
             relay.shows_box()
         };
-        assert!(relay(Brand::Samsung, 6));
+        assert!(relay(Brand::Samsung, 6) && relay(Brand::Fire, 6));
         assert!(!relay(Brand::Samsung, 1) && !relay(Brand::Lg, 6));
     }
 }
