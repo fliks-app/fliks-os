@@ -114,9 +114,9 @@ class Player:
         time.sleep(0.5)
         return None if mpv.mpv_get_property_string(self.handle, b"path") is None else shown
 
-    def jump(self, to, ends=False):
+    def jump(self, to, ends=False, how="exact"):
         self.mark()
-        self.command("seek", str(to), "absolute+exact")
+        self.command("seek", str(to), f"absolute+{how}")
         return self.wait(ends)
 
     def mark(self):
@@ -170,6 +170,13 @@ player.wait(False)
 time.sleep(5)
 check("cut.mkv jump back", player, 1, player.jump(1), tail=False)
 check("cut.mkv jump", player, 40, player.jump(40), tail=True)
+player.close()
+
+# Past the data, the place shown is its end; back from there, a keyframe never read yet is found.
+player = Player("cut.mkv", **{"keep-open": "yes"})
+player.wait(False)
+check("cut.mkv jump past, kept open", player, 90, player.jump(110))
+check("cut.mkv and back", player, 40, player.jump(40, how="keyframes"))
 player.close()
 
 # A file still being written: what arrived since a jump is there for the next one.

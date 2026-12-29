@@ -13,7 +13,7 @@ sed -i \
 	-e '/-Dsdl2=/s/.*/\t# no sdl2 option in mpv 0.42/' \
 	-e "s|^MPV_CPE_ID_VENDOR = .*|&\nMPV_CPE_ID_VERSION = ${MPV_VERSION%-*}|" \
 	package/mpv/mpv.mk
-echo "sha256  d27721285730eec712f2eb1d56e92aa8d072548ca39679aa92a3b4b541a98d98  mpv-$MPV_COMMIT.tar.gz" >> package/mpv/mpv.hash
+echo "sha256  a16718f51250e171cf974ed7c7d78c01cb27394b90ed6aafa26d78e912978e26  mpv-$MPV_COMMIT.tar.gz" >> package/mpv/mpv.hash
 
 # systemd's recipe turns user namespaces back on over our kernel fragment, and no unit needs them.
 sed -i '/KCONFIG_ENABLE_OPT,CONFIG_USER_NS)/d' package/systemd/systemd.mk
