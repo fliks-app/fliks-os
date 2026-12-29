@@ -38,8 +38,9 @@ const LATE: Duration = Duration::from_secs(1);
 const HELPERS: &[u8] = include_bytes!("../firetv/helpers.dex");
 /// How often `Home` is told the box is still there.
 const BEAT: Duration = Duration::from_secs(3);
-/// Before a TV that went away is tried again.
+/// Before a TV that went away is tried again, twice as long each time up to `RARELY`.
 const AGAIN: Duration = Duration::from_secs(10);
+const RARELY: Duration = Duration::from_secs(60);
 /// How often a TV nobody presses anything on is looked at.
 const LOOK: Duration = Duration::from_secs(2);
 
@@ -158,7 +159,7 @@ impl Door {
     /// Runs `pressed` each time the TV would open its home page, which it no longer does, until the connection is cut.
     fn goes_home(&mut self, pressed: &dyn Fn()) -> Result<()> {
         self.last += 1;
-        let (own, mut its) = (self.last, 0);
+        let (own, mut its, mut told) = (self.last, 0, Vec::new());
         self.say(OPEN, own, 0, format!("shell:{}\0", helper("Home")).as_bytes())?;
         loop {
             if !self.talks(BEAT)? {
@@ -169,8 +170,14 @@ impl Door {
             match said.what {
                 READY => its = said.from,
                 WRITE => {
-                    pressed();
                     self.say(READY, own, said.from, &[])?;
+                    told.extend(said.data);
+                    // The errors of the TV's shell come the same way.
+                    while let Some(end) = told.iter().position(|b| *b == b'\n') {
+                        if told.drain(..=end).as_slice().trim_ascii() == b"home" {
+                            pressed();
+                        }
+                    }
                 }
                 CLOSE => return Err(Problem::Unsupported),
                 _ => {}
@@ -272,13 +279,14 @@ fn reach(tv: &mut Tv, asks: bool, limit: Duration, wanted: &dyn Fn() -> bool) ->
 
 pub(crate) fn pair(tv: &Tv, offer: Offer, wanted: &dyn Fn() -> bool) -> Result<(Tv, Vec<TvApp>)> {
     let mut tv = Tv { mac: String::new(), ..tv.clone() };
-    // It may have one already, accepted for the other offer.
-    if tv.key.is_empty() {
-        let key = KeyPair::generate(KeySize::Rsa2048).map_err(|_| Problem::Failed)?;
-        let key: Pkcs8V1Der = key.as_der().map_err(|_| Problem::Failed)?;
-        tv.key = STANDARD.encode(key.as_ref());
+    let key = KeyPair::generate(KeySize::Rsa2048).map_err(|_| Problem::Failed)?;
+    let key: Pkcs8V1Der = key.as_der().map_err(|_| Problem::Failed)?;
+    tv.key = STANDARD.encode(key.as_ref());
+    let mut door = reach(&mut tv, true, ACCEPT, wanted)?;
+    if !is_screen(&door.run("getprop ro.hdmi.device_type")?) {
+        return Err(Problem::Unsupported);
     }
-    match list(&mut reach(&mut tv, true, ACCEPT, wanted)?, offer) {
+    match list(&mut door, offer) {
         // Without a tuner, it still has its apps and its Home button.
         Err(Problem::Unsupported) => Ok((tv, Vec::new())),
         offered => Ok((tv, offered?)),
@@ -291,7 +299,12 @@ pub(crate) fn offered(tv: &Tv, offer: Offer) -> Result<(Tv, Vec<TvApp>)> {
     Ok((tv, offered))
 }
 
-/// Has the TV run `APPS`, which stays there only for that time.
+/// Not a stick or a set-top box, which the box is not plugged into: Android's HDMI role, 0 for a TV.
+fn is_screen(roles: &str) -> bool {
+    roles.trim().is_empty() || roles.trim().split(',').any(|role| role.trim() == "0")
+}
+
+/// Has the TV run `Apps`, which stays there only for that time.
 fn helped(door: &mut Door, component: &str) -> Result<String> {
     door.run(&helper(&format!("Apps {component}")))
 }
@@ -330,7 +343,7 @@ fn list(door: &mut Door, offer: Offer) -> Result<Vec<TvApp>> {
         let apps = installed(&helped(door, "")?);
         return if apps.is_empty() { Err(Problem::Failed) } else { Ok(apps) };
     }
-    // A stick plugged into another TV has none.
+    // Some TVs have none.
     if !door.run("pm list features")?.lines().any(|l| l.trim() == "feature:android.hardware.tv.tuner") {
         return Err(Problem::Unsupported);
     }
@@ -376,7 +389,7 @@ pub(crate) fn open(tv: &Tv, id: &str, ended: impl FnOnce() + Send + 'static) -> 
     let screen = Screen::default();
     screen.away.store(true, Ordering::SeqCst);
     let shown = screen.away.clone();
-    let live = id == LAST || id.starts_with("channel/");
+    let live = [GUIDE, LAST].contains(&id) || id.starts_with("channel/");
     thread::spawn(move || {
         obey(&mut door, live, &shown, &todo);
         shown.store(false, Ordering::SeqCst);
@@ -387,7 +400,9 @@ pub(crate) fn open(tv: &Tv, id: &str, ended: impl FnOnce() + Send + 'static) -> 
 
 /// Has the Home button of the TV's own remote until `watched` is cut, wherever the TV is and each time it comes back.
 pub(crate) fn listen(mut tv: Tv, watched: &Watched, pressed: &dyn Fn()) {
+    let mut wait = AGAIN;
     while !watched.over() {
+        let start = Instant::now();
         if let Ok(mut door) = tv.reach(|tv| reach(tv, false, ANSWER, &|| true)) {
             if !watched.renew(&door.stream) {
                 return;
@@ -396,8 +411,12 @@ pub(crate) fn listen(mut tv: Tv, watched: &Watched, pressed: &dyn Fn()) {
                 eprintln!("Fire TV, Home button: {problem:?}");
             }
         }
+        if start.elapsed() > RARELY {
+            wait = AGAIN;
+        }
         if !watched.over() {
-            thread::sleep(AGAIN);
+            thread::sleep(wait);
+            wait = (wait * 2).min(RARELY);
         }
     }
 }
@@ -599,8 +618,8 @@ mod tests {
         let mut door = tv(|mut tv| {
             let asked = tv.hear().unwrap();
             tv.say(READY, 9, asked.from, &[]).unwrap();
-            for _ in 0..2 {
-                tv.say(WRITE, 9, asked.from, b"home\n").unwrap();
+            for said in ["sh: base64: not found\nho", "me\nhome\n"] {
+                tv.say(WRITE, 9, asked.from, said.as_bytes()).unwrap();
                 assert_eq!(tv.hear().unwrap().what, READY);
             }
             let beat = tv.hear().unwrap();
@@ -612,6 +631,12 @@ mod tests {
         let watched = Watched::new(&door.stream).unwrap();
         watched.cut();
         assert!(watched.over() && !watched.renew(&door.stream), "it is not taken up again");
+    }
+
+    #[test]
+    fn a_stick_is_not_the_screen_the_box_is_plugged_into() {
+        assert!(is_screen("0\n") && is_screen("0,5\n") && is_screen("\n"), "one that does not say is taken");
+        assert!(!is_screen("4\n") && !is_screen("4,5\n"));
     }
 
     #[test]

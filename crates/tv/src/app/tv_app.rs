@@ -91,7 +91,9 @@ impl App {
     /// Listens to the Home button of the TV's own remote while it is to bring the box back.
     pub(super) fn follow_tv_home(&mut self) {
         let settings = &self.cx.prefs.settings;
-        let tv = settings.fire_tv.tv.as_ref().filter(|_| settings.power.tv_home && !self.asleep());
+        // Without CEC, the TV would show neither its home page nor the box.
+        let on = settings.power.tv_home && !self.asleep() && self.cx.sys.has_cec();
+        let tv = settings.fire_tv.tv.as_ref().filter(|_| on);
         if self.tv_screen.home.as_ref().map(|(tv, _)| tv) == tv {
             return;
         }
