@@ -317,7 +317,7 @@ msgid "Forget"
 msgstr "Oublier"
 
 msgid "Done"
-msgstr "Terminé"
+msgstr "Terminer"
 
 msgid "Search again"
 msgstr "Chercher encore"

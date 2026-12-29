@@ -13,6 +13,8 @@ const BODY: f32 = 104.0;
 const GAP: f32 = PITCH - BODY;
 /// The second line of a `tall` row's hint.
 const LINE: f32 = 32.0;
+/// Under a row that stands `apart`.
+const APART: f32 = 24.0;
 /// Above a header that follows rows: it belongs to those under it.
 const SECTION: f32 = 28.0;
 /// How far a list fades out where it goes on. The focused row stays clear of it.
@@ -100,7 +102,7 @@ impl Sheet {
 
     /// Focusable rows and their headers, `visible` rows high; `offset` follows the focused one.
     pub fn list(&mut self, rows: Vec<Row>, focus: Option<usize>, visible: usize, offset: &mut f32) {
-        let lines = rows.iter().filter(|r| r.tall).count() as f32 * LINE;
+        let lines = rows.iter().map(|r| body(r) - BODY + apart(r)).sum::<f32>();
         self.scroll(rows, focus, visible as f32 * PITCH - GAP + lines, offset);
     }
 
@@ -118,7 +120,7 @@ impl Sheet {
                 total += SECTION;
             }
             tops.push(total);
-            total += if row.kind == RowKind::Header { 52.0 } else { body(row) + GAP };
+            total += if row.kind == RowKind::Header { 52.0 } else { body(row) + GAP + apart(row) };
         }
         let end = (total - GAP).max(0.0);
         let height = end.min(room);
@@ -142,7 +144,7 @@ impl Sheet {
     }
 
     pub fn gap(&mut self) {
-        self.y += 24.0;
+        self.y += APART;
     }
 
     pub fn buttons(&mut self, labels: &[Btn], focus: Option<Btn>) {
@@ -153,6 +155,10 @@ impl Sheet {
 
 fn body(row: &Row) -> f32 {
     if row.tall { BODY + LINE } else { BODY }
+}
+
+fn apart(row: &Row) -> f32 {
+    if row.apart { APART } else { 0.0 }
 }
 
 /// Moves `offset` as little as what goes from `top` to `bottom` needs to be clear of both fades.

@@ -2,6 +2,8 @@
 //! "Allow debugging" only connects a Fire TV, or lets go of it.
 
 use std::sync::Arc;
+use std::sync::mpsc::channel;
+use std::thread;
 use std::time::Duration;
 
 use fliks_core::focus::Key;
@@ -18,11 +20,11 @@ use crate::{AppWindow, Btn, Note, Row, RowIcon, Screen, Title, tiles};
 #[derive(Clone, Debug, PartialEq)]
 enum Item {
     Tv(String),
-    /// Every channel at once.
+    /// Every channel or app at once.
     All,
     App(String),
     Forget,
-    /// Leaves the setup step, with or without apps.
+    /// Leaves the page; the setup step, with or without apps.
     Done,
 }
 
@@ -143,24 +145,13 @@ impl TvAppsPage {
     }
 
     fn toggle(&mut self, id: &str, cx: &mut Cx) {
-        let tv = cx.prefs.settings.tv(self.offer).cloned();
         let shown = cx.prefs.settings.shown_mut(self.offer);
         if let Some(at) = shown.iter().position(|a| a.id == id) {
             tiles::forget(&shown.remove(at));
+            cx.save_prefs();
         } else {
-            let (Some(tv), Some(app)) = (tv, self.apps.iter().flatten().find(|a| a.id == id).cloned()) else { return };
-            shown.push(app.clone());
-            if self.offer == Offer::Channels {
-                let place = |c: &TvApp| self.apps.iter().flatten().position(|a| a.id == c.id);
-                shown.sort_by_key(place);
-            }
-            let (sys, picture) = (cx.sys.clone(), tiles::url(&app));
-            cx.run(
-                move || sys.tv_icon(&tv, &app).is_some_and(|icon| tiles::keep(&app, &icon).is_ok()),
-                move |_: &mut Self, cx, _| cx.images.changed(&picture),
-            );
+            self.add(|a| a.id == id, cx);
         }
-        cx.save_prefs();
     }
 
     fn all_shown(&self, cx: &Cx) -> bool {
@@ -168,9 +159,34 @@ impl TvAppsPage {
     }
 
     fn toggle_all(&mut self, cx: &mut Cx) {
-        let Some(apps) = &self.apps else { return };
-        let shown = if self.all_shown(cx) { Vec::new() } else { apps.clone() };
-        *cx.prefs.settings.shown_mut(self.offer) = shown;
+        if self.all_shown(cx) {
+            std::mem::take(cx.prefs.settings.shown_mut(self.offer)).iter().for_each(tiles::forget);
+            cx.save_prefs();
+        } else {
+            self.add(|_| true, cx);
+        }
+    }
+
+    /// Shows those `wanted` that are not there yet, then their icons as they come.
+    fn add(&mut self, wanted: impl Fn(&TvApp) -> bool, cx: &mut Cx) {
+        let (Some(tv), Some(apps)) = (cx.prefs.settings.tv(self.offer).cloned(), &self.apps) else { return };
+        let shown = cx.prefs.settings.shown_mut(self.offer);
+        let new: Vec<_> = apps.iter().filter(|a| wanted(a) && shown.iter().all(|s| s.id != a.id)).cloned().collect();
+        shown.extend(new.iter().cloned());
+        if self.offer == Offer::Channels {
+            shown.sort_by_key(|c| apps.iter().position(|a| a.id == c.id));
+        } else {
+            let (sys, (kept, pictures)) = (cx.sys.clone(), channel());
+            // One at a time: each is a program the TV starts.
+            thread::spawn(move || {
+                for app in new {
+                    if sys.tv_icon(&tv, &app).is_some_and(|icon| tiles::keep(&app, &icon).is_ok()) {
+                        let _ = kept.send(tiles::url(&app));
+                    }
+                }
+            });
+            cx.forward(pictures, |_: &mut Self, cx, picture: String| cx.images.changed(&picture));
+        }
         cx.save_prefs();
     }
 
@@ -183,14 +199,22 @@ impl TvAppsPage {
         let (list, buttons) = if self.debugging && cx.prefs.settings.tv(self.offer).is_some() {
             (Vec::new(), vec![Item::Forget])
         } else if cx.prefs.settings.tv(self.offer).is_some() {
-            let button = if self.setup { Some(Item::Done) } else { self.forgets(cx).then_some(Item::Forget) };
-            let all = (self.offer == Offer::Channels).then_some(Item::All);
-            (all.into_iter().chain(self.listed(cx).iter().map(|a| Item::App(a.id.clone()))).collect(), button.into_iter().collect())
+            let forget = (!self.setup && self.forgets(cx)).then_some(Item::Forget);
+            let all = (!self.listed(cx).is_empty()).then_some(Item::All);
+            (
+                all.into_iter().chain(self.listed(cx).iter().map(|a| Item::App(a.id.clone()))).collect(),
+                [Item::Done].into_iter().chain(forget).collect(),
+            )
         } else {
             let later = self.setup.then_some(Item::Done);
             (self.tvs.iter().map(|t| Item::Tv(t.id.clone())).chain(later).collect(), Vec::new())
         };
+        let empty = self.cursor.list().is_empty();
         self.cursor.set(list, buttons);
+        // Only the buttons were there to focus.
+        if let Some(first) = self.cursor.list().first().filter(|_| empty).cloned() {
+            self.cursor.focus(&first);
+        }
     }
 
     /// A Fire TV is let go of in one place, for its apps and its channels.
@@ -221,8 +245,8 @@ impl TvAppsPage {
                 return Vec::new();
             }
             let on = |a: &TvApp| settings.shown(self.offer).iter().any(|s| s.id == a.id);
-            let all = Row { title: Title::SelectAll, switch: true, on: self.all_shown(cx), ..row() };
-            let all = (self.offer == Offer::Channels).then_some(all);
+            let all = Row { title: Title::SelectAll, switch: true, on: self.all_shown(cx), apart: true, ..row() };
+            let all = (!self.listed(cx).is_empty()).then_some(all);
             let apps = self.listed(cx).iter().map(|a| Row { text: a.title.as_str().into(), switch: true, on: on(a), ..row() });
             return all.into_iter().chain(apps).collect();
         }
@@ -233,7 +257,7 @@ impl TvAppsPage {
 }
 
 impl TvAppsPage {
-    fn render_setup(&mut self, window: &AppWindow, paired: Option<String>, rows: Vec<Row>, focus: Option<usize>, done: bool) {
+    fn render_setup(&mut self, window: &AppWindow, paired: Option<String>, rows: Vec<Row>, focus: Option<usize>, button: Option<Btn>) {
         let asking = self.asking.is_some();
         let mut sheet = Sheet::new(ListView::SETUP);
         if !asking {
@@ -241,7 +265,7 @@ impl TvAppsPage {
         }
         if paired.is_some() {
             sheet.gap();
-            sheet.buttons(&[Btn::Done], done.then_some(Btn::Done));
+            sheet.buttons(&[Btn::Done], button);
         }
         let title = if paired.is_some() {
             Title::PickTvApps
@@ -271,7 +295,7 @@ impl Page for TvAppsPage {
     fn key(&mut self, key: Key, cx: &mut Cx) {
         match (key, self.cursor.current().cloned()) {
             (Key::Back, _) | (Key::Ok, Some(Item::Done)) if self.setup => cx.cmds.push(Cmd::Next(Step::TvApps)),
-            (Key::Back, _) => cx.cmds.push(Cmd::Back),
+            (Key::Back, _) | (Key::Ok, Some(Item::Done)) => cx.cmds.push(Cmd::Back),
             _ if self.asking.is_some() => {}
             (Key::Ok, Some(Item::Tv(id))) => {
                 if let Some(tv) = self.tvs.iter().find(|t| t.id == id).cloned() {
@@ -288,21 +312,26 @@ impl Page for TvAppsPage {
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let paired = cx.prefs.settings.tv(self.offer).map(|t| t.name.clone());
         let current = self.cursor.current().filter(|_| cx.focused);
-        let forget = current == Some(&Item::Forget);
+        let button = match current {
+            Some(Item::Done) => Some(Btn::Done),
+            Some(Item::Forget) => Some(Btn::DisconnectTv),
+            _ => None,
+        };
         let focus = current.and_then(|c| self.cursor.list().iter().position(|i| i == c));
         let rows = self.rows(cx);
         let nothing = rows.is_empty() && paired.is_none() && self.searched;
         let waiting = self.note == Note::None && if paired.is_some() { self.apps.is_none() } else { rows.is_empty() && !nothing };
         if self.setup {
-            return self.render_setup(window, paired, rows, focus, current == Some(&Item::Done));
+            return self.render_setup(window, paired, rows, focus, button);
         }
         let mut sheet = Sheet::new(ListView::WIDTH);
-        if !self.forgets(cx) {
+        if paired.is_none() {
             sheet.fill(rows, focus, ListView::TOP, &mut self.offset);
         } else {
             sheet.fill_above_buttons(rows, focus, ListView::TOP, &mut self.offset);
             sheet.gap();
-            sheet.buttons(&[Btn::DisconnectTv], forget.then_some(Btn::DisconnectTv));
+            let buttons = [(Btn::Done, !self.debugging), (Btn::DisconnectTv, self.forgets(cx))];
+            sheet.buttons(&buttons.into_iter().filter_map(|(b, there)| there.then_some(b)).collect::<Vec<_>>(), button);
         }
         let note = if self.note == Note::None && nothing {
             if self.offer == Offer::Channels { Note::NoFireTv } else { Note::NoTv }
@@ -330,6 +359,13 @@ mod tests {
         cx.prefs.settings.keep_tv(Tv { brand: Brand::Fire, ..Tv::default() });
         let channel = |id: &str| TvApp { id: id.into(), ..TvApp::default() };
         let mut page = TvAppsPage { apps: Some(vec![channel("channel/1"), channel("channel/2")]), ..TvAppsPage::channels() };
+        // Nothing but the button is there until the TV answers.
+        let mut waiting = TvAppsPage::channels();
+        waiting.place(&cx);
+        assert_eq!(waiting.cursor.current(), Some(&Item::Done));
+        waiting.apps = page.apps.clone();
+        waiting.place(&cx);
+        assert_eq!(waiting.cursor.current(), Some(&Item::All));
         page.place(&cx);
         let shown = |cx: &Cx| cx.prefs.settings.fire_tv.channels.len();
         page.toggle("channel/2", &mut cx);
@@ -337,6 +373,24 @@ mod tests {
         assert_eq!((shown(&cx), page.rows(&cx)[0].on), (2, true));
         page.key(Key::Ok, &mut cx);
         assert_eq!((shown(&cx), page.rows(&cx)[0].on), (0, false));
+    }
+
+    #[test]
+    fn every_app_is_chosen_at_once_after_those_already_there() {
+        let mut cx = Cx::test();
+        cx.prefs.settings.keep_tv(Tv { brand: Brand::Lg, ..Tv::default() });
+        let app = |id: &str| TvApp { id: id.into(), ..TvApp::default() };
+        let mut page = TvAppsPage { apps: Some(vec![app("test-a"), app("test-b"), app("test-c")]), ..TvAppsPage::default() };
+        page.place(&cx);
+        let shown = |cx: &Cx| cx.prefs.settings.tv_apps.shown.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+        page.toggle("test-b", &mut cx);
+        page.toggle_all(&mut cx);
+        assert_eq!((shown(&cx), page.rows(&cx)[0].on), (vec!["test-b".into(), "test-a".into(), "test-c".into()], true));
+        page.toggle_all(&mut cx);
+        assert!(shown(&cx).is_empty());
+        page.cursor.focus(&Item::Done);
+        page.key(Key::Ok, &mut cx);
+        assert!(matches!(cx.cmds.as_slice(), [Cmd::Back]));
     }
 
     #[test]
