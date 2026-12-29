@@ -35,7 +35,7 @@ use fliks_system::clock;
 use fliks_system::input::{self, Action};
 use fliks_system::network as net;
 use fliks_system::storage::Storage;
-use fliks_system::tvs::Offer;
+use fliks_system::tvs::{LAST, Offer};
 use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
 use volume::Volume;
 
@@ -886,7 +886,7 @@ impl App {
                     Cmd::Music(act) => self.act(act),
                     Cmd::Restart(target) => self.launch(target, None, Load { at: Some(0.0), ..Load::default() }, None),
                     Cmd::PlayList(queue, at) => self.play_list(queue, at),
-                    Cmd::TvApp(Offer::Channels, _) if self.cx.prefs.settings.fire_tv.tv.is_none() => self.show_channels(),
+                    Cmd::TvApp(Offer::Channels, id) => self.open_channel(id),
                     Cmd::TvApp(offer, id) => self.open_tv_app(offer, id),
                     Cmd::Unavailable => self.show_toast(Message::Unavailable),
                     Cmd::ActionFailed => self.show_toast(Message::Failed),
@@ -1148,6 +1148,9 @@ impl App {
         }
         if self.volume_key(key) || self.separate_key(key) {
             return;
+        }
+        if key == Key::Channels {
+            return self.open_channel(LAST.into());
         }
         // Play and Pause are one button to the pages; a player is only told what changes it.
         let paused = self.playing.as_ref().map(|s| s.ended() || self.video.position().paused);

@@ -66,6 +66,8 @@ pub enum Offer {
 
 /// The guide, among the channels of a TV; no app has a space in its id.
 pub const GUIDE: &str = "fliks guide";
+/// The channel last watched.
+pub const LAST: &str = "fliks last channel";
 
 impl Brand {
     /// What its TVs answer to in a search.

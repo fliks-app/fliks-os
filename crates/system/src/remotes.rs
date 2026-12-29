@@ -70,6 +70,8 @@ fn common(code: u16) -> Option<Key> {
         115 => Key::VolumeUp,
         114 => Key::VolumeDown,
         113 => Key::Mute,
+        // Guide, programme guide, TV
+        362 | 365 | 377 => Key::Channels,
         // Power, the second power key, sleep
         116 | 356 | 142 => Key::Power,
         _ => return None,
@@ -97,6 +99,7 @@ enum KeyName {
     Play,
     Pause,
     Stop,
+    Channels,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,8 +142,8 @@ mod tests {
     #[test]
     fn every_button_of_the_fire_tv_remote() {
         use Key::*;
-        let buttons = [103, 108, 105, 106, 96, 158, 172, 139, 164, 403, 402, 115, 114, 113];
-        let keys = [Up, Down, Left, Right, Ok, Back, Home, Menu, PlayPause, Rewind, Forward, VolumeUp, VolumeDown, Mute];
+        let buttons = [103, 108, 105, 106, 96, 158, 172, 139, 164, 403, 402, 115, 114, 113, 362];
+        let keys = [Up, Down, Left, Right, Ok, Back, Home, Menu, PlayPause, Rewind, Forward, VolumeUp, VolumeDown, Mute, Channels];
         assert_eq!(buttons.map(|code| UserMaps::default().key(FIRE_TV, code)), keys.map(Some));
     }
 
