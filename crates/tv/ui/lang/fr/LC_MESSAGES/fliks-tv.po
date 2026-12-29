@@ -2147,8 +2147,8 @@ msgstr "Ce que fait la box quand vous appuyez dessus"
 msgid "The TV's volume does not move"
 msgstr "Le volume de la TV ne bouge pas"
 
-msgid "If the remote already changes the TV's volume by itself"
-msgstr "Si la télécommande règle déjà la TV toute seule"
+msgid "Leave the TV's volume to the remote"
+msgstr "Laisser la télécommande contrôler le volume de la TV"
 
 msgid "Launch the apps installed on your TV from FliksOS"
 msgstr "Lancer les applications installées sur votre TV depuis FliksOS"
