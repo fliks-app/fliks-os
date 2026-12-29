@@ -1,4 +1,4 @@
-//! The TVs whose apps the box opens over the home network: what an LG and a Samsung have in common.
+//! The TVs the box drives over the home network: what LG, Samsung and Fire TV have in common.
 
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpStream, UdpSocket};

@@ -135,8 +135,7 @@ impl TvAppsPage {
                 cx.save_prefs();
                 Note::None
             }
-            Err(Problem::Unsupported) if self.debugging => Note::None,
-            Err(Problem::Unsupported) if self.offer == Offer::Channels => Note::NoChannels,
+            Err(Problem::Unsupported) if self.offer == Offer::Channels && !self.debugging => Note::NoChannels,
             Err(Problem::Unsupported) => Note::TvUnsupported,
             Err(Problem::Closed) => Note::TvClosed,
             Err(_) => Note::TvAway,

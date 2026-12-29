@@ -110,8 +110,7 @@ pub enum Tuner {
 }
 
 impl Tuner {
-    /// `Released` comes after `Guide`: a Fire TV then asks to go to its other HDMI input, and waits for an answer.
-    pub const ALL: [Self; 5] = [Self::Guide, Self::Released, Self::Named, Self::Broadcast, Self::ChannelUp];
+    pub const ALL: [Self; 5] = [Self::Released, Self::Named, Self::Broadcast, Self::ChannelUp, Self::Guide];
 }
 
 enum Command {
