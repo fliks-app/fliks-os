@@ -13,7 +13,6 @@ use fliks_system::tvs::TvApp;
 use serde::Deserialize;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-use super::grid::{GridPage, Set};
 use super::player::{Queued, Target};
 use super::title_state::unresume;
 use super::{Cmd, Cx, HostPage, Page, Section, title};
@@ -22,7 +21,7 @@ use crate::draw::{self, sync};
 use crate::home_copy::{self, Answers, Reader};
 use crate::images::Spec;
 use crate::shelf::{Follow, Shelf, Shown};
-use crate::{AppWindow, CoverKind, HomeData, HomeRow, Screen, Title};
+use crate::{AppWindow, CoverKind, HomeData, HomeRow, Screen};
 
 /// Where the rows start, under the title on top and once it has left.
 const LOW: f32 = 670.0;
@@ -186,6 +185,8 @@ pub struct HomePage {
     /// The account in use when the read was asked for.
     turn: u64,
     follow: Follow,
+    /// The last read asked for the queue's row, as the setting said.
+    queue_row: bool,
     /// What the dialog asks to take off its row.
     leaving: Option<Leaving>,
     /// Why a row of this read is missing.
@@ -213,6 +214,7 @@ impl HomePage {
             answers: Arc::default(),
             asking: 0,
             turn: 0,
+            queue_row: false,
             whole: false,
             follow: Follow::default(),
             leaving: None,
@@ -289,15 +291,19 @@ impl HomePage {
         let unnamed = |items: Option<Vec<Item>>| items.map(|items| (String::new(), items));
         // Most accounts have no queue: the rows under it do not wait for it.
         let queue = (Source::Queue, 0);
+        self.queue_row = cx.prefs.settings.queue_on_home;
         let mut parts = vec![
             first((Source::Started, 0), 0, unnamed(head.started)),
-            (queue, Some(kept(queue).unwrap_or_else(|| empty(queue)))),
             first((Source::Proposed, 0), 6, head.proposed),
             first((Source::Recent, 0), 1, unnamed(head.recent)),
         ];
         // Read again, a new row does not hide those under it while it is awaited.
         let awaited = |key| (key, kept(key).or_else(|| self.loaded.then(|| empty(key))));
-        let mut asks = vec![(vec![queue], Part::Queue)];
+        let mut asks = Vec::new();
+        if self.queue_row {
+            parts.insert(1, (queue, Some(kept(queue).unwrap_or_else(|| empty(queue)))));
+            asks.push((vec![queue], Part::Queue));
+        }
         if head.libraries.iter().any(|l| has(l, &[Kind::Album])) {
             parts.push(awaited((Source::Played, 0)));
             asks.push((vec![(Source::Played, 0)], Part::Played));
@@ -531,7 +537,7 @@ impl Page for HomePage {
     }
 
     fn returned(&mut self, changed: bool, cx: &mut Cx) {
-        if changed {
+        if changed || self.queue_row != cx.prefs.settings.queue_on_home {
             self.load(cx);
         }
         let shown = self.rows.iter().find(|r| r.key.0 == Source::Apps).map_or(&[][..], |r| &r.apps);
@@ -550,10 +556,10 @@ impl Page for HomePage {
     }
 
     fn menu(&mut self, cx: &mut Cx) -> bool {
-        // On a card of the queue: the whole of it, where it is cleared.
-        if !self.on_top && self.item(self.at()).is_some_and(|i| i.queued.is_some()) {
-            let name = cx.title_text(Title::Queue);
-            cx.cmds.push(Cmd::Open(Box::new(GridPage::set(Set::Queue, name))));
+        // On a card of the queue: the panel, on that title.
+        let card = self.item(self.at()).filter(|_| !self.on_top);
+        if let Some((item, queued)) = card.and_then(|i| Some((i, i.queued.as_ref()?))) {
+            cx.cmds.push(Cmd::ShowQueue(Some(Target { media: item.media.id, episode: queued.episode })));
             return true;
         }
         self.leaving = self.removable();
@@ -763,7 +769,7 @@ fn in_queue(rows: Vec<ListRow>) -> Vec<Item> {
         let queued = InQueue { episode: queued.target.episode, label, progress };
         Some(Item { queued: Some(queued), ..Item::new(media) })
     };
-    // A shelf draws every card up to the focused one: the queue's page has the whole list.
+    // A shelf draws every card up to the focused one: the queue's panel has the whole list.
     rows.into_iter().filter_map(item).take(20).collect()
 }
 
@@ -937,6 +943,17 @@ mod tests {
         assert_eq!((queued.label.as_str(), queued.episode, queued.progress), ("S02E03 - T", Some(71), 0.5));
         assert!(HomePage::playable(&items[0]));
         assert_eq!(resume_label(&queued.label, true), "S02E03");
+    }
+
+    #[test]
+    fn the_queue_is_read_and_shown_only_once_switched_on() {
+        let mut cx = Cx::test();
+        let head = || Head { started: None, proposed: None, recent: None, libraries: Vec::new() };
+        let mut page = HomePage::new();
+        assert!(!cx.prefs.settings.queue_on_home, "off unless chosen");
+        assert!(page.set(&mut cx, head()).is_empty());
+        cx.prefs.settings.queue_on_home = true;
+        assert!(matches!(page.set(&mut cx, head())[..], [(_, Part::Queue)]));
     }
 
     #[test]

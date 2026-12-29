@@ -74,8 +74,12 @@ impl Sheet {
     }
 
     pub fn header(&mut self, head: Head) {
-        let row = Row { kind: RowKind::Header, head, battery: -1, ..Row::default() };
-        self.place(row, 0.0, self.y, self.width);
+        self.head(Row { head, ..Row::default() });
+    }
+
+    /// A header that says more than a [`Head`] names.
+    pub fn head(&mut self, row: Row) {
+        self.place(Row { kind: RowKind::Header, battery: -1, ..row }, 0.0, self.y, self.width);
         self.y += 52.0;
     }
 

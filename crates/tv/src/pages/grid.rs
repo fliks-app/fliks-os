@@ -7,10 +7,11 @@ use fliks_core::focus::{Focus, Key};
 use fliks_core::models::{Collection, Entry, Filmography, Genre, Kind, Library, List, Listed, Media, Page as Paged};
 use fliks_core::music::queue::{Queue, random};
 use fliks_core::music::{self, Artist, Playlist, Track, by};
-use fliks_core::watch_queue;
+use fliks_core::watch_queue::{self, Add};
 use slint::{ComponentHandle, Model, Timer, TimerMode, VecModel};
 
 use super::player::{self, Queued};
+use super::queue_panel;
 use super::{Cmd, Cx, MARGIN, Page, Section, artist::ArtistPage, disc::DiscPage, title};
 use crate::covers::{Thing, cover};
 use crate::cursor::Cursor;
@@ -38,8 +39,6 @@ pub enum Set {
     Collection(i64),
     /// And whether it plays on by itself.
     Playlist(i64, bool),
-    /// The account's queue, found again at each read: its id changes when it is cleared.
-    Queue,
     Person(i64),
 }
 
@@ -81,8 +80,8 @@ enum Zone {
     View,
     Shuffle,
     Filter,
-    /// "Clear queue".
-    Clear,
+    /// "Add to queue", on a collection.
+    Add,
 }
 
 impl View {
@@ -148,6 +147,8 @@ impl View {
 
 /// A library, one of its parts at a time, or the titles of a `Set`.
 pub struct GridPage {
+    /// The server has a queue to add to.
+    queue: bool,
     library: i64,
     /// What it holds; empty when not known.
     kinds: Vec<Kind>,
@@ -214,6 +215,7 @@ impl GridPage {
             kinds: Vec::new(),
             set: None,
             heading: String::new(),
+            queue: false,
             views,
             view,
             coming: None,
@@ -279,7 +281,6 @@ impl GridPage {
             View::Set => match self.set {
                 Some(Set::Collection(id)) => format!("/api/collections/{id}"),
                 Some(Set::Playlist(id, _)) => watch_queue::items(id),
-                Some(Set::Queue) => watch_queue::LISTS.into(),
                 Some(Set::Person(id)) => format!("/api/persons/{id}"),
                 None => String::new(),
             },
@@ -301,10 +302,9 @@ impl GridPage {
         }
         let path = self.path(1, self.pages * PAGE_SIZE);
         let (asked, view, set, kinds) = (path.clone(), self.view, self.set, self.kinds.clone());
-        let queue = cx.title_text(Title::Queue);
         self.refreshing += 1;
         cx.spawn(
-            move |c| ask(c, view, set, &kinds, &path, &queue),
+            move |c| ask(c, view, set, &kinds, &path),
             move |page: &mut Self, cx, found| {
                 let found = match found {
                     Ok(found) => Some(found),
@@ -388,12 +388,12 @@ impl GridPage {
     fn controls(&self) -> Vec<Zone> {
         let view = self.coming.unwrap_or(self.view);
         let surprise = view.video() && self.coming.is_none() && self.total > 1;
-        let clear = self.set == Some(Set::Queue) && !self.items.is_empty();
+        let add = matches!(self.set, Some(Set::Collection(_))) && self.queue && !self.items.is_empty();
         let all = [
             (Zone::View, self.views.len() > 1),
             (Zone::Shuffle, view.music() || surprise),
             (Zone::Filter, !view.sorts().is_empty()),
-            (Zone::Clear, clear),
+            (Zone::Add, add),
         ];
         all.into_iter().filter(|(_, there)| *there).map(|(zone, _)| zone).collect()
     }
@@ -402,7 +402,7 @@ impl GridPage {
         match self.zone {
             Zone::Items if self.items.is_empty() => self.controls().first().copied().unwrap_or(Zone::Items),
             // The list can shrink to one title while the button has focus.
-            Zone::Shuffle | Zone::Clear if !self.controls().contains(&self.zone) => self.controls().first().copied().unwrap_or(Zone::Items),
+            Zone::Shuffle | Zone::Add if !self.controls().contains(&self.zone) => self.controls().first().copied().unwrap_or(Zone::Items),
             zone => zone,
         }
     }
@@ -481,8 +481,6 @@ impl GridPage {
                 let before = songs(&self.items[..self.at()]).len();
                 return cx.cmds.push(Cmd::Song(Queue::new(songs(&self.items), before)));
             }
-            // The queue is read by the player itself: a row just plays.
-            Some(Item::Listed(_, _, queued)) if self.set == Some(Set::Queue) => return cx.cmds.push(Cmd::Play(queued.target)),
             Some(Item::Listed(..)) => {
                 let Some(Set::Playlist(_, autoplay)) = self.set else { return };
                 let row = |item: &Item| if let Item::Listed(_, _, queued) = item { Some(queued.clone()) } else { None };
@@ -557,7 +555,11 @@ impl GridPage {
                 let library = self.library;
                 cx.listen::<Self>(true, move |c| music::any(c, library));
             }
-            Key::Ok if zone == Zone::Clear => cx.cmds.push(Cmd::AskClearQueue),
+            Key::Ok if zone == Zone::Add => {
+                if let Some(Set::Collection(id)) = self.set {
+                    queue_panel::add(cx, Add::Collection(id), |_: &mut Self, _| {});
+                }
+            }
             Key::Ok => self.open_picks(zone),
             Key::Left => self.zone = controls[at.saturating_sub(1)],
             Key::Right => self.zone = controls[(at + 1).min(controls.len() - 1)],
@@ -724,7 +726,7 @@ fn members(c: &Client, set: Set, path: &str) -> Result<Vec<Media>> {
     Ok(match set {
         Set::Collection(_) => of(c.get::<Collection>(path)?.entries).collect(),
         // Their rows are items, not titles: `ask` reads them.
-        Set::Playlist(..) | Set::Queue => Vec::new(),
+        Set::Playlist(..) => Vec::new(),
         Set::Person(_) => {
             let work = c.get::<Filmography>(path)?;
             let directed = work.crew.into_iter().filter(|e| e.job.as_deref().is_some_and(|j| j.eq_ignore_ascii_case("director")));
@@ -748,14 +750,10 @@ fn poster(media: &Media) -> Card {
 }
 
 /// One page of a view, and how many items there are when it is known.
-fn ask(c: &Client, view: View, set: Option<Set>, kinds: &[Kind], path: &str, queue: &str) -> Result<(Vec<Item>, Option<usize>)> {
+fn ask(c: &Client, view: View, set: Option<Set>, kinds: &[Kind], path: &str) -> Result<(Vec<Item>, Option<usize>)> {
     Ok(match view {
         View::Set => match set {
             Some(Set::Playlist(..)) => whole(c.get_of::<List<Entry>>(VIDEOS, path)?.0.into_iter().filter_map(listed).collect()),
-            Some(Set::Queue) => {
-                let rows = watch_queue::read(c)?.map(|q| q.rows).unwrap_or_default();
-                whole(rows.into_iter().filter_map(listed).collect())
-            }
             Some(set) => titles(members(c, set, path)?),
             None => whole(Vec::new()),
         },
@@ -766,11 +764,9 @@ fn ask(c: &Client, view: View, set: Option<Set>, kinds: &[Kind], path: &str, que
         }
         View::Lists => {
             let mut lists = c.get_of::<List<Playlist>>(VIDEOS, path)?.0;
-            lists.retain(|l| l.item_count > 0);
-            // The queue comes first, under this box's word for it rather than the one it was made with.
-            lists.sort_by_key(|l| !l.is_queue());
-            lists.iter_mut().filter(|l| l.is_queue()).for_each(|l| l.name = queue.into());
-            sets(lists, |l| if l.is_queue() { Set::Queue } else { Set::Playlist(l.id, l.auto_play) })
+            // The queue has its own panel.
+            lists.retain(|l| l.item_count > 0 && !l.is_queue());
+            sets(lists, |l| Set::Playlist(l.id, l.auto_play))
         }
         View::Favourites => {
             let liked = c.get_of::<List<Listed>>(VIDEOS, path)?.0;
@@ -804,12 +800,12 @@ impl Page for GridPage {
     }
 
     fn load(&mut self, cx: &mut Cx) {
+        self.queue = cx.client.has_queue();
         self.take_sort(cx.prefs.settings.sorts.get(&prefs::account(&cx.client)).copied().unwrap_or(0));
         self.loading = true;
         let path = self.query();
         let (asked, view, set, kinds) = (path.clone(), self.view, self.set, self.kinds.clone());
-        let queue = cx.title_text(Title::Queue);
-        let work = move |c: &Client| ask(c, view, set, &kinds, &path, &queue);
+        let work = move |c: &Client| ask(c, view, set, &kinds, &path);
         // An answer to an older choice is stale.
         if self.pages == 0 {
             cx.fetch(work, move |page: &mut Self, _, found| {
@@ -838,16 +834,6 @@ impl Page for GridPage {
                 |page: &mut Self, _, found| page.genres = found.map(|l| l.0.into_iter().map(|g| g.genre).collect()).unwrap_or_default(),
             );
         }
-    }
-
-    /// Yes to "Clear the queue?".
-    fn chosen(&mut self, _index: usize, cx: &mut Cx) {
-        cx.spawn(watch_queue::current, |_: &mut Self, cx, found| match found {
-            Ok(Some(list)) => cx.act("DELETE", list, serde_json::Value::Null, |_: &mut Self, cx| cx.cmds.push(Cmd::Back)),
-            Ok(None) => cx.cmds.push(Cmd::Back),
-            Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
-            Err(_) => cx.cmds.push(Cmd::ActionFailed),
-        });
     }
 
     fn returned(&mut self, changed: bool, cx: &mut Cx) {
@@ -933,8 +919,8 @@ impl Page for GridPage {
         data.set_surprise(!self.coming.unwrap_or(self.view).music());
         data.set_shuffling(cx.sought.by(cx.id));
         data.set_shuffle_focused(on(Zone::Shuffle));
-        data.set_can_clear(controls.contains(&Zone::Clear));
-        data.set_clear_focused(on(Zone::Clear));
+        data.set_can_add(controls.contains(&Zone::Add));
+        data.set_add_focused(on(Zone::Add));
         data.set_filter_focused(on(Zone::Filter));
         data.set_view_picking(self.picking && zone == Zone::View);
         data.set_picking(self.picking && zone == Zone::Filter);

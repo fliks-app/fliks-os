@@ -52,6 +52,8 @@ pub struct Settings {
     pub hdr: Option<u64>,
     /// Movements off, for those they make sick; a weak board has them off anyway.
     pub reduce_motion: bool,
+    /// The home page has a row of the queue.
+    pub queue_on_home: bool,
     /// Brighter text and a thicker focus ring.
     pub contrast: bool,
 

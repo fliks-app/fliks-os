@@ -32,12 +32,13 @@ pub fn read(client: &Client) -> Result<Option<Queue>> {
     Ok(Some(Queue { list: list.id, rows }))
 }
 
-/// What is added: a film or a whole show, a season, or one episode.
+/// What is added: a film or a whole show, a season, one episode, or a collection's films.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Add {
     Media(i64),
     Season(i64),
     Episode(i64),
+    Collection(i64),
 }
 
 impl Add {
@@ -46,6 +47,7 @@ impl Add {
             Self::Media(id) => json!({"mediaId": id}),
             Self::Season(id) => json!({"seasonId": id}),
             Self::Episode(id) => json!({"episodeId": id}),
+            Self::Collection(id) => json!({"collectionId": id}),
         }
     }
 }
@@ -91,6 +93,19 @@ pub fn remove(client: &Client, list: i64, row: i64) -> Result<()> {
         200..300 | 404 => Ok(()),
         status => Err(Error::Status(status)),
     }
+}
+
+/// `all` with the rows of `shown` in that order; a row not in `shown` keeps its place.
+pub fn order(all: &[i64], shown: &[i64]) -> Vec<i64> {
+    let mut next = shown.iter();
+    all.iter().map(|id| if shown.contains(id) { *next.next().unwrap_or(id) } else { *id }).collect()
+}
+
+/// Puts the rows `shown` in this order. The server takes the whole order, and refuses a stale one.
+pub fn reorder(client: &Client, shown: &[i64]) -> Result<()> {
+    let Some(queue) = read(client)? else { return Ok(()) };
+    let all: Vec<i64> = queue.rows.iter().map(|r| r.item_id).collect();
+    client.call("PUT", &format!("{}/order", items(queue.list)), &json!({"itemIds": order(&all, shown)}))
 }
 
 /// What a `DELETE` of empties the queue, once the account has one; the next add makes a new one.
@@ -144,6 +159,26 @@ mod tests {
         assert_eq!(asked[0], r#"POST /api/playlists {"name":"Queue","queue":"video"}"#);
         assert_eq!(asked[1], r#"POST /api/playlists/9/items {"mediaId":1}"#);
         assert!(c.has_queue());
+    }
+
+    #[test]
+    fn a_new_order_is_sent_whole_and_a_row_not_shown_keeps_its_place() {
+        assert_eq!(order(&[1, 2, 3, 4], &[4, 1, 3]), [4, 2, 1, 3]);
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        let base = serve(move |target, _, body| {
+            seen.lock().unwrap().push(format!("{target} {body}"));
+            let row = |id| format!(r#"{{"itemId":{id},"media":{{"id":{id},"title":"A","type":"movie"}}}}"#);
+            match target {
+                "GET /api/playlists" => (200, r#"[{"id":9,"queue":"video","name":"Queue"}]"#.into()),
+                "GET /api/playlists/9/items" => (200, format!("[{},{},{}]", row(40), row(41), row(42))),
+                "PUT /api/playlists/9/items/order" => (400, "{}".into()),
+                _ => (404, "{}".into()),
+            }
+        });
+        let c = client("watch-queue-order", &base, Some(("a", "r")));
+        assert!(reorder(&c, &[42, 40]).is_err(), "a refusal is said");
+        assert_eq!(asked.lock().unwrap().last().unwrap(), r#"PUT /api/playlists/9/items/order {"itemIds":[42,41,40]}"#);
     }
 
     #[test]

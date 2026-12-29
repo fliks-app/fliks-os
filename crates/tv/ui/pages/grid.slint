@@ -45,8 +45,8 @@ export global GridData {
     in property <bool> shuffle-focused;
     in property <bool> shuffling;
     in property <bool> surprise;
-    in property <bool> can-clear;
-    in property <bool> clear-focused;
+    in property <bool> can-add;
+    in property <bool> add-focused;
     // Holds one id: a new one is another part, which rises once the old one has left.
     in property <[int]> turn;
     in property <bool> leaving;
@@ -178,7 +178,7 @@ export component GridPage inherits Rectangle {
                 overflow: elide;
                 text: GridData.heading;
             }
-            if !root.several && GridData.loaded && !GridData.can-clear: Label {
+            if !root.several && GridData.loaded && !GridData.can-add: Label {
                 x: GridData.heading == "" ? 0px : parent.width - self.width;
                 height: 64px;
                 color: Theme.mu;
@@ -198,13 +198,13 @@ export component GridPage inherits Rectangle {
                     busy: GridData.shuffling;
                     text: GridData.surprise ? @tr("Surprise me") : @tr("Shuffle");
                 }
-                if GridData.can-clear: Button {
+                if GridData.can-add: Button {
                     height: 64px;
                     has-icon: true;
                     quiet: true;
-                    icon: @image-url("../icons/x.svg");
-                    focused: GridData.clear-focused;
-                    text: @tr("Clear queue");
+                    icon: @image-url("../icons/plus.svg");
+                    focused: GridData.add-focused;
+                    text: @tr("Add to queue");
                 }
                 if GridData.can-sort: Button {
                     private property <string> order: TitleText.of(GridData.sort, "");

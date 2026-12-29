@@ -66,11 +66,14 @@ pub enum Leave {
     Voices,
     /// A problem with what plays, and the reason's row.
     Report(Report, usize),
+    /// The queue's panel, over the picture.
+    Queue,
 }
 
 #[derive(Clone, Copy)]
 enum More {
     Quality,
+    Queue,
     Speed,
     Zoom,
     Chapters,
@@ -469,6 +472,11 @@ impl Session {
         Some((ahead.list, ahead.row_of(self.target)?))
     }
 
+    /// How many titles of the queue wait behind what plays.
+    fn waiting(&self) -> usize {
+        self.ahead.iter().flat_map(|a| &a.rows).filter(|(_, q)| q.target != self.target).count()
+    }
+
     pub fn is_queued(&self) -> bool {
         self.row().is_some()
     }
@@ -822,6 +830,10 @@ impl Session {
                     video.set_zoom(self.zoom);
                     self.controls.menu = Some((Menu::More, row));
                 }
+                Some(More::Queue) => {
+                    self.controls.menu = None;
+                    return Some(Leave::Queue);
+                }
                 Some(More::Stats) => {
                     self.stats = if self.stats.is_some() { None } else { Some(Instant::now() - STATS) };
                 }
@@ -919,7 +931,9 @@ impl Session {
     /// What the More menu holds for this file.
     fn more(&self) -> Vec<More> {
         let Some(info) = self.playback.as_ref().map(Playback::info) else { return Vec::new() };
-        let mut rows = vec![More::Quality, More::Speed, More::Zoom];
+        let mut rows = vec![More::Quality];
+        rows.extend((self.waiting() > 0).then_some(More::Queue));
+        rows.extend([More::Speed, More::Zoom]);
         rows.extend((info.chapters.len() > 1).then_some(More::Chapters));
         rows.extend((info.versions.len() > 1).then_some(More::Versions));
         rows.extend(self.reportable.then_some(More::Report));

@@ -2,6 +2,7 @@
 
 use fliks_core::models::{Entry, Kind};
 use fliks_core::playback::NextEpisode;
+use fliks_core::watch_queue;
 
 use super::Target;
 
@@ -56,6 +57,17 @@ impl Ahead {
     pub fn of(queue: fliks_core::watch_queue::Queue) -> Self {
         let rows = queue.rows.iter().filter_map(|r| Some((r.item_id, Queued::of(r)?))).collect();
         Self { list: queue.list, rows }
+    }
+
+    pub fn without(&mut self, row: i64) {
+        self.rows.retain(|(r, _)| *r != row);
+    }
+
+    /// Those of `shown` in that order, as [`watch_queue::reorder`] will have them.
+    pub fn arrange(&mut self, shown: &[i64]) {
+        let ids: Vec<i64> = self.rows.iter().map(|(row, _)| *row).collect();
+        let next = watch_queue::order(&ids, shown);
+        self.rows.sort_by_key(|(row, _)| next.iter().position(|id| id == row));
     }
 
     pub fn row_of(&self, target: Target) -> Option<i64> {
