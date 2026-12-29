@@ -167,7 +167,7 @@ impl Page for NetworkStep {
         let mut sheet = Sheet::new(ListView::SETUP);
         let (wifi, waiting) = (self.pane.wifi(), self.pane.waiting());
         // Without a Wi-Fi card, the cable is all there is to show.
-        let mut note = self.pane.draw(&mut sheet, !wifi, cx.focused, 5);
+        let mut note = self.pane.draw(&mut sheet, !wifi, cx.focused, Some(5));
         if wifi && note == Note::None && self.pane.online() == Some(false) {
             note = Note::Cable;
         }
