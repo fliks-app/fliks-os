@@ -57,6 +57,8 @@ if dev=$("$fpart" data); then
 		reserve=$((1073741824 / ${block:-4096}))
 		echo "$info" | grep -qx "Reserved block count: *$reserve" || tune2fs -r "$reserve" "$dev" || true
 		if setup; then
+			# What a cut install left: nothing resumes from it, and it takes the room of the retry.
+			rm -rf /data/update/tmp.* /data/update/bundle.tar /data/server/update/tmp.* /data/server/update/bundle.tar /data/server/images/*.new 2>/dev/null || true
 			[ -z "$fault" ] || { echo fault >> "$faults"; } 2>/dev/null || true
 			exit 0
 		fi

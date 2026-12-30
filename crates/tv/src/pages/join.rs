@@ -6,11 +6,12 @@ use std::time::Duration;
 use fliks_core::focus::Key;
 use fliks_core::keyboard::{Event, Keyboard};
 use fliks_system::network::{self as net, Nearby, Security};
-use slint::{ComponentHandle, SharedString, TimerMode, VecModel};
+use slint::{SharedString, TimerMode, VecModel};
 
+use super::entry::{self, EntryHead};
 use super::secret::Secret;
 use super::{Cmd, Cx, Field, Page};
-use crate::{AppWindow, EntryData, Note, Screen, Title, draw, notes};
+use crate::{AppWindow, Note, Screen, Title, draw, notes};
 
 pub struct JoinPage {
     ssid: Vec<u8>,
@@ -201,15 +202,15 @@ impl Page for JoinPage {
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let typing = !self.direct && !self.joining && !self.saved;
         draw::keyboard(window, &self.chars, &self.keyboard, cx.focused && !self.secret.on_reveal);
-        self.secret.draw(window, &self.keyboard.text, !self.naming);
-        let data = window.global::<EntryData>();
-        data.set_title(if self.naming { Title::NetworkName } else { Title::PasswordOf });
-        data.set_name(String::from_utf8_lossy(&self.ssid).into_owned().into());
-        if self.saved || (self.direct && self.security == Security::Open) {
-            data.set_title(Title::None);
-        }
-        data.set_typing(typing);
-        data.set_submit(if self.joining {
+        let secret = self.secret.draw(window, &self.keyboard.text, !self.naming);
+        let title = if self.saved || (self.direct && self.security == Security::Open) {
+            Title::None
+        } else if self.naming {
+            Title::NetworkName
+        } else {
+            Title::PasswordOf
+        };
+        let submit = if self.joining {
             3
         } else if self.naming || self.saved {
             0
@@ -217,7 +218,8 @@ impl Page for JoinPage {
             2
         } else {
             1
-        });
-        data.set_note(self.note);
+        };
+        let name = String::from_utf8_lossy(&self.ssid);
+        entry::draw_head(window, EntryHead { title, name: &name, note: self.note, typing, secret, submit, ..EntryHead::default() });
     }
 }

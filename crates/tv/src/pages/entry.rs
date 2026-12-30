@@ -6,9 +6,41 @@ use fliks_core::focus::Key;
 use fliks_core::keyboard::{Event, Keyboard};
 use slint::{ComponentHandle, SharedString, VecModel};
 
+use super::secret::Shown;
 use super::{Cmd, Cx, Field, Page};
 use crate::first_start::Step;
 use crate::{AppWindow, EntryData, Note, Screen, Title, draw};
+
+/// All of `EntryData`: what a page does not name is off.
+#[derive(Default)]
+pub struct EntryHead<'a> {
+    pub title: Title,
+    pub name: &'a str,
+    pub note: Note,
+    pub typing: bool,
+    pub secret: Shown,
+    pub submit: i32,
+    pub other: bool,
+    pub other_focused: bool,
+    pub anyway: bool,
+    pub anyway_focused: bool,
+}
+
+pub fn draw_head(window: &AppWindow, head: EntryHead) {
+    let data = window.global::<EntryData>();
+    data.set_title(head.title);
+    data.set_name(head.name.into());
+    data.set_note(head.note);
+    data.set_typing(head.typing);
+    data.set_secret(head.secret.secret);
+    data.set_revealed(head.secret.revealed);
+    data.set_reveal_focused(head.secret.focused);
+    data.set_submit(head.submit);
+    data.set_other(head.other);
+    data.set_other_focused(head.other_focused);
+    data.set_anyway(head.anyway);
+    data.set_anyway_focused(head.anyway_focused);
+}
 
 pub struct EntryPage {
     title: Title,
@@ -83,13 +115,25 @@ impl Page for EntryPage {
 
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         draw::keyboard(window, &self.chars, &self.keyboard, cx.focused);
+        let submit = if self.title == Title::NameBox { 0 } else { 2 };
+        draw_head(window, EntryHead { title: self.title, note: self.note, typing: true, submit, ..EntryHead::default() });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_leaves_nothing_of_the_one_before() {
+        crate::layers::headless();
+        let window = AppWindow::new().unwrap();
+        let secret = Shown { secret: true, revealed: true, focused: true };
+        let left = EntryHead { secret, other: true, other_focused: true, anyway: true, anyway_focused: true, ..EntryHead::default() };
+        draw_head(&window, left);
+        draw_head(&window, EntryHead::default());
         let data = window.global::<EntryData>();
-        data.set_title(self.title);
-        data.set_name(SharedString::default());
-        data.set_typing(true);
-        data.set_secret(false);
-        data.set_reveal_focused(false);
-        data.set_submit(if self.title == Title::NameBox { 0 } else { 2 });
-        data.set_note(self.note);
+        assert!(!data.get_secret() && !data.get_revealed() && !data.get_reveal_focused());
+        assert!(!data.get_other() && !data.get_other_focused() && !data.get_anyway() && !data.get_anyway_focused());
     }
 }

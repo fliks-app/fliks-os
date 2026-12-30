@@ -3,6 +3,7 @@ import { Motion } from "../motion.slint";
 import { Ui } from "../ui.slint";
 import { Icon, Label } from "basics.slint";
 import { Scroll } from "scroll.slint";
+import { StandbyData } from "standby.slint";
 
 // `disc` is written above the first song of each; `by` and `album` when they are worth saying.
 export struct Song {
@@ -174,7 +175,8 @@ export component MusicPopup inherits Rectangle {
     private property <bool> up: NowData.popup && !Ui.volume-shown;
     Timer {
         interval: 125ms;
-        running: NowData.there && !NowData.paused;
+        // The bars under the saver would still draw the whole screen.
+        running: NowData.there && !NowData.paused && !StandbyData.saver;
         // Every bar is back where it started after 288 steps.
         triggered => { NowData.beat = mod(NowData.beat + 1, 288); }
     }

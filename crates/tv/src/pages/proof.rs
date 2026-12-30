@@ -9,8 +9,9 @@ use fliks_core::focus::Key;
 use fliks_core::keyboard::{Event, Keyboard};
 use fliks_system::hosting::{self, Own};
 use fliks_system::updates::State;
-use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
+use slint::{SharedString, Timer, TimerMode, VecModel};
 
+use super::entry::{self, EntryHead};
 use super::host::START;
 use super::list::{Head, ListView};
 use super::secret::Secret;
@@ -18,7 +19,7 @@ use super::{Cmd, Cx, Page};
 use crate::cursor::Cursor;
 use crate::sheet::{Sheet, row};
 use crate::system::System;
-use crate::{AppWindow, EntryData, Note, Row, Screen, Title, draw};
+use crate::{AppWindow, Note, Row, Screen, Title, draw};
 
 const AGAIN: Duration = Duration::from_secs(3);
 const WATCH: Duration = Duration::from_secs(30);
@@ -408,27 +409,32 @@ impl Page for ProofPage {
         let typing = matches!(self.step, Step::Name | Step::Password);
         let on_field = cx.focused && !self.secret.on_reveal && !self.on_other;
         draw::keyboard(window, &self.chars, &self.keyboard, on_field);
-        self.secret.draw(window, &self.keyboard.text, self.step == Step::Password);
-        let data = window.global::<EntryData>();
-        data.set_other(self.offers_other());
-        data.set_other_focused(self.on_other);
+        let secret = self.secret.draw(window, &self.keyboard.text, self.step == Step::Password);
         let anyway = self.step == Step::Broken && !self.strict;
-        data.set_anyway(anyway);
-        data.set_anyway_focused(anyway && self.on_other);
-        data.set_title(match self.step {
+        let title = match self.step {
             Step::Name => Title::AdminName,
             Step::Password => Title::PasswordOf,
             _ => Title::Server,
-        });
-        data.set_name(self.name.as_str().into());
-        data.set_typing(typing);
-        data.set_submit(match self.step {
+        };
+        let submit = match self.step {
             Step::Name | Step::Password => 0,
             Step::Broken if !self.strict => 3,
             Step::Broken | Step::Unknown => 4,
             _ => 3,
-        });
-        data.set_note(self.note);
+        };
+        let head = EntryHead {
+            title,
+            name: &self.name,
+            note: self.note,
+            typing,
+            secret,
+            submit,
+            other: self.offers_other(),
+            other_focused: self.on_other,
+            anyway,
+            anyway_focused: anyway && self.on_other,
+        };
+        entry::draw_head(window, head);
     }
 }
 

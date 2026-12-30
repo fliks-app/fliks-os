@@ -3,7 +3,7 @@
 use fliks_core::focus::Key;
 use slint::{ComponentHandle, Timer};
 
-use crate::{AppWindow, EntryData, KeyboardData};
+use crate::{AppWindow, KeyboardData};
 
 pub struct Secret {
     revealed: bool,
@@ -12,6 +12,14 @@ pub struct Secret {
     /// The last character typed has been shown long enough.
     pub hide: bool,
     pub timer: Timer,
+}
+
+/// What the entry page shows of it.
+#[derive(Default)]
+pub struct Shown {
+    pub secret: bool,
+    pub revealed: bool,
+    pub focused: bool,
 }
 
 /// Dots; with `hide` false the last character is left readable.
@@ -39,14 +47,11 @@ impl Secret {
     }
 
     /// After the keyboard was drawn; `secret` false for a field that is not a password.
-    pub fn draw(&self, window: &AppWindow, text: &str, secret: bool) {
+    pub fn draw(&self, window: &AppWindow, text: &str, secret: bool) -> Shown {
         if secret && !self.revealed {
             window.global::<KeyboardData>().set_text(masked(text, self.hide).into());
         }
-        let data = window.global::<EntryData>();
-        data.set_secret(secret);
-        data.set_revealed(self.revealed);
-        data.set_reveal_focused(self.on_reveal);
+        Shown { secret, revealed: self.revealed, focused: self.on_reveal }
     }
 }
 

@@ -28,10 +28,16 @@ impl Platform for Headless {
     }
 }
 
+/// A window nothing shows, for the tests of this thread.
+pub fn headless() -> Rc<MinimalSoftwareWindow> {
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+    window
+}
+
 #[test]
 fn a_scaled_card_is_whole_in_its_layer() {
-    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    slint::platform::set_platform(Box::new(Headless(window))).unwrap();
+    headless();
     let probe = Probe::new().unwrap();
     probe.show().unwrap();
     let inner = WindowInner::from_pub(probe.window());

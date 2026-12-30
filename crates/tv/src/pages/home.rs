@@ -266,17 +266,21 @@ impl HomePage {
             let (noted, asked) = (self.answers.clone(), self.answers.clone());
             cx.spawn(
                 move |c| part.rows(&Reader::Server(c, &noted)),
-                move |page: &mut Self, cx, answer| {
-                    // One of an older read says nothing of this one.
-                    if Arc::ptr_eq(&page.answers, &asked) {
-                        page.asking -= 1;
-                        page.whole &= answer.is_ok();
-                    }
-                    page.answered(cx, &keys, answer);
-                    page.keep(cx);
-                },
+                move |page: &mut Self, cx, answer| page.got(cx, &asked, &keys, answer),
             );
         }
+        self.keep(cx);
+    }
+
+    /// The answer to one call of the read that noted in `asked`.
+    fn got(&mut self, cx: &mut Cx, asked: &Arc<Answers>, keys: &[RowKey], answer: Result<Vec<Row>>) {
+        // A newer read asks for every row itself.
+        if !Arc::ptr_eq(&self.answers, asked) {
+            return;
+        }
+        self.asking -= 1;
+        self.whole &= answer.is_ok();
+        self.answered(cx, keys, answer);
         self.keep(cx);
     }
 
@@ -975,6 +979,18 @@ mod tests {
 
     fn row(items: Vec<Item>) -> Rc<Row> {
         Rc::new(Row::new((Source::Recent, 0), 1, "", items))
+    }
+
+    #[test]
+    fn a_late_answer_of_an_older_read_changes_nothing() {
+        let mut cx = Cx::test();
+        let mut page = HomePage::new();
+        let older = std::mem::take(&mut page.answers);
+        let key = (Source::Recent, 0);
+        (page.keys, page.parts) = (vec![key], vec![Some(row(plain(vec![Media { id: 2, kind: Kind::Movie, ..Media::default() }])))]);
+        let late = Row::new(key, 1, "", plain(vec![Media { id: 1, kind: Kind::Movie, ..Media::default() }]));
+        page.got(&mut cx, &older, &[key], Ok(vec![late]));
+        assert_eq!(page.parts[0].as_ref().map(|r| r.items[0].media.id), Some(2));
     }
 
     #[test]

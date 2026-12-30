@@ -412,6 +412,7 @@ impl Client {
         lock.and_then(|f| f.lock().map(|()| f)).map_err(|e| Error::Offline(e.to_string()))
     }
 
+    /// Under the "lock" file lock, or it could take a change not yet in use.
     fn reload(&self) {
         let mut session = lock(&self.session);
         if let Some(stored) = fs::read(&self.file).ok().and_then(|b| serde_json::from_slice::<Session>(&b).ok()) {
@@ -422,9 +423,12 @@ impl Client {
     fn update(&self, change: impl FnOnce(&mut Session)) -> Result<()> {
         let _file = self.lock_file("lock")?;
         self.reload();
-        let mut session = lock(&self.session);
-        change(&mut session);
-        save(&self.file, &session).map_err(|e| Error::Offline(e.to_string()))
+        // Saved before it is used, and outside the mutex: the UI thread takes it at every frame.
+        let mut next = lock(&self.session).clone();
+        change(&mut next);
+        save(&self.file, &next).map_err(|e| Error::Offline(e.to_string()))?;
+        *lock(&self.session) = next;
+        Ok(())
     }
 
     // ---- server ----
@@ -541,7 +545,8 @@ impl Client {
             };
         });
         self.forget_copy();
-        if let Some((server, tokens)) = gone {
+        // Not saved, it is still in use here: its session stays open.
+        if let (Ok(()), Some((server, tokens))) = (&saved, gone) {
             log_out(&self.agent, server, tokens);
         }
         saved
@@ -635,7 +640,7 @@ impl Client {
 
     /// Puts the approved account in use; who was signed in stays on the device.
     pub fn sign_in(&self, mut approval: Approval) -> Result<()> {
-        let Some((server, tokens)) = approval.session.take() else { return Ok(()) };
+        let Some((server, tokens)) = approval.session.clone() else { return Ok(()) };
         let saved = self.update(|s| {
             s.park();
             s.server = Some(server);
@@ -643,6 +648,8 @@ impl Client {
         });
         self.forget_copy();
         saved?;
+        // Kept: dropping the approval no longer signs it out.
+        approval.session = None;
         // Asked again later if it fails.
         let _ = self.identify();
         Ok(())
@@ -652,7 +659,9 @@ impl Client {
     fn refresh(&self, used: &str) -> Result<()> {
         let _one = lock(&self.refreshing);
         let _others = self.lock_file("refresh")?;
+        let file = self.lock_file("lock")?;
         self.reload();
+        drop(file);
         let (server, tokens) = {
             let s = lock(&self.session);
             s.server.clone().zip(s.tokens.clone()).ok_or(Error::SignedOut)?
@@ -1321,6 +1330,43 @@ pub(crate) mod tests {
         assert!(log.lock().unwrap().iter().all(|l| !l.contains("secret")));
         // Kept, for the address it was made at.
         assert_eq!(c.accounts()[0].server, "http://old.test");
+        cleanup(&c);
+    }
+
+    #[test]
+    fn a_change_the_card_cannot_take_changes_nothing() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let seen = log.clone();
+        let base = serve(move |target, _, body| {
+            seen.lock().unwrap().push(format!("{target} {body}"));
+            match target {
+                "GET /api/auth/pairing/status?pairingId=p" => {
+                    (200, r#"{"status":"approved","accessToken":"a3","refreshToken":"r3"}"#.into())
+                }
+                _ => (204, String::new()),
+            }
+        });
+        let c = client("nosave", &base, Some(("a1", "r1")));
+        c.update(|s| {
+            let tokens = Tokens { access_token: "a2".into(), refresh_token: "r2".into() };
+            s.others.push(Other { server: base.clone(), tokens, user: Some(User { id: 2, name: "Alex".into(), ..User::default() }) });
+        })
+        .unwrap();
+        let state = || {
+            let s = lock(&c.session);
+            (s.turn, s.server.clone(), s.tokens.as_ref().map(|t| t.refresh_token.clone()), s.others.len())
+        };
+        let (before, other) = (state(), c.accounts().into_iter().find(|a| !a.current).unwrap());
+        let approval = approved(&c, "p");
+        std::os::unix::fs::symlink("/dev/full", c.file.with_extension("tmp")).unwrap();
+        assert!(c.switch_to(&other).is_err());
+        assert!(c.use_server("http://elsewhere".into()).is_err());
+        assert!(c.sign_out(None).is_err());
+        assert!(c.sign_in(approval).is_err());
+        assert_eq!(state(), before);
+        // The session that could not be kept is closed, the one still in use is not.
+        assert!(soon(|| log.lock().unwrap().iter().any(|l| l.contains("logout") && l.contains("r3"))));
+        assert!(!log.lock().unwrap().iter().any(|l| l.contains("logout") && l.contains("r1")));
         cleanup(&c);
     }
 

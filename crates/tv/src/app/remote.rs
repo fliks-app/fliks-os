@@ -23,7 +23,8 @@ impl App {
     pub fn status(&self) -> Status {
         let Level { value, muted } = self.volume.level();
         let answer = self.answer.clone().filter(|a| a.id.turn == self.cx.client.turn());
-        Status { volume: value, muted, volume_fixed: self.tv_holds_volume(), answer }
+        let volume_fixed = self.tv_holds_volume() || self.video.sends_sound_raw();
+        Status { volume: value, muted, volume_fixed, answer }
     }
 
     pub fn remote(&mut self, event: Event) {
@@ -83,12 +84,12 @@ impl App {
             // The TV holds the volume: the box's own level stays whole under it.
             Action::Volume(_) | Action::Mute(_) if self.tv_holds_volume() => self.settle(id, Some("unsupported_action")),
             Action::Volume(level) => {
-                self.set_level(Level { value: (level.clamp(0.0, 1.0) * 100.0).round() as u8, muted: false });
-                self.settle(id, None);
+                let done = self.set_level(Level { value: (level.clamp(0.0, 1.0) * 100.0).round() as u8, muted: false });
+                self.settle(id, (!done).then_some("unsupported_action"));
             }
             Action::Mute(muted) => {
-                self.set_level(Level { muted, ..self.volume.level() });
-                self.settle(id, None);
+                let done = self.set_level(Level { muted, ..self.volume.level() });
+                self.settle(id, (!done).then_some("unsupported_action"));
             }
             action => {
                 let done = match self.playing.as_mut() {

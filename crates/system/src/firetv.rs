@@ -15,7 +15,9 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use fliks_core::focus::Key;
 
-use crate::tvs::{ACCEPT, ANSWER, Brand, Card, GUIDE, LAST, Offer, Order, Problem, Relay, Result, Screen, Tv, TvApp, Watched, dial, get};
+use crate::tvs::{
+    ACCEPT, ANSWER, Brand, Card, GUIDE, LAST, LATE, Offer, Order, Problem, Relay, Result, Screen, Tv, TvApp, Watched, dial, get, late,
+};
 
 const PORT: u16 = 5555;
 /// Also the one of other brands: only a Fire TV has its card on this port.
@@ -33,7 +35,6 @@ const TOKEN: u32 = 1;
 const SIGNATURE: u32 = 2;
 const PUBLIC_KEY: u32 = 3;
 const MOST: u32 = 256 << 10;
-const LATE: Duration = Duration::from_secs(1);
 /// Built from `firetv/`: the TV's own tools neither give the names and icons of its apps nor hold its home page back.
 const HELPERS: &[u8] = include_bytes!("../firetv/helpers.dex");
 /// Built from `firetv/channels/`: Android gives the TV's channels to an app that asks for them, not to its shell.
@@ -422,8 +423,7 @@ pub(crate) fn listen(mut tv: Tv, watched: &Watched, pressed: &dyn Fn()) {
 fn obey(door: &mut Door, live: bool, away: &AtomicBool, todo: &Receiver<Order>) {
     loop {
         let done = match todo.recv_timeout(LOOK) {
-            // Late: it would be for something else by now.
-            Ok(Order::Press(_, at)) if at.elapsed() > LATE || !away.load(Ordering::SeqCst) => Ok(()),
+            Ok(Order::Press(_, at)) if late(at) || !away.load(Ordering::SeqCst) => Ok(()),
             Ok(Order::Press(key, _)) => button(key, live).map_or(Ok(()), |code| door.run(&format!("input keyevent {code}")).map(drop)),
             // The box takes the screen over HDMI.
             Ok(Order::Back) => Ok(()),

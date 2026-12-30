@@ -797,16 +797,22 @@ impl Output {
     pub fn picture(&self, pixels: &Pixels) -> Result<Picture> {
         let mut buffer =
             self.card.create_dumb_buffer((pixels.width(), pixels.height()), DrmFourcc::Xbgr8888, 32).context("picture buffer")?;
+        let framebuffer = self.fill_picture(&mut buffer, pixels).inspect_err(|_| {
+            let _ = self.card.destroy_dumb_buffer(buffer);
+        })?;
+        Ok(Picture { buffer, framebuffer })
+    }
+
+    fn fill_picture(&self, buffer: &mut DumbBuffer, pixels: &Pixels) -> Result<framebuffer::Handle> {
         let pitch = buffer.pitch() as usize;
         let row = pixels.width() as usize * 4;
         {
-            let mut map = self.card.map_dumb_buffer(&mut buffer).context("mapping a picture")?;
+            let mut map = self.card.map_dumb_buffer(buffer).context("mapping a picture")?;
             for (to, from) in map.chunks_mut(pitch).zip(pixels.as_bytes().chunks(row)) {
                 to[..row].copy_from_slice(from);
             }
         }
-        let framebuffer = self.card.add_planar_framebuffer(&Plain(&buffer), FbCmd2Flags::empty()).context("framebuffer for a picture")?;
-        Ok(Picture { buffer, framebuffer })
+        self.card.add_planar_framebuffer(&Plain(buffer), FbCmd2Flags::empty()).context("framebuffer for a picture")
     }
 
     pub fn free(&self, picture: &Picture) {

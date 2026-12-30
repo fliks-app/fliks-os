@@ -183,8 +183,14 @@ reset; make 7.1.0 main slow; cut 5
 ok "during the trial: it goes on" '[ -e "$t/box/server/update/trial" ] && up server >/dev/null && [ "$(at)" = 7.1.0 ] && state | grep -q result=ok'
 reset; make 7.1.0 main dead; touch "$t/box/changes"; cut 5; up server >/dev/null 2>&1 || true
 ok "during a bad trial: back, with the database" '[ "$(at)" = 7.0.0 ] && [ "$(cat "$t/box/server/app/restore.dump")" = two ] && [ ! -e "$t/box/server/update/trial" ]'
-reset; make 7.1.0 main ok; touch "$t/box/watched"; cut 2; rm "$t/box/watched"; up server >/dev/null
+reset; make 7.1.0 main ok; touch "$t/box/watched"; cut 2; rm "$t/box/watched"
+ok "a cut while it waits leaves a name the next start removes" '[ "$(images)" = "6.0.0.squashfs 7.0.0.squashfs 7.1.0.squashfs.new " ]'
+up server >/dev/null
 ok "before the change: still the old one, counted" '[ "$(at)" = 7.0.0 ] && [ "$(state)" = "result=failed version=7.1.0 tries=1 " ]'
+
+reset; make 7.1.0 main ok; mkdir -p "$t/box/server/update"; printf 'version=7.1.0\nold=7.0.0\ntries=1\n' > "$t/box/server/update/trial"
+echo "ok 7.1.0" > "$t/box/server/images/7.1.0.squashfs"; up server >/dev/null
+ok "cut just before the change: the new image goes" '[ "$(at)" = 7.0.0 ] && [ "$(images)" = "6.0.0.squashfs 7.0.0.squashfs " ] && [ ! -e "$t/box/server/update/trial" ]'
 
 echo "--- no longer answers"
 watch() { : > "$t/box/looks"; FLIKS_ASK="$t/bin/ask" PATH="$t/bin:$PATH" timeout 5 "$os/package/fliks-storage/fliks-server-watch" >/dev/null || true; }

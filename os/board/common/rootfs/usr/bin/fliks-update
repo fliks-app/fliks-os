@@ -70,6 +70,8 @@ server_trying() { [ -e "$home/on" ] && { [ -e "$home/update/trial" ] || [ -e "${
 until_confirmed() { until trial=0; "$boot" on-trial || trial=$?; [ $trial = 1 ]; do sleep 10; done; }
 network() { [ -n "$(ip route show default; ip -6 route show default)" ]; }
 app_pid() { systemctl show -P MainPID fliks-app; }
+# It pings every 20 s while its event loop turns: frozen, it keeps its PID until the watchdog fires.
+beats() { [ $(($(uptime_now) - $(systemctl show -P WatchdogTimestampMonotonic fliks-app) / 1000000)) -lt 30 ]; }
 
 # The app stays up a minute, and what worked before the update works again. The trial timer bounds it.
 wait_working() {
@@ -83,7 +85,7 @@ wait_working() {
 		[ ! -e "$idle" ] || said_idle=1
 		# An app that never writes it would never be updated again: the fetcher waits for it.
 		lacks app
-		[ -n "$said_idle" ] && [ "$pid" != 0 ] && [ "$(app_pid)" = "$pid" ] || continue
+		[ -n "$said_idle" ] && [ "$pid" != 0 ] && [ "$(app_pid)" = "$pid" ] && beats || continue
 		# Without /data nothing shows what worked before: the trial timer takes the old system back.
 		lacks data
 		[ ! -e "$damaged" ] || continue
@@ -258,11 +260,11 @@ install_server() {
 	sum=$(sed -n 's/^\([0-9a-f]\{64\}\)  server.squashfs$/\1/p' "$m")
 	[ -n "$sum" ] && [ "$(sha256sum < "$file.new" | cut -d' ' -f1)" = "$sum" ] || die "corrupted or truncated bundle"
 	sync
-	mv -f "$file.new" "$file"
 	rm -f "$bundle"
 
 	# The first one: nothing to go back to.
 	if [ -z "$current" ]; then
+		mv -f "$file.new" "$file"
 		point_to "$version"
 		keep_server
 		return
@@ -275,6 +277,8 @@ install_server() {
 	# On the card before the change it is there to undo.
 	sync
 	systemctl stop run-hosting.mount
+	# Named only now: a cut before leaves a .new, which the next start removes.
+	mv -f "$file.new" "$file"
 	point_to "$version"
 	systemctl start --no-block fliks-server.service
 	try_server
@@ -320,7 +324,7 @@ try_server() {
 	version=$(val "$work/trial" version) old=$(val "$work/trial" old) tries=$(val "$work/trial" tries)
 	if [ "$(current_server)" != "$version" ]; then
 		# Cut before it was put in place.
-		rm -f "$work/trial"
+		rm -f "$work/trial" "$home/images/$version.squashfs"
 		return
 	fi
 	: > "$installing"

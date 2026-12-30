@@ -11,7 +11,7 @@ use fliks_files::mac_of;
 use serde_json::{Value, json};
 use tungstenite::Message;
 
-use crate::tvs::{ACCEPT, ANSWER, Card, Line, Order, Problem, Relay, Result, STEADY, Screen, Tv, TvApp, Watched, dial, get, wire};
+use crate::tvs::{ACCEPT, ANSWER, Card, Line, Order, Problem, Relay, Result, STEADY, Screen, Tv, TvApp, Watched, dial, get, late, wire};
 
 const PORT: u16 = 3001;
 /// The one of the TVs of before 2018.
@@ -290,9 +290,8 @@ fn obey(buttons: Line, mut tv: Tv, home: &str, away: &AtomicBool, todo: &Receive
     let mut buttons = Some(buttons);
     for order in todo {
         let done = match order {
-            // Late: it would be for something else by now.
-            Order::Press(..) if !away.load(Ordering::SeqCst) => Ok(()),
-            Order::Press(key, _) => {
+            Order::Press(_, at) if late(at) || !away.load(Ordering::SeqCst) => Ok(()),
+            Order::Press(key, at) => {
                 let Some(name) = button(key) else { continue };
                 let press = Message::text(format!("type:button\nname:{name}\n\n"));
                 let sent = buttons.as_mut().is_some_and(|b| b.socket.send(press.clone()).is_ok());
@@ -300,6 +299,10 @@ fn obey(buttons: Line, mut tv: Tv, home: &str, away: &AtomicBool, todo: &Receive
                     continue;
                 }
                 buttons = Session::open(&mut tv).and_then(|mut s| s.buttons()).ok();
+                // The reconnect took its time too.
+                if buttons.is_some() && late(at) {
+                    continue;
+                }
                 buttons.as_mut().ok_or(Problem::Unreachable).and_then(|b| b.socket.send(press).map_err(|_| Problem::Unreachable))
             }
             Order::Back if home.is_empty() => Ok(()),
@@ -340,6 +343,7 @@ mod tests {
     use tungstenite::WebSocket;
 
     use super::*;
+    use crate::tvs::LATE;
 
     /// A TV that runs `script` for the one that connects.
     fn tv(script: impl FnOnce(WebSocket<TcpStream>) + Send + 'static) -> Session {
@@ -357,6 +361,18 @@ mod tests {
 
     fn say(socket: &mut WebSocket<TcpStream>, value: Value) {
         socket.send(Message::text(value.to_string())).unwrap();
+    }
+
+    #[test]
+    fn a_press_that_waited_too_long_is_not_sent() {
+        let (said, heard) = std::sync::mpsc::channel();
+        let line = tv(move |mut s| said.send(s.read().unwrap().to_text().unwrap().to_owned()).unwrap()).line;
+        let (orders, todo) = std::sync::mpsc::channel();
+        orders.send(Order::Press(Key::Up, Instant::now() - 2 * LATE)).unwrap();
+        orders.send(Order::Press(Key::Down, Instant::now())).unwrap();
+        drop(orders);
+        obey(line, Tv::default(), "", &AtomicBool::new(true), &todo);
+        assert_eq!(heard.recv().unwrap(), "type:button\nname:DOWN\n\n");
     }
 
     #[test]
