@@ -127,12 +127,14 @@ impl Backdrop {
         if self.upper.is_none()
             && let Some(pixels) = wanted.picture.take()
         {
-            let picture = output.picture(&pixels)?;
-            if calm || gone || self.lower.is_none() {
-                self.settle(picture);
-            } else {
-                let since = Instant::now();
-                self.upper = Some((picture, Tween { from: 0.0, to: 1.0, since }));
+            match output.picture(&pixels) {
+                Ok(picture) if calm || gone || self.lower.is_none() => self.settle(picture),
+                Ok(picture) => {
+                    let since = Instant::now();
+                    self.upper = Some((picture, Tween { from: 0.0, to: 1.0, since }));
+                }
+                // No memory for it: the old background stays.
+                Err(e) => eprintln!("screen: {e}"),
             }
         }
         let (shown, zoom) = (self.shown.at(now), self.zoom.at(now));
