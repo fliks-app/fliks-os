@@ -20,6 +20,7 @@ cat > "$t/bin/systemctl" <<EOF2
 case "\$*" in
 *ExecMainStatus*) cat "$t/status" 2>/dev/null || echo 0 ;;
 "-q is-active run-hosting.mount") [ -e "$t/mounted" ] ;;
+*Watchdog*) cat "$t/beat" ;;
 show*) cat "$t/pid" ;;
 *) echo "systemctl \$*" >> "$t/calls" ;;
 esac
@@ -43,7 +44,7 @@ printf '#!/bin/sh\n[ -e "%s/parts/$1" ] && echo "%s/parts/$1"\n' "$t" "$t" > "$t
 chmod +x "$t/bin/part"
 export FLIKS_ASK="$t/ask" FLIKS_SERVER="$t/server" FLIKS_ETC="$t/etc" FLIKS_PART="$t/bin/part" FLIKS_DT="$t/dt" FLIKS_WORK="$t/work"
 export FLIKS_RUN="$t" FLIKS_BOOT="$os/board/rpi/rootfs/usr/libexec/fliks-boot" FLIKS_PROBE="$t/probe" FLIKS_REBOOT="echo REBOOT"
-up() { PATH="$t/bin:$PATH" "$os/board/common/rootfs/usr/bin/fliks-update" "$@" 2>&1; }
+up() { PATH="$t/bin:$PATH" FLIKS_UPTIME="$t/now" "$os/board/common/rootfs/usr/bin/fliks-update" "$@" 2>&1; }
 install() { cp "$t/b.tar" "$t/drop.tar"; up install "$t/drop.tar"; } # the updater consumes what it is given
 dt() { printf "\000\000\000\00$2" > "$t/dt/$1"; }
 image() { printf 'VERSION=%s\nVARIANT=%s\n' "$1" "${2:-release}" > "$t/etc/fliks/release"; }
@@ -56,6 +57,7 @@ reset() { # a box freshly written with 1.0.0, running slot A
 	dt partition 2; dt tryboot 0; dt boot-mode 1
 	rm -rf "$t/work" "$t/then" "$t/minutes" "$t/stuck" "$t/fliks-trial.why" "$t/source" "$t/ready" "$t/mounted" "$t/status" "$t/server" "$t/fliks-data.state" "$t/fliks-update.installing" "$t/fliks-server.installing"
 	echo 100 > "$t/pid"; echo default > "$t/route"
+	echo "100.00 0.00" > "$t/now"; echo 90000000 > "$t/beat" # its watchdog ping, 10 s old
 	mkdir -p "$t/fliks"; : > "$t/fliks/idle"
 	image 1.0.0; keys
 }
@@ -203,6 +205,11 @@ ok "app stopped: not confirmed" 'not_confirmed'
 reset; trial; echo "[ \$(wc -l < \"$t/minutes\") != 1 ] || echo 200 > \"$t/pid\"" > "$t/then"
 up confirm >/dev/null
 ok "app restarted once: another minute, then confirmed" '[ "$(default)" = 3 ] && [ "$(wc -l < "$t/minutes")" = 2 ]'
+reset; trial; echo 60000000 > "$t/beat"
+ok "app frozen, the watchdog not yet fired: not confirmed" 'not_confirmed'
+reset; trial; echo 60000000 > "$t/beat"; echo "[ \$(wc -l < \"$t/minutes\") != 2 ] || echo 95000000 > \"$t/beat\"" > "$t/then"
+up confirm >/dev/null
+ok "app busy for a while at its start: confirmed once it pings again" '[ "$(default)" = 3 ]'
 reset; trial; rm "$t/route"
 ok "network lost: not confirmed" 'not_confirmed'
 reset; echo x > "$t/source"; trial; rm "$t/source"
