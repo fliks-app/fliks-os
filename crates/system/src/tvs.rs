@@ -401,10 +401,17 @@ impl Line {
 }
 
 pub(crate) enum Order {
-    /// Late, it would be for something else.
+    /// Dropped once [`late`].
     Press(Key, Instant),
     Back,
     Off,
+}
+
+pub(crate) const LATE: Duration = Duration::from_secs(1);
+
+/// A press that waited this long would be for something else by now.
+pub(crate) fn late(at: Instant) -> bool {
+    at.elapsed() > LATE
 }
 
 /// The TV shows an app opened from here. Dropped, it lets go of the TV.

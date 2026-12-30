@@ -14,7 +14,7 @@ use fliks_core::focus::Key;
 use rustix::event::{PollFd, PollFlags, poll};
 use serde_json::{Value, json};
 
-use crate::tvs::{ACCEPT, ANSWER, Brand, Line, Order, Problem, Relay, Result, STEADY, Screen, Tv, TvApp, dial, get, wire};
+use crate::tvs::{ACCEPT, ANSWER, Brand, Line, Order, Problem, Relay, Result, STEADY, Screen, Tv, TvApp, dial, get, late, wire};
 
 const PORT: u16 = 8002;
 /// Where it says what it is, to anyone.
@@ -30,7 +30,6 @@ const HOME_PAGE_EVENT: &str = "/sec/tv/appdata/mobilebff";
 const NAME: &str = "Rmxpa3M=";
 /// Some have no list of inputs, and the app is waiting.
 const INPUTS: Duration = Duration::from_secs(2);
-const LATE: Duration = Duration::from_secs(1);
 
 /// The TV at this address, if it is one.
 pub(crate) fn known(ip: Ipv4Addr) -> Option<Tv> {
@@ -262,8 +261,7 @@ fn still_there(line: &mut Line) -> bool {
 fn obey(buttons: &Buttons, mut tv: Tv, home: &str, away: &AtomicBool, todo: &Receiver<Order>) {
     for order in todo {
         let done = match order {
-            // Late: it would be for something else by now.
-            Order::Press(_, at) if at.elapsed() > LATE || !away.load(Ordering::SeqCst) => Ok(()),
+            Order::Press(_, at) if late(at) || !away.load(Ordering::SeqCst) => Ok(()),
             Order::Press(key, _) => button(key).map_or(Ok(()), |name| buttons.press(name)),
             // Without its name, the box takes the screen over HDMI alone.
             Order::Back if home.is_empty() => Ok(()),
@@ -304,6 +302,7 @@ mod tests {
     use tungstenite::{Message, WebSocket};
 
     use super::*;
+    use crate::tvs::LATE;
 
     /// A TV that runs `script` for the one that connects.
     fn tv(script: impl FnOnce(WebSocket<TcpStream>) + Send + 'static) -> Line {
