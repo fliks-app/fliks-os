@@ -761,7 +761,10 @@ impl Player for Video {
         }
         let paused = self.mpv.get("pause").map(|p| p == "yes");
         let seconds = self.jumps.target().or_else(|| self.mpv.number("time-pos"));
-        told(self.last, seconds, self.mpv.number("duration"), paused)
+        let mut position = told(self.last, seconds, self.mpv.number("duration"), paused);
+        // Held for the TV's rate change, not paused by anyone.
+        position.paused &= !self.settle.running();
+        position
     }
 
     fn seeking(&self) -> bool {
