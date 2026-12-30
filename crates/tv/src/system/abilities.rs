@@ -136,7 +136,9 @@ mod tests {
 
     #[test]
     fn a_2_gb_board_keeps_everything() {
-        assert_eq!(Abilities::from("model=rpi\nname=Box\n", "raspberrypi,4-model-b\0brcm,bcm2711\0", 1845, true), Abilities::default());
+        for board in ["raspberrypi,4-model-b\0brcm,bcm2711\0", "raspberrypi,5-model-b\0brcm,bcm2712\0"] {
+            assert_eq!(Abilities::from("model=rpi\nname=Box\n", board, 1845, true), Abilities::default());
+        }
     }
 
     #[test]

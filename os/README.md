@@ -3,8 +3,8 @@
 The system of Fliks devices, built with Buildroot: power on, logo, app. No console, no login, no
 desktop. Two images:
 
-- `rpi`: the Fliks Box on a Raspberry Pi 4 (4B, 400, CM4), and the Raspberry Pi 3 (3B, 3B+). The Pi 3 is
-  not supported: the image has never run on a real one.
+- `rpi`: the Fliks Box on a Raspberry Pi 4 (4B, 400, CM4), and the Raspberry Pi 5 (5B, 500, CM5 on its own board) and
+  3 (3B, 3B+). The Pi 5 and the Pi 3 are not supported yet: the image has never run on a real one.
 - `x86`: 64-bit PCs that start with UEFI, Intel or AMD. Not released: it has only run in a virtual machine.
 
 ## Build
@@ -67,7 +67,7 @@ start which board it runs on, and nothing is chosen when the card is written.
 - `os/board/<image>/linux/`: `family.fragment` for all its boards, then one file per board.
 
 To add a board to `rpi`: its kernel settings in `linux/<board>.fragment`, that file and its device tree in
-`rpi_defconfig`, its part of `config.txt` (`[pi3]`, `[pi4]`). What the app does differently comes from the
+`rpi_defconfig`, its part of `config.txt` (`[pi3]`, `[pi4]`, `[pi5]`). What the app does differently comes from the
 hardware it finds (`crates/tv/src/system/abilities.rs`), never from a list of models.
 
 To add a maker's machines to `x86`: a kernel file in `linux/`, its drivers and firmware in `x86_defconfig`.
@@ -179,6 +179,8 @@ The app writes the number in `/data/fliks/fan`; `fliks-fan` hands the kernel the
 The fan starts at 55 °C and goes faster at 60, 67.5 and 75 °C (`os/package/fliks-fan/fan.dts`). A factory reset
 forgets the pin. "Test the fan" writes `/data/fliks/fan-test`: `fliks-fan` takes the fan through its four speeds, 2 s each,
 then hands it back to the kernel. A dev image has its console on GPIO 14, the pin many cases use: move the wire to another one there.
+
+A fan on the Pi 5's own fan connector needs no setting: the firmware finds it and the kernel drives it.
 
 ## Disks and network folders
 
@@ -400,6 +402,22 @@ growing `/data` keeps (`os/tests/hybrid.sh`). Try first:
 2. After an update whose app never starts, does it come back to the old system?
 
 Then Ethernet, sound, video decoding, display, Wi-Fi, Bluetooth and CEC.
+
+## Not proven on a real Pi 5
+
+Everything: no emulator has this board. It starts from its own chip, which reads `config.txt`, the kernel and the device
+tree of the slot, and leaves `start4.elf` alone. The kernel is that of the Pi 4, with 4K pages. Try first:
+
+1. Does it start, on a board of each revision (`Rev 1.0`, then `Rev 1.1` or a 2 GB one, whose chip is another)?
+2. An update kept, then one whose app never starts: does it come back to the old system?
+3. HEVC 4K HDR10 without lost pictures, on both HDMI ports: it is the only format the board decodes by itself.
+4. H.264 1080p at 60 images per second, by the processor. Above 1080p the server is asked to convert it.
+5. The button of the board: standby and back. Held, it cuts the power; pressed again, it starts the board.
+6. Both kinds of fan, on the board's connector and on a pin.
+7. Sound over HDMI (there is no other output), CEC, Ethernet, Wi-Fi, Bluetooth.
+8. A USB disk: with a supply of less than 5 A the board gives 600 mA to all its USB ports, too little for most.
+
+It starts from the card only, or from the eMMC of a CM5: not from NVMe.
 
 ## Not proven on a real PC
 

@@ -15,5 +15,8 @@ dtoverlay=vc4-kms-v3d,cma-256
 [pi4]
 hdmi_enable_4kp60=1
 dtoverlay=vc4-kms-v3d,cma-512
+[pi5]
+# Its display and video decoder reach all of the memory: nothing to set aside
+dtoverlay=vc4-kms-v3d
 # Last: the build adds lines for every board
 [all]
