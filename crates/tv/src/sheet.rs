@@ -143,6 +143,16 @@ impl Sheet {
         self.fill(rows, focus, top + BUTTONS, offset);
     }
 
+    /// A `fill` that leaves room for a `gap`, one card and `buttons`.
+    pub fn fill_above_question(&mut self, rows: Vec<Row>, focus: Option<usize>, top: f32, offset: &mut f32) {
+        self.fill_above_buttons(rows, focus, top + PITCH, offset);
+    }
+
+    #[cfg(test)]
+    pub fn buttons_y(&self) -> f32 {
+        self.buttons_y
+    }
+
     pub fn gap(&mut self) {
         self.y += APART;
     }

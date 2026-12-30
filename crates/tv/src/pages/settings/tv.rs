@@ -202,7 +202,11 @@ impl Pane for Tv {
         });
         let rows = rows.zip(&items).map(|(row, item)| Row { dim: waits(*item, &cx.prefs.settings, &self.systems), ..row });
         let focus = items.iter().position(|i| current == Some(i));
-        sheet.fill(rows.collect(), focus, super::TOP, &mut self.offset);
+        if self.trial.is_some() {
+            sheet.fill_above_question(rows.collect(), focus, super::TOP, &mut self.offset);
+        } else {
+            sheet.fill(rows.collect(), focus, super::TOP, &mut self.offset);
+        }
         if let Some(trial) = &self.trial {
             sheet.gap();
             if let Some(until) = trial.until {
@@ -268,6 +272,16 @@ mod tests {
         assert_eq!(cx.tv_tiles(Offer::Channels).first().map(|t| t.title.as_str()), Some("TV"));
         pane.key(Key::Ok, &mut cx);
         assert!(cx.channels().is_none() && cx.tv_tiles(Offer::Channels).is_empty());
+    }
+
+    #[test]
+    fn the_question_of_the_trial_is_on_screen() {
+        let mut cx = Cx::test();
+        let mut pane = Tv { trial: Some(Trial { way: Tuner::Named, tv: None, until: None, yes: false }), ..Tv::default() };
+        let mut sheet = Sheet::new(100.0);
+        pane.draw(&mut sheet, true, &mut cx);
+        // A button is 76 high.
+        assert!(super::super::TOP + sheet.buttons_y() + 76.0 <= 1080.0);
     }
 
     #[test]
