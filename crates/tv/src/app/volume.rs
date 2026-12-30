@@ -103,15 +103,18 @@ impl App {
         self.report();
     }
 
-    pub fn set_level(&mut self, level: Level) {
+    /// False when refused.
+    pub fn set_level(&mut self, level: Level) -> bool {
         // A bar would move and the sound would not.
         if self.video.sends_sound_raw() {
-            return self.show_toast(Message::Amplifier);
+            self.show_toast(Message::Amplifier);
+            return false;
         }
         (self.volume.level, self.volume.sent, self.volume.full) = (level, None, false);
         self.cx.sound.set_volume(level.value, &mut self.cx.prefs.settings.sound);
         self.video.set_volume(level);
         self.show_volume();
+        true
     }
 
     pub(super) fn show_volume_sent(&mut self, key: Key) {
