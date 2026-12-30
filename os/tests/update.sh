@@ -403,10 +403,11 @@ data; ok "a clean start adds nothing" '[ "$(wc -l < "$t/card-faults")" = 1 ]'
 cp "$t/databin/e2fsck" "$t/databin/e2fsck.ok"; sed -i '2i [ "$1" != -p ] || { echo "e2fsck $*" >> "'"$t"'/calls"; exit 4; }' "$t/databin/e2fsck"
 data; ok "a check that gives up is forced, not counted: a power cut can do that" 'called "e2fsck -y" && called "mount -t ext4" && [ ! -e "$t/fliks-data.state" ] && [ "$(wc -l < "$t/card-faults")" = 1 ]'
 mv "$t/databin/e2fsck.ok" "$t/databin/e2fsck"; rm "$t/card-faults"
+ok "what a cut install left is removed, and nothing a trial reads" 'called "rm -rf /data/update/tmp.[*] /data/update/bundle.tar /data/server/update/tmp.[*] /data/server/update/bundle.tar /data/server/images/[*].new$"'
 data erase
 ok "sound partition: never erased" '! called mke2fs'
 touch "$t/broken"; data
-ok "damaged: kept, runs from memory, app told" '! called mke2fs && called "mount -t tmpfs" && grep -qx state=damaged "$t/fliks-data.state"'
+ok "damaged: kept, runs from memory, app told" '! called mke2fs && called "mount -t tmpfs" && grep -qx state=damaged "$t/fliks-data.state" && ! called "rm -rf"'
 data erase
 ok "damaged: erased when asked, then restarts" 'called mke2fs && called "systemctl reboot"'
 printf '#!/bin/sh\nexit 1\n' > "$t/databin/mke2fs"; data erase || true

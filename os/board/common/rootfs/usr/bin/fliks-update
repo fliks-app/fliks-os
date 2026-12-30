@@ -258,11 +258,11 @@ install_server() {
 	sum=$(sed -n 's/^\([0-9a-f]\{64\}\)  server.squashfs$/\1/p' "$m")
 	[ -n "$sum" ] && [ "$(sha256sum < "$file.new" | cut -d' ' -f1)" = "$sum" ] || die "corrupted or truncated bundle"
 	sync
-	mv -f "$file.new" "$file"
 	rm -f "$bundle"
 
 	# The first one: nothing to go back to.
 	if [ -z "$current" ]; then
+		mv -f "$file.new" "$file"
 		point_to "$version"
 		keep_server
 		return
@@ -275,6 +275,8 @@ install_server() {
 	# On the card before the change it is there to undo.
 	sync
 	systemctl stop run-hosting.mount
+	# Named only now: a cut before leaves a .new, which the next start removes.
+	mv -f "$file.new" "$file"
 	point_to "$version"
 	systemctl start --no-block fliks-server.service
 	try_server
@@ -320,7 +322,7 @@ try_server() {
 	version=$(val "$work/trial" version) old=$(val "$work/trial" old) tries=$(val "$work/trial" tries)
 	if [ "$(current_server)" != "$version" ]; then
 		# Cut before it was put in place.
-		rm -f "$work/trial"
+		rm -f "$work/trial" "$home/images/$version.squashfs"
 		return
 	fi
 	: > "$installing"
