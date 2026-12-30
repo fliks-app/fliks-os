@@ -99,7 +99,15 @@ impl TvAppsPage {
         let Some(tv) = cx.prefs.settings.tv(self.offer).cloned() else { return };
         let sys = cx.sys.clone();
         let offer = self.asked_for();
-        cx.run(move || sys.tv_apps(&tv, offer), Self::told);
+        let id = tv.id.clone();
+        cx.run(move || sys.tv_apps(&tv, offer), move |page: &mut Self, cx, answer| page.answered(&id, cx, answer));
+    }
+
+    /// What `ask` hears of a TV disconnected or replaced since is dropped.
+    fn answered(&mut self, id: &str, cx: &mut Cx, answer: Result<(Tv, Vec<TvApp>), Problem>) {
+        if cx.prefs.settings.tv(self.offer).is_some_and(|tv| tv.id == id) {
+            self.told(cx, answer);
+        }
     }
 
     fn pair(&mut self, tv: Tv, cx: &mut Cx) {
@@ -170,6 +178,8 @@ impl TvAppsPage {
         } else {
             self.add(|a| a.id == id, cx);
         }
+        // Without the TV's list, the rows are those shown.
+        self.place(cx);
     }
 
     fn all_shown(&self, cx: &Cx) -> bool {
@@ -441,6 +451,32 @@ mod tests {
         page.forget(&mut cx);
         let settings = &cx.prefs.settings;
         assert_eq!((settings.fire_tv.tv.is_none(), settings.fire_tv.channels.len(), settings.tv_apps.shown.len()), (true, 0, 1));
+    }
+
+    #[test]
+    fn the_cursor_follows_the_rows_while_the_tv_is_away() {
+        let mut cx = Cx::test();
+        cx.prefs.settings.keep_tv(Tv { brand: Brand::Lg, ..Tv::default() });
+        let app = |id: &str| TvApp { id: id.into(), ..TvApp::default() };
+        cx.prefs.settings.tv_apps.shown = vec![app("test-a"), app("test-b")];
+        let mut page = TvAppsPage::default();
+        page.place(&cx);
+        page.cursor.focus(&Item::App("test-a".into()));
+        page.key(Key::Ok, &mut cx);
+        assert_eq!(page.cursor.current(), Some(&Item::App("test-b".into())));
+    }
+
+    #[test]
+    fn an_answer_after_a_disconnect_does_not_bring_the_tv_back() {
+        let mut cx = Cx::test();
+        let fire = Tv { brand: Brand::Fire, id: "fire".into(), ..Tv::default() };
+        let mut page = TvAppsPage::debugging();
+        page.answered("fire", &mut cx, Ok((fire.clone(), Vec::new())));
+        assert!(cx.prefs.settings.fire_tv.tv.is_none());
+        let other = Tv { id: "other".into(), ..fire.clone() };
+        cx.prefs.settings.keep_tv(other.clone());
+        page.answered("fire", &mut cx, Ok((fire, Vec::new())));
+        assert_eq!(cx.prefs.settings.fire_tv.tv, Some(other));
     }
 
     #[test]
