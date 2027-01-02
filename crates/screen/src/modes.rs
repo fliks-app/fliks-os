@@ -46,6 +46,27 @@ impl Mode {
 /// A mode chosen by hand as [`Mode::key`], and the screen it was chosen on.
 pub type Choice = (u64, (u32, u32, u32));
 
+/// The HDR signal of a film.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transfer {
+    Pq,
+    Hlg,
+}
+
+/// What a film asks of the connector: its transfer and what its maker said of its brightness.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Signal {
+    pub transfer: Transfer,
+    /// Mastering maximum (nits) and minimum (0.0001 nits), MaxCLL and MaxFALL (nits); 0 is "not known".
+    pub light: [u16; 4],
+}
+
+/// What the video is laid out for: the CRTC and the size of its picture.
+pub type Geometry = (u32, u32, u32);
+
+/// What the screen offers, what it shows and which one it is.
+pub(crate) type Modes = (Vec<Offered>, Mode, Option<u64>);
+
 /// A mode of the screen's list.
 #[derive(Clone, Copy)]
 pub(crate) struct Offered {

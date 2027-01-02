@@ -49,13 +49,13 @@ pub fn value<'a>(v: impl Into<Value<'a>>) -> OwnedValue {
 }
 
 /// Every signal of a service; the thread ends on the first signal after the receiver is dropped.
-pub fn signals(conn: &Connection, service: &str) -> zbus::Result<Receiver<Message>> {
+pub fn signals<T: Send + 'static>(conn: &Connection, service: &str, told: fn(Message) -> T) -> zbus::Result<Receiver<T>> {
     let rule = MatchRule::builder().msg_type(Type::Signal).sender(service)?.build();
     let messages = MessageIterator::for_match_rule(rule, conn, Some(256))?;
     let (tx, rx) = channel();
     thread::spawn(move || {
         for message in messages.flatten() {
-            if tx.send(message).is_err() {
+            if tx.send(told(message)).is_err() {
                 break;
             }
         }

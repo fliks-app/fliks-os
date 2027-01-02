@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 
+#[cfg(target_os = "linux")]
 use crate::Result;
+#[cfg(target_os = "linux")]
 use crate::drm::{Output, Picture, Request};
 
 pub type Pixels = SharedPixelBuffer<Rgba8Pixel>;
@@ -76,6 +78,7 @@ impl Tween {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub struct Backdrop {
     lower: Option<Picture>,
     /// The next picture, fading in over the lower one.
@@ -85,6 +88,7 @@ pub struct Backdrop {
     zoom: Tween,
 }
 
+#[cfg(target_os = "linux")]
 impl Backdrop {
     pub fn new() -> Self {
         let now = Instant::now();

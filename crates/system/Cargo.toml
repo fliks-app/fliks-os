@@ -6,14 +6,16 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
-aws-lc-sys = "0.48"
-base64 = "0.23"
-libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 fliks-core = { path = "../core" }
 fliks-files = { path = "../files" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+aws-lc-sys = "0.48"
+base64 = "0.23"
+libc = "0.2"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustix = { version = "1", features = ["event", "fs"] }
 socket2 = { version = "0.6", features = ["all"] }

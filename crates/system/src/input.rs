@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
+#[cfg(target_os = "linux")]
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -11,11 +12,14 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use fliks_core::focus::Key;
+#[cfg(target_os = "linux")]
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
+#[cfg(target_os = "linux")]
 use rustix::fs::inotify;
 
 use crate::remotes::{DeviceId, UserMaps};
 
+#[cfg(target_os = "linux")]
 const DEV: &str = "/dev/input";
 pub(crate) const SYS: &str = "/sys/class/input";
 /// `struct input_event`: two longs of time, then type, code, value.
@@ -72,16 +76,19 @@ pub enum Error {
 }
 
 /// The connected devices that look like a remote or a keyboard.
+#[cfg(target_os = "linux")]
 pub fn devices() -> Vec<Device> {
     scan(Path::new(DEV), Path::new(SYS))
 }
 
 /// Events of every control, plugged now or later.
+#[cfg(target_os = "linux")]
 pub fn watch(maps: Arc<RwLock<UserMaps>>) -> Result<Receiver<Event>, Error> {
     watch_in(DEV.into(), SYS.into(), maps)
 }
 
 /// `watch` on other directories than the system's.
+#[cfg(target_os = "linux")]
 pub fn watch_in(dev: PathBuf, sys: PathBuf, maps: Arc<RwLock<UserMaps>>) -> Result<Receiver<Event>, Error> {
     let found = scan(&dev, &sys);
     let denied = |d: &Device| File::open(&d.node).is_err_and(|e| e.kind() == ErrorKind::PermissionDenied);
@@ -130,8 +137,10 @@ pub fn watch_in(dev: PathBuf, sys: PathBuf, maps: Arc<RwLock<UserMaps>>) -> Resu
 }
 
 /// Tells when a device node appears or its access changes.
+#[cfg(target_os = "linux")]
 struct Nodes(Option<OwnedFd>);
 
+#[cfg(target_os = "linux")]
 impl Nodes {
     fn new() -> Self {
         Self(inotify::init(inotify::CreateFlags::CLOEXEC | inotify::CreateFlags::NONBLOCK).ok())
@@ -163,6 +172,7 @@ const STICKS: [(u16, u16, u16); 4] = [(0, 546, 547), (1, 544, 545), (16, 546, 54
 /// Lowest and highest value of each, when the device does not say.
 const RANGES: [(i32, i32); 4] = [(-32768, 32767), (-32768, 32767), (-1, 1), (-1, 1)];
 
+#[cfg(target_os = "linux")]
 fn ranges(file: &File) -> [(i32, i32); 4] {
     std::array::from_fn(|n| {
         // `struct input_absinfo`: value, minimum, maximum, fuzz, flat, resolution.
@@ -188,7 +198,7 @@ const AGAIN: Duration = Duration::from_millis(100);
 const STUCK: Duration = Duration::from_secs(10);
 
 /// A gamepad has no repeat of its own: a direction held is sent again, here.
-fn repeated(out: Sender<Event>) -> Sender<Event> {
+pub fn repeated(out: Sender<Event>) -> Sender<Event> {
     repeated_until(out, STUCK)
 }
 

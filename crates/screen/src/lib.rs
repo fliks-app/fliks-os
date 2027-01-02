@@ -1,12 +1,35 @@
 //! The screen of the box: DRM/KMS output, a Slint UI on one plane and libmpv video on the plane under it.
 
+// Only Linux opens a screen: the rest is built elsewhere for its types.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+
 mod backdrop;
+#[cfg(target_os = "linux")]
 mod drm;
+#[cfg(target_os = "linux")]
 mod edid;
+#[cfg(target_os = "linux")]
 mod egl;
+/// No display to open elsewhere, so no [`Screen`] is ever made there.
+#[cfg(not(target_os = "linux"))]
+mod egl {
+    pub enum Egl {}
+
+    impl Egl {
+        pub fn clear(&self) -> crate::Result<()> {
+            match *self {}
+        }
+
+        pub fn proc_address(&self, _: &std::ffi::CStr) -> *const std::ffi::c_void {
+            match *self {}
+        }
+    }
+}
+#[cfg(target_os = "linux")]
 mod hotplug;
 pub mod modes;
 pub mod mpv;
+#[cfg(target_os = "linux")]
 mod platform;
 
 use std::cell::{Cell, RefCell};
@@ -20,8 +43,7 @@ use std::time::{Duration, Instant};
 
 pub use backdrop::MOVE;
 pub use backdrop::Pixels;
-pub use drm::{Signal, Transfer};
-pub use modes::Choice;
+pub use modes::{Choice, Signal, Transfer};
 use modes::{Mode, Wanted};
 use mpv::{Mpv, Planes, Render, Surface};
 
@@ -102,7 +124,7 @@ impl Asked {
 /// The video on screen, and what its render context was made for.
 struct Video {
     render: Option<Render>,
-    geometry: drm::Geometry,
+    geometry: modes::Geometry,
     mpv: Rc<Mpv>,
     surface: Rc<Surface>,
 }
@@ -167,7 +189,7 @@ struct Shared {
     /// The number of the HDMI port in use, from 1.
     hdmi: Cell<Option<u32>>,
     /// The CRTC and picture size as of the last mode set.
-    geometry: Cell<drm::Geometry>,
+    geometry: Cell<modes::Geometry>,
     on_display: RefCell<Option<OnDisplay>>,
     /// The display has taken a picture.
     accepted: Cell<bool>,
@@ -177,7 +199,7 @@ struct Shared {
     /// `asked` changed: the loop has to look.
     reconsider: Cell<bool>,
     /// The screen's modes and the one in use.
-    modes: RefCell<drm::Modes>,
+    modes: RefCell<modes::Modes>,
     hdr10: Cell<bool>,
     /// The screen has said what it takes.
     described: Cell<bool>,
@@ -227,7 +249,7 @@ impl Shared {
     }
 
     /// Frees a context made for another screen, before anything is drawn for the new one.
-    fn drop_stale_render(&self, geometry: drm::Geometry) {
+    fn drop_stale_render(&self, geometry: modes::Geometry) {
         if let Some(video) = self.video.borrow_mut().as_mut()
             && video.geometry != geometry
         {
@@ -254,6 +276,7 @@ pub struct Screen(Rc<Shared>);
 impl Screen {
     /// Takes the display, plugged in or not; call before any thread exists and before creating a component.
     /// Nothing changes on screen until the first frame, which keeps the mode if it is the preferred one.
+    #[cfg(target_os = "linux")]
     pub fn open(options: Options) -> Result<Self> {
         // Before any thread exists, so that all of them inherit the mask and only the signalfd sees these.
         let signals = platform::block_signals()?;

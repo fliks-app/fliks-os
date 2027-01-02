@@ -2,7 +2,9 @@
 //! The kernel claims the address (`cec-ctl --playback`, see `fliks-cec@.service`).
 
 use std::collections::HashSet;
+#[cfg(target_os = "linux")]
 use std::fs::{File, OpenOptions};
+#[cfg(target_os = "linux")]
 use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -483,6 +485,7 @@ fn event(message: &[u8], physical: u16) -> Option<Event> {
 }
 
 /// `struct cec_msg` of `linux/cec.h`.
+#[cfg(target_os = "linux")]
 #[repr(C)]
 #[derive(Default)]
 struct Msg {
@@ -499,15 +502,21 @@ struct Msg {
     errors: [u8; 4],
 }
 
+#[cfg(target_os = "linux")]
 const fn ioc(direction: u32, number: u32, size: usize) -> libc::Ioctl {
     (direction << 30 | (size as u32) << 16 | (b'a' as u32) << 8 | number) as libc::Ioctl
 }
 
+#[cfg(target_os = "linux")]
 const G_PHYS_ADDR: libc::Ioctl = ioc(2, 1, 2);
 /// `struct cec_log_addrs` is 92 bytes: four addresses, then their mask.
+#[cfg(target_os = "linux")]
 const G_LOG_ADDRS: libc::Ioctl = ioc(2, 3, 92);
+#[cfg(target_os = "linux")]
 const TRANSMIT: libc::Ioctl = ioc(3, 5, size_of::<Msg>());
+#[cfg(target_os = "linux")]
 const RECEIVE: libc::Ioctl = ioc(3, 6, size_of::<Msg>());
+#[cfg(target_os = "linux")]
 const S_MODE: libc::Ioctl = ioc(1, 9, 4);
 /// Initiator, and a follower among others.
 const MODE: u32 = 0x11;
@@ -523,15 +532,18 @@ pub fn present() -> bool {
 }
 
 /// The first `/dev/cec*` whose cable leads to a TV; the Pi 4 has one per HDMI port.
+#[cfg(target_os = "linux")]
 #[derive(Default)]
 pub struct Device(Mutex<Option<Arc<File>>>);
 
 /// # Safety: `value` must be what `request` expects.
+#[cfg(target_os = "linux")]
 unsafe fn ioctl<T>(file: &File, request: libc::Ioctl, value: &mut T) -> bool {
     // SAFETY: the caller's.
     unsafe { libc::ioctl(file.as_raw_fd(), request, std::ptr::from_mut(value)) == 0 }
 }
 
+#[cfg(target_os = "linux")]
 fn physical(file: &File) -> Option<u16> {
     let mut address = 0xffff_u16;
     // SAFETY: the request writes one u16.
@@ -539,6 +551,7 @@ fn physical(file: &File) -> Option<u16> {
     (read && address != 0xffff).then_some(address)
 }
 
+#[cfg(target_os = "linux")]
 impl Device {
     fn open(&self) -> Option<Arc<File>> {
         let mut held = self.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -555,6 +568,7 @@ impl Device {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl Device {
     /// Waits for `reply` unless `timeout` is 0.
     fn send(&self, message: &[u8], reply: u8, timeout: u32) -> Option<Msg> {
@@ -566,6 +580,7 @@ impl Device {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl Adapter for Device {
     fn address(&self) -> Option<(u8, u16)> {
         let file = self.open()?;

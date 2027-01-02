@@ -13,7 +13,7 @@ use drm::{Device as _, DriverCapability};
 
 use crate::backdrop::Pixels;
 use crate::edid;
-use crate::modes::{self, Mode, Offered, Wanted};
+use crate::modes::{self, Geometry, Mode, Modes, Offered, Signal, Transfer, Wanted};
 use crate::{Context, Result, error};
 
 /// libdrm's `drmModeAtomicReq`, the type mpv writes into.
@@ -127,21 +127,6 @@ struct Colour {
     bt709_video: u64,
     bt2020_video: u64,
     max_bpc: u64,
-}
-
-/// The HDR signal of a film.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Transfer {
-    Pq,
-    Hlg,
-}
-
-/// What a film asks of the connector: its transfer and what its maker said of its brightness.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Signal {
-    pub transfer: Transfer,
-    /// Mastering maximum (nits) and minimum (0.0001 nits), MaxCLL and MaxFALL (nits); 0 is "not known".
-    pub light: [u16; 4],
 }
 
 /// The kernel's `hdr_output_metadata`: CTA-861's static metadata, in BT.2020.
@@ -473,12 +458,6 @@ impl Link {
         if self.backdrop.is_some() { gbm::Format::Argb8888 } else { gbm::Format::Xrgb8888 }
     }
 }
-
-/// What the video is laid out for: the CRTC and the size of its picture.
-pub type Geometry = (u32, u32, u32);
-
-/// What the screen offers, what it shows and which one it is.
-pub(crate) type Modes = (Vec<Offered>, Mode, Option<u64>);
 
 pub struct Output {
     pub card: Card,

@@ -10,24 +10,33 @@ use std::time::{Duration, Instant};
 
 use fliks_core::focus::Key;
 use fliks_files::mac_of;
+#[cfg(target_os = "linux")]
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+#[cfg(target_os = "linux")]
 use rustls::crypto::aws_lc_rs;
+#[cfg(target_os = "linux")]
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+#[cfg(target_os = "linux")]
 use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureScheme, StreamOwned};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+#[cfg(target_os = "linux")]
 use socket2::{SockRef, TcpKeepalive};
+#[cfg(target_os = "linux")]
 use tungstenite::{Error, Message, WebSocket};
 
+#[cfg(target_os = "linux")]
 use crate::{firetv, tizen, webos};
 
 pub(crate) const ANSWER: Duration = Duration::from_secs(8);
 /// How long the question stays on the TV.
 pub(crate) const ACCEPT: Duration = Duration::from_secs(60);
+#[cfg(target_os = "linux")]
 const SEARCH: Duration = Duration::from_secs(3);
 /// A connection that lasted this long is worth making again.
 pub(crate) const STEADY: Duration = Duration::from_secs(10);
 /// An app list, or a picture.
+#[cfg(target_os = "linux")]
 const MOST: usize = 4 << 20;
 /// Another TV may still name the box while it opens the app.
 const OPENING: Duration = Duration::from_secs(5);
@@ -69,6 +78,7 @@ pub const GUIDE: &str = "fliks guide";
 /// The channel last watched.
 pub const LAST: &str = "fliks last channel";
 
+#[cfg(target_os = "linux")]
 impl Brand {
     /// What its TVs answer to in a search.
     fn services(self) -> &'static [&'static str] {
@@ -133,6 +143,7 @@ impl Tv {
     }
 
     /// `open`, wherever the TV is now.
+    #[cfg(target_os = "linux")]
     pub(crate) fn reach<T>(&mut self, open: impl Fn(&mut Self) -> Result<T>) -> Result<T> {
         match open(self) {
             Err(Problem::Unreachable) => {
@@ -151,6 +162,7 @@ impl Tv {
 }
 
 /// The TVs that are on and may have it. Takes a few seconds.
+#[cfg(target_os = "linux")]
 pub fn find(offer: Offer) -> Vec<Tv> {
     search(match offer {
         Offer::Apps => &[Brand::Lg, Brand::Samsung, Brand::Fire],
@@ -158,6 +170,7 @@ pub fn find(offer: Offer) -> Vec<Tv> {
     })
 }
 
+#[cfg(target_os = "linux")]
 fn search(brands: &[Brand]) -> Vec<Tv> {
     let mut found: Vec<(Ipv4Addr, Brand, Card)> = Vec::new();
     let Ok(socket) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) else { return Vec::new() };
@@ -193,6 +206,7 @@ fn search(brands: &[Brand]) -> Vec<Tv> {
 }
 
 /// Where a TV tells its name.
+#[cfg(target_os = "linux")]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Card {
     pub id: String,
@@ -201,6 +215,7 @@ pub(crate) struct Card {
 }
 
 /// Who answered a search: the address it gives for its card counts for nothing.
+#[cfg(target_os = "linux")]
 fn said(answer: &str) -> Option<(Brand, Card)> {
     let header = |name: &str| {
         answer.lines().filter_map(|l| l.split_once(':')).find(|(n, _)| n.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim())
@@ -226,6 +241,7 @@ fn said(answer: &str) -> Option<(Brand, Card)> {
 }
 
 /// Asks to be let in: someone accepts it on the TV, within a minute and while it is `wanted`.
+#[cfg(target_os = "linux")]
 pub fn pair(tv: &Tv, offer: Offer, wanted: &dyn Fn() -> bool) -> Result<(Tv, Vec<TvApp>)> {
     match tv.brand {
         Brand::Lg => webos::pair(tv, wanted),
@@ -235,6 +251,7 @@ pub fn pair(tv: &Tv, offer: Offer, wanted: &dyn Fn() -> bool) -> Result<(Tv, Vec
 }
 
 /// Its apps or its channels, and the TV as it now is.
+#[cfg(target_os = "linux")]
 pub fn apps(tv: &Tv, offer: Offer) -> Result<(Tv, Vec<TvApp>)> {
     match tv.brand {
         Brand::Lg => webos::apps(tv),
@@ -244,6 +261,7 @@ pub fn apps(tv: &Tv, offer: Offer) -> Result<(Tv, Vec<TvApp>)> {
 }
 
 /// The picture of an app, as the TV has it.
+#[cfg(target_os = "linux")]
 pub fn icon(tv: &Tv, app: &TvApp) -> Option<Vec<u8>> {
     match tv.brand {
         Brand::Lg => webos::icon(tv, app),
@@ -253,6 +271,7 @@ pub fn icon(tv: &Tv, app: &TvApp) -> Option<Vec<u8>> {
 }
 
 /// Opens an app or a channel; `ended` runs once it is no longer driven.
+#[cfg(target_os = "linux")]
 pub fn open(tv: &Tv, app: &str, ended: impl FnOnce() + Send + 'static) -> Result<Relay> {
     match tv.brand {
         Brand::Lg => webos::open(tv, app, ended),
@@ -261,6 +280,7 @@ pub fn open(tv: &Tv, app: &str, ended: impl FnOnce() + Send + 'static) -> Result
     }
 }
 
+#[cfg(target_os = "linux")]
 pub(crate) fn dial(ip: Ipv4Addr, port: u16) -> Result<TcpStream> {
     let stream = TcpStream::connect_timeout(&SocketAddrV4::new(ip, port).into(), Duration::from_secs(3));
     let stream = stream.map_err(|_| Problem::Unreachable)?;
@@ -272,10 +292,13 @@ pub(crate) fn dial(ip: Ipv4Addr, port: u16) -> Result<TcpStream> {
     Ok(stream)
 }
 
+#[cfg(target_os = "linux")]
 pub(crate) trait Wire: Read + Write + Send {}
+#[cfg(target_os = "linux")]
 impl<T: Read + Write + Send> Wire for T {}
 
 /// The connection, and its socket to set or cut.
+#[cfg(target_os = "linux")]
 pub(crate) fn wire(ip: Ipv4Addr, port: u16, secure: bool) -> Result<(Box<dyn Wire>, TcpStream)> {
     let stream = dial(ip, port)?;
     let socket = stream.try_clone().map_err(|_| Problem::Failed)?;
@@ -290,9 +313,11 @@ pub(crate) fn wire(ip: Ipv4Addr, port: u16, secure: bool) -> Result<(Box<dyn Wir
 }
 
 /// The makers sign every TV with their own authority and one name: nothing tells one TV from another.
+#[cfg(target_os = "linux")]
 #[derive(Debug)]
 struct AnyTv;
 
+#[cfg(target_os = "linux")]
 impl ServerCertVerifier for AnyTv {
     fn verify_server_cert(
         &self,
@@ -329,6 +354,7 @@ impl ServerCertVerifier for AnyTv {
 }
 
 /// As long as it said it would be.
+#[cfg(target_os = "linux")]
 fn whole(answer: &[u8]) -> bool {
     let Some(end) = answer.windows(4).position(|w| w == b"\r\n\r\n") else { return false };
     let head = String::from_utf8_lossy(&answer[..end]);
@@ -336,6 +362,7 @@ fn whole(answer: &[u8]) -> bool {
     length.and_then(|(_, length)| length.trim().parse::<usize>().ok()).is_some_and(|length| answer.len() - end - 4 >= length)
 }
 
+#[cfg(target_os = "linux")]
 pub(crate) fn get(stream: &mut dyn Wire, ip: Ipv4Addr, path: &str) -> Option<Vec<u8>> {
     stream.write_all(format!("GET {path} HTTP/1.0\r\nHost: {ip}\r\nConnection: close\r\n\r\n").as_bytes()).ok()?;
     stream.flush().ok()?;
@@ -362,11 +389,13 @@ pub(crate) fn get(stream: &mut dyn Wire, ip: Ipv4Addr, path: &str) -> Option<Vec
 }
 
 /// A connection that carries messages, and its socket to set or cut.
+#[cfg(target_os = "linux")]
 pub(crate) struct Line {
     pub socket: WebSocket<Box<dyn Wire>>,
     pub raw: TcpStream,
 }
 
+#[cfg(target_os = "linux")]
 impl Line {
     pub fn shake(stream: Box<dyn Wire>, raw: TcpStream, url: &str) -> Result<Self> {
         let config = tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(MOST));
@@ -456,6 +485,7 @@ impl Drop for HomeButton {
 }
 
 /// The TV no longer opens its home page: `pressed` runs instead. Only a Fire TV lets that be done.
+#[cfg(target_os = "linux")]
 pub fn home_button(tv: &Tv, pressed: impl Fn() + Send + 'static) -> Option<HomeButton> {
     if tv.brand != Brand::Fire {
         return None;

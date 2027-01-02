@@ -1,8 +1,10 @@
 //! The box's own Fliks server, asked of `fliks-storage` (`Server` and `SetServer`).
 
 use serde::Deserialize;
+#[cfg(target_os = "linux")]
 use zbus::blocking::{Connection, Proxy};
 
+#[cfg(target_os = "linux")]
 use crate::bus::{Props, error_name, prop};
 use crate::updates::{Reason, State, Updates};
 
@@ -31,6 +33,7 @@ pub enum Step {
 }
 
 /// Waits on the bus.
+#[cfg(target_os = "linux")]
 pub fn state() -> zbus::Result<Own> {
     let state: Props = proxy(&Connection::system()?)?.call("Server", &())?;
     Ok(Own {
@@ -46,15 +49,18 @@ pub fn state() -> zbus::Result<Own> {
 }
 
 /// Off keeps the library.
+#[cfg(target_os = "linux")]
 pub fn turn(on: bool) -> zbus::Result<()> {
     proxy(&Connection::system()?)?.call("SetServer", &on)
 }
 
 /// With its library. Waits until it has stopped.
+#[cfg(target_os = "linux")]
 pub fn delete() -> zbus::Result<()> {
     proxy(&Connection::system()?)?.call("DeleteServer", &())
 }
 
+#[cfg(target_os = "linux")]
 fn proxy(bus: &Connection) -> zbus::Result<Proxy<'_>> {
     Proxy::new(bus, "media.fliks.Storage", "/media/fliks/Storage", "media.fliks.Storage")
 }
@@ -113,6 +119,7 @@ pub enum Problem {
     Failed,
 }
 
+#[cfg(target_os = "linux")]
 impl From<zbus::Error> for Problem {
     fn from(error: zbus::Error) -> Self {
         let name = error_name(&error);
@@ -131,6 +138,7 @@ impl From<zbus::Error> for Problem {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub fn disks() -> Vec<Disk> {
     let disk = |d: Props| Disk {
         name: prop(&d, "name").unwrap_or_default(),
@@ -144,6 +152,7 @@ pub fn disks() -> Vec<Disk> {
     call::<_, Vec<Props>>("Disks", &()).unwrap_or_default().into_iter().map(disk).collect()
 }
 
+#[cfg(target_os = "linux")]
 pub fn shares() -> Vec<Share> {
     let share = |s: Props| Share {
         name: prop(&s, "name").unwrap_or_default(),
@@ -155,15 +164,18 @@ pub fn shares() -> Vec<Share> {
     call::<_, Vec<Props>>("Shares", &()).unwrap_or_default().into_iter().map(share).collect()
 }
 
+#[cfg(target_os = "linux")]
 pub fn eject(disk: &str) -> Result<(), Problem> {
     call("Eject", &disk)
 }
 
+#[cfg(target_os = "linux")]
 pub fn set_writable(disk: &str, on: bool) -> Result<(), Problem> {
     call("SetWritable", &(disk, on))
 }
 
 /// Tried before it is kept. Waits on the network.
+#[cfg(target_os = "linux")]
 pub fn add_share(share: &NewShare) -> Result<(), Problem> {
     let NewShare { host, path, user, password, nfs } = share;
     let kind = if *nfs { "nfs" } else { "smb" };
@@ -171,10 +183,12 @@ pub fn add_share(share: &NewShare) -> Result<(), Problem> {
 }
 
 /// Takes the machine that now answers at this folder's address. Waits on the network.
+#[cfg(target_os = "linux")]
 pub fn accept_share(name: &str) -> Result<(), Problem> {
     call("AcceptShare", &name)
 }
 
+#[cfg(target_os = "linux")]
 pub fn remove_share(name: &str) -> Result<(), Problem> {
     call("RemoveShare", &name)
 }
@@ -236,6 +250,7 @@ pub fn folders(address: &str, user: &str, password: &str) -> Result<Vec<Folder>,
     }
 }
 
+#[cfg(target_os = "linux")]
 fn call<A, R>(method: &str, args: &A) -> Result<R, Problem>
 where
     A: serde::Serialize + zbus::zvariant::DynamicType,
@@ -257,8 +272,10 @@ pub trait Host: Send + Sync {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub struct System;
 
+#[cfg(target_os = "linux")]
 impl Host for System {
     fn own(&self) -> Option<Own> {
         state().ok()

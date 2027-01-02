@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+#[cfg(target_os = "linux")]
 use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::sync::mpsc::Receiver;
@@ -9,13 +10,16 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 /// The system bus, where BlueALSA is.
+#[cfg(target_os = "linux")]
 pub use zbus::blocking::Connection;
+#[cfg(target_os = "linux")]
 use zbus::blocking::connection::Builder;
 
+#[cfg(target_os = "linux")]
 use crate::bus::{self, Objects, prop};
 
 /// What BlueALSA says as headsets come and go.
-pub type Changes = Receiver<zbus::Message>;
+pub type Changes = Receiver<()>;
 
 const UNHEARD_VOLUME: u8 = 50;
 
@@ -223,15 +227,18 @@ impl Sound {
 }
 
 /// A stuck daemon never stalls a read for long.
+#[cfg(target_os = "linux")]
 pub fn bus() -> Option<Connection> {
     Builder::system().ok()?.method_timeout(Duration::from_secs(5)).build().ok()
 }
 
+#[cfg(target_os = "linux")]
 pub fn changes(bus: &Connection) -> Option<Changes> {
-    bus::signals(bus, "org.bluealsa").ok()
+    bus::signals(bus, "org.bluealsa", drop).ok()
 }
 
 /// The outputs of a box. `hdmi` is the port the screen is on, from 1; `bus` the system bus.
+#[cfg(target_os = "linux")]
 pub fn list(hdmi: Option<u32>, bus: Option<&Connection>) -> Vec<Output> {
     let cards = fs::read_to_string("/proc/asound/cards").unwrap_or_default();
     let tv = pc_tv(&cards).or_else(|| hdmi.and_then(|port| tv(port, &cards)));
@@ -278,6 +285,7 @@ fn tv_output(device: String, passthrough_device: String, told: &str) -> Output {
 }
 
 /// The HDMI or DisplayPort socket of a PC with a screen in it: one sound card has several.
+#[cfg(target_os = "linux")]
 fn pc_tv(listing: &str) -> Option<Output> {
     let inputs = fs::read_dir("/sys/class/input").ok()?.flatten();
     let (card, number) = inputs.filter(|input| input.file_name().to_string_lossy().starts_with("event")).find_map(|input| {
@@ -304,6 +312,7 @@ fn pc_socket<'a>(name: &str, listing: &'a str) -> Option<(&'a str, u32)> {
 }
 
 /// Whether something is plugged in a socket.
+#[cfg(target_os = "linux")]
 fn filled(socket: &Path) -> bool {
     // EVIOCGSW: the state of the switches, two bytes of them.
     const SWITCHES: libc::Ioctl = 0x8002_451b_u32 as libc::Ioctl;
@@ -364,6 +373,7 @@ fn usb_cards(listing: &str) -> Vec<Output> {
 }
 
 /// The headsets BlueALSA can play to now.
+#[cfg(target_os = "linux")]
 fn headsets(bus: &Connection) -> Vec<Output> {
     // Without the daemon or a headset there is simply none.
     let Ok(pcms) = Objects::load(bus, "org.bluealsa", "/org/bluealsa") else { return Vec::new() };

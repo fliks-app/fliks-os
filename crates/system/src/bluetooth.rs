@@ -7,12 +7,18 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
 use zbus::blocking::{Connection, connection::Builder};
+#[cfg(target_os = "linux")]
 use zbus::interface;
+#[cfg(target_os = "linux")]
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 
+#[cfg(target_os = "linux")]
 use crate::bus::{self, Objects, Props, prop, value};
+#[cfg(target_os = "linux")]
 use crate::input;
+#[cfg(target_os = "linux")]
 use crate::remotes::{self, DeviceId};
 
 const BLUEZ: &str = "org.bluez";
@@ -102,6 +108,7 @@ pub enum Error {
     Bus(String),
 }
 
+#[cfg(target_os = "linux")]
 impl From<zbus::Error> for Error {
     fn from(error: zbus::Error) -> Self {
         let name = bus::error_name(&error);
@@ -118,12 +125,14 @@ impl From<zbus::Error> for Error {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl From<zbus::fdo::Error> for Error {
     fn from(error: zbus::fdo::Error) -> Self {
         zbus::Error::from(error).into()
     }
 }
 
+#[cfg(target_os = "linux")]
 #[derive(Clone)]
 pub struct Bluetooth {
     conn: Connection,
@@ -135,6 +144,7 @@ pub struct Bluetooth {
     cancels: Arc<AtomicU64>,
 }
 
+#[cfg(target_os = "linux")]
 impl Bluetooth {
     pub fn system() -> Result<Self, Error> {
         // Pairing waits for a person: a passkey takes a while to type.
@@ -361,6 +371,7 @@ impl Bluetooth {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn kind(props: &Props) -> Kind {
     let model = prop::<String>(props, "Modalias").and_then(|m| model(&m));
     let appearance = prop::<u16>(props, "Appearance").unwrap_or(0);
@@ -378,6 +389,7 @@ fn kind(props: &Props) -> Kind {
 }
 
 /// `usb:v0171p043Ed0100` or `bluetooth:v…`.
+#[cfg(target_os = "linux")]
 fn model(modalias: &str) -> Option<DeviceId> {
     let (_, rest) = modalias.split_once(":v")?;
     let hex = |s: Option<&str>| u16::from_str_radix(s?, 16).ok();
@@ -385,17 +397,20 @@ fn model(modalias: &str) -> Option<DeviceId> {
 }
 
 /// Answers BlueZ during one pairing, and only for that device.
+#[cfg(target_os = "linux")]
 struct Agent {
     device: OwnedObjectPath,
     steps: Sender<Step>,
 }
 
+#[cfg(target_os = "linux")]
 #[derive(Debug, zbus::DBusError)]
 #[zbus(prefix = "org.bluez.Error")]
 enum Rejected {
     Rejected,
 }
 
+#[cfg(target_os = "linux")]
 impl Agent {
     fn check(&self, device: &ObjectPath<'_>) -> Result<(), Rejected> {
         if device.as_str() == self.device.as_str() { Ok(()) } else { Err(Rejected::Rejected) }
@@ -408,6 +423,7 @@ impl Agent {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[interface(name = "org.bluez.Agent1")]
 impl Agent {
     fn release(&self) {}

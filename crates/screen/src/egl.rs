@@ -6,7 +6,8 @@ use std::ffi::{CStr, c_void};
 use gbm::AsRaw;
 use khronos_egl as egl;
 
-use crate::drm::{Output, Transfer};
+use crate::drm::Output;
+use crate::modes::Transfer;
 use crate::{Context, Result, error};
 
 type Instance = egl::DynamicInstance<egl::EGL1_4>;

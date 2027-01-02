@@ -6,9 +6,11 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-femtovg"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
 drm = "0.14"
 drm-ffi = "0.9"
 gbm = { version = "0.18", default-features = false, features = ["drm-support"] }
 khronos-egl = { version = "6", features = ["dynamic"] }
 libc = "0.2"
-slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-femtovg"] }

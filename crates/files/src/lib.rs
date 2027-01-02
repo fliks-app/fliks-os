@@ -1,12 +1,15 @@
 //! Small reads the box's services share: a file a broken service wrote, what the network says of a neighbour.
 
+#[cfg(target_os = "linux")]
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::net::Ipv4Addr;
 use std::os::unix::net::UnixStream;
+#[cfg(target_os = "linux")]
 use std::path::{Component, Path};
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
 use rustix::fs::{Mode, OFlags, open, openat};
 use serde_json::{Value, json};
 
@@ -27,6 +30,7 @@ pub fn resolve_local(name: &str) -> Option<Ipv4Addr> {
 
 /// The start of a plain file under `folder`, through no link and without ever waiting.
 /// Folder by folder: `openat2` does not exist under a service's `RestrictSUIDSGID`.
+#[cfg(target_os = "linux")]
 pub fn read_inside(folder: &Path, file: &str, most: u64) -> io::Result<String> {
     let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
     let name = |part| if let Component::Normal(name) = part { Ok(name) } else { Err(invalid()) };

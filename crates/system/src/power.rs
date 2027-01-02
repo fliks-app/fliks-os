@@ -2,8 +2,10 @@
 
 use std::fs::{self, OpenOptions};
 use std::path::Path;
+#[cfg(target_os = "linux")]
 use zbus::blocking::Connection;
 
+#[cfg(target_os = "linux")]
 pub fn restart() -> zbus::Result<()> {
     Connection::system()?.call_method(
         Some("org.freedesktop.login1"),

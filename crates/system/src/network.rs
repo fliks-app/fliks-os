@@ -8,9 +8,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
 use zbus::blocking::{Connection, connection::Builder};
+#[cfg(target_os = "linux")]
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue};
 
+#[cfg(target_os = "linux")]
 use crate::bus::{self, Objects, Props, prop, value};
 
 const NM: &str = "org.freedesktop.NetworkManager";
@@ -29,9 +32,11 @@ const TO_DISK: u32 = 1;
 const ACTIVATED: u32 = 100;
 const FAILED: u32 = 120;
 
+#[cfg(target_os = "linux")]
 type Settings = HashMap<String, Props>;
 
 /// One activation at a time in the process: a second one would take the first one's signals.
+#[cfg(target_os = "linux")]
 static ATTEMPT: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,6 +149,7 @@ pub enum Error {
     Bus(String),
 }
 
+#[cfg(target_os = "linux")]
 impl From<zbus::Error> for Error {
     fn from(error: zbus::Error) -> Self {
         let name = bus::error_name(&error);
@@ -156,6 +162,7 @@ impl From<zbus::Error> for Error {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl From<zbus::fdo::Error> for Error {
     fn from(error: zbus::fdo::Error) -> Self {
         zbus::Error::from(error).into()
@@ -173,6 +180,7 @@ fn failure(reason: u32, has_password: bool) -> Error {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[derive(Clone)]
 pub struct Network {
     conn: Connection,
@@ -181,6 +189,7 @@ pub struct Network {
     cancels: Arc<AtomicU64>,
 }
 
+#[cfg(target_os = "linux")]
 impl Network {
     pub fn system() -> Result<Self, Error> {
         Ok(Self::new(Builder::system()?.method_timeout(Duration::from_secs(30)).build()?))
@@ -480,7 +489,7 @@ impl Network {
         cancels: u64,
         start: impl FnOnce() -> Result<OwnedObjectPath, Error>,
     ) -> Result<(), Error> {
-        let signals = bus::signals(&self.conn, NM)?;
+        let signals = bus::signals(&self.conn, NM, std::convert::identity)?;
         let ours = start()?;
         let deadline = Instant::now() + self.timeout;
         loop {
@@ -535,11 +544,13 @@ impl Network {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn object_path(path: &str) -> Result<ObjectPath<'_>, Error> {
     Ok(ObjectPath::try_from(path).map_err(zbus::Error::from)?)
 }
 
 /// The device of this kind in use, else the first with a cable.
+#[cfg(target_os = "linux")]
 fn device(objects: &Objects, link: Link) -> Option<(&str, &Props)> {
     let kind = match link {
         Link::Ethernet => 1,
@@ -555,21 +566,25 @@ fn device(objects: &Objects, link: Link) -> Option<(&str, &Props)> {
         })
 }
 
+#[cfg(target_os = "linux")]
 fn object(props: &Props, name: &str) -> Option<String> {
     let path: OwnedObjectPath = prop(props, name)?;
     (path.as_str() != "/").then(|| path.to_string())
 }
 
+#[cfg(target_os = "linux")]
 fn bytes(props: &Props, name: &str) -> Vec<u8> {
     prop(props, name).unwrap_or_default()
 }
 
+#[cfg(target_os = "linux")]
 fn access_points<'a>(objects: &'a Objects, wireless: &Props) -> Vec<(String, &'a Props)> {
     let paths: Vec<OwnedObjectPath> = prop(wireless, "AccessPoints").unwrap_or_default();
     paths.iter().filter_map(|p| Some((p.to_string(), objects.get(p, AP)?))).collect()
 }
 
 /// The strongest access point of this name, with what it takes.
+#[cfg(target_os = "linux")]
 fn access_point(objects: &Objects, device: &str, ssid: &[u8]) -> Option<(String, Security)> {
     let wireless = objects.get(device, WIRELESS)?;
     let (path, ap) = access_points(objects, wireless)
@@ -579,15 +594,18 @@ fn access_point(objects: &Objects, device: &str, ssid: &[u8]) -> Option<(String,
     Some((path, security(ap)))
 }
 
+#[cfg(target_os = "linux")]
 fn security(ap: &Props) -> Security {
     let flag = |name| prop::<u32>(ap, name).unwrap_or(0);
     Security::from_flags(flag("Flags"), flag("WpaFlags"), flag("RsnFlags"))
 }
 
+#[cfg(target_os = "linux")]
 fn active_profile(objects: &Objects, device: &Props) -> Option<String> {
     object(objects.get(&object(device, "ActiveConnection")?, ACTIVE)?, "Connection")
 }
 
+#[cfg(target_os = "linux")]
 fn ip(objects: &Objects, device: &Props) -> Ip {
     let Some(config) = object(device, "Ip4Config").and_then(|p| objects.get(&p, IP4)) else { return Ip::default() };
     let list = |name| prop::<Vec<HashMap<String, OwnedValue>>>(config, name).unwrap_or_default();
@@ -600,6 +618,7 @@ fn ip(objects: &Objects, device: &Props) -> Ip {
 }
 
 /// The name of a saved Wi-Fi network; hotspots of our own do not count.
+#[cfg(target_os = "linux")]
 fn wifi_ssid(settings: &Settings) -> Option<Vec<u8>> {
     let wifi = settings.get(WIFI_TYPE)?;
     (prop::<String>(wifi, "mode").as_deref() != Some("ap")).then(|| bytes(wifi, "ssid"))
@@ -615,6 +634,7 @@ fn check_password(security: Security, password: Option<&str>) -> Result<(), Erro
     valid.then_some(()).ok_or(Error::WrongPassword)
 }
 
+#[cfg(target_os = "linux")]
 fn wifi_settings(ssid: &[u8], security: Security, password: Option<&str>, hidden: bool, ipv4: Option<&Props>) -> Result<Settings, Error> {
     let group = |entries: Vec<(&str, OwnedValue)>| entries.into_iter().map(|(k, v)| (k.to_string(), v)).collect::<Props>();
     let ipv4 = match ipv4 {
@@ -636,6 +656,7 @@ fn wifi_settings(ssid: &[u8], security: Security, password: Option<&str>, hidden
     Ok(settings)
 }
 
+#[cfg(target_os = "linux")]
 fn ipv4_settings(address: &Address) -> Result<Props, Error> {
     let mut ipv4 = Props::new();
     let Address::Manual { address, prefix, gateway, dns } = address else {

@@ -58,7 +58,13 @@ fn memory_of(meminfo: &str) -> Option<u64> {
     Some(kilobytes.div_ceil(1 << 20))
 }
 
+#[cfg(not(target_os = "linux"))]
+pub fn storage() -> Option<(u64, u64)> {
+    None
+}
+
 /// What is free and the whole, in gigabytes, where the box keeps its data.
+#[cfg(target_os = "linux")]
 pub fn storage() -> Option<(u64, u64)> {
     let data = Path::new("/data");
     let disk = rustix::fs::statvfs(if data.exists() { data } else { Path::new("/") }).ok()?;

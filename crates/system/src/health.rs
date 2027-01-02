@@ -7,7 +7,9 @@ use std::process::Command;
 use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
 use rustix::event::{PollFd, PollFlags, poll};
+#[cfg(target_os = "linux")]
 use rustix::io::Errno;
 
 /// The journal is in memory: the warnings of the last few starts are kept here.
@@ -63,7 +65,11 @@ fn card_at(faults: &Path, probe: &Path) -> Card {
 
 /// `EROFS`, or `EIO` once ext4 has shut the file system down.
 fn unwritable(e: &io::Error) -> bool {
-    e.kind() == io::ErrorKind::ReadOnlyFilesystem || e.raw_os_error() == Some(Errno::IO.raw_os_error())
+    #[cfg(target_os = "linux")]
+    if e.raw_os_error() == Some(Errno::IO.raw_os_error()) {
+        return true;
+    }
+    e.kind() == io::ErrorKind::ReadOnlyFilesystem
 }
 
 /// How long the box has been on.
@@ -203,7 +209,9 @@ static DROPS: Mutex<Drops> = Mutex::new(Drops { low: false, last: None });
 
 /// The one place that keeps them, fed once asked for.
 fn drops() -> MutexGuard<'static, Drops> {
+    #[cfg(target_os = "linux")]
     static WATCH: Once = Once::new();
+    #[cfg(target_os = "linux")]
     WATCH.call_once(|| drop(std::thread::spawn(wait_for_drops)));
     DROPS.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -233,6 +241,7 @@ fn earlier_drop() -> Option<Instant> {
 }
 
 /// The driver wakes a `poll` at each change of the alarm. Without the file, as on a PC, nothing waits.
+#[cfg(target_os = "linux")]
 fn wait_for_drops() {
     let Some(Ok(mut file)) = alarm(Path::new("/sys/class/hwmon")).map(File::open) else { return };
     let earlier = earlier_drop();

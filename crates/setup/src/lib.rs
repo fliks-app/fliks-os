@@ -1,22 +1,30 @@
 //! Setup of a new box from the Fliks phone app over Bluetooth LE, see `PROTOCOL.md`.
 //! The interface draws each [`Status`]; dropping [`Setup`] takes the box off the air.
 
+#[cfg(target_os = "linux")]
 mod flow;
+#[cfg(target_os = "linux")]
 mod gatt;
+#[cfg(target_os = "linux")]
 mod job;
 pub mod protocol;
 
 use std::fmt;
-use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::thread::{self, JoinHandle};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use fliks_core::api::{Approval, Client};
-use fliks_system::device;
-use fliks_system::hosting::{self, Host};
-use fliks_system::network::Network;
-use zbus::blocking::{Connection, connection::Builder};
+use fliks_core::api::Approval;
+#[cfg(target_os = "linux")]
+use {
+    fliks_core::api::Client,
+    fliks_system::device,
+    fliks_system::hosting::{self, Host},
+    fliks_system::network::Network,
+    std::sync::Arc,
+    std::sync::mpsc::{Sender, channel},
+    std::thread::{self, JoinHandle},
+    zbus::blocking::{Connection, connection::Builder},
+};
 
 pub use protocol::Fault;
 
@@ -117,6 +125,7 @@ impl Default for Timing {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub struct Config {
     /// Starts the name on the air.
     pub product: String,
@@ -128,6 +137,7 @@ pub struct Config {
     pub timing: Timing,
 }
 
+#[cfg(target_os = "linux")]
 impl Config {
     /// The box's own services.
     pub fn system(client: Arc<Client>) -> Result<Self, Fault> {
@@ -143,12 +153,14 @@ impl Config {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub struct Setup {
     events: Sender<flow::Event>,
     flow: Option<JoinHandle<()>>,
     approved: Option<Receiver<Approval>>,
 }
 
+#[cfg(target_os = "linux")]
 impl Setup {
     /// Puts the box on the air. The first status is already in the receiver's queue.
     pub fn start(config: Config) -> Result<(Self, Receiver<Status>), Fault> {
@@ -166,6 +178,7 @@ impl Setup {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl Drop for Setup {
     /// Off the air, and the running attempt cancelled, by the time this returns.
     fn drop(&mut self) {
@@ -173,5 +186,16 @@ impl Drop for Setup {
         if let Some(flow) = self.flow.take() {
             let _ = flow.join();
         }
+    }
+}
+
+/// Only a Linux box is set up this way: none is ever made elsewhere.
+#[cfg(not(target_os = "linux"))]
+pub enum Setup {}
+
+#[cfg(not(target_os = "linux"))]
+impl Setup {
+    pub fn approvals(&mut self) -> Option<Receiver<Approval>> {
+        match *self {}
     }
 }

@@ -9,5 +9,7 @@ publish.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 fliks-core = { path = "../core" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
 fliks-system = { path = "../system" }
 zbus = "5"
