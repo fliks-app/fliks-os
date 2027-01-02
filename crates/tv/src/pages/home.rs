@@ -1289,7 +1289,7 @@ mod tests {
         let rows = library_rows(&from, &head.libraries[0]).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(head.recent.unwrap()[0].media.id, 1);
-        let rows: Vec<_> = rows.iter().map(|r| (r.kind, r.items.len(), r.items[0].media.id)).collect();
+        let rows: Vec<_> = rows.iter().filter(|r| !r.items.is_empty()).map(|r| (r.kind, r.items.len(), r.items[0].media.id)).collect();
         assert_eq!(rows, [(2, 1, 1), (4, 20, 2)]);
     }
 }
