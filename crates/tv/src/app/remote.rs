@@ -259,7 +259,8 @@ impl App {
     pub fn settle(&mut self, id: Asked, refused: Option<&'static str>) {
         let answer = Answer { id, refused };
         self.answer = Some(answer.clone());
-        if self.video.has_picture() {
+        // A channel has no heartbeat to tell it by.
+        if self.video.has_picture() && !self.watches_live() {
             return self.report();
         }
         self.acknowledge(answer);

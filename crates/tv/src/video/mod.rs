@@ -159,7 +159,18 @@ fn answer(entry: &mut Entry, chained: &mut Option<Entry>, request: u64, id: i64)
     waited && id < 0
 }
 
+/// An audio or subtitle track of the file, as mpv lists it.
+pub struct Track {
+    pub id: i64,
+    pub language: Option<String>,
+    pub title: String,
+    pub channels: i64,
+    pub selected: bool,
+}
+
 pub struct Video {
+    /// What `new` was given to keep of a stream, ahead and behind, on a box.
+    demuxer: (String, String),
     mpv: Rc<Mpv>,
     surface: Rc<Surface>,
     /// The subtitle file to show once mpv has it.
@@ -286,6 +297,7 @@ impl Video {
         let mut away = Away::default();
         away.held = screen.as_ref().is_some_and(|s| !s.plugged());
         Ok(Self {
+            demuxer: (demuxer.0.into(), demuxer.1.into()),
             mpv,
             surface,
             screen,
@@ -316,6 +328,50 @@ impl Video {
             zoom: Cell::new(false),
             away,
         })
+    }
+
+    /// A live channel can be gone back in only as far as the player holds it: as much behind as ahead.
+    pub fn time_shift(&self, on: bool) {
+        if self.screen.is_none() {
+            return;
+        }
+        let mib = |size: &str| size.trim_end_matches("MiB").parse().unwrap_or(0);
+        let half = format!("{}MiB", (mib(&self.demuxer.0) + mib(&self.demuxer.1)) / 2);
+        let (ahead, behind) = if on { (&half, &half) } else { (&self.demuxer.0, &self.demuxer.1) };
+        self.mpv.command(&["set", "demuxer-max-bytes", ahead]);
+        self.mpv.command(&["set", "demuxer-max-back-bytes", behind]);
+    }
+
+    /// The seconds that can be gone to without asking the server again.
+    pub fn cached(&self) -> Option<(f64, f64)> {
+        cached(&self.mpv.ask("demuxer-cache-state")?, self.position().seconds)
+    }
+
+    /// `kind` is `audio` or `sub`.
+    pub fn tracks(&self, kind: &str) -> Vec<Track> {
+        let count: usize = self.mpv.ask("track-list/count").and_then(|c| c.parse().ok()).unwrap_or(0);
+        let track = |i| {
+            let get = |key: &str| self.mpv.ask(&format!("track-list/{i}/{key}"));
+            (get("type")? == kind).then_some(())?;
+            Some(Track {
+                id: get("id")?.parse().ok()?,
+                language: get("lang"),
+                title: get("title").unwrap_or_default(),
+                channels: get("demux-channel-count").and_then(|c| c.parse().ok()).unwrap_or(0),
+                selected: get("selected").is_some_and(|s| s == "yes"),
+            })
+        };
+        (0..count).filter_map(track).collect()
+    }
+
+    /// Plays this track of the list, by `aid` or `sid`; `None` is no track.
+    pub fn pick(&self, property: &str, id: Option<i64>) {
+        if property == "sid" {
+            self.plain.set(id.is_some());
+            self.place_subtitles();
+            self.surface.captions.set(id.is_some());
+        }
+        self.mpv.command(&["set", property, &id.map_or_else(|| "no".into(), |i| i.to_string())]);
     }
 
     /// Leaves a film for good: the screen's rate goes back at once, and nothing waits for mpv.
@@ -617,6 +673,15 @@ impl Video {
     }
 }
 
+/// The stretch of `demuxer-cache-state` that holds `at`, else the last one.
+fn cached(state: &str, at: f64) -> Option<(f64, f64)> {
+    let state: serde_json::Value = serde_json::from_str(state).ok()?;
+    let ranges = state["seekable-ranges"].as_array()?;
+    let ends = |r: &serde_json::Value| Some((r["start"].as_f64()?, r["end"].as_f64()?));
+    let around = |&(start, end): &(f64, f64)| (start..=end).contains(&at);
+    ranges.iter().filter_map(ends).find(around).or_else(|| ranges.last().and_then(ends))
+}
+
 /// mpv's `video-crop`; empty shows the whole picture.
 fn video_crop(crop: Option<Crop>) -> String {
     crop.map_or_else(String::new, |c| format!("{}x{}+{}+{}", c.width, c.height, c.x, c.y))
@@ -901,6 +966,14 @@ fn moving_subtitle(sid: &str, codec: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cache_in_use_is_the_one_that_holds_the_place() {
+        let state = r#"{"seekable-ranges":[{"start":0.0,"end":10.0},{"start":20.0,"end":40.0}]}"#;
+        assert_eq!(cached(state, 5.0), Some((0.0, 10.0)));
+        assert_eq!(cached(state, 15.0), Some((20.0, 40.0)));
+        assert_eq!(cached("{}", 5.0), None);
+    }
 
     #[test]
     fn a_refused_load_is_a_failure_and_not_a_wait() {

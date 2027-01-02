@@ -2327,6 +2327,101 @@ msgstr "Écouter l'original"
 msgid "Original"
 msgstr "Original"
 
+msgid "All channels"
+msgstr "Toutes les chaînes"
+
+msgid "Channel group"
+msgstr "Groupe de chaînes"
+
+msgid "Channels"
+msgstr "Chaînes"
+
+msgctxt "live"
+msgid "Live"
+msgstr "Direct"
+
+msgid "Live TV"
+msgstr "TV en direct"
+
+msgid "Back to live"
+msgstr "Revenir au direct"
+
+msgid "Cancel recording"
+msgstr "Annuler l’enregistrement"
+
+msgctxt "live"
+msgid "Failed"
+msgstr "En échec"
+
+msgid "Next at {}"
+msgstr "Ensuite à {}"
+
+msgid "No free tuner"
+msgstr "Aucun tuner libre"
+
+msgid "No recording folder"
+msgstr "Aucun dossier d’enregistrement"
+
+msgid "No recordings"
+msgstr "Aucun enregistrement"
+
+msgid "Paused"
+msgstr "En pause"
+
+msgid "Pause series"
+msgstr "Suspendre la série"
+
+msgid "Record"
+msgstr "Enregistrer"
+
+msgid "Record 15 more minutes"
+msgstr "Enregistrer 15 min de plus"
+
+msgid "Recorded"
+msgstr "Enregistré"
+
+msgid "Recording"
+msgstr "Enregistrement"
+
+msgid "Recording not allowed"
+msgstr "Enregistrement non autorisé"
+
+msgid "Recording now"
+msgstr "En cours"
+
+msgid "Recording planned"
+msgstr "Enregistrement prévu"
+
+msgid "Recordings"
+msgstr "Enregistrements"
+
+msgid "Remove from list"
+msgstr "Retirer de la liste"
+
+msgid "Remove the recording?"
+msgstr "Retirer l’enregistrement ?"
+
+msgid "Stop recording this series?"
+msgstr "Ne plus enregistrer cette série ?"
+
+msgid "Resume series"
+msgstr "Reprendre la série"
+
+msgid "Series"
+msgstr "Séries"
+
+msgid "Stop and keep"
+msgstr "Arrêter et garder"
+
+msgid "Stop recording series"
+msgstr "Ne plus enregistrer la série"
+
+msgid "Upcoming"
+msgstr "À venir"
+
+msgid "Add to favorites"
+msgstr "Ajouter aux favoris"
+
 msgid "Guide"
 msgstr "Guide"
 
@@ -2624,3 +2719,34 @@ msgstr "{} a exclu un membre"
 
 msgid "{} resumed"
 msgstr "{} a relancé la lecture"
+
+msgid "No channels"
+msgstr "Aucune chaîne"
+
+msgid "No programme information"
+msgstr "Aucune information de programme"
+
+msgid "On now"
+msgstr "En ce moment"
+
+msgid "Record series"
+msgstr "Enregistrer la série"
+
+msgid "Remove from favorites"
+msgstr "Retirer des favoris"
+
+msgid "Today"
+msgstr "Aujourd’hui"
+
+msgid "Tomorrow"
+msgstr "Demain"
+
+msgid "Watch"
+msgstr "Regarder"
+
+msgid "Yesterday"
+msgstr "Hier"
+
+msgctxt "live"
+msgid "Delete"
+msgstr "Supprimer"

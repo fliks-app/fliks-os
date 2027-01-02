@@ -5,6 +5,7 @@ pub mod boxes;
 pub mod focus;
 pub mod karaoke;
 pub mod keyboard;
+pub mod livetv;
 pub mod memory;
 pub mod models;
 pub mod music;

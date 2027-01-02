@@ -125,18 +125,46 @@ fn time_of_day(hour: i32, minute: i32, twelve: bool) -> String {
     }
 }
 
-/// The local time of day, `seconds` from now.
-pub fn clock(seconds: f64) -> String {
+fn local(at: libc::time_t) -> libc::tm {
     // SAFETY: `localtime_r` fills the zeroed struct it is given.
-    let tm = unsafe {
+    unsafe {
         // Reads `/etc/localtime` again when the zone was changed.
         tzset();
-        let at = libc::time(std::ptr::null_mut()) + seconds as libc::time_t;
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&at, &mut tm);
         tm
-    };
+    }
+}
+
+/// Seconds since 1970 on this box.
+pub fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+/// The local time of day at `at`, in seconds since 1970.
+pub fn clock_at(at: i64) -> String {
+    let tm = local(at as libc::time_t);
     time_of_day(tm.tm_hour, tm.tm_min, TWELVE_HOURS.load(Ordering::Relaxed))
+}
+
+/// The local time of day, `seconds` from now.
+pub fn clock(seconds: f64) -> String {
+    clock_at(now() + seconds as i64)
+}
+
+/// The local day of `at`: how many days from today, and its date.
+pub fn day(at: i64) -> (i32, String) {
+    let number = |at: i64| {
+        let tm = local(at as libc::time_t);
+        (at + tm.tm_gmtoff).div_euclid(86_400)
+    };
+    let tm = local(at as libc::time_t);
+    let (day, month) = (tm.tm_mday, tm.tm_mon + 1);
+    let date = match TWELVE_HOURS.load(Ordering::Relaxed) {
+        true => format!("{month}/{day}"),
+        false => format!("{day:02}/{month:02}"),
+    };
+    ((number(at) - number(now())) as i32, date)
 }
 
 pub fn keyboard(window: &AppWindow, chars: &std::rc::Rc<VecModel<SharedString>>, keyboard: &Keyboard, focused: bool) {

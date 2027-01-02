@@ -494,6 +494,10 @@ impl App {
 
     /// Held even while it loads, and no next episode by itself.
     pub(super) fn hold_film(&mut self) {
+        // A channel held would keep the server's tuner for nothing.
+        if self.watches_live() {
+            return self.close_player();
+        }
         if let Some(session) = self.playing.as_mut() {
             session.hold(&mut self.video);
             self.player_tick();

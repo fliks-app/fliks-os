@@ -4,6 +4,7 @@ mod app;
 mod controls;
 mod freeze;
 mod hold;
+mod live;
 mod preview;
 mod queue;
 mod stalls;
@@ -31,9 +32,10 @@ use crate::pages::report::Report;
 use crate::pages::settings::raised;
 use crate::prefs::{self, SubtitleStyle};
 use crate::video::{Health, Video};
-use crate::{PlayerChoice, StatLine};
+use crate::{Message, PlayerChoice, StatLine};
 use controls::{Action, Context, Controls, Menu, Watching, seek_step};
 use freeze::Freeze;
+pub use live::Live;
 use preview::Sheet;
 use queue::Aside;
 pub use queue::{AGAIN, Ahead, Queue, Queued};
@@ -73,6 +75,7 @@ pub enum Leave {
     Report(Report, usize),
     /// The queue's panel, over the picture.
     Queue,
+    Toast(Message),
 }
 
 #[derive(Clone, Copy)]
@@ -212,6 +215,8 @@ pub struct Session {
     freeze: Freeze,
     /// A watch party holds the transport: what is asked goes to it.
     pub party: bool,
+    /// Set when this is a live channel: it then answers for the ticks, the keys and the drawing.
+    pub live: Option<Box<Live>>,
 }
 
 impl Session {
@@ -274,6 +279,7 @@ impl Session {
             resumes: false,
             freeze: Freeze::default(),
             party: false,
+            live: None,
         }
     }
 
@@ -571,6 +577,11 @@ impl Session {
 
     /// Moves events between the player and the session, and lets time pass.
     pub fn tick(&mut self, video: &mut Video, sheet_wanted: &mut Option<i64>) -> Option<Leave> {
+        if let Some(mut live) = self.live.take() {
+            let leave = live.tick(self, video);
+            self.live = Some(live);
+            return leave;
+        }
         let now = Instant::now();
         let elapsed = now - std::mem::replace(&mut self.ticked, now);
         // The reasons closed, by any way: the film goes on where it was, with no step back.
@@ -787,6 +798,11 @@ impl Session {
     }
 
     pub fn key(&mut self, key: Key, client: &Client, memory: &mut Memory, video: &mut Video) -> Option<Leave> {
+        if let Some(mut live) = self.live.take() {
+            let leave = live.key(key, self, video);
+            self.live = Some(live);
+            return leave;
+        }
         if self.answers(key) {
             return self.answer(key, self.next());
         }
@@ -998,6 +1014,15 @@ impl Session {
         memory: &mut Memory,
         video: &mut Video,
     ) -> Result<Option<Leave>, &'static str> {
+        if self.live.is_some() {
+            match action {
+                remote::Action::Play => video.set_paused(false),
+                remote::Action::Pause => video.set_paused(true),
+                remote::Action::Toggle => video.set_paused(!video.position().paused),
+                _ => return Err("unsupported_action"),
+            }
+            return Ok(None);
+        }
         self.heard(&action);
         if self.ended && action == remote::Action::Next {
             return self.next().map(|n| Some(Leave::Next(n))).ok_or("no_next");

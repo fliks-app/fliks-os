@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use fliks_core::api::{Client, Error, MUSIC, Result, User, VIDEOS, ZoneEntry};
 use fliks_core::focus::{Focus, Key, Vertical};
+use fliks_core::livetv;
 use fliks_core::models::{ContinueItem, Entry as ListRow, Kind, Library, List, Media};
 use fliks_core::music::Playlist;
 use fliks_core::spoken;
@@ -571,6 +572,12 @@ impl Page for HomePage {
             let head = head(&Reader::Server(c, &answers))?;
             Ok((head, answers))
         };
+        cx.spawn(livetv::status, |_: &mut Self, cx, answer| match answer {
+            Ok(status) => cx.live = status.available.then_some(status),
+            // A server without live TV, or an account not allowed to see it.
+            Err(Error::Status(403 | 404)) => cx.live = None,
+            Err(_) => {}
+        });
         let turn = cx.client.turn();
         let done = move |page: &mut Self, cx: &mut Cx, (head, answers)| {
             page.turn = turn;
