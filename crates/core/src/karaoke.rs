@@ -92,14 +92,18 @@ pub struct Report {
     pub stems: bool,
     /// The song waits for its stems.
     pub hold: bool,
+    /// Semitones the song is moved by.
+    pub pitch: i32,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Status {
     pub enabled: bool,
     /// The server can make the stems of a track.
     pub ready: bool,
+    /// The server can play a track in another key.
+    pub pitch_shift: bool,
 }
 
 /// The preparation of one track.

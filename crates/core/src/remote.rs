@@ -64,6 +64,8 @@ pub enum Action {
         mode: Option<Mode>,
         /// The voice's level in `Guide`.
         level: Option<f32>,
+        /// Semitones.
+        pitch: Option<i32>,
     },
     /// Position in the file's audio list.
     Audio(usize),
@@ -215,10 +217,10 @@ fn action(v: &Value) -> Result<Action, &'static str> {
         "mute" => Action::Mute(v["muted"].as_bool().ok_or(BAD)?),
         "next" => Action::Next,
         // The box cannot change the key.
-        "karaoke" if v["pitch"].as_i64().is_some_and(|key| key != 0) => return Err("unsupported_action"),
         "karaoke" => {
             let mode = v["stemMode"].as_str().and_then(Mode::named);
-            Action::Karaoke { stage: v["stage"].as_bool(), mode, level: v["level"].as_f64().map(|l| l as f32) }
+            let pitch = v["pitch"].as_i64().map(|p| p.clamp(-12, 12) as i32);
+            Action::Karaoke { stage: v["stage"].as_bool(), mode, level: v["level"].as_f64().map(|l| l as f32), pitch }
         }
         "audio" => Action::Audio(audio_index(v).ok_or("no_track")?),
         "subtitle" => Action::Subtitle(subtitle(v)),
@@ -418,9 +420,10 @@ mod tests {
         assert_eq!(read(json!({"action": "subtitle", "subtitleId": "ext-4"})), Ok(Action::Subtitle(Some("ext-4".into()))));
         assert_eq!(read(json!({"action": "shuffle"})), Err("unsupported_action"));
         let sing = json!({"action": "karaoke", "stage": true, "stemMode": "instrumental", "level": 0.5});
-        let wanted = Action::Karaoke { stage: Some(true), mode: Some(Mode::Instrumental), level: Some(0.5) };
+        let wanted = Action::Karaoke { stage: Some(true), mode: Some(Mode::Instrumental), level: Some(0.5), pitch: None };
         assert_eq!(read(sing), Ok(wanted));
-        assert_eq!(read(json!({"action": "karaoke", "pitch": 2})), Err("unsupported_action"));
+        let higher = Action::Karaoke { stage: None, mode: None, level: None, pitch: Some(12) };
+        assert_eq!(read(json!({"action": "karaoke", "pitch": 20})), Ok(higher));
     }
 
     #[test]

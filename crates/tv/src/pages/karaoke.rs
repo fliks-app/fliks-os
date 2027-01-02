@@ -46,6 +46,8 @@ enum Button {
     Instrumental,
     Queue,
     Level,
+    KeyDown,
+    KeyUp,
 }
 
 impl Button {
@@ -58,26 +60,29 @@ impl Button {
             Self::Queue => 3,
             Self::Play => 4,
             Self::Level => 5,
+            Self::KeyDown => 6,
+            Self::KeyUp => 7,
         }
     }
 
-    /// The upper row, as it is on screen.
-    fn row(held: bool, stems: bool) -> Vec<Self> {
-        let modes = [Self::Original, Self::Guide, Self::Instrumental].into_iter().filter(|_| stems);
-        held.then_some(Self::Play).into_iter().chain(modes).chain([Self::Queue]).collect()
+    /// The upper row, as it is on screen: `mix` when the stems can be chosen, `keys` when the key can.
+    fn row(held: bool, mix: bool, keys: bool) -> Vec<Self> {
+        let modes = [Self::Original, Self::Guide, Self::Instrumental].into_iter().filter(|_| mix);
+        let key = [Self::KeyDown, Self::KeyUp].into_iter().filter(|_| keys);
+        held.then_some(Self::Play).into_iter().chain(modes).chain(key).chain([Self::Queue]).collect()
     }
 
     /// Where an arrow leads; a button gone from the screen gives its focus away.
-    fn step(self, key: Key, held: bool, stems: bool) -> Self {
-        let row = Self::row(held, stems);
-        if self == Self::Level && stems {
+    fn step(self, key: Key, held: bool, mix: bool, keys: bool) -> Self {
+        let row = Self::row(held, mix, keys);
+        if self == Self::Level && mix {
             return if key == Key::Up { Self::Guide } else { self };
         }
         let Some(at) = row.iter().position(|&b| b == self) else { return row[0] };
         match key {
             Key::Left => row[at.saturating_sub(1)],
             Key::Right => row[(at + 1).min(row.len() - 1)],
-            Key::Down if stems => Self::Level,
+            Key::Down if mix => Self::Level,
             _ => self,
         }
     }
@@ -96,6 +101,8 @@ pub struct KaraokePage {
     item: Option<i64>,
     /// The preparation as the server last said it.
     state: Option<State>,
+    /// The server can change the key.
+    shift: bool,
     /// Nothing will come of it, and why.
     refused: Option<SingStage>,
     /// The words are not answered yet.
@@ -155,22 +162,27 @@ impl KaraokePage {
         self.next.clear();
         cx.spawn(
             move |c| {
-                let able = karaoke::status(c).ok_or(Error::Status(404))?.ready;
-                if !able {
-                    return karaoke::state(c, item);
-                }
-                // A refusal still leaves the stems it has.
-                karaoke::prepare(c, item).or_else(|refusal| {
-                    let state = karaoke::state(c, item)?;
-                    if state.has_stems() || state.cdg || state.running() { Ok(state) } else { Err(refusal) }
-                })
+                let status = karaoke::status(c).ok_or(Error::Status(404))?;
+                let state = if status.ready {
+                    // A refusal still leaves the stems it has.
+                    karaoke::prepare(c, item).or_else(|refusal| {
+                        let state = karaoke::state(c, item)?;
+                        if state.has_stems() || state.cdg || state.running() { Ok(state) } else { Err(refusal) }
+                    })
+                } else {
+                    karaoke::state(c, item)
+                };
+                state.map(|state| (status.pitch_shift, state))
             },
             move |page: &mut Self, cx, state| {
                 if page.item != Some(item) {
                     return;
                 }
                 match state {
-                    Ok(state) => page.follow(item, state, cx),
+                    Ok((shift, state)) => {
+                        page.shift = shift;
+                        page.follow(item, state, cx);
+                    }
                     Err(Error::SignedOut) => cx.cmds.push(Cmd::SignIn),
                     Err(e) => {
                         page.refused = Some(if matches!(e, Error::Status(429)) { SingStage::Busy } else { SingStage::Unavailable });
@@ -279,6 +291,12 @@ impl KaraokePage {
         self.ask_next(cx);
     }
 
+    /// Which of "Play original", the stems' mix and the key are offered.
+    fn offers(&self, held: bool, pitch: i32) -> (bool, bool, bool) {
+        let stems = self.state.as_ref().is_some_and(State::has_stems);
+        (held, stems && pitch == 0, !held && (self.shift || pitch != 0))
+    }
+
     /// A button in the panel.
     fn browse(&mut self, key: Key, cx: &mut Cx) {
         let Some(panel) = &mut self.panel else { return };
@@ -338,7 +356,7 @@ impl KaraokePage {
         rows
     }
 
-    fn lane(&self, seconds: f64) -> Vec<LaneNote> {
+    fn lane(&self, seconds: f64, pitch: i32) -> Vec<LaneNote> {
         let from = seconds - LANE / 4.0;
         let notes = self.words.iter().flat_map(|w| &w.notes);
         notes
@@ -346,7 +364,7 @@ impl KaraokePage {
             .map(|n| LaneNote {
                 x: ((n.start - from) / LANE) as f32,
                 width: ((n.end - n.start) / LANE) as f32,
-                y: 1.0 - n.fold / 12.0,
+                y: 1.0 - (n.fold + pitch as f32).rem_euclid(12.0) / 12.0,
                 golden: n.golden,
                 side: i32::from(n.side),
                 now: n.start <= seconds && n.end >= seconds,
@@ -446,8 +464,7 @@ impl Page for KaraokePage {
         let rested = self.resting;
         self.wake(cx);
         let Some(playing) = &cx.music else { return cx.cmds.push(Cmd::Back) };
-        let held = playing.karaoke.held();
-        let stems = self.state.as_ref().is_some_and(State::has_stems);
+        let (held, mix, keys) = self.offers(playing.karaoke.held(), playing.music.pitch());
         match key {
             Key::PlayPause => cx.cmds.push(Cmd::Music(Do::Toggle)),
             Key::Rewind => cx.cmds.push(Cmd::Music(Do::Previous)),
@@ -465,11 +482,13 @@ impl Page for KaraokePage {
                 Button::Instrumental => cx.cmds.push(Cmd::Karaoke(Change::Mode(Mode::Instrumental))),
                 Button::Queue => self.open_panel(cx),
                 Button::Level => cx.cmds.push(Cmd::Music(Do::Toggle)),
+                Button::KeyDown => cx.cmds.push(Cmd::Karaoke(Change::Key(-1))),
+                Button::KeyUp => cx.cmds.push(Cmd::Karaoke(Change::Key(1))),
             },
-            Key::Left | Key::Right if self.button == Button::Level && stems => {
+            Key::Left | Key::Right if self.button == Button::Level && mix => {
                 cx.cmds.push(Cmd::Karaoke(Change::Step(key == Key::Right)));
             }
-            _ => self.button = self.button.step(key, held, stems),
+            _ => self.button = self.button.step(key, held, mix, keys),
         }
     }
 
@@ -477,12 +496,13 @@ impl Page for KaraokePage {
         self.follow_song(cx);
         let Some(playing) = &cx.music else { return };
         let (karaoke, now) = (&playing.karaoke, playing.music.position());
-        let (mix, held) = (karaoke.mix, karaoke.held());
+        let (mix, held, pitch) = (karaoke.mix, karaoke.held(), playing.music.pitch());
         let stems = self.state.as_ref().is_some_and(State::has_stems);
+        let (_, mixable, keys) = self.offers(held, pitch);
         if held && self.state.as_ref().is_some_and(|s| !s.has_stems()) && self.button != Button::Queue {
             self.button = Button::Play;
-        } else if !Button::row(held, stems).contains(&self.button) && !(stems && self.button == Button::Level) {
-            self.button = if stems { Button::Guide } else { Button::Queue };
+        } else if !Button::row(held, mixable, keys).contains(&self.button) && !(mixable && self.button == Button::Level) {
+            self.button = if mixable { Button::Guide } else { Button::Queue };
         }
         let seconds = self.now(now.seconds, now.paused);
         let data = window.global::<KaraokeData>();
@@ -506,10 +526,13 @@ impl Page for KaraokePage {
         data.set_picture(self.picture.clone());
         lay(&self.rows, self.sung(seconds));
         data.set_rows(self.rows.clone().into());
-        sync(&self.notes, self.lane(seconds));
+        sync(&self.notes, self.lane(seconds, pitch));
         data.set_notes(self.notes.clone().into());
         data.set_stems(stems);
-        data.set_mode(match mix.mode {
+        data.set_keys(keys);
+        data.set_key(pitch);
+        // Moved to another key, the original is what plays.
+        data.set_mode(match if pitch == 0 { mix.mode } else { Mode::Original } {
             Mode::Original => 0,
             Mode::Guide => 1,
             Mode::Instrumental => 2,
@@ -564,12 +587,14 @@ mod tests {
     #[test]
     fn the_focus_moves_over_the_buttons_shown() {
         use Button::*;
-        let go = |from: Button, key, held, stems| from.step(key, held, stems);
+        let go = |from: Button, key, held, mix| from.step(key, held, mix, false);
         assert_eq!([Key::Left, Key::Right, Key::Down].map(|k| go(Guide, k, false, true)), [Original, Instrumental, Level]);
         assert_eq!((go(Original, Key::Left, false, true), go(Queue, Key::Right, false, true)), (Original, Queue));
         assert_eq!(go(Level, Key::Up, false, true), Guide);
         assert_eq!((go(Queue, Key::Down, false, false), go(Queue, Key::Left, false, false)), (Queue, Queue), "no stems");
         assert_eq!((go(Play, Key::Right, true, false), go(Queue, Key::Left, true, false)), (Queue, Play));
         assert_eq!(go(Level, Key::Left, false, false), Queue, "the level went with the stems");
+        assert_eq!(Instrumental.step(Key::Right, false, true, true), KeyDown);
+        assert_eq!([Key::Right, Key::Left, Key::Down].map(|k| KeyUp.step(k, false, false, true)), [Queue, KeyDown, KeyUp]);
     }
 }

@@ -452,3 +452,42 @@ fn a_book_of_several_files_plays_as_one_stream_with_a_chapter_per_file() {
     assert_eq!(s.deck.position.seconds, 50.0);
     s.done();
 }
+
+#[test]
+fn a_change_of_key_reopens_the_song_at_its_place() {
+    let mut stage = Stage::new("music-key", 0);
+    stage.deck.position.seconds = 30.0;
+    stage.until(|s| s.music.position().seconds == 30.0);
+    stage.music.set_pitch(&mut stage.deck, 40);
+    stage.until(|s| !s.music.waiting() && s.server.count("POST /api/items/1/playback-info") == 2);
+    assert_eq!(stage.server.count("POST /api/items/1/playback-info?startAt=30&pitchSemitones=12"), 1);
+    assert_eq!((stage.music.pitch(), stage.deck.position.seconds), (12, 30.0));
+    stage.music.next(&mut stage.deck);
+    stage.until(|s| !s.music.waiting());
+    assert_eq!((stage.music.pitch(), stage.server.count("POST /api/items/2/playback-info?startAt=0&")), (0, 0));
+    stage.done();
+}
+
+#[test]
+fn a_key_that_cannot_be_had_leaves_the_song_as_it_was() {
+    let mut stage = Stage::new("music-key-refused", 0);
+    *stage.server.refuse.lock().unwrap() = Some(429);
+    stage.music.set_pitch(&mut stage.deck, 2);
+    stage.until(|s| s.music.pitch() == 0);
+    *stage.server.refuse.lock().unwrap() = None;
+    stage.until(|s| !s.music.waiting());
+    assert_eq!(stage.item(), 1);
+    stage.done();
+}
+
+#[test]
+fn a_song_singing_again_is_not_held_for_its_stems() {
+    let mut stage = Stage::new("music-again", 2);
+    stage.music.set_alone(&mut stage.deck, true);
+    let at = stage.music.queue().at();
+    stage.music.go(&mut stage.deck, at);
+    assert!(!stage.music.position().paused, "its stems are settled already");
+    stage.music.go(&mut stage.deck, 0);
+    assert!(stage.music.position().paused);
+    stage.done();
+}

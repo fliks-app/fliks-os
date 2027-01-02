@@ -344,6 +344,8 @@ pub struct Track {
     pub item_id: i64,
     /// Decibels to add.
     pub level: f64,
+    /// Semitones: the server converts a track that is moved.
+    pub pitch: i32,
 }
 
 #[derive(Clone, Default)]
@@ -1112,10 +1114,12 @@ impl Machine {
     }
 
     /// A track has its own route, and its file is known from the answer only.
-    fn open_track(&mut self, item: i64, start_at: Option<f64>) -> Result<Answer, PlaybackError> {
+    fn open_track(&mut self, track: Track, start_at: Option<f64>) -> Result<Answer, PlaybackError> {
         // Without a start the server resumes where the account stopped.
         let start = start_at.map_or_else(String::new, |at| format!("?startAt={}", at as u64));
-        let path = format!("/api/items/{item}/playback-info{start}");
+        // A key is only asked of a song, which always has a start.
+        let key = (track.pitch != 0).then(|| format!("&pitchSemitones={}", track.pitch)).unwrap_or_default();
+        let path = format!("/api/items/{}/playback-info{start}{key}", track.item_id);
         let mut profile = device_profile(&self.caps);
         let mut answer: Answer = request(&self.client, self.turn, "POST", &path, Some(&profile))?;
         let parts = answer.rest.get("parts").and_then(Value::as_array).map(|p| spoken::part_chapters(p)).unwrap_or_default();
@@ -1189,7 +1193,7 @@ impl Machine {
         // A resume opens the session where it will play, or the conversion starts twice.
         let asked = start_at.or_else(|| self.kept.map(|at| stepped_back(at, RECAP, Markers::default())));
         let answer = match self.request.track {
-            Some(track) => self.open_track(track.item_id, start_at)?,
+            Some(track) => self.open_track(track, start_at)?,
             None => self.open_title(asked)?,
         };
         self.queue_told = self.queue.is_null();
@@ -1466,7 +1470,8 @@ impl Machine {
             body["stemsAvailable"] = karaoke.stems.into();
             body["stemMode"] = if karaoke.stems { karaoke.mix.mode.name() } else { "original" }.into();
             body["vocalLevel"] = f64::from(if karaoke.stems { karaoke.mix.voice() } else { 1.0 }).into();
-            body["canShiftKey"] = false.into();
+            body["pitch"] = karaoke.pitch.into();
+            body["canShiftKey"] = true.into();
         }
         if !self.queue_told {
             body["queue"] = self.queue.clone();

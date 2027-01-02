@@ -41,10 +41,13 @@ export global KaraokeData {
     in property <bool> stems;
     // 0 original, 1 guide, 2 instrumental
     in property <int> mode;
+    // The key can be changed, and by how many semitones it is.
+    in property <bool> keys;
+    in property <int> key;
     in property <float> level;
     // The song waits for its stems.
     in property <bool> held;
-    // Which button has focus: 0 to 2 the modes, 3 the queue, 4 "Play original", 5 the voice level.
+    // Which button has focus: 0 to 2 the modes, 3 the queue, 4 "Play original", 5 the voice level, 6 and 7 the key.
     in property <int> focus: -1;
     in property <bool> resting;
     in property <bool> panel;
@@ -228,26 +231,43 @@ export component KaraokePage inherits Rectangle {
             y: 0;
             if KaraokeData.held: Button { focused: KaraokeData.focus == 4; has-icon: true; icon: @image-url("../icons/play.svg"); text: @tr("Play original"); }
             if KaraokeData.stems: Button {
+                opacity: KaraokeData.key == 0 ? 1 : 0.4;
                 focused: KaraokeData.focus == 0;
                 has-icon: KaraokeData.mode == 0;
                 icon: @image-url("../icons/check.svg");
                 text: @tr("Original");
             }
             if KaraokeData.stems: Button {
+                opacity: KaraokeData.key == 0 ? 1 : 0.4;
                 focused: KaraokeData.focus == 1;
                 has-icon: KaraokeData.mode == 1;
                 icon: @image-url("../icons/check.svg");
                 text: @tr("Guide");
             }
             if KaraokeData.stems: Button {
+                opacity: KaraokeData.key == 0 ? 1 : 0.4;
                 focused: KaraokeData.focus == 2;
                 has-icon: KaraokeData.mode == 2;
                 icon: @image-url("../icons/check.svg");
                 text: @tr("Instrumental");
             }
+            if KaraokeData.keys: Button { focused: KaraokeData.focus == 6; has-icon: true; icon: @image-url("../icons/minus.svg"); }
+            if KaraokeData.keys: Label {
+                font-weight: 600;
+                text: @tr("Key {}", KaraokeData.key > 0 ? "+" + KaraokeData.key : KaraokeData.key);
+            }
+            if KaraokeData.keys: Button { focused: KaraokeData.focus == 7; has-icon: true; icon: @image-url("../icons/plus.svg"); }
             Button { focused: KaraokeData.focus == 3; has-icon: true; icon: @image-url("../icons/list-music.svg"); text: @tr("Queue"); }
         }
-        if KaraokeData.stems: Level { x: (parent.width - self.width) / 2; y: 104px; }
+        if KaraokeData.stems && KaraokeData.key == 0: Level { x: (parent.width - self.width) / 2; y: 104px; }
+        if KaraokeData.stems && KaraokeData.key != 0: Label {
+            y: 104px;
+            width: parent.width;
+            height: 56px;
+            horizontal-alignment: center;
+            color: Theme.mu;
+            text: @tr("Other key: original mix");
+        }
     }
 
     if KaraokeData.panel: Rectangle {

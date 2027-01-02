@@ -239,8 +239,8 @@ impl App {
 
     /// A command of another app while no film plays.
     pub fn music_command(&mut self, action: Action) -> Result<(), &'static str> {
-        if let Action::Karaoke { stage, mode, level } = action {
-            return self.karaoke_command(stage, mode, level);
+        if let Action::Karaoke { stage, mode, level, pitch } = action {
+            return self.karaoke_command(stage, mode, level, pitch);
         }
         let Some(Playing { music, .. }) = &mut self.cx.music else { return Err("no_player") };
         match action {

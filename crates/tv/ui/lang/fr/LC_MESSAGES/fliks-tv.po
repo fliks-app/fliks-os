@@ -2381,3 +2381,9 @@ msgstr "Préparation {} %"
 msgctxt "button"
 msgid "Search"
 msgstr "Rechercher"
+
+msgid "Key {}"
+msgstr "Tonalité {}"
+
+msgid "Other key: original mix"
+msgstr "Autre tonalité : mix original"
