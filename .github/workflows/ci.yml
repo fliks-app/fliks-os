@@ -241,7 +241,7 @@ jobs:
           path: |
             ~/.cache/fliks-os/switch/cargo
             ~/.cache/fliks-os/switch/mpv
-          key: switch-${{ hashFiles('crates/switch/Cargo.lock', 'crates/switch/patches/**', 'scripts/build-switch.sh', 'scripts/switch.Dockerfile', 'scripts/switch-ffmpeg.sh') }}
+          key: switch-${{ hashFiles('crates/switch/Cargo.lock', 'crates/switch/patches/**', 'scripts/build-switch.sh', 'scripts/switch.Dockerfile') }}
           restore-keys: switch-
       # Assigned first: inside the echo, a failed build would pass.
       - run: |
