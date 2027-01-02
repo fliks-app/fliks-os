@@ -2257,3 +2257,63 @@ msgstr "Synchroniser les zones sur tous les appareils"
 
 msgid "Proposals"
 msgstr "Propositions"
+
+msgid "New"
+msgstr "Nouveau"
+
+msgid "{1}/{0}/{2}"
+msgstr "{0}/{1}/{2}"
+
+msgid "Previous chapter"
+msgstr "Chapitre précédent"
+
+msgid "Back 15 s"
+msgstr "Reculer de 15 s"
+
+msgid "Forward 30 s"
+msgstr "Avancer de 30 s"
+
+msgid "Next chapter"
+msgstr "Chapitre suivant"
+
+msgid "Sleep timer"
+msgstr "Minuteur"
+
+msgid "Stop at end of chapter"
+msgstr "Arrêt en fin de chapitre"
+
+msgid "Stop in {} min"
+msgstr "Arrêt dans {} min"
+
+msgid "No chapters"
+msgstr "Aucun chapitre"
+
+msgid "Edition"
+msgstr "Édition"
+
+msgid "Author"
+msgstr "Auteur"
+
+msgid "Audiobooks"
+msgstr "Livres audio"
+
+msgid "Podcasts"
+msgstr "Podcasts"
+
+msgid "Audiobooks and podcasts"
+msgstr "Livres audio et podcasts"
+
+msgid "Read by {}"
+msgstr "Lu par {}"
+
+msgid "{}% heard"
+msgstr "{} % écouté"
+
+msgid "Latest episode"
+msgstr "Dernier épisode"
+
+msgid "No audio"
+msgstr "Pas de version audio"
+
+msgid "No episodes"
+msgstr "Aucun épisode"

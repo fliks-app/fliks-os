@@ -36,6 +36,11 @@ export global PlayingData {
     in property <length> scroll;
     // Nothing was pressed for a while: only the song and its words stay.
     in property <bool> resting;
+    // An episode or a book: speed, chapters and a sleep timer in place of shuffle, repeat and the heart.
+    in property <bool> spoken;
+    in property <string> speed;
+    // -1 off, 0 the end of the chapter, else minutes.
+    in property <int> sleep: -1;
 }
 
 component Control inherits Rectangle {
@@ -44,12 +49,15 @@ component Control inherits Rectangle {
     in property <bool> filled;
     in property <bool> lit;
     in property <color> ink: focused ? Theme.bg : lit ? Theme.playing : Theme.tx;
+    // Words in place of a picture.
+    in property <string> text;
     width: 72px;
     height: 72px;
     border-radius: 36px;
     background: focused ? Theme.tx : filled ? Theme.tx.with-alpha(0.16) : transparent;
     animate background { duration: Motion.quick; easing: Motion.enter; }
-    Icon { size: 34px; source: root.icon; colorize: root.ink; }
+    if root.text == "": Icon { size: 34px; source: root.icon; colorize: root.ink; }
+    if root.text != "": Text { text: root.text; color: root.ink; font-size: Theme.caption; font-weight: 700; }
     if root.lit: Rectangle {
         y: 62px;
         width: 6px;
@@ -155,7 +163,7 @@ export component PlayingPage inherits Rectangle {
         animate there { duration: Motion.quick; easing: Motion.enter; }
         opacity: root.awake * there;
         visible: self.opacity > 0;
-        HorizontalLayout {
+        if !PlayingData.spoken: HorizontalLayout {
             alignment: space-between;
             Control { icon: @image-url("../icons/shuffle.svg"); lit: PlayingData.shuffled; focused: PlayingData.button == 0; }
             Control { icon: @image-url("../icons/skip-back.svg"); focused: PlayingData.button == 1; }
@@ -177,15 +185,39 @@ export component PlayingPage inherits Rectangle {
                 ink: PlayingData.liked ? Theme.pr : self.focused ? Theme.bg : Theme.tx;
             }
         }
+        if PlayingData.spoken: HorizontalLayout {
+            alignment: space-between;
+            Control { text: PlayingData.speed; focused: PlayingData.button == 0; }
+            Control { icon: @image-url("../icons/skip-back.svg"); focused: PlayingData.button == 1; }
+            Control { icon: @image-url("../icons/rewind.svg"); focused: PlayingData.button == 2; }
+            Control {
+                filled: true;
+                focused: PlayingData.button == 3;
+                icon: NowData.paused ? @image-url("../icons/play.svg") : @image-url("../icons/pause.svg");
+                if PlayingData.waiting: Spinner { size: 84px; }
+            }
+            Control { icon: @image-url("../icons/fast-forward.svg"); focused: PlayingData.button == 4; }
+            Control { icon: @image-url("../icons/skip-forward.svg"); focused: PlayingData.button == 5; }
+            Control { icon: @image-url("../icons/moon.svg"); lit: PlayingData.sleep >= 0; focused: PlayingData.button == 6; }
+        }
         // Under its button, within the width of the cover.
         Label {
-            private property <length> middle: 36px + PlayingData.button * (parent.width - 72px) / 5;
+            private property <length> middle: 36px + PlayingData.button * (parent.width - 72px) / (PlayingData.spoken ? 6 : 5);
             x: clamp(middle - self.width / 2, 0px, parent.width - self.width);
             y: 80px;
             height: 32px;
             font-size: Theme.caption;
             font-weight: 600;
-            text: PlayingData.button == 0 ? @tr("Shuffle")
+            text: PlayingData.spoken ? (PlayingData.button == 0 ? @tr("Speed")
+                    : PlayingData.button == 1 ? @tr("Previous chapter")
+                    : PlayingData.button == 2 ? @tr("Back 15 s")
+                    : PlayingData.button == 3 ? (NowData.paused ? @tr("Listen") : @tr("Pause"))
+                    : PlayingData.button == 4 ? @tr("Forward 30 s")
+                    : PlayingData.button == 5 ? @tr("Next chapter")
+                    : PlayingData.button == 6 ? (PlayingData.sleep < 0 ? @tr("Sleep timer")
+                        : PlayingData.sleep == 0 ? @tr("Stop at end of chapter") : @tr("Stop in {} min", PlayingData.sleep))
+                    : "")
+                : PlayingData.button == 0 ? @tr("Shuffle")
                 : PlayingData.button == 1 ? @tr("Previous")
                 : PlayingData.button == 2 ? (NowData.paused ? @tr("Play") : @tr("Pause"))
                 : PlayingData.button == 3 ? @tr("Next")
@@ -221,7 +253,7 @@ export component PlayingPage inherits Rectangle {
         if !PlayingData.has-lyrics: Heading {
             x: 26px;
             height: parent.height;
-            text: @tr("Up next");
+            text: PlayingData.spoken ? @tr("Chapters") : @tr("Up next");
         }
     }
     Words {
@@ -241,7 +273,21 @@ export component PlayingPage inherits Rectangle {
         opacity: PlayingData.view == 1 ? 1 : 0;
         visible: self.opacity > 0;
         animate x, opacity { duration: Motion.base; easing: Motion.enter; }
-        Songs { x: 0; y: 0; width: parent.width; height: parent.height; covers: true; songs: PlayingData.next; offset: PlayingData.scroll; }
-        if PlayingData.next-count == 0: Label { x: 18px; y: 24px; height: 40px; color: Theme.mu; text: @tr("Nothing after this song"); }
+        Songs {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            covers: !PlayingData.spoken;
+            songs: PlayingData.next;
+            offset: PlayingData.scroll;
+        }
+        if PlayingData.next-count == 0: Label {
+            x: 18px;
+            y: 24px;
+            height: 40px;
+            color: Theme.mu;
+            text: PlayingData.spoken ? @tr("No chapters") : @tr("Nothing after this song");
+        }
     }
 }

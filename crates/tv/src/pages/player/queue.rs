@@ -32,7 +32,7 @@ impl Queued {
     /// A playlist row: a film or one episode. A show without its episode names nothing.
     pub fn of(entry: &Entry) -> Option<Self> {
         let Entry { media, episode, .. } = entry;
-        if !media.kind.supported() || media.kind == Kind::Album || media.kind == Kind::Series && episode.is_none() {
+        if !media.kind.video() || media.kind == Kind::Series && episode.is_none() {
             return None;
         }
         let target = Target { media: media.id, episode: episode.as_ref().map(|e| e.episode.id) };

@@ -73,7 +73,8 @@ fn another_app_starts_its_queue_where_it_stands_or_at_the_next_song_there() {
     });
     let c = client("asked", &base, Some(("a", "r")));
     let ask = |items: &[i64], index| {
-        let listen = Listen { album: 7, items: items.to_vec(), index, shuffled: true, repeat: Repeat::All, at: 61.5, paused: false };
+        let listen =
+            Listen { album: 7, items: items.to_vec(), index, shuffled: true, repeat: Repeat::All, at: 61.5, paused: false, spoken: false };
         asked(&c, c.turn(), &listen).unwrap().map(|(q, at)| {
             assert_eq!((q.shuffled(), q.repeat), (true, Repeat::All));
             (q.songs().map(|s| s.item).collect::<Vec<_>>(), q.at(), at)

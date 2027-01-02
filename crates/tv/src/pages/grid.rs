@@ -92,10 +92,13 @@ impl View {
         let music = kinds.contains(&Kind::Album);
         let gathered = [Self::Collections, Self::Lists, Self::Favourites, Self::History];
         let gathered = gathered.into_iter().filter(|_| !films.is_empty());
-        match music {
-            true => films.iter().copied().chain([Self::Albums, Self::Artists, Self::Songs, Self::Playlists]).chain(gathered).collect(),
-            false => std::iter::once(Self::Titles).chain(gathered).collect(),
+        let spoken = [(Kind::Book, Self::Books), (Kind::Podcast, Self::Podcasts)];
+        let spoken: Vec<Self> = spoken.into_iter().filter(|(kind, _)| kinds.contains(kind)).map(|(_, view)| view).collect();
+        let records: &[Self] = if music { &[Self::Albums, Self::Artists, Self::Songs, Self::Playlists] } else { &[] };
+        if !music && spoken.is_empty() {
+            return std::iter::once(Self::Titles).chain(gathered).collect();
         }
+        films.iter().chain(records).chain(&spoken).copied().chain(gathered).collect()
     }
 
     fn named(self) -> (Title, RowIcon) {
@@ -112,6 +115,8 @@ impl View {
             Self::Artists => (Title::Artists, RowIcon::Account),
             Self::Songs => (Title::Songs, RowIcon::Song),
             Self::Playlists => (Title::Playlists, RowIcon::Playlist),
+            Self::Books => (Title::Audiobooks, RowIcon::Headphones),
+            Self::Podcasts => (Title::Podcasts, RowIcon::Song),
         }
     }
 
@@ -126,6 +131,8 @@ impl View {
             Self::Titles | Self::Movies | Self::Shows => &[Title::ByAdded, Title::ByTitle, Title::ByYear],
             Self::Albums => &[Title::ByAdded, Title::ByTitle, Title::ByArtist, Title::ByYear],
             Self::Songs => &[Title::ByTitle, Title::ByAlbum, Title::ByAdded, Title::ByPlays, Title::ByPlayed],
+            Self::Books => &[Title::ByAdded, Title::ByTitle, Title::ByAuthor, Title::ByYear],
+            Self::Podcasts => &[Title::ByAdded, Title::ByTitle],
             _ => &[],
         }
     }
@@ -257,7 +264,7 @@ impl GridPage {
         let (sort, order) = match self.sort {
             Title::ByTitle => ("title", "ASC"),
             Title::ByAlbum => ("album", "ASC"),
-            Title::ByArtist => ("author", "ASC"),
+            Title::ByArtist | Title::ByAuthor => ("author", "ASC"),
             Title::ByYear => ("year", "DESC"),
             Title::ByPlays => ("plays", "DESC"),
             Title::ByPlayed => ("played", "DESC"),
@@ -272,6 +279,9 @@ impl GridPage {
             View::Movies => titles("&type=movie"),
             View::Shows => titles("&type=series"),
             View::Albums => titles("&type=album"),
+            // A book with no audio has nothing to do on a TV.
+            View::Books => titles("&type=book&format=audio"),
+            View::Podcasts => titles("&type=podcast"),
             View::Artists => format!("/api/persons?{range}&role=artist&sortBy=name"),
             View::Songs => format!("/api/tracks?{range}&sortBy={sort}&sortOrder={order}"),
             View::Playlists | View::Lists => "/api/playlists".into(),
@@ -654,7 +664,7 @@ impl GridPage {
             };
             let ((x, row), focused) = (place(i), focused && i == at);
             let (thing, kind) = match item {
-                Item::Title(media) | Item::Set(_, media) if media.kind != Kind::Album => {
+                Item::Title(media) | Item::Set(_, media) if !media.kind.square() => {
                     let (image, loaded) = draw::ready(&mut cx.images, draw::poster(media, width.round() as u32));
                     cells.push(Card { image, loaded, x, row, focused, ..poster(media) });
                     continue;
@@ -1115,6 +1125,8 @@ mod tests {
         assert_eq!(View::of(&[]), [View::Titles]);
         assert_eq!(View::of(&[Kind::Album]), [View::Albums, View::Artists, View::Songs, View::Playlists]);
         assert_eq!(View::of(&[Kind::Album, Kind::Movie])[..2], [View::Movies, View::Albums]);
+        assert_eq!(View::of(&[Kind::Book]), [View::Books]);
+        assert_eq!(View::of(&[Kind::Podcast, Kind::Movie])[..2], [View::Movies, View::Podcasts]);
     }
 
     #[test]

@@ -1,0 +1,113 @@
+import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
+import { Label } from "../components/basics.slint";
+import { Button, ButtonRow } from "../components/button.slint";
+import { Card, Tile } from "../components/tile.slint";
+import { Song, Songs } from "../components/music.slint";
+import { Spinner } from "../components/spinner.slint";
+import { Reveal } from "../components/reveal.slint";
+
+export global SpokenData {
+    in property <bool> loaded;
+    in property <bool> podcast;
+    in property <Card> cover;
+    in property <string> title;
+    in property <string> by;
+    // Of a book.
+    in property <string> series;
+    in property <string> narrators;
+    in property <int> minutes;
+    // How much of it was heard, 0 to 100.
+    in property <int> heard;
+    in property <int> editions;
+    // Whether there is something to play at all.
+    in property <bool> playable;
+    in property <int> button: -1;
+    in property <[Song]> rows;
+    in property <int> count;
+    in property <length> scroll;
+}
+
+// A podcast or an audiobook: its cover and buttons on the left, its episodes or chapters on the right.
+export component SpokenPage inherits Rectangle {
+    Tile { x: Theme.page-margin; y: 130px; width: 540px; height: 540px; radius: Theme.radius-key; card: SpokenData.cover; }
+    Label {
+        x: Theme.page-margin;
+        y: 694px;
+        width: 540px;
+        height: 56px;
+        font-size: 44px;
+        font-weight: 700;
+        overflow: elide;
+        text: SpokenData.title;
+    }
+    Label {
+        x: Theme.page-margin;
+        y: 754px;
+        width: 540px;
+        height: 40px;
+        font-size: Theme.lead;
+        font-weight: 600;
+        overflow: elide;
+        text: SpokenData.by;
+    }
+    if SpokenData.loaded: Reveal {
+        aside: Motion.aside;
+        Label {
+            x: Theme.page-margin;
+            y: 800px;
+            width: 540px;
+            height: 36px;
+            color: Theme.mu;
+            overflow: elide;
+            text: SpokenData.podcast ? @tr("{n} episode" | "{n} episodes" % SpokenData.count)
+                : (SpokenData.series != "" ? SpokenData.series : SpokenData.narrators != "" ? @tr("Read by {}", SpokenData.narrators) : "");
+        }
+        if !SpokenData.podcast && SpokenData.playable: Label {
+            x: Theme.page-margin;
+            y: 836px;
+            width: 540px;
+            height: 36px;
+            color: Theme.mu;
+            overflow: elide;
+            text: (SpokenData.minutes >= 60 ? @tr("{} h {} min", floor(SpokenData.minutes / 60), mod(SpokenData.minutes, 60)) : @tr("{} min", SpokenData.minutes))
+                + (SpokenData.heard > 0 ? " · " + @tr("{}% heard", SpokenData.heard) : "");
+        }
+        if SpokenData.playable: ButtonRow {
+            x: Theme.page-margin;
+            y: 892px;
+            spacing: 14px;
+            Button {
+                has-icon: true;
+                icon: @image-url("../icons/play.svg");
+                text: SpokenData.podcast ? @tr("Latest episode") : SpokenData.heard > 0 && SpokenData.heard < 100 ? @tr("Continue") : @tr("Listen");
+                focused: SpokenData.button == 0;
+            }
+            if SpokenData.editions > 1: Button { text: @tr("Edition"); focused: SpokenData.button == 1; }
+        }
+    }
+    if !SpokenData.loaded: Rectangle {
+        x: 726px;
+        width: root.width - self.x - 72px;
+        Spinner { }
+    }
+    if SpokenData.loaded: Reveal {
+        index: 1;
+        rise: 90px;
+        Songs {
+            x: 726px;
+            y: 118px;
+            width: root.width - self.x - 72px;
+            height: root.height - self.y;
+            songs: SpokenData.rows;
+            offset: SpokenData.scroll;
+        }
+    }
+    if SpokenData.loaded && SpokenData.count == 0: Label {
+        x: 744px;
+        y: 130px;
+        height: 40px;
+        color: Theme.mu;
+        text: !SpokenData.playable ? @tr("No audio") : SpokenData.podcast ? @tr("No episodes") : @tr("No chapters");
+    }
+}

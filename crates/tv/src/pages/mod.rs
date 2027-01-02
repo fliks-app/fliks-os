@@ -34,6 +34,7 @@ mod secret;
 mod series;
 mod settings;
 mod shares;
+mod spoken;
 mod steps;
 mod text;
 mod title_state;
@@ -154,6 +155,8 @@ pub enum Cmd {
     /// `Listen`, for a press on a song rather than on Play or Shuffle.
     Song(Option<Queue>),
     Music(music::Do),
+    /// An episode or a book, from this second, else from where it stopped.
+    Read(Song, Option<f64>),
     /// `Play`, from the start rather than where it was left.
     Restart(player::Target),
     Unavailable,
@@ -678,6 +681,7 @@ pub fn title(media: Media) -> Box<dyn Page> {
     match media.kind {
         Kind::Series => Box::new(series::SeriesPage::new(media)),
         Kind::Album => Box::new(disc::DiscPage::album(media)),
+        Kind::Book | Kind::Podcast => Box::new(spoken::SpokenPage::new(media)),
         _ => Box::new(film::FilmPage::new(media)),
     }
 }

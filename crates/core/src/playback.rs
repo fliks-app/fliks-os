@@ -14,6 +14,7 @@ use crate::api::{Client, Error, encode};
 use crate::models::{List, Season};
 use crate::profile::{DeviceCaps, device_profile};
 use crate::remote;
+use crate::spoken;
 use crate::tracks::{self, AudioTrack, Prefs, Subtitle, SubtitleRow, SubtitleStream};
 
 const BEAT: Duration = Duration::from_secs(10);
@@ -1109,8 +1110,22 @@ impl Machine {
 
     /// A track has its own route, and its file is known from the answer only.
     fn open_track(&mut self, item: i64, start_at: Option<f64>) -> Result<Answer, PlaybackError> {
-        let path = format!("/api/items/{item}/playback-info?startAt={}", start_at.unwrap_or(0.0) as u64);
-        let answer: Answer = request(&self.client, self.turn, "POST", &path, Some(&device_profile(&self.caps)))?;
+        // Without a start the server resumes where the account stopped.
+        let start = start_at.map_or_else(String::new, |at| format!("?startAt={}", at as u64));
+        let path = format!("/api/items/{item}/playback-info{start}");
+        let mut profile = device_profile(&self.caps);
+        let mut answer: Answer = request(&self.client, self.turn, "POST", &path, Some(&profile))?;
+        let parts = answer.rest.get("parts").and_then(Value::as_array).map(|p| spoken::part_chapters(p)).unwrap_or_default();
+        if parts.len() > 1 && answer.play_method == "DirectPlay" {
+            // The player has one timeline: the server joins the files of a book in one stream.
+            self.sid = Some(answer.session_id.clone());
+            self.release();
+            profile["supportsDirectPlay"] = false.into();
+            answer = request(&self.client, self.turn, "POST", &path, Some(&profile))?;
+            if answer.chapters.as_ref().is_none_or(|c| c.0.is_empty()) {
+                answer.chapters = Some(List(parts));
+            }
+        }
         self.sid = Some(answer.session_id.clone());
         self.file_id = answer.media_file_id.ok_or(PlaybackError::FileMissing)?;
         self.info.file_id = self.file_id;

@@ -95,6 +95,8 @@ pub struct Listen {
     pub repeat: Repeat,
     pub at: f64,
     pub paused: bool,
+    /// An episode or an audiobook: `items` is the one to play.
+    pub spoken: bool,
 }
 
 /// A command of another app, and the account it came to, which alone may answer it.
@@ -148,6 +150,7 @@ fn music(v: &Value) -> Option<Listen> {
         repeat: v["repeat"].as_str().map(Repeat::named).unwrap_or_default(),
         at: v["positionSeconds"].as_f64().unwrap_or(0.0),
         paused: v["paused"] == true,
+        spoken: matches!(v["kind"].as_str(), Some("book" | "podcast")),
     })
 }
 
@@ -179,6 +182,9 @@ fn action(v: &Value) -> Result<Action, &'static str> {
     let video = |field: &str| matches!(v[field].as_str(), None | Some("movie" | "series"));
     Ok(match v["action"].as_str().unwrap_or_default() {
         "load" if v["kind"] == "album" => Action::Listen(music(v).ok_or(BAD)?),
+        "load" if matches!(v["kind"].as_str(), Some("book" | "podcast")) => {
+            Action::Listen(music(v).filter(|l| !l.items.is_empty()).ok_or(BAD)?)
+        }
         "load" if !video("kind") => return Err("unsupported_load"),
         "load" => Action::Load(Load {
             media: v["mediaId"].as_i64().ok_or(BAD)?,
@@ -386,7 +392,11 @@ mod tests {
         let wanted = Load { media: 5, episode: Some(2), file: Some(9), at: Some(60.0), paused: true, audio: Some(1), subtitle: Some(None) };
         assert_eq!(read(load), Ok(Action::Load(wanted)));
         assert_eq!(read(json!({"action": "load", "mediaId": 5})), Ok(Action::Load(Load { media: 5, ..Load::default() })));
-        assert_eq!(read(json!({"action": "load", "mediaId": 5, "kind": "book"})), Err("unsupported_load"));
+        assert_eq!(read(json!({"action": "load", "mediaId": 5, "kind": "comic"})), Err("unsupported_load"));
+        assert_eq!(read(json!({"action": "load", "mediaId": 5, "kind": "book"})), Err("bad_args"));
+        let spoken = Listen { album: 5, items: vec![9], at: 30.0, spoken: true, ..Listen::default() };
+        let load = json!({"action": "load", "mediaId": 5, "kind": "podcast", "itemId": 9, "positionSeconds": 30});
+        assert_eq!(read(load), Ok(Action::Listen(spoken)));
         assert_eq!(read(json!({"action": "load"})), Err("bad_args"));
         assert_eq!(read(json!({"action": "seek"})), Err("bad_args"));
         assert_eq!(read(json!({"action": "quality", "qualityId": "auto"})), Ok(Action::Quality(None)));
@@ -403,7 +413,8 @@ mod tests {
         };
         let queue = json!({"mediaId": 7, "itemId": 2, "queue": {"itemIds": [3, 2, 3], "index": 1}, "shuffle": true, "repeat": "all",
             "positionSeconds": 61.5, "paused": true});
-        let wanted = Listen { album: 7, items: vec![3, 2, 3], index: 1, shuffled: true, repeat: Repeat::All, at: 61.5, paused: true };
+        let wanted =
+            Listen { album: 7, items: vec![3, 2, 3], index: 1, shuffled: true, repeat: Repeat::All, at: 61.5, paused: true, spoken: false };
         assert_eq!(read(queue), Ok(Action::Listen(wanted)));
         let track = Listen { album: 7, items: vec![2], ..Listen::default() };
         assert_eq!(read(json!({"mediaId": 7, "itemId": 2, "queue": {"itemIds": [], "index": 4}})), Ok(Action::Listen(track)));

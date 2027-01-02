@@ -12,6 +12,7 @@ pub mod profile;
 pub mod redact;
 pub mod remote;
 pub mod spoiler;
+pub mod spoken;
 pub mod tracks;
 pub mod watch_queue;
 

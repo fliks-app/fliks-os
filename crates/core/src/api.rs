@@ -19,7 +19,7 @@ use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver
 use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 
 const CLIENT: &str = concat!("fliks-tv/", env!("CARGO_PKG_VERSION"));
-const KINDS: &str = "movie,series,album";
+const KINDS: &str = "movie,series,album,book,podcast";
 pub const VIDEOS: &str = "movie,series";
 pub const MUSIC: &str = "album";
 

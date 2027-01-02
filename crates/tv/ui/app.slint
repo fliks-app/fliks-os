@@ -31,6 +31,7 @@ import { PhonePage, PhoneData } from "pages/phone.slint";
 import { HostPage, HostData, HostView } from "pages/host.slint";
 import { WhoPage, WhoData, Face } from "pages/who.slint";
 import { DiscPage, DiscData } from "pages/disc.slint";
+import { SpokenPage, SpokenData } from "pages/spoken.slint";
 import { ArtistPage, ArtistData, ArtistRow, ArtistGroup } from "pages/artist.slint";
 import { PlayingPage, PlayingData } from "pages/playing.slint";
 import { Cover, CoverKind } from "components/covers.slint";
@@ -45,7 +46,7 @@ export { Row, RowKind, RowIcon, Head, Sub, Title, Btn, SheetButton, SheetView, T
 export { StandbyData, TextData, QueueData }
 export { SettingsData, ListData, EntryData, WelcomeData, LearnPhase, PhoneData, HostData, HostView, WhoData, Face }
 export { Ui, Screen, Failure, Ask, Message, Sent, Caption, StageState, Transition, KeyboardData, Card, Meta, HomeRow, EpisodeRow, PlayerChoice, Stat, StatLine }
-export { DiscData, ArtistData, ArtistRow, ArtistGroup, PlayingData, Cover, CoverKind, NowData, Song, View, SearchRow, Found }
+export { SpokenData, DiscData, ArtistData, ArtistRow, ArtistGroup, PlayingData, Cover, CoverKind, NowData, Song, View, SearchRow, Found }
 export { Theme, Motion, AddressData, CodeData, HomeData, ZoneName, GridData, SearchData, FilmData, SeriesData, PlayerData }
 
 // The pages with one block of content keep its width, in the middle of a wider screen.
@@ -87,6 +88,7 @@ export component AppWindow inherits Window {
                 if Ui.failure == Failure.none && Ui.screen == Screen.film: FilmPage { }
                 if Ui.failure == Failure.none && Ui.screen == Screen.series: SeriesPage { }
                 if Ui.failure == Failure.none && Ui.screen == Screen.disc: DiscPage { }
+                if Ui.failure == Failure.none && Ui.screen == Screen.spoken: SpokenPage { }
                 if Ui.failure == Failure.none && Ui.screen == Screen.artist: ArtistPage { }
                 if Ui.failure == Failure.none && Ui.screen == Screen.playing: PlayingPage { }
                 if Ui.failure == Failure.none && Ui.screen == Screen.settings: SettingsPage { }

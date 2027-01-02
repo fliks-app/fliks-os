@@ -35,7 +35,7 @@ pub fn zone((source, id): RowKey) -> String {
         Source::Recent => "recently-added",
         Source::Apps => "tv-apps",
         Source::Channels => "tv-channels",
-        Source::Videos | Source::Albums => return format!("{LIBRARY}{id}"),
+        Source::Videos | Source::Albums | Source::Spoken => return format!("{LIBRARY}{id}"),
     };
     key.into()
 }
