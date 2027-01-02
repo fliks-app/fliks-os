@@ -294,6 +294,8 @@ pub struct Client {
     file: PathBuf,
     session: Mutex<Session>,
     refreshing: Mutex<()>,
+    /// One read-modify-write of the session file at a time.
+    writing: Mutex<()>,
     /// The name other devices command this one by, once registered.
     target: Mutex<Option<String>>,
     /// How many times a server gave a target.
@@ -329,7 +331,7 @@ impl Client {
             }
         };
         if session.device_id.is_empty() {
-            session.device_id = fs::read_to_string("/proc/sys/kernel/random/uuid")?.trim().into();
+            session.device_id = uuid()?;
             // A full card must not keep the app from starting.
             if let Err(e) = save(&file, &session) {
                 eprintln!("<3>session not saved: {e}");
@@ -342,6 +344,7 @@ impl Client {
             file,
             session: Mutex::new(session),
             refreshing: Mutex::new(()),
+            writing: Mutex::new(()),
             target: Mutex::new(None),
             registrations: Default::default(),
             refused: Mutex::new(None),
@@ -421,12 +424,21 @@ impl Client {
 
     /// The update fetcher shares the session file: rotated tokens used twice end the session.
     /// `lock` guards a read-modify-write and is never held over the network; `refresh` is.
-    fn lock_file(&self, extension: &str) -> Result<fs::File> {
+    fn lock_file(&self, extension: &str) -> Result<Option<fs::File>> {
+        // Elsewhere no other process has the file, and not every target can lock one.
+        if !cfg!(target_os = "linux") {
+            return Ok(None);
+        }
         let lock = fs::File::options().write(true).create(true).truncate(false).mode(0o600).open(self.file.with_extension(extension));
-        lock.and_then(|f| f.lock().map(|()| f)).map_err(|e| Error::Offline(e.to_string()))
+        lock.and_then(|f| f.lock().map(|()| Some(f))).map_err(|e| Error::Offline(e.to_string()))
     }
 
-    /// Under the "lock" file lock, or it could take a change not yet in use.
+    /// The session file, for this thread alone.
+    fn lock_session(&self) -> Result<(MutexGuard<'_, ()>, Option<fs::File>)> {
+        Ok((lock(&self.writing), self.lock_file("lock")?))
+    }
+
+    /// Under [`Client::lock_session`], or it could take a change not yet in use.
     fn reload(&self) {
         let mut session = lock(&self.session);
         if let Some(stored) = fs::read(&self.file).ok().and_then(|b| serde_json::from_slice::<Session>(&b).ok()) {
@@ -435,7 +447,7 @@ impl Client {
     }
 
     fn update(&self, change: impl FnOnce(&mut Session)) -> Result<()> {
-        let _file = self.lock_file("lock")?;
+        let _file = self.lock_session()?;
         self.reload();
         // Saved before it is used, and outside the mutex: the UI thread takes it at every frame.
         let mut next = lock(&self.session).clone();
@@ -683,7 +695,7 @@ impl Client {
     fn refresh(&self, used: &str) -> Result<()> {
         let _one = lock(&self.refreshing);
         let _others = self.lock_file("refresh")?;
-        let file = self.lock_file("lock")?;
+        let file = self.lock_session()?;
         self.reload();
         drop(file);
         let (server, tokens) = {
@@ -888,6 +900,15 @@ fn read<T: DeserializeOwned>(res: &mut Response<ureq::Body>) -> Result<T> {
     })
 }
 
+/// A random (version 4) UUID.
+fn uuid() -> io::Result<String> {
+    let mut bytes = [0; 16];
+    getrandom::getrandom(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
+    let n = u128::from_be_bytes(bytes) & !(0xf << 76 | 0x3 << 62) | 0x4 << 76 | 0x2 << 62;
+    let h = format!("{n:032x}");
+    Ok(format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]))
+}
+
 /// Written aside then renamed, so a power cut leaves the old session or the new one.
 fn save(file: &Path, session: &Session) -> io::Result<()> {
     if let Some(dir) = file.parent() {
@@ -966,6 +987,12 @@ pub fn encode(s: &str) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn a_new_device_id_is_a_random_uuid() {
+        let (a, b) = (uuid().unwrap(), uuid().unwrap());
+        assert!(a != b && a.len() == 36 && &a[14..15] == "4" && "89ab".contains(&a[19..20]), "{a}");
+    }
+
     #[test]
     fn a_layout_sent_as_null_is_not_a_missing_one() {
         let user = |extra: &str| {
