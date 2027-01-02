@@ -19,6 +19,7 @@ mod grid;
 mod home;
 mod host;
 mod join;
+mod karaoke;
 mod learn;
 mod list;
 mod network;
@@ -73,6 +74,7 @@ pub use entry::EntryPage;
 pub use grid::GridPage;
 pub use home::HomePage;
 pub use host::HostPage;
+pub use karaoke::KaraokePage;
 pub use phone::PhonePage;
 pub use playing::PlayingPage;
 pub use proof::{ProofPage, proof_for, watch_server};
@@ -157,6 +159,7 @@ pub enum Cmd {
     Music(music::Do),
     /// An episode or a book, from this second, else from where it stopped.
     Read(Song, Option<f64>),
+    Karaoke(app::karaoke::Change),
     /// `Play`, from the start rather than where it was left.
     Restart(player::Target),
     Unavailable,

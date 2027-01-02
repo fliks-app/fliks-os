@@ -56,6 +56,8 @@ pub struct Music {
     /// The next track could not be opened ahead: it is opened in its turn.
     refused: bool,
     failed: u8,
+    /// Each song starts on its own, paused: the karaoke stage prepares it first.
+    alone: bool,
     position: Position,
     status: Status,
     rate: f64,
@@ -77,6 +79,7 @@ impl Music {
             next: None,
             refused: false,
             failed: 0,
+            alone: false,
             position,
             status,
             rate: 1.0,
@@ -129,6 +132,25 @@ impl Music {
             Some(old) => Playback::after(old, client, caps, request),
             None => Playback::start(client, caps, request),
         }
+    }
+
+    /// Without gapless: the next song opens in its turn, paused.
+    pub fn set_alone(&mut self, player: &mut dyn Player, alone: bool) {
+        if alone && !self.alone {
+            self.unchain(player);
+        }
+        self.alone = alone;
+    }
+
+    /// Where a song that follows starts.
+    fn fresh(&self) -> Start {
+        Start { at: 0.0, paused: self.alone }
+    }
+
+    /// See [`Queue::add`].
+    pub fn add(&mut self, player: &mut dyn Player, song: Song, after: Option<i64>) {
+        self.queue.add(song, after);
+        self.edited(player);
     }
 
     fn open(&mut self, before: Option<Playback>, start: Start) {
@@ -206,7 +228,7 @@ impl Music {
 
     fn look_ahead(&mut self, player: &mut dyn Player) {
         let Position { seconds, duration, .. } = self.position;
-        if self.next.is_none() && !self.refused && duration > 0.0 && duration - seconds <= AHEAD {
+        if self.next.is_none() && !self.refused && !self.alone && duration > 0.0 && duration - seconds <= AHEAD {
             self.next = self.queue.follows().map(|at| (at, self.session(at, None, Start::default())));
         }
         // An account at its limit of streams cannot open two: the gap is then heard.
@@ -230,7 +252,7 @@ impl Music {
                 self.current = Some(next);
                 self.stand(Start::default());
             }
-            (_, old) => self.open(old, Start::default()),
+            (_, old) => self.open(old, self.fresh()),
         }
     }
 
@@ -252,7 +274,7 @@ impl Music {
         player.stop();
         self.queue.go(to);
         let old = self.current.take();
-        self.open(old, Start::default());
+        self.open(old, self.fresh());
     }
 
     /// False when there is none.

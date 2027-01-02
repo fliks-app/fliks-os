@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::api::{Client, Error, encode};
+use crate::karaoke;
 use crate::models::{List, Season};
 use crate::profile::{DeviceCaps, device_profile};
 use crate::remote;
@@ -386,6 +387,8 @@ pub struct Status {
     pub volume_fixed: bool,
     /// The last remote command and what became of it.
     pub answer: Option<remote::Answer>,
+    /// Told with a track only.
+    pub karaoke: karaoke::Report,
 }
 
 // ---- the handle ----
@@ -850,7 +853,7 @@ fn refusal(status: u16, body: &[u8]) -> PlaybackError {
 }
 
 /// The token that reads `file`, as an address holds it.
-fn stream_token(client: &Client, turn: u64, file: i64) -> Result<String, PlaybackError> {
+pub(crate) fn stream_token(client: &Client, turn: u64, file: i64) -> Result<String, PlaybackError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Token {
@@ -1430,7 +1433,7 @@ impl Machine {
     }
 
     fn beat_body(&self, sid: Option<&str>) -> Value {
-        let Status { volume, muted, volume_fixed, answer } = &self.request.status;
+        let Status { volume, muted, volume_fixed, answer, karaoke } = &self.request.status;
         let rung = |q: &Quality| json!({"id": q.id, "label": q.label, "lowBandwidth": q.low_bandwidth == Some(true)});
         let automatic = json!({"id": "auto", "label": "Auto"});
         let qualities: Vec<Value> = std::iter::once(automatic).chain(self.info.qualities.iter().map(rung)).collect();
@@ -1457,6 +1460,13 @@ impl Machine {
         });
         if let Some(track) = self.request.track {
             body["itemId"] = track.item_id.into();
+            // `karaokeStage` has the server prepare the next songs, and the other apps offer the stage.
+            body["karaokeStage"] = karaoke.stage.into();
+            body["karaokeHold"] = karaoke.hold.into();
+            body["stemsAvailable"] = karaoke.stems.into();
+            body["stemMode"] = if karaoke.stems { karaoke.mix.mode.name() } else { "original" }.into();
+            body["vocalLevel"] = f64::from(if karaoke.stems { karaoke.mix.voice() } else { 1.0 }).into();
+            body["canShiftKey"] = false.into();
         }
         if !self.queue_told {
             body["queue"] = self.queue.clone();

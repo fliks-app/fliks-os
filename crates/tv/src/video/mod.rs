@@ -2,6 +2,7 @@
 
 mod away;
 mod jump;
+mod stems;
 mod underlay;
 
 use std::cell::{Cell, RefCell};
@@ -15,6 +16,7 @@ use fliks_screen::{Display, Screen, Signal, Transfer};
 use fliks_system::audio::Mix;
 use jump::Jumps;
 use slint::{Timer, TimerMode};
+pub use stems::Mixed;
 
 use crate::AppWindow;
 use crate::app::volume::Level;
@@ -185,6 +187,7 @@ pub struct Video {
     /// What mpv was last told: telling it again would cut the sound.
     mix: RefCell<Option<Mix>>,
     jumps: Jumps,
+    stemmed: Option<stems::Stemmed>,
     /// The last `load`'s; events of any other are dropped.
     entry: Entry,
     /// The entry chained behind it.
@@ -300,6 +303,7 @@ impl Video {
             music: Cell::new(false),
             mix: RefCell::default(),
             jumps: Jumps::default(),
+            stemmed: None,
             entry: Entry::NONE,
             chained: None,
             refused: false,

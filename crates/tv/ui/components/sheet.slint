@@ -23,7 +23,7 @@ export enum Title {
     buttons, every-genre, unwatched, by-added, by-title, by-year, by-artist, by-album, by-plays, by-played,
     movies, shows, albums, artists, songs, playlists, audiobooks, podcasts, by-author,
     all-titles, collections, video-playlists, favourites, history, cast,
-    queue, queue-add, add-zone,
+    queue, queue-add, add-zone, sing-search,
     // asking for a title
     library, seasons, first-season, all-seasons,
     // what the page of a show lists
@@ -106,6 +106,7 @@ export global TitleText {
             : title == Title.queue ? @tr("Queue")
             : title == Title.queue-add ? @tr("Add to queue")
             : title == Title.add-zone ? @tr("Add a zone")
+            : title == Title.sing-search ? @tr("Add a song")
             : title == Title.problem ? @tr("Report a problem")
             : title == Title.problem-picture ? @tr("Picture")
             : title == Title.problem-sound ? @tr("Sound")

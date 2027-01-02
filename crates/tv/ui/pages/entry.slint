@@ -16,7 +16,7 @@ export global EntryData {
     in property <bool> secret;
     in property <bool> revealed;
     in property <bool> reveal-focused;
-    // 0 continue, 1 connect, 2 save, 3 cancel, 4 try again
+    // 0 continue, 1 connect, 2 save, 3 cancel, 4 try again, 5 search
     in property <int> submit;
     // "Other account", beside the field.
     in property <bool> other;
@@ -51,7 +51,7 @@ export component EntryPage inherits Rectangle {
     main := Button {
         x: EntryData.typing ? (parent.width - self.width) / 2 : setup.side;
         y: EntryData.typing ? 816px : 320px;
-        text: EntryData.submit == 1 ? @tr("Connect") : EntryData.submit == 2 ? @tr("Save") : EntryData.submit == 3 ? @tr("Cancel") : EntryData.submit == 4 ? @tr("Try again") : @tr("Continue");
+        text: EntryData.submit == 1 ? @tr("Connect") : EntryData.submit == 2 ? @tr("Save") : EntryData.submit == 3 ? @tr("Cancel") : EntryData.submit == 4 ? @tr("Try again") : EntryData.submit == 5 ? @tr("Search") : @tr("Continue");
         focused: (!EntryData.typing || KeyboardData.row == 2) && !EntryData.anyway-focused;
     }
     if EntryData.anyway: Button {

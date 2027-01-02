@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use crate::api::{Client, Error, encode};
 use crate::boxes::{BoxState, Reporter};
 use crate::focus::Key;
+use crate::karaoke::Mode;
 use crate::music::queue::Repeat;
 
 /// Between two requests to a server that does not hold them.
@@ -20,7 +21,7 @@ const HELD: &str = "&wait=15";
 const CHECK: Duration = Duration::from_millis(250);
 /// The longest text a phone types or is told.
 const TEXT: usize = 512;
-const ACTIONS: [&str; 15] = [
+const ACTIONS: [&str; 16] = [
     "load",
     "browse",
     "play",
@@ -36,6 +37,7 @@ const ACTIONS: [&str; 15] = [
     "quality",
     "key",
     "text",
+    "karaoke",
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -56,6 +58,13 @@ pub enum Action {
     Volume(f64),
     Mute(bool),
     Next,
+    /// The karaoke stage of the music and its mix; what is `None` is left as it is.
+    Karaoke {
+        stage: Option<bool>,
+        mode: Option<Mode>,
+        /// The voice's level in `Guide`.
+        level: Option<f32>,
+    },
     /// Position in the file's audio list.
     Audio(usize),
     /// A [`crate::tracks::Subtitle::key`], or none.
@@ -205,6 +214,12 @@ fn action(v: &Value) -> Result<Action, &'static str> {
         "volume" => Action::Volume(v["level"].as_f64().ok_or(BAD)?),
         "mute" => Action::Mute(v["muted"].as_bool().ok_or(BAD)?),
         "next" => Action::Next,
+        // The box cannot change the key.
+        "karaoke" if v["pitch"].as_i64().is_some_and(|key| key != 0) => return Err("unsupported_action"),
+        "karaoke" => {
+            let mode = v["stemMode"].as_str().and_then(Mode::named);
+            Action::Karaoke { stage: v["stage"].as_bool(), mode, level: v["level"].as_f64().map(|l| l as f32) }
+        }
         "audio" => Action::Audio(audio_index(v).ok_or("no_track")?),
         "subtitle" => Action::Subtitle(subtitle(v)),
         "quality" => Action::Quality(Some(v["qualityId"].as_str().ok_or(BAD)?).filter(|q| *q != "auto").map(Into::into)),
@@ -402,6 +417,10 @@ mod tests {
         assert_eq!(read(json!({"action": "quality", "qualityId": "auto"})), Ok(Action::Quality(None)));
         assert_eq!(read(json!({"action": "subtitle", "subtitleId": "ext-4"})), Ok(Action::Subtitle(Some("ext-4".into()))));
         assert_eq!(read(json!({"action": "shuffle"})), Err("unsupported_action"));
+        let sing = json!({"action": "karaoke", "stage": true, "stemMode": "instrumental", "level": 0.5});
+        let wanted = Action::Karaoke { stage: Some(true), mode: Some(Mode::Instrumental), level: Some(0.5) };
+        assert_eq!(read(sing), Ok(wanted));
+        assert_eq!(read(json!({"action": "karaoke", "pitch": 2})), Err("unsupported_action"));
     }
 
     #[test]
@@ -460,7 +479,7 @@ mod tests {
                 "GET /api/remote/commands?targetId=box%23native&wait=15" => (
                     200,
                     r#"[{"type":"remote.command","cmdId":"c1","action":"pause"},{"type":"new"},
-                        {"type":"remote.command","cmdId":"c2","action":"karaoke"},
+                        {"type":"remote.command","cmdId":"c2","action":"watchParty"},
                         {"type":"session.superseded","sessionId":"s1"},
                         {"type":"playlist.changed","playlistId":9}]"#
                         .into(),

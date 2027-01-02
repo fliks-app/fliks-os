@@ -20,6 +20,8 @@ export global PlayingData {
     // 0 off, 1 all, 2 one
     in property <int> repeat;
     in property <bool> liked;
+    // The song can be sung: one button more.
+    in property <bool> sing;
     // Which button has focus; the progress bar has its own.
     in property <int> button: -1;
     in property <bool> bar-focused;
@@ -184,6 +186,7 @@ export component PlayingPage inherits Rectangle {
                 focused: PlayingData.button == 5;
                 ink: PlayingData.liked ? Theme.pr : self.focused ? Theme.bg : Theme.tx;
             }
+            if PlayingData.sing: Control { icon: @image-url("../icons/mic.svg"); focused: PlayingData.button == 6; }
         }
         if PlayingData.spoken: HorizontalLayout {
             alignment: space-between;
@@ -202,7 +205,7 @@ export component PlayingPage inherits Rectangle {
         }
         // Under its button, within the width of the cover.
         Label {
-            private property <length> middle: 36px + PlayingData.button * (parent.width - 72px) / (PlayingData.spoken ? 6 : 5);
+            private property <length> middle: 36px + PlayingData.button * (parent.width - 72px) / (PlayingData.spoken || PlayingData.sing ? 6 : 5);
             x: clamp(middle - self.width / 2, 0px, parent.width - self.width);
             y: 80px;
             height: 32px;
@@ -223,6 +226,7 @@ export component PlayingPage inherits Rectangle {
                 : PlayingData.button == 3 ? @tr("Next")
                 : PlayingData.button == 4 ? (PlayingData.repeat == 2 ? @tr("Repeat this song") : PlayingData.repeat == 1 ? @tr("Repeat all") : @tr("Repeat"))
                 : PlayingData.button == 5 ? (PlayingData.liked ? @tr("Liked") : @tr("Like"))
+                : PlayingData.button == 6 ? @tr("Sing")
                 : "";
         }
     }

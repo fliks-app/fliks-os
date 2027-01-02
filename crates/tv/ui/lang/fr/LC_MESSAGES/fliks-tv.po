@@ -2317,3 +2317,63 @@ msgstr "Pas de version audio"
 
 msgid "No episodes"
 msgstr "Aucun épisode"
+
+msgid "Sing"
+msgstr "Chanter"
+
+msgid "Play original"
+msgstr "Écouter l'original"
+
+msgid "Original"
+msgstr "Original"
+
+msgid "Guide"
+msgstr "Guide"
+
+msgid "Instrumental"
+msgstr "Instrumental"
+
+msgid "Voice"
+msgstr "Voix"
+
+msgid "Add a song"
+msgstr "Ajouter un titre"
+
+msgid "Results for {}"
+msgstr "Résultats pour {}"
+
+msgid "Removing the voice"
+msgstr "Séparation de la voix"
+
+msgid "Timing the words"
+msgstr "Calage des paroles"
+
+msgid "Reading the melody"
+msgstr "Lecture de la mélodie"
+
+msgid "Waiting its turn"
+msgstr "En attente de son tour"
+
+msgid "No timed lyrics"
+msgstr "Pas de paroles synchronisées"
+
+msgid "Karaoke unavailable"
+msgstr "Karaoké indisponible"
+
+msgid "Busy, try again later"
+msgstr "Occupé, réessayez plus tard"
+
+msgid "Preparation failed"
+msgstr "La préparation a échoué"
+
+msgid "Queued"
+msgstr "En attente"
+
+msgid "Failed"
+msgstr "Échec"
+
+msgid "Preparing"
+msgstr "Préparation"
+
+msgid "Preparing {} %"
+msgstr "Préparation {} %"
