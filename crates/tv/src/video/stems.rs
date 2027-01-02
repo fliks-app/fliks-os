@@ -96,7 +96,7 @@ mod tests {
     fn wave(amplitude: i16, hz: usize) -> Vec<u8> {
         const RATE: usize = 48_000;
         let samples: Vec<u8> =
-            (0..RATE * 2).flat_map(|i| if (i * hz * 2 / RATE) % 2 == 0 { amplitude } else { -amplitude }.to_le_bytes()).collect();
+            (0..RATE * 2).flat_map(|i| if (i * hz * 2 / RATE).is_multiple_of(2) { amplitude } else { -amplitude }.to_le_bytes()).collect();
         let mut wav = b"RIFF".to_vec();
         wav.extend((36 + samples.len() as u32).to_le_bytes());
         wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data");
