@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-use fliks_core::api::Client;
+use fliks_core::api::{Client, ZoneEntry};
 use fliks_core::{memory, tracks};
 use fliks_system::audio;
 use fliks_system::cec::Tuner;
@@ -53,8 +53,8 @@ pub struct Settings {
     pub hdr: Option<u64>,
     /// Movements off, for those they make sick; a weak board has them off anyway.
     pub reduce_motion: bool,
-    /// The home page has a row of the queue.
-    pub queue_on_home: bool,
+    /// The home page as arranged here, by [`fliks_core::memory::account`]; unused while the account holds one.
+    pub home_layouts: BTreeMap<String, Vec<ZoneEntry>>,
     /// Brighter text and a thicker focus ring.
     pub contrast: bool,
 
@@ -238,6 +238,7 @@ impl Settings {
     fn moved(&mut self, old: &str, new: &str) {
         memory::rekey(&mut self.playback.languages, old, new);
         memory::rekey(&mut self.sorts, old, new);
+        memory::rekey(&mut self.home_layouts, old, new);
     }
 }
 

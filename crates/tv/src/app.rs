@@ -169,6 +169,7 @@ pub fn start(
         music: None,
         sought: Sought::default(),
         queue: None,
+        saving: Default::default(),
         sys,
         cec,
         screen: screen.clone(),
@@ -605,7 +606,7 @@ impl App {
                 }
                 return self.show_toast(Message::Failed);
             }
-            Ask::Unresume | Ask::UnresumeShow | Ask::DeleteServer | Ask::RequestFilm | Ask::RequestShow | Ask::Dismiss => {
+            Ask::Unresume | Ask::UnresumeShow | Ask::DeleteServer | Ask::RequestFilm | Ask::RequestShow | Ask::Dismiss | Ask::ResetHome => {
                 return self.chosen(0);
             }
             // The box erases and restarts by itself.
@@ -946,6 +947,7 @@ impl App {
                     Cmd::Saver => self.start_saver(Instant::now()),
                     Cmd::AskRestart => self.confirm = Some(Question::new(Ask::Restart)),
                     Cmd::AskImportChannels => self.confirm = Some(Question::new(Ask::ImportChannels)),
+                    Cmd::AskResetHome => self.confirm = Some(Question::new(Ask::ResetHome)),
                     Cmd::ShowQueue(on) => self.open_queue(on),
                     Cmd::ReadQueue => self.read_queue(),
                     Cmd::AskDismiss { name } => self.confirm = Some(Question { title: name, ..Question::new(Ask::Dismiss) }),

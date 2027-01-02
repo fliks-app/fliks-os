@@ -1,6 +1,6 @@
 import { Theme } from "../theme.slint";
 import { Motion } from "../motion.slint";
-import { Heading, Label } from "../components/basics.slint";
+import { Heading, Label, Icon, FocusRing } from "../components/basics.slint";
 import { Button, ButtonRow, PlayButton } from "../components/button.slint";
 import { Spinner } from "../components/spinner.slint";
 import { Card } from "../components/tile.slint";
@@ -12,7 +12,17 @@ import { Scroll } from "../components/scroll.slint";
 import { Reveal } from "../components/reveal.slint";
 
 // kind: 0 continue watching, 1 recently added, 2 a library, 3 recently listened, 4 the albums of a library that has more, 5 the TV's apps, 7 the queue, 8 the TV's channels
-export struct HomeRow { kind: int, name: string, cards: [Card], covers: [Cover], scroll: length, y: length, shown: bool, dim: bool, caption: Caption }
+export struct HomeRow { kind: int, name: string, cards: [Card], covers: [Cover], scroll: length, y: length, shown: bool, dim: bool, caption: Caption,
+    // While arranging: -1 without controls, 1 on its selector, 2 on its hide button.
+    handle: int, held: bool, empty: bool }
+
+export global ZoneName {
+    public pure function of(kind: int, name: string) -> string {
+        return kind == 0 ? @tr("Continue watching") : kind == 1 ? @tr("Recently added") : kind == 7 ? @tr("Queue")
+            : kind == 6 ? (name == "" ? @tr("Proposals") : @tr("Proposed by {}", name)) : kind == 5 ? @tr("TV apps")
+            : kind == 8 ? @tr("TV channels") : kind == 3 ? @tr("Recently listened") : kind == 4 ? name + " · " + @tr("Albums") : name;
+    }
+}
 
 export global HomeData {
     in property <bool> loaded;
@@ -30,9 +40,82 @@ export global HomeData {
     in property <length> scroll;
     in property <length> high;
     in property <int> button: -1;
+    // Whether there is a title on top; "Customize home".
+    in property <bool> titled;
+    in property <bool> customize;
+    in property <length> customize-y;
+    // Arranging: the buttons in the place of "Customize home", the focused one of which is `edit-button`.
+    in property <bool> editing;
+    in property <bool> can-add;
+    // -1 on a server that cannot, else off or on.
+    in property <int> sync: -1;
+    in property <int> edit-button: -1;
+    in property <bool> options-open;
+}
+
+// `at`: 1 on the selector, 2 on the hide button to its left.
+component Handle inherits Rectangle {
+    in property <int> at;
+    in property <bool> held;
+    in property <float> strength: 1;
+    width: 148px;
+    height: 88px;
+    Rectangle {
+        x: 0;
+        y: 22px;
+        width: 44px;
+        height: 44px;
+        border-radius: 22px;
+        background: root.at == 2 ? Theme.tx : Theme.s2;
+        opacity: (root.at > 0 ? 1 : 0.35) * root.strength;
+        FocusRing { radius: 22px; shown: root.at == 2; }
+        Icon { x: 8px; y: 8px; size: 28px; source: @image-url("../icons/minus.svg"); colorize: root.at == 2 ? Theme.bg : Theme.tx; }
+    }
+    Rectangle {
+        private property <color> ink: root.at == 1 && !root.held ? Theme.bg : Theme.tx;
+        x: 68px;
+        y: 4px;
+        width: 80px;
+        height: 80px;
+        border-radius: 40px;
+        background: root.held ? Theme.pr : root.at == 1 ? Theme.tx : Theme.s2;
+        opacity: root.strength;
+        FocusRing { radius: 40px; shown: root.at == 1; }
+        Icon { x: 24px; y: 12px; size: 32px; source: @image-url("../icons/chevron-down.svg"); transform-rotation: 180deg; colorize: parent.ink; }
+        Icon { x: 24px; y: 36px; size: 32px; source: @image-url("../icons/chevron-down.svg"); colorize: parent.ink; }
+    }
+}
+
+component Switch inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <bool> focused;
+    height: 76px;
+    border-radius: 38px;
+    background: focused ? Theme.tx : Theme.s2;
+    words := Label { x: 34px; height: parent.height; text: root.text; font-weight: 600; color: root.focused ? Theme.bg : Theme.tx; }
+    Rectangle {
+        x: parent.width - self.width - 24px;
+        y: 18px;
+        width: 72px;
+        height: 40px;
+        border-radius: 20px;
+        background: root.on ? Theme.pr : Theme.track;
+        Rectangle {
+            x: root.on ? parent.width - self.width - 4px : 4px;
+            y: 4px;
+            width: 32px;
+            height: 32px;
+            border-radius: 16px;
+            background: Theme.tx;
+        }
+    }
 }
 
 export component HomePage inherits Rectangle {
+    // The room the rows make for their controls.
+    private property <length> aside: HomeData.editing ? 180px : 0px;
+    animate aside { duration: Motion.base; easing: Motion.enter; }
     if !HomeData.loaded: Spinner { }
     if HomeData.empty: Rectangle {
         Heading {
@@ -63,7 +146,7 @@ export component HomePage inherits Rectangle {
         offset: HomeData.scroll;
         pace: Motion.slow;
         edge: HomeData.high;
-        if HomeData.loaded && HomeData.rows.length > 0: Rectangle {
+        if HomeData.loaded && HomeData.titled: Rectangle {
             y: 0;
             width: root.width;
             height: 1080px;
@@ -86,17 +169,54 @@ export component HomePage inherits Rectangle {
                 }
             }
         }
-        for row[r] in HomeData.rows: Rectangle {
+        if HomeData.editing: HorizontalLayout {
             x: Theme.page-margin;
+            y: HomeData.customize-y;
+            width: self.preferred-width;
+            height: 76px;
+            spacing: 20px;
+            if HomeData.can-add: Button {
+                has-icon: true;
+                icon: @image-url("../icons/plus.svg");
+                text: @tr("Add a zone");
+                focused: HomeData.edit-button == 0;
+            }
+            if HomeData.sync >= 0: Button {
+                has-icon: true;
+                icon: @image-url("../icons/settings.svg");
+                text: @tr("Options");
+                focused: HomeData.edit-button == 1;
+            }
+            Button { text: @tr("Reset"); focused: HomeData.edit-button == 2; }
+            Button { text: @tr("Done"); focused: HomeData.edit-button == 3; }
+        }
+        if HomeData.loaded && !HomeData.empty && !HomeData.editing: Button {
+            x: Theme.page-margin;
+            y: HomeData.customize-y;
+            has-icon: true;
+            icon: @image-url("../icons/sliders-horizontal.svg");
+            text: @tr("Customize home");
+            focused: HomeData.customize;
+        }
+        for row[r] in HomeData.rows: Rectangle {
+            x: Theme.page-margin + root.aside;
             y: row.y;
             width: root.width - Theme.page-margin;
-            height: 360px;
+            height: row.empty ? 110px : 360px;
             // Each part takes it: on the whole row it would cost the Pi's GPU a layer as wide as the screen.
             private property <float> light: !row.shown ? 0 : row.dim ? Theme.dim : 1;
-            private property <float> strength: light * scroll.above(self.y);
+            // An empty zone fades in with the controls.
+            private property <float> strength: light * scroll.above(self.y) * (row.empty ? root.aside / 180px : 1);
             visible: strength > 0 && self.y - scroll.at < 1280px;
             animate y { duration: Motion.slow; easing: Motion.enter; }
             animate light { duration: Motion.base; easing: Motion.enter; }
+            if row.handle >= 0 && root.aside > 0px: Handle {
+                x: -170px;
+                y: row.empty ? 2px : 166px;
+                at: row.handle;
+                held: row.held;
+                strength: root.aside / 180px * (row.handle > 0 ? 1 : scroll.above(parent.y));
+            }
             Reveal {
                 index: r + 1;
                 Heading {
@@ -104,11 +224,39 @@ export component HomePage inherits Rectangle {
                     y: 0;
                     height: 44px;
                     opacity: strength;
-                    text: row.kind == 0 ? @tr("Continue watching") : row.kind == 1 ? @tr("Recently added") : row.kind == 7 ? @tr("Queue")
-                        : row.kind == 6 ? @tr("Proposed by {}", row.name) : row.kind == 5 ? @tr("TV apps") : row.kind == 8 ? @tr("TV channels") : row.kind == 3 ? @tr("Recently listened") : row.kind == 4 ? row.name + " · " + @tr("Albums") : row.name;
+                    text: ZoneName.of(row.kind, row.name);
                 }
                 if row.covers.length > 0: CoverRow { x: 0; y: 70px; kind: CoverKind.cover; covers: row.covers; scroll: row.scroll; strength: strength; }
+                if row.empty: Label {
+                    x: 0;
+                    y: 52px;
+                    height: 34px;
+                    font-size: Theme.small;
+                    color: Theme.mu;
+                    text: @tr("Nothing to show");
+                    opacity: strength;
+                }
                 if row.covers.length == 0: Shelf { x: 0; y: 60px; cards: row.cards; scroll: row.scroll; room: root.width - 2 * Theme.page-margin; caption: row.caption; strength: strength; }
+            }
+        }
+    }
+    if HomeData.editing && HomeData.options-open: Rectangle {
+        background: Theme.scrim;
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 340px;
+            width: 900px;
+            height: 264px;
+            border-radius: Theme.radius-field;
+            background: Theme.s1;
+            Heading { x: 48px; y: 40px; height: 48px; text: @tr("Options"); }
+            Switch {
+                x: 48px;
+                width: parent.width - 96px;
+                y: 134px;
+                text: @tr("Sync zones on all devices");
+                on: HomeData.sync == 1;
+                focused: true;
             }
         }
     }

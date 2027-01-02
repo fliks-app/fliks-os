@@ -1120,6 +1120,9 @@ msgstr "Aide"
 msgid "Reset the box?"
 msgstr "Réinitialiser la box ?"
 
+msgid "Reset the home?"
+msgstr "Réinitialiser l'accueil ?"
+
 msgid "Storage damaged"
 msgstr "Stockage abîmé"
 
@@ -2242,3 +2245,15 @@ msgstr "Déplacer"
 
 msgid "OK: done"
 msgstr "OK : terminé"
+
+msgid "Customize home"
+msgstr "Personnaliser l'accueil"
+
+msgid "Add a zone"
+msgstr "Ajouter une zone"
+
+msgid "Sync zones on all devices"
+msgstr "Synchroniser les zones sur tous les appareils"
+
+msgid "Proposals"
+msgstr "Propositions"

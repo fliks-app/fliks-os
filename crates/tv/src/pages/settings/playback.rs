@@ -37,10 +37,9 @@ enum Item {
     SkipCredits,
     StillWatching,
     Spoilers,
-    HomeQueue,
 }
 
-const ITEMS: [Item; 12] = [
+const ITEMS: [Item; 11] = [
     Item::Audio,
     Item::Described,
     Item::Mode,
@@ -52,7 +51,6 @@ const ITEMS: [Item; 12] = [
     Item::SkipCredits,
     Item::StillWatching,
     Item::Spoilers,
-    Item::HomeQueue,
 ];
 
 pub struct Playback {
@@ -192,11 +190,6 @@ impl Pane for Playback {
                 cx.save_prefs();
                 true
             }
-            Key::Ok if item == Item::HomeQueue => {
-                cx.prefs.settings.queue_on_home ^= true;
-                cx.save_prefs();
-                true
-            }
             Key::Ok if item == Item::Spoilers => {
                 self.hide_spoilers(cx);
                 true
@@ -226,7 +219,6 @@ impl Pane for Playback {
                 Item::Audio => Some(Head::AudioTrack),
                 Item::Mode => Some(Head::Subtitles),
                 Item::NextEpisode => Some(Head::Episodes),
-                Item::HomeQueue => Some(Head::Home),
                 _ => None,
             };
             rows.extend(head.map(|head| Row { kind: crate::RowKind::Header, head, ..row() }));
@@ -237,10 +229,6 @@ impl Pane for Playback {
             if item == Item::Spoilers {
                 let on = self.asked.unwrap_or_else(|| cx.client.user().is_some_and(|u| u.hide_spoilers));
                 rows.push(Row { title: Title::HideSpoilers, sub: Sub::HidesSpoilers, switch: true, on, ..row() });
-                continue;
-            }
-            if item == Item::HomeQueue {
-                rows.push(Row { title: Title::Queue, switch: true, on: cx.prefs.settings.queue_on_home, ..row() });
                 continue;
             }
             if item == Item::Described {

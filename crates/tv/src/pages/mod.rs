@@ -196,6 +196,8 @@ pub enum Cmd {
     AskRestart,
     /// Asks before the TV's channels are read, which puts an app on it, then opens their page.
     AskImportChannels,
+    /// Asks before the home page is reset: the page on top is told with `chosen`.
+    AskResetHome,
     /// Asks before a proposed title leaves its row: the page on top is told with `chosen`.
     AskDismiss {
         name: String,
@@ -340,6 +342,7 @@ pub struct Cx {
     pub sys: Arc<dyn System>,
     /// The account's queue as last read, and the sign-in it was read under.
     pub queue: Option<(u64, Rc<player::Ahead>)>,
+    pub saving: home::Saving,
     /// What the TV is told over HDMI.
     pub cec: Cec,
     /// The box's display; `None` in a window.
@@ -809,6 +812,7 @@ impl Cx {
             music: None,
             sought: Sought::default(),
             queue: None,
+            saving: Default::default(),
             cec: fliks_system::cec::start(sys.cec()).0,
             sys,
             screen: None,

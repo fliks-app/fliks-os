@@ -90,6 +90,20 @@ pub struct User {
     pub spoiler_hide_overviews: bool,
     #[serde(rename = "spoilerHideTitles", default = "on")]
     pub spoiler_hide_titles: bool,
+    /// Absent on a server without layouts; `null` when each device keeps its own.
+    #[serde(rename = "homeLayout", default, deserialize_with = "told", skip_serializing_if = "Option::is_none")]
+    pub home_layout: Option<Option<Vec<ZoneEntry>>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ZoneEntry {
+    pub key: String,
+    pub visible: bool,
+}
+
+/// Tells a `null` that was sent from a field that was not.
+fn told<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> std::result::Result<Option<Option<T>>, D::Error> {
+    Option::deserialize(d).map(Some)
 }
 
 fn on() -> bool {
@@ -521,6 +535,16 @@ impl Client {
         Ok(user)
     }
 
+    /// The layout of `user` as this device has it until the server tells it again.
+    pub fn keep_home_layout(&self, turn: u64, user: i64, layout: Option<Option<Vec<ZoneEntry>>>) -> Result<()> {
+        self.update(|s| {
+            let same = s.turn == turn;
+            if let Some(me) = s.user.as_mut().filter(|me| same && me.id == user) {
+                me.home_layout = layout;
+            }
+        })
+    }
+
     /// The requests of the account left behind fail rather than go on as this one.
     pub fn switch_to(&self, account: &Account) -> Result<()> {
         self.update(|s| {
@@ -925,6 +949,19 @@ pub fn encode(s: &str) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn a_layout_sent_as_null_is_not_a_missing_one() {
+        let user = |extra: &str| {
+            let json = format!(r#"{{"id":1,"username":"a","avatar":null{extra}}}"#);
+            let read: super::User = serde_json::from_str(&json).unwrap();
+            assert_eq!(serde_json::from_str::<super::User>(&serde_json::to_string(&read).unwrap()).unwrap(), read);
+            read.home_layout
+        };
+        assert_eq!(user(""), None);
+        assert_eq!(user(r#","homeLayout":null"#), Some(None));
+        assert_eq!(user(r#","homeLayout":[{"key":"queue","visible":false}]"#).unwrap().unwrap()[0].key, "queue");
+    }
+
     use super::*;
     use std::io::{BufRead, BufReader, Read};
     use std::net::TcpListener;
