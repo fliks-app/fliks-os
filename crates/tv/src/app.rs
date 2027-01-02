@@ -6,6 +6,7 @@ mod battery;
 mod card;
 mod current;
 mod first_run;
+pub mod karaoke;
 pub mod music;
 mod queue;
 mod recover;
@@ -887,6 +888,7 @@ impl App {
                     Cmd::Song(queue) => self.listen(queue, true),
                     Cmd::Music(act) => self.act(act),
                     Cmd::Read(song, at) => self.read(song, at),
+                    Cmd::Karaoke(change) => self.karaoke(change),
                     Cmd::Restart(target) => self.launch(target, None, Load { at: Some(0.0), ..Load::default() }, None),
                     Cmd::PlayList(queue, at) => self.play_list(queue, at),
                     Cmd::TvApp(Offer::Channels, id) => self.open_channel(id),

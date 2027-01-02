@@ -124,6 +124,16 @@ impl Queue {
         };
     }
 
+    /// Puts `song` behind the current one, or behind `after` when that one is still ahead.
+    pub fn add(&mut self, song: Song, after: Option<i64>) {
+        let ahead = |item| self.songs().skip(self.at + 1).position(|s| s.item == item);
+        let at = self.at + 1 + after.and_then(ahead).map_or(0, |i| i + 1);
+        let place = self.order[at - 1] + 1;
+        self.order.iter_mut().filter(|i| **i >= place).for_each(|i| *i += 1);
+        self.songs.insert(place, song);
+        self.order.insert(at, place);
+    }
+
     pub fn go(&mut self, to: usize) {
         self.at = to.min(self.order.len() - 1);
     }
@@ -201,6 +211,25 @@ mod tests {
         assert_eq!((q.repeat, q.follows(), q.next(), q.previous()), (Repeat::One, Some(0), Some(1), None));
         q.cycle_repeat();
         assert_eq!(q.repeat, Repeat::Off);
+    }
+
+    #[test]
+    fn added_songs_follow_in_the_order_they_were_added() {
+        let song = |item| Song { item, album: 9, ..Song::default() };
+        let mut q = queue(3, 0);
+        q.add(song(10), None);
+        q.add(song(11), Some(10));
+        assert_eq!(items(&q), [1, 10, 11, 2, 3]);
+        q.go(3);
+        q.add(song(12), Some(11));
+        assert_eq!((q.song().item, items(&q)), (2, vec![1, 10, 11, 2, 12, 3]), "the last added has played");
+        q.shuffle(true);
+        q.add(song(13), None);
+        assert_eq!((q.song().item, items(&q)[1]), (2, 13));
+        q.shuffle(false);
+        let mut all = items(&q);
+        all.sort_unstable();
+        assert_eq!((q.song().item, all), (2, vec![1, 2, 3, 10, 11, 12, 13]));
     }
 
     #[test]

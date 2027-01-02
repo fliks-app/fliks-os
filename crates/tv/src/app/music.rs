@@ -10,6 +10,7 @@ use fliks_core::remote::{Action, Asked};
 use fliks_core::spoken;
 use slint::{ComponentHandle, Timer, TimerMode};
 
+use super::karaoke::Karaoke;
 use super::{App, with};
 use crate::draw;
 use crate::pages::{PlayingPage, Section};
@@ -23,6 +24,7 @@ pub struct Playing {
     pub music: Music,
     /// The command that asked for it, until it is heard.
     asked: Option<Asked>,
+    pub karaoke: Karaoke,
     _timer: Timer,
 }
 
@@ -132,7 +134,7 @@ impl App {
             let timer = Timer::default();
             timer.start(TimerMode::Repeated, TICK, || with(App::music_tick));
             let music = Music::start(self.cx.client.clone(), self.caps(), queue, start, status);
-            self.cx.music = Some(Playing { music, asked, _timer: timer });
+            self.cx.music = Some(Playing { music, asked, karaoke: Karaoke::default(), _timer: timer });
         }
         let speed = self.cx.prefs.settings.listening_speed.unwrap_or(1.0);
         let speed = match &mut self.cx.music {
@@ -143,6 +145,10 @@ impl App {
             _ => 1.0,
         };
         self.video.set_speed(speed);
+        // An episode or a book has no stage.
+        while self.on_stage() && self.cx.song().is_some_and(|s| s.spoken) {
+            self.back();
+        }
         // Whatever played has stopped, and the new file is not loaded yet.
         self.level_for_new_file();
         self.report();
@@ -150,7 +156,7 @@ impl App {
     }
 
     pub fn show_playing(&mut self) {
-        let Some(song) = self.cx.song().filter(|_| !self.on_playing()) else { return };
+        let Some(song) = self.cx.song().filter(|_| !self.on_playing() && !self.on_stage()) else { return };
         let page = Box::new(PlayingPage::new(song.cover.clone()));
         self.open(page, Transition::Fade);
     }
@@ -167,9 +173,10 @@ impl App {
         self.video.stop();
         self.video.set_speed(1.0);
         self.popup = false;
+        self.video.mix(None);
         // The bar loses its sign.
         self.bar = self.bar.filter(|&s| s != Section::Playing);
-        if self.on_playing() {
+        while self.on_playing() || self.on_stage() {
             self.back();
         }
         Some(playing.music)
@@ -195,6 +202,7 @@ impl App {
         if let (Some(News::Failed(_)), Some(id)) = (&news, asked) {
             self.settle(id, Some("load_failed"));
         }
+        self.karaoke_sync();
         match news {
             None | Some(News::Song) => {}
             Some(News::Superseded) => self.end_music(),
@@ -235,6 +243,9 @@ impl App {
 
     /// A command of another app while no film plays.
     pub fn music_command(&mut self, action: Action) -> Result<(), &'static str> {
+        if let Action::Karaoke { stage, mode, level, pitch } = action {
+            return self.karaoke_command(stage, mode, level, pitch);
+        }
         let Some(Playing { music, .. }) = &mut self.cx.music else { return Err("no_player") };
         match action {
             Action::Play => music.set_paused(&mut self.video, false),
@@ -280,7 +291,8 @@ impl App {
     /// Acts on a playback button while music is there; false for any other, and on the page of the music.
     pub fn music_key(&mut self, key: Key) -> bool {
         let Some(paused) = self.cx.music.as_ref().map(|m| m.music.position().paused) else { return false };
-        if self.on_playing() {
+        // Their pages do it all themselves.
+        if self.on_playing() || self.nav.top().is_some_and(|e| e.page.screen() == Screen::Karaoke) {
             return false;
         }
         let page_plays =

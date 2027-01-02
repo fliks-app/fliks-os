@@ -77,6 +77,14 @@ pub struct Track {
     pub media_id: Option<i64>,
     pub album_title: Option<String>,
     pub poster_url: Option<String>,
+    /// What of its stems there is, in a search on a server with karaoke.
+    pub karaoke: Option<Stems>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Stems {
+    pub state: String,
+    pub progress: Option<f64>,
 }
 
 impl Track {

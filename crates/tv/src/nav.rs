@@ -139,6 +139,11 @@ impl<P> Nav<P> {
         above
     }
 
+    /// Whether a page on screen or under it is one of those.
+    pub fn any(&self, is: impl Fn(&P) -> bool) -> bool {
+        self.stack.iter().any(|e| is(&e.page))
+    }
+
     /// Whether page `id` has a page below, for Back to go to.
     pub fn is_above_root(&self, id: u64) -> bool {
         self.stack.iter().skip(1).any(|e| e.id == id)

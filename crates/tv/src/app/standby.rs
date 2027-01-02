@@ -296,7 +296,8 @@ impl App {
         let (plays, film) = running(film, music);
         // An update would take the TV back from its app.
         let plays = plays || self.on_tv_app();
-        let covers = self.may_cover();
+        // Words being sung are being read.
+        let covers = self.may_cover() && !(music && self.on_stage());
         let standby = &mut self.standby;
         if film {
             standby.busy = now;

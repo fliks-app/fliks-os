@@ -3,6 +3,7 @@
 pub mod api;
 pub mod boxes;
 pub mod focus;
+pub mod karaoke;
 pub mod keyboard;
 pub mod memory;
 pub mod models;

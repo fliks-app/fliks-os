@@ -3,6 +3,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use fliks_core::focus::Key;
+use fliks_core::karaoke;
 use fliks_core::models::Likes;
 use fliks_core::music;
 use fliks_core::music::lyrics::{self, Lyrics};
@@ -10,7 +11,7 @@ use fliks_core::music::queue::Repeat;
 use fliks_core::spoken::{self, Sleep};
 use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
 
-use super::{Cmd, Cx, Page};
+use super::{Cmd, Cx, KaraokePage, Page};
 use crate::app::music::Do;
 use crate::draw::{self, sync};
 use crate::images::Spec;
@@ -46,6 +47,8 @@ pub struct PlayingPage {
     /// The line in the middle of words that do not follow the song.
     line: usize,
     liked: bool,
+    /// Whether the song can be sung.
+    sing: bool,
     zone: Zone,
     button: usize,
     /// The words are preferred to what comes next, when there are some.
@@ -72,6 +75,7 @@ impl PlayingPage {
             from: Zone::Controls,
             line: 0,
             liked: false,
+            sing: false,
             zone: Zone::Controls,
             button: 2,
             words: true,
@@ -84,6 +88,10 @@ impl PlayingPage {
             near: 0..0,
             visit: Rc::default(),
         }
+    }
+
+    fn last_button(&self, spoken: bool) -> usize {
+        if spoken || self.sing { 6 } else { 5 }
     }
 
     fn shows_words(&self) -> bool {
@@ -114,7 +122,8 @@ impl PlayingPage {
             2 => Do::Toggle,
             3 => Do::Next,
             4 => Do::Repeat,
-            _ => return self.like(cx),
+            5 => return self.like(cx),
+            _ => return cx.cmds.push(Cmd::Open(Box::new(KaraokePage::default()))),
         };
         cx.cmds.push(Cmd::Music(act));
     }
@@ -147,10 +156,21 @@ impl PlayingPage {
         self.asking = !spoken;
         sync(&self.visit, Vec::new());
         self.visit.set_vec(vec![item as i32]);
-        // No words and no heart for an episode or a book.
+        // No words, heart or singing for an episode or a book.
         if spoken {
+            self.sing = false;
             return;
         }
+        // The button keeps its place until the answer for this song is there.
+        cx.spawn(
+            move |c| Ok(karaoke::offered(c, item)),
+            move |page: &mut Self, _, offered| {
+                if page.item == shown {
+                    page.sing = offered.unwrap_or(false);
+                    page.button = page.button.min(page.last_button(false));
+                }
+            },
+        );
         cx.spawn(
             move |c| lyrics::of(c, item),
             move |page: &mut Self, _, found| {
@@ -205,13 +225,12 @@ impl PlayingPage {
         let last = self.lyrics.as_ref().map_or(0, |l| l.lines.len().saturating_sub(1));
         // A lone "Up next" is a title, not a tab.
         let tabs = self.lyrics.is_some();
-        let end = if spoken { 6 } else { 5 };
         self.zone = match (self.zone, key) {
             (Zone::Controls, Key::Left) => {
                 self.button = self.button.saturating_sub(1);
                 Zone::Controls
             }
-            (Zone::Controls, Key::Right) if self.button < end => {
+            (Zone::Controls, Key::Right) if self.button < self.last_button(spoken) => {
                 self.button += 1;
                 Zone::Controls
             }
@@ -353,6 +372,7 @@ impl Page for PlayingPage {
             Repeat::One => 2,
         });
         data.set_liked(self.liked);
+        data.set_sing(self.sing);
         let words = self.shows_words();
         let has = |zone| cx.focused && !self.resting && !self.stopping && self.zone == zone;
         data.set_button(if has(Zone::Controls) { self.button as i32 } else { -1 });
@@ -418,6 +438,16 @@ mod tests {
         page.move_to(Key::Right, 3, true);
         assert_eq!((page.button, page.zone), (6, Zone::Controls));
         page.move_to(Key::Right, 3, true);
+        assert_eq!(page.zone, Zone::Next);
+    }
+
+    #[test]
+    fn the_sing_button_is_one_more_on_the_way_to_the_list() {
+        let mut page = without_words();
+        page.sing = true;
+        page.move_to(Key::Right, 3, false);
+        assert_eq!((page.zone, page.button), (Zone::Controls, 6));
+        page.move_to(Key::Right, 3, false);
         assert_eq!(page.zone, Zone::Next);
     }
 

@@ -56,6 +56,12 @@ pub struct Music {
     /// The next track could not be opened ahead: it is opened in its turn.
     refused: bool,
     failed: u8,
+    /// Each song starts on its own, paused: the karaoke stage prepares it first.
+    alone: bool,
+    /// Semitones the current song is moved by.
+    pitch: i32,
+    /// Goes up each time the queue starts a song, the same one again included.
+    starts: u32,
     position: Position,
     status: Status,
     rate: f64,
@@ -77,6 +83,9 @@ impl Music {
             next: None,
             refused: false,
             failed: 0,
+            alone: false,
+            pitch: 0,
+            starts: 0,
             position,
             status,
             rate: 1.0,
@@ -90,7 +99,7 @@ impl Music {
     pub fn replace(&mut self, player: &mut dyn Player, queue: Queue, start: Start, status: Status) {
         self.unchain(player);
         player.stop();
-        (self.queue, self.status, self.failed) = (queue, status, 0);
+        (self.queue, self.status, self.failed, self.pitch) = (queue, status, 0, 0);
         (self.rate, self.sleep) = (1.0, None);
         let old = self.current.take();
         self.open(old, start);
@@ -108,6 +117,14 @@ impl Music {
         self.position
     }
 
+    pub fn starts(&self) -> u32 {
+        self.starts
+    }
+
+    pub fn pitch(&self) -> i32 {
+        self.pitch
+    }
+
     /// Asked to play and nothing heard yet.
     pub fn waiting(&self) -> bool {
         self.current.as_ref().is_some_and(|p| !p.ready())
@@ -120,7 +137,8 @@ impl Music {
 
     fn session(&self, at: usize, before: Option<Playback>, start: Start) -> Playback {
         let song = self.queue.songs().nth(at).unwrap_or(self.queue.song());
-        let track = Some(Track { item_id: song.item, level: song.level() });
+        let pitch = if song.item == self.queue.song().item { self.pitch } else { 0 };
+        let track = Some(Track { item_id: song.item, level: song.level(), pitch, spoken: song.spoken });
         let turn = Some(self.turn);
         let (start_at, paused, status) = (start.at.or((!song.spoken).then_some(0.0)), start.paused, self.status.clone());
         let request = Request { media_id: song.album, track, turn, start_at, paused, status, ..Request::default() };
@@ -129,6 +147,47 @@ impl Music {
             Some(old) => Playback::after(old, client, caps, request),
             None => Playback::start(client, caps, request),
         }
+    }
+
+    /// Without gapless: the next song opens in its turn, paused.
+    pub fn set_alone(&mut self, player: &mut dyn Player, alone: bool) {
+        if alone && !self.alone {
+            self.unchain(player);
+        }
+        self.alone = alone;
+    }
+
+    /// Where the queue starts after leaving song `was`: the same one again keeps its key.
+    fn fresh(&mut self, was: i64) -> Start {
+        self.starts += 1;
+        if self.song().item != was {
+            self.pitch = 0;
+        }
+        Start { at: None, paused: self.alone }
+    }
+
+    /// Opens the song again at its place, in another key.
+    pub fn set_pitch(&mut self, player: &mut dyn Player, pitch: i32) {
+        let pitch = pitch.clamp(-12, 12);
+        if pitch == self.pitch || self.current.is_none() {
+            return;
+        }
+        self.pitch = pitch;
+        let Position { seconds, paused, .. } = self.position;
+        self.reopen(player, Start { at: Some(seconds), paused });
+    }
+
+    fn reopen(&mut self, player: &mut dyn Player, start: Start) {
+        self.unchain(player);
+        player.stop();
+        let old = self.current.take();
+        self.open(old, start);
+    }
+
+    /// See [`Queue::add`].
+    pub fn add(&mut self, player: &mut dyn Player, song: Song, after: Option<i64>) {
+        self.queue.add(song, after);
+        self.edited(player);
     }
 
     fn open(&mut self, before: Option<Playback>, start: Start) {
@@ -174,6 +233,11 @@ impl Music {
                     return Some(News::Song);
                 }
                 Notice::Failed(e) => {
+                    // The other key could not be had: the song goes on as it was.
+                    if self.pitch != 0 && e != PlaybackError::SignedOut {
+                        self.set_pitch(player, 0);
+                        return Some(News::Failed(e));
+                    }
                     let unread = matches!(e, PlaybackError::FileMissing | PlaybackError::Unplayable | PlaybackError::Truncated);
                     let failed = self.failed + 1;
                     match self.queue.next().filter(|_| unread && failed < GIVE_UP) {
@@ -206,7 +270,7 @@ impl Music {
 
     fn look_ahead(&mut self, player: &mut dyn Player) {
         let Position { seconds, duration, .. } = self.position;
-        if self.next.is_none() && !self.refused && duration > 0.0 && duration - seconds <= AHEAD {
+        if self.next.is_none() && !self.refused && !self.alone && duration > 0.0 && duration - seconds <= AHEAD {
             self.next = self.queue.follows().map(|at| (at, self.session(at, None, Start::default())));
         }
         // An account at its limit of streams cannot open two: the gap is then heard.
@@ -222,7 +286,9 @@ impl Music {
     fn advance(&mut self, player: &mut dyn Player) {
         self.failed = 0;
         let Some(at) = self.queue.follows() else { return self.close(player) };
+        let was = self.song().item;
         self.queue.go(at);
+        let start = self.fresh(was);
         match (self.next.take(), self.current.take()) {
             (Some((_, next)), Some(old)) => {
                 next.tell_queue(self.queue.told());
@@ -230,7 +296,7 @@ impl Music {
                 self.current = Some(next);
                 self.stand(Start::default());
             }
-            (_, old) => self.open(old, Start::default()),
+            (_, old) => self.open(old, start),
         }
     }
 
@@ -243,16 +309,15 @@ impl Music {
         }
         self.sleep = None;
         self.stand(Start { at: Some(0.0), paused: true });
-        self.failed = 0;
+        (self.failed, self.pitch) = (0, 0);
     }
 
     pub fn go(&mut self, player: &mut dyn Player, to: usize) {
         self.failed = 0;
-        self.unchain(player);
-        player.stop();
+        let was = self.song().item;
         self.queue.go(to);
-        let old = self.current.take();
-        self.open(old, Start::default());
+        let start = self.fresh(was);
+        self.reopen(player, start);
     }
 
     /// False when there is none.

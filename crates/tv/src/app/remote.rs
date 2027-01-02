@@ -24,7 +24,8 @@ impl App {
         let Level { value, muted } = self.volume.level();
         let answer = self.answer.clone().filter(|a| a.id.turn == self.cx.client.turn());
         let volume_fixed = self.tv_holds_volume() || self.video.sends_sound_raw();
-        Status { volume: value, muted, volume_fixed, answer }
+        let karaoke = self.cx.music.as_ref().map(|m| m.karaoke.told()).unwrap_or_default();
+        Status { volume: value, muted, volume_fixed, answer, karaoke }
     }
 
     pub fn remote(&mut self, event: Event) {
@@ -285,7 +286,16 @@ impl App {
 
 /// Only what puts something on screen or in the speakers brings the box out of standby.
 fn wakes(action: &Action) -> bool {
-    matches!(action, Action::Load(_) | Action::Listen(_) | Action::Browse { .. } | Action::Play | Action::Toggle | Action::Next)
+    matches!(
+        action,
+        Action::Load(_)
+            | Action::Listen(_)
+            | Action::Browse { .. }
+            | Action::Play
+            | Action::Toggle
+            | Action::Next
+            | Action::Karaoke { stage: Some(true), .. }
+    )
 }
 
 #[cfg(test)]

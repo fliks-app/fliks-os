@@ -93,6 +93,7 @@ impl Page for EntryPage {
             Title::Address | Title::Gateway | Title::Dns | Title::ShareHost => "address",
             Title::DeviceName | Title::NameBox | Title::Rename | Title::ShareUser => "name",
             Title::SharePassword => "password",
+            Title::SingSearch => "search",
             _ => "text",
         };
         Some(Field { kind, secret: self.title == Title::SharePassword, keyboard: &mut self.keyboard })
@@ -115,7 +116,11 @@ impl Page for EntryPage {
 
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         draw::keyboard(window, &self.chars, &self.keyboard, cx.focused);
-        let submit = if self.title == Title::NameBox { 0 } else { 2 };
+        let submit = match self.title {
+            Title::NameBox => 0,
+            Title::SingSearch => 5,
+            _ => 2,
+        };
         draw_head(window, EntryHead { title: self.title, note: self.note, typing: true, submit, ..EntryHead::default() });
     }
 }

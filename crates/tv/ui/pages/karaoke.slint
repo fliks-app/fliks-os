@@ -1,0 +1,305 @@
+import { Theme } from "../theme.slint";
+import { Motion } from "../motion.slint";
+import { Icon, Label } from "../components/basics.slint";
+import { Button, ButtonRow } from "../components/button.slint";
+import { Song, Songs, NowData } from "../components/music.slint";
+import { Spinner } from "../components/spinner.slint";
+
+// `gap`: a space comes before the word; `sung` from 0 to 1.
+export struct SungWord { text: string, gap: bool, sung: float }
+// A line of the song, or the part of it that fits across. `rank`: 0 the line being sung, then those after.
+export struct SungRow { words: [SungWord], side: int, rank: int }
+// A note of the melody, as shares of the lane.
+export struct LaneNote { x: float, width: float, y: float, golden: bool, side: int, now: bool }
+
+// What the middle of the stage says.
+export enum SingStage { loading, words, picture, preparing, no-words, unavailable, busy, failed }
+export enum SingStep { none, queued, separate, align, melody }
+
+export global KaraokeText {
+    // 0 nothing to say, 1 ready, 2 queued, 3 preparing, 4 failed; `percent` under 0 when unknown.
+    public pure function ready(state: int, percent: int) -> string {
+        return state == 1 ? @tr("Ready")
+            : state == 2 ? @tr("Queued")
+            : state == 3 ? (percent < 0 ? @tr("Preparing") : @tr("Preparing {} %", percent))
+            : state == 4 ? @tr("Failed")
+            : "";
+    }
+}
+
+export global KaraokeData {
+    in property <SingStage> stage;
+    in property <SingStep> step;
+    // From 0 to 1, under 0 when unknown.
+    in property <float> progress: -1;
+    // The stems are being made while the original plays.
+    in property <bool> preparing;
+    in property <[SungRow]> rows;
+    in property <image> picture;
+    in property <[LaneNote]> notes;
+    // The stems of the song are there: its mix can be chosen.
+    in property <bool> stems;
+    // 0 original, 1 guide, 2 instrumental
+    in property <int> mode;
+    // The key can be changed, and by how many semitones it is.
+    in property <bool> keys;
+    in property <int> key;
+    in property <float> level;
+    // The song waits for its stems.
+    in property <bool> held;
+    // Which button has focus: 0 to 2 the modes, 3 the queue, 4 "Play original", 5 the voice level, 6 and 7 the key.
+    in property <int> focus: -1;
+    in property <bool> resting;
+    in property <bool> panel;
+    // 0 "Add a song", else the row of the song under it.
+    in property <int> panel-focus: -1;
+    // What was searched for; empty shows what comes next.
+    in property <string> searched;
+    in property <bool> searching;
+    in property <[Song]> songs;
+    in property <length> scroll;
+    in property <int> count;
+}
+
+component Word inherits Rectangle {
+    in property <SungWord> word;
+    in property <length> size;
+    in property <bool> current;
+    in property <color> ink;
+    width: space.width + base.preferred-width;
+    height: root.size * 1.4;
+    space := Rectangle { x: 0; width: root.word.gap ? root.size * 0.28 : 0px; }
+    base := Text {
+        x: space.width;
+        text: root.word.text;
+        font-size: root.size;
+        font-weight: 700;
+        color: root.current ? Theme.tx.with-alpha(0.4) : root.ink;
+        height: parent.height;
+        vertical-alignment: center;
+    }
+    if root.current && root.word.sung > 0: Rectangle {
+        x: space.width;
+        width: base.preferred-width * root.word.sung;
+        clip: true;
+        Text {
+            x: 0;
+            width: base.preferred-width;
+            height: parent.height;
+            text: root.word.text;
+            font-size: root.size;
+            font-weight: 700;
+            color: root.ink;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component Lines inherits VerticalLayout {
+    alignment: center;
+    spacing: 8px;
+    for row in KaraokeData.rows: HorizontalLayout {
+        // One voice in the middle; a duet has a side each.
+        alignment: row.side == 1 ? start : row.side == 2 ? end : center;
+        opacity: row.rank == 0 ? 1 : row.rank == 1 ? 0.6 : 0.35;
+        for word in row.words: Word {
+            word: word;
+            size: row.rank == 0 ? 64px : 48px;
+            current: row.rank == 0;
+            ink: row.side == 2 ? Theme.playing : Theme.tx;
+        }
+    }
+}
+
+component Lane inherits Rectangle {
+    clip: true;
+    // Where the song is: a quarter in.
+    Rectangle { x: parent.width / 4 - 1px; width: 2px; background: Theme.tx.with-alpha(0.5); }
+    for note in KaraokeData.notes: Rectangle {
+        x: parent.width * note.x;
+        y: (parent.height - 16px) * note.y;
+        width: max(8px, parent.width * note.width);
+        height: 16px;
+        border-radius: 8px;
+        background: note.golden ? Theme.star : note.side == 2 ? Theme.playing : Theme.pr;
+        opacity: note.now ? 1 : 0.6;
+    }
+}
+
+component Level inherits Rectangle {
+    private property <bool> lit: KaraokeData.focus == 5;
+    width: 560px;
+    height: 56px;
+    Label { x: 0; width: 180px; height: parent.height; font-weight: 600; text: @tr("Voice"); }
+    Rectangle {
+        x: 180px;
+        y: (parent.height - self.height) / 2;
+        width: 360px;
+        height: root.lit ? 18px : 10px;
+        border-radius: self.height / 2;
+        background: Theme.tx.with-alpha(0.25);
+        animate height { duration: Motion.quick; easing: Motion.enter; }
+        Rectangle { x: 0; width: parent.width * KaraokeData.level; border-radius: parent.border-radius; background: Theme.tx; }
+        Rectangle {
+            x: parent.width * KaraokeData.level - self.width / 2;
+            width: root.lit ? 34px : 0px;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: Theme.tx;
+            animate width { duration: Motion.quick; easing: Motion.enter; }
+        }
+    }
+}
+
+export component KaraokePage inherits Rectangle {
+    private property <length> inner: root.width - 2 * Theme.page-margin;
+    private property <bool> lane: KaraokeData.notes.length > 0 && KaraokeData.stage == SingStage.words;
+    Label { x: Theme.page-margin; y: 60px; width: root.inner * 0.7; height: 54px; font-size: 42px; font-weight: 700; overflow: elide; text: NowData.title; }
+    Label { x: Theme.page-margin; y: 116px; width: root.inner * 0.7; height: 40px; font-size: Theme.lead; color: Theme.mu; overflow: elide; text: NowData.by; }
+    if KaraokeData.preparing && KaraokeData.stage != SingStage.preparing: Label {
+        x: root.width - Theme.page-margin - self.width;
+        y: 66px;
+        height: 40px;
+        color: Theme.mu;
+        text: KaraokeText.ready(3, KaraokeData.progress < 0 ? -1 : round(KaraokeData.progress * 100));
+    }
+
+    Rectangle {
+        x: Theme.page-margin;
+        y: 180px;
+        width: root.inner;
+        height: root.lane ? 480px : 660px;
+        clip: true;
+        if KaraokeData.stage == SingStage.words: Lines { width: 100%; height: 100%; }
+        if KaraokeData.stage == SingStage.picture: Image {
+            width: 100%;
+            height: 100%;
+            source: KaraokeData.picture;
+            image-fit: contain;
+            image-rendering: pixelated;
+        }
+        if KaraokeData.stage == SingStage.loading: Spinner { }
+        if KaraokeData.stage == SingStage.preparing: VerticalLayout {
+            alignment: center;
+            spacing: 32px;
+            Label {
+                horizontal-alignment: center;
+                font-size: Theme.heading;
+                font-weight: 600;
+                text: KaraokeData.step == SingStep.separate ? @tr("Removing the voice")
+                    : KaraokeData.step == SingStep.align ? @tr("Timing the words")
+                    : KaraokeData.step == SingStep.melody ? @tr("Reading the melody")
+                    : @tr("Waiting its turn");
+            }
+            HorizontalLayout {
+                alignment: center;
+                if KaraokeData.progress >= 0: Rectangle {
+                    width: 600px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: Theme.tx.with-alpha(0.25);
+                    Rectangle { x: 0; width: parent.width * KaraokeData.progress; border-radius: 5px; background: Theme.tx; }
+                }
+                if KaraokeData.progress < 0: Rectangle { width: 64px; height: 64px; Spinner { } }
+            }
+        }
+        if KaraokeData.stage == SingStage.no-words
+            || KaraokeData.stage == SingStage.unavailable
+            || KaraokeData.stage == SingStage.busy
+            || KaraokeData.stage == SingStage.failed: Label {
+            width: 100%;
+            height: 100%;
+            horizontal-alignment: center;
+            font-size: Theme.heading;
+            color: Theme.mu;
+            text: KaraokeData.stage == SingStage.no-words ? @tr("No timed lyrics")
+                : KaraokeData.stage == SingStage.unavailable ? @tr("Karaoke unavailable")
+                : KaraokeData.stage == SingStage.busy ? @tr("Busy, try again later")
+                : @tr("Preparation failed");
+        }
+    }
+    if root.lane: Lane { x: Theme.page-margin; y: 680px; width: root.inner; height: 160px; }
+
+    Rectangle {
+        y: 876px;
+        height: 180px;
+        opacity: KaraokeData.resting ? 0 : 1;
+        visible: self.opacity > 0;
+        animate opacity { duration: KaraokeData.resting ? Motion.slow : Motion.quick; easing: Motion.enter; }
+        ButtonRow {
+            x: (parent.width - self.width) / 2;
+            y: 0;
+            if KaraokeData.held: Button { focused: KaraokeData.focus == 4; has-icon: true; icon: @image-url("../icons/play.svg"); text: @tr("Play original"); }
+            if KaraokeData.stems: Button {
+                opacity: KaraokeData.key == 0 ? 1 : 0.4;
+                focused: KaraokeData.focus == 0;
+                has-icon: KaraokeData.mode == 0;
+                icon: @image-url("../icons/check.svg");
+                text: @tr("Original");
+            }
+            if KaraokeData.stems: Button {
+                opacity: KaraokeData.key == 0 ? 1 : 0.4;
+                focused: KaraokeData.focus == 1;
+                has-icon: KaraokeData.mode == 1;
+                icon: @image-url("../icons/check.svg");
+                text: @tr("Guide");
+            }
+            if KaraokeData.stems: Button {
+                opacity: KaraokeData.key == 0 ? 1 : 0.4;
+                focused: KaraokeData.focus == 2;
+                has-icon: KaraokeData.mode == 2;
+                icon: @image-url("../icons/check.svg");
+                text: @tr("Instrumental");
+            }
+            if KaraokeData.keys: Button { focused: KaraokeData.focus == 6; has-icon: true; icon: @image-url("../icons/minus.svg"); }
+            if KaraokeData.keys: Label {
+                font-weight: 600;
+                text: @tr("Key {}", KaraokeData.key > 0 ? "+" + KaraokeData.key : KaraokeData.key);
+            }
+            if KaraokeData.keys: Button { focused: KaraokeData.focus == 7; has-icon: true; icon: @image-url("../icons/plus.svg"); }
+            Button { focused: KaraokeData.focus == 3; has-icon: true; icon: @image-url("../icons/list-music.svg"); text: @tr("Queue"); }
+        }
+        if KaraokeData.stems && KaraokeData.key == 0: Level { x: (parent.width - self.width) / 2; y: 104px; }
+        if KaraokeData.stems && KaraokeData.key != 0: Label {
+            y: 104px;
+            width: parent.width;
+            height: 56px;
+            horizontal-alignment: center;
+            color: Theme.mu;
+            text: @tr("Other key: original mix");
+        }
+    }
+
+    if KaraokeData.panel: Rectangle {
+        x: root.width - self.width;
+        width: 820px;
+        background: Theme.s1;
+        Button {
+            x: 48px;
+            y: 60px;
+            focused: KaraokeData.panel-focus == 0;
+            has-icon: true;
+            icon: @image-url("../icons/search.svg");
+            text: @tr("Add a song");
+        }
+        Label {
+            x: 48px;
+            y: 164px;
+            width: parent.width - 96px;
+            height: 40px;
+            font-weight: 600;
+            color: Theme.mu;
+            overflow: elide;
+            text: KaraokeData.searched == "" ? @tr("Up next") : @tr("Results for {}", KaraokeData.searched);
+        }
+        Songs { x: 30px; y: 224px; width: parent.width - 60px; height: parent.height - self.y; covers: true; songs: KaraokeData.songs; offset: KaraokeData.scroll; }
+        if KaraokeData.searching: Rectangle { y: 260px; height: 80px; Spinner { } }
+        if !KaraokeData.searching && KaraokeData.count == 0: Label {
+            x: 48px;
+            y: 240px;
+            height: 40px;
+            color: Theme.mu;
+            text: KaraokeData.searched == "" ? @tr("Nothing after this song") : @tr("No results");
+        }
+    }
+}

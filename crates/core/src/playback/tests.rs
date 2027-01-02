@@ -622,7 +622,7 @@ fn what_the_player_says_about_a_replaced_load_is_ignored() {
 fn a_converted_track_keeps_the_address_the_server_gives() {
     let (server, client) = server("converted");
     server.transcode.store(true, Ordering::SeqCst);
-    let track = Some(Track { item_id: 77, level: -3.0 });
+    let track = Some(Track { item_id: 77, level: -3.0, pitch: 0, spoken: false });
     let (_m, updates) = machine(&client, Request { track, start_at: Some(0.0), ..film() });
     let load = opened(&updates).load;
     assert!(load.url.ends_with("/master.m3u8?token=st&sid=s0"), "nothing a film adds");
@@ -733,7 +733,7 @@ fn what_another_app_asks_for_is_opened_and_reported() {
 
     let t = Instant::now();
     let answer = |id: &str, refused| Some(remote::Answer { id: remote::Asked { id: id.into(), turn: 0 }, refused });
-    m.handle(Command::Status(Status { volume: 40, muted: false, volume_fixed: false, answer: answer("c1", None) }), t);
+    m.handle(Command::Status(Status { volume: 40, muted: false, volume_fixed: false, answer: answer("c1", None), ..Status::default() }), t);
     m.tick(t);
     assert_eq!(server.beats(), 0, "the player is not ready");
     report(&mut m, 125.4, true, t);
@@ -743,7 +743,16 @@ fn what_another_app_asks_for_is_opened_and_reported() {
     assert_eq!(beat["qualities"][0]["id"], "auto");
 
     m.handle(Command::Subtitle(None), t);
-    m.handle(Command::Status(Status { volume: 40, muted: true, volume_fixed: false, answer: answer("c2", Some("no_next")) }), t);
+    m.handle(
+        Command::Status(Status {
+            volume: 40,
+            muted: true,
+            volume_fixed: false,
+            answer: answer("c2", Some("no_next")),
+            ..Status::default()
+        }),
+        t,
+    );
     m.tick(t);
     assert_eq!(server.beats(), 2, "both changes in one beat, at once");
     let beat = server.beat();
@@ -1222,7 +1231,7 @@ fn leaving_a_resumed_film_at_once_keeps_its_place() {
     report(&mut m, 290.0, false, t);
     assert_eq!(server.beat()["positionSeconds"], 290.0);
 
-    let track = Some(Track { item_id: 77, level: 0.0 });
+    let track = Some(Track { item_id: 77, level: 0.0, pitch: 0, spoken: false });
     let (_m, updates) = machine(&client, Request { track, ..film() });
     assert_eq!(opened(&updates).load.start, 125.4, "music resumes where it was");
     cleanup(&client);

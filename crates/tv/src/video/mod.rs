@@ -2,6 +2,7 @@
 
 mod away;
 mod jump;
+mod stems;
 mod underlay;
 
 use std::cell::{Cell, RefCell};
@@ -15,6 +16,7 @@ use fliks_screen::{Display, Screen, Signal, Transfer};
 use fliks_system::audio::Mix;
 use jump::Jumps;
 use slint::{Timer, TimerMode};
+pub use stems::Mixed;
 
 use crate::AppWindow;
 use crate::app::volume::Level;
@@ -185,6 +187,7 @@ pub struct Video {
     /// What mpv was last told: telling it again would cut the sound.
     mix: RefCell<Option<Mix>>,
     jumps: Jumps,
+    stemmed: Option<stems::Stemmed>,
     /// The last `load`'s; events of any other are dropped.
     entry: Entry,
     /// The entry chained behind it.
@@ -300,6 +303,7 @@ impl Video {
             music: Cell::new(false),
             mix: RefCell::default(),
             jumps: Jumps::default(),
+            stemmed: None,
             entry: Entry::NONE,
             chained: None,
             refused: false,
@@ -440,9 +444,11 @@ impl Video {
         self.mix.replace(Some(mix));
     }
 
+    /// The one writer of `af`: a film's filters, or the karaoke blend over the music.
     fn filter(&self) {
-        let filters = self.filters.borrow();
-        self.mpv.command(&["set", "af", if self.music.get() { "" } else { &filters }]);
+        let (filters, blend) = (self.filters.borrow(), self.blend());
+        let film = if self.music.get() { "" } else { &filters };
+        self.mpv.command(&["set", "af", blend.as_deref().unwrap_or(film)]);
     }
 
     pub fn set_subtitle_style(&self, style: &SubtitleStyle) {
@@ -675,6 +681,8 @@ impl Player for Video {
         self.late.stop();
         self.settle.stop();
         self.music.set(load.music.is_some());
+        // The file to come has no stems.
+        self.stemmed = None;
         self.filter();
         self.loaded = Some(load.clone());
         self.cut_bars();
@@ -833,6 +841,9 @@ impl Player for Video {
                         // The session opens this file again: the chained one must not start.
                         next.inspect(|_| self.mpv.command(&["stop"]));
                         return Some(end);
+                    }
+                    if self.stemmed.take().is_some() {
+                        self.filter();
                     }
                     if let Some(next) = next {
                         (self.entry, self.last) = (next, Position::default());

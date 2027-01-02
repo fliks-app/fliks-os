@@ -400,6 +400,7 @@ fn a_book_resumes_where_the_account_stopped_and_says_where_it_is() {
     assert_eq!((s.deck.position.seconds, s.music.position().seconds), (40.0, 40.0));
     let beat = s.server.beats().into_iter().find(|b| b["itemId"] == 50).unwrap();
     assert_eq!((beat["positionSeconds"].clone(), beat["mediaFileId"].clone()), (json!(40.0), json!(950)));
+    assert!(beat.get("stemMode").is_none() && beat.get("canShiftKey").is_none(), "a book is not sung");
     s.music.set_rate(1.5);
     s.music.seek(&mut s.deck, 70.0);
     s.until(|s| s.server.beats().iter().any(|b| b["positionSeconds"] == 70.0 && b["playbackRate"] == 1.5));
@@ -451,4 +452,60 @@ fn a_book_of_several_files_plays_as_one_stream_with_a_chapter_per_file() {
     s.music.next(&mut s.deck);
     assert_eq!(s.deck.position.seconds, 50.0);
     s.done();
+}
+
+#[test]
+fn a_change_of_key_reopens_the_song_at_its_place() {
+    let mut stage = Stage::new("music-key", 0);
+    stage.deck.position.seconds = 30.0;
+    stage.until(|s| s.music.position().seconds == 30.0);
+    stage.music.set_pitch(&mut stage.deck, 40);
+    stage.until(|s| !s.music.waiting() && s.server.count("POST /api/items/1/playback-info") == 2);
+    assert_eq!(stage.server.count("POST /api/items/1/playback-info?startAt=30&pitchSemitones=12"), 1);
+    assert_eq!((stage.music.pitch(), stage.deck.position.seconds), (12, 30.0));
+    stage.music.next(&mut stage.deck);
+    stage.until(|s| !s.music.waiting());
+    assert_eq!((stage.music.pitch(), stage.server.count("POST /api/items/2/playback-info?startAt=0&")), (0, 0));
+    stage.done();
+}
+
+#[test]
+fn a_key_that_cannot_be_had_leaves_the_song_as_it_was() {
+    let mut stage = Stage::new("music-key-refused", 0);
+    *stage.server.refuse.lock().unwrap() = Some(429);
+    stage.music.set_pitch(&mut stage.deck, 2);
+    stage.until(|s| s.music.pitch() == 0);
+    *stage.server.refuse.lock().unwrap() = None;
+    stage.until(|s| !s.music.waiting());
+    assert_eq!(stage.item(), 1);
+    stage.done();
+}
+
+#[test]
+fn the_same_song_chained_after_itself_keeps_its_key() {
+    let mut stage = Stage::new("music-key-twice", 0);
+    let song = Song { item: 1, album: 7, seconds: 120.0, ..Song::default() };
+    let queue = Queue::new(vec![song.clone(), song], 0).unwrap();
+    stage.music.replace(&mut stage.deck, queue, Start::default(), Status::default());
+    stage.until(|s| !s.music.waiting());
+    stage.deck.position.seconds = 30.0;
+    stage.until(|s| s.music.position().seconds == 30.0);
+    stage.music.set_pitch(&mut stage.deck, 2);
+    stage.until(|s| !s.music.waiting());
+    stage.deck.seek(105.0);
+    stage.until(|s| s.deck.chained.is_some());
+    assert_eq!(stage.server.count("POST /api/items/1/playback-info?startAt=0&pitchSemitones=2"), 1);
+    stage.done();
+}
+
+#[test]
+fn a_song_started_again_counts_as_a_new_start() {
+    let mut stage = Stage::new("music-again", 2);
+    stage.music.set_alone(&mut stage.deck, true);
+    (0..2).for_each(|_| stage.music.cycle_repeat(&mut stage.deck));
+    assert_eq!(stage.music.queue().repeat, crate::music::queue::Repeat::One);
+    stage.deck.end();
+    stage.until(|s| s.music.starts() == 1);
+    assert_eq!((stage.item(), stage.music.position().paused), (3, true), "the stage prepares it again");
+    stage.done();
 }
