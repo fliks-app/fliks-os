@@ -1122,7 +1122,7 @@ impl Machine {
         // A key is only asked of a song, which always has a start.
         let key = if track.pitch != 0 { format!("&pitchSemitones={}", track.pitch) } else { String::new() };
         let path = format!("/api/items/{}/playback-info{start}{key}", track.item_id);
-        let mut profile = device_profile(&self.caps);
+        let mut profile = device_profile(self.client.identity(), &self.caps);
         let mut answer: Answer = request(&self.client, self.turn, "POST", &path, Some(&profile))?;
         let parts = answer.rest.get("parts").and_then(Value::as_array).map(|p| spoken::part_chapters(p)).unwrap_or_default();
         if parts.len() > 1 && answer.play_method == "DirectPlay" {
@@ -1162,11 +1162,12 @@ impl Machine {
             if let Some(id) = burn {
                 path += &format!("&burnInSubtitleId={id}");
             }
-            let answer: Answer = match request(&self.client, self.turn, "POST", &path, Some(&device_profile(&self.caps))) {
-                // It cannot convert to that quality now: the file may still play as it is.
-                Err(e) if !e.outage() && self.drop_quality() => continue,
-                answer => answer?,
-            };
+            let answer: Answer =
+                match request(&self.client, self.turn, "POST", &path, Some(&device_profile(self.client.identity(), &self.caps))) {
+                    // It cannot convert to that quality now: the file may still play as it is.
+                    Err(e) if !e.outage() && self.drop_quality() => continue,
+                    answer => answer?,
+                };
             self.sid = Some(answer.session_id.clone());
             let direct = answer.play_method == "DirectPlay";
             self.choose_subtitle(direct);

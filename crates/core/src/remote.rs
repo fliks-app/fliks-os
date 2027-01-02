@@ -373,7 +373,7 @@ fn turn(client: &Arc<Client>, name: &RwLock<String>, registered: &mut (u64, Stri
 }
 
 fn register(client: &Client, name: &str) -> crate::api::Result<()> {
-    let body = json!({"deviceId": client.device_id(), "name": name, "formFactor": "tv", "actions": ACTIONS});
+    let body = json!({"deviceId": client.device_id(), "name": name, "formFactor": client.identity().form_factor, "actions": ACTIONS});
     let answer: Value = client.post("/api/remote/register", &body)?;
     client.set_target(answer["targetId"].as_str().map(Into::into));
     Ok(())
