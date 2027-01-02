@@ -16,7 +16,7 @@ import { SleepNotice, StandbyCover, StandbyData } from "components/standby.slint
 import { Stage, Backdrop } from "components/stage.slint";
 import { AddressPage, AddressData } from "pages/address.slint";
 import { CodePage, CodeData } from "pages/code.slint";
-import { HomePage, HomeData, HomeRow } from "pages/home.slint";
+import { HomePage, HomeData, HomeRow, ZoneName } from "pages/home.slint";
 import { GridPage, GridData, View } from "pages/grid.slint";
 import { SearchPage, SearchData, SearchRow, Found } from "pages/search.slint";
 import { FilmPage, FilmData } from "pages/film.slint";
@@ -46,7 +46,7 @@ export { StandbyData, TextData, QueueData }
 export { SettingsData, ListData, EntryData, WelcomeData, LearnPhase, PhoneData, HostData, HostView, WhoData, Face }
 export { Ui, Screen, Failure, Ask, Message, Sent, Caption, StageState, Transition, KeyboardData, Card, Meta, HomeRow, EpisodeRow, PlayerChoice, Stat, StatLine }
 export { DiscData, ArtistData, ArtistRow, ArtistGroup, PlayingData, Cover, CoverKind, NowData, Song, View, SearchRow, Found }
-export { Theme, Motion, AddressData, CodeData, HomeData, GridData, SearchData, FilmData, SeriesData, PlayerData }
+export { Theme, Motion, AddressData, CodeData, HomeData, ZoneName, GridData, SearchData, FilmData, SeriesData, PlayerData }
 
 // The pages with one block of content keep its width, in the middle of a wider screen.
 component Centred inherits Rectangle {

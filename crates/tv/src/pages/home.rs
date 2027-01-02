@@ -1,9 +1,12 @@
+mod edit;
+mod layout;
+
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use fliks_core::api::{Client, Error, MUSIC, Result, User, VIDEOS};
+use fliks_core::api::{Client, Error, MUSIC, Result, User, VIDEOS, ZoneEntry};
 use fliks_core::focus::{Focus, Key, Vertical};
 use fliks_core::models::{ContinueItem, Entry as ListRow, Kind, Library, List, Media};
 use fliks_core::music::Playlist;
@@ -11,7 +14,7 @@ use fliks_core::{spoiler, watch_queue};
 use fliks_screen::mpv::redact;
 use fliks_system::tvs::{Offer, TvApp};
 use serde::Deserialize;
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use super::player::{Queued, Target};
 use super::title_state::unresume;
@@ -22,6 +25,8 @@ use crate::home_copy::{self, Answers, Reader};
 use crate::images::Spec;
 use crate::shelf::{Follow, Shelf, Shown};
 use crate::{AppWindow, CoverKind, HomeData, HomeRow, Screen};
+use edit::Mode;
+pub use layout::Saving;
 
 /// Where the rows start, under the title on top and once it has left.
 const LOW: f32 = 670.0;
@@ -30,6 +35,8 @@ const HEAD: f32 = 60.0;
 const POSTERS: f32 = 300.0;
 const CAPTION: f32 = 104.0;
 const SPACE: f32 = 70.0;
+/// A zone with nothing in it, while arranging.
+const EMPTY: f32 = 180.0;
 /// Left to the pictures on screen to arrive before the copy is written.
 const PICTURES_IN: Duration = Duration::from_secs(5);
 /// Cards of the first row whose picture goes into the copy.
@@ -115,7 +122,7 @@ impl Row {
 /// Which row this is, from one read to the next: what it holds, and its library or 0.
 type RowKey = (Source, i64);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Source {
     Started,
     Queue,
@@ -186,8 +193,6 @@ pub struct HomePage {
     /// The account in use when the read was asked for.
     turn: u64,
     follow: Follow,
-    /// The last read asked for the queue's row, as the setting said.
-    queue_row: bool,
     /// What the dialog asks to take off its row.
     leaving: Option<Leaving>,
     /// Why a row of this read is missing.
@@ -196,8 +201,12 @@ pub struct HomePage {
     details: HashMap<i64, Media>,
     asked: HashSet<i64>,
     model: Rc<VecModel<HomeRow>>,
-    shelves: Vec<Shelf>,
-    covers: Vec<CoverShelf>,
+    shelves: HashMap<RowKey, (Shelf, CoverShelf)>,
+    mode: Mode,
+    /// The layout while a zone is held, saved when it is dropped.
+    held: Option<Vec<ZoneEntry>>,
+    /// The rows of the model in its order, which never changes: each keeps its element as it moves.
+    slots: Vec<RowKey>,
 }
 
 impl HomePage {
@@ -215,7 +224,6 @@ impl HomePage {
             answers: Arc::default(),
             asking: 0,
             turn: 0,
-            queue_row: false,
             whole: false,
             follow: Follow::default(),
             leaving: None,
@@ -223,8 +231,10 @@ impl HomePage {
             details: HashMap::new(),
             asked: HashSet::new(),
             model: Rc::default(),
-            shelves: Vec::new(),
-            covers: Vec::new(),
+            shelves: HashMap::new(),
+            mode: Mode::Browse,
+            held: None,
+            slots: Vec::new(),
         }
     }
 
@@ -296,7 +306,6 @@ impl HomePage {
         let unnamed = |items: Option<Vec<Item>>| items.map(|items| (String::new(), items));
         // Most accounts have no queue: the rows under it do not wait for it.
         let queue = (Source::Queue, 0);
-        self.queue_row = cx.prefs.settings.queue_on_home;
         let mut parts = vec![
             first((Source::Started, 0), 0, unnamed(head.started)),
             first((Source::Proposed, 0), 6, head.proposed),
@@ -305,8 +314,9 @@ impl HomePage {
         // Read again, a new row does not hide those under it while it is awaited.
         let awaited = |key| (key, kept(key).or_else(|| self.loaded.then(|| empty(key))));
         let mut asks = Vec::new();
-        if self.queue_row {
-            parts.insert(1, (queue, Some(kept(queue).unwrap_or_else(|| empty(queue)))));
+        // Always offered, to be added; read only once on the page.
+        parts.insert(1, (queue, Some(kept(queue).unwrap_or_else(|| empty(queue)))));
+        if layout::visible(&self.layout(cx), &layout::zone(queue)) {
             asks.push((vec![queue], Part::Queue));
         }
         if head.libraries.iter().any(|l| has(l, &[Kind::Album])) {
@@ -336,7 +346,7 @@ impl HomePage {
             return;
         }
         let Some(account) = home_copy::current(&cx.client) else { return };
-        let Some(first) = self.rows.first() else { return };
+        let Some(first) = self.rows.iter().find(|r| !r.items.is_empty()) else { return };
         let top = first.items.first().map(|item| self.media(item));
         let pictures = top.into_iter().flat_map(|m| [m.fanart_url.clone(), m.logo_url.clone()]);
         let pictures: Vec<String> = pictures.chain(first.items.iter().take(SEEN).map(|i| i.media.poster_url.clone())).flatten().collect();
@@ -396,15 +406,30 @@ impl HomePage {
 
     /// Shows what has answered, without moving the focus off its card.
     fn lay(&mut self, cx: &mut Cx) {
-        let rows = self.parts.iter().map_while(Option::clone).filter(|r| !r.items.is_empty()).collect();
-        let rows = with_tv(rows, &cx.tv_tiles(Offer::Channels), &cx.tv_tiles(Offer::Apps));
+        let chosen = self.layout(cx);
+        let rows = if matches!(self.mode, Mode::Edit(_)) {
+            self.arranged(cx)
+        } else {
+            let places = layout::arrange(self.keys.iter().zip(&self.parts).collect(), &chosen, |p| layout::zone(*p.0));
+            // A row is not kept waiting for a hidden one above it.
+            let places = places.into_iter().filter(|p| layout::visible(&chosen, &layout::zone(*p.0)));
+            let rows = places.map_while(|p| p.1.clone()).filter(|r| !r.items.is_empty()).collect();
+            let rows = with_tv(rows, &cx.tv_tiles(Offer::Channels), &cx.tv_tiles(Offer::Apps));
+            let mut rows = layout::arrange(rows, &chosen, |r| layout::zone(r.key));
+            rows.retain(|r| layout::visible(&chosen, &layout::zone(r.key)));
+            rows
+        };
         self.focus = refocus(&self.rows, &self.focus, &rows);
         self.rows = rows;
         self.loaded = !self.rows.is_empty() || self.parts.iter().all(Option::is_some);
         if self.on_top {
             self.focus.set(0, 0);
         }
-        self.on_top |= self.rows.is_empty();
+        // Without a film or an album there is no title on top.
+        self.on_top = self.rows.is_empty() || (self.on_top && self.rows.iter().any(|r| !r.items.is_empty()));
+        if self.rows.is_empty() && self.mode == Mode::Button {
+            self.mode = Mode::Browse;
+        }
         self.settle(cx);
     }
 
@@ -417,7 +442,17 @@ impl HomePage {
     }
 
     fn at(&self) -> (usize, usize) {
-        if self.on_top { (0, 0) } else { (self.focus.row(), self.focus.col()) }
+        if self.on_top { self.top() } else { (self.focus.row(), self.focus.col()) }
+    }
+
+    /// The card whose title is on top: the first of the first row that has cards.
+    fn top(&self) -> (usize, usize) {
+        (self.rows.iter().position(|r| !r.items.is_empty()).unwrap_or(0), 0)
+    }
+
+    /// In the rows, not arranging them.
+    fn browsing(&self) -> bool {
+        self.mode == Mode::Browse
     }
 
     fn media<'a>(&'a self, item: &'a Item) -> &'a Media {
@@ -463,7 +498,7 @@ impl HomePage {
 
     /// The focused card of "Continue watching", which can leave that row.
     fn removable(&self) -> Option<Leaving> {
-        let item = self.item(self.at()).filter(|_| !self.on_top)?;
+        let item = self.item(self.at()).filter(|_| !self.on_top && self.browsing())?;
         if !item.proposals.is_empty() {
             return Some(Leaving::Proposed(item.proposals.clone()));
         }
@@ -478,7 +513,7 @@ impl HomePage {
 
     /// The first button of the title on top: "Play" is not there when nothing plays.
     fn first_button(&self) -> usize {
-        usize::from(!self.item((0, 0)).is_some_and(Self::playable))
+        usize::from(!self.item(self.top()).is_some_and(Self::playable))
     }
 
     fn top_key(&mut self, key: Key, cx: &mut Cx) {
@@ -493,6 +528,7 @@ impl HomePage {
                 self.on_top = false;
                 self.follow.moved(cx, Self::settle);
             }
+            Key::Ok if self.rows.is_empty() && self.hides_something(cx) => self.customize(cx),
             Key::Ok if self.rows.is_empty() => {
                 if self.loaded && empty_home(cx.client.user().as_ref(), cx.client.server().as_deref()).1 {
                     cx.cmds.push(Cmd::Open(Box::new(HostPage::from_settings())));
@@ -542,7 +578,7 @@ impl Page for HomePage {
     }
 
     fn returned(&mut self, changed: bool, cx: &mut Cx) {
-        if changed || self.queue_row != cx.prefs.settings.queue_on_home {
+        if changed {
             self.load(cx);
         }
         let shown = |source| self.rows.iter().find(|r| r.key.0 == source).map_or(&[][..], |r| &r.apps);
@@ -553,7 +589,7 @@ impl Page for HomePage {
     }
 
     fn plays(&self) -> bool {
-        self.item(self.at()).is_some_and(Self::playable)
+        self.browsing() && self.item(self.at()).is_some_and(Self::playable)
     }
 
     fn likely_file(&self, target: Target) -> Option<i64> {
@@ -562,6 +598,11 @@ impl Page for HomePage {
     }
 
     fn menu(&mut self, cx: &mut Cx) -> bool {
+        if !self.browsing() {
+            // While arranging: puts a held zone back, or closes the options.
+            self.key(Key::Menu, cx);
+            return true;
+        }
         // On a card of the queue: the panel, on that title.
         let card = self.item(self.at()).filter(|_| !self.on_top);
         if let Some((item, queued)) = card.and_then(|i| Some((i, i.queued.as_ref()?))) {
@@ -577,7 +618,12 @@ impl Page for HomePage {
         self.leaving.is_some()
     }
 
-    fn chosen(&mut self, _index: usize, cx: &mut Cx) {
+    fn chosen(&mut self, index: usize, cx: &mut Cx) {
+        match self.mode {
+            Mode::Edit(edit::At::Add) => return self.add(index, cx),
+            Mode::Edit(edit::At::Reset) => return self.reset(cx),
+            _ => {}
+        }
         match self.leaving.take() {
             Some(Leaving::Started(id)) => unresume(cx, id, |page: &mut Self, cx| page.load(cx)),
             // Proposed by several people: each proposal goes.
@@ -590,8 +636,11 @@ impl Page for HomePage {
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
-        if self.on_top {
-            return self.top_key(key, cx);
+        match self.mode.clone() {
+            Mode::Button => return self.button_key(key, cx),
+            Mode::Edit(at) => return self.edit_key(key, at, cx),
+            Mode::Browse if self.on_top => return self.top_key(key, cx),
+            Mode::Browse => {}
         }
         match key {
             Key::Ok if self.app().is_some() => {
@@ -602,10 +651,15 @@ impl Page for HomePage {
             Key::Ok => self.open(cx),
             Key::PlayPause => self.play(cx),
             Key::Back => self.go_top(),
-            Key::Up if self.focus.row() == 0 => self.go_top(),
+            Key::Up if self.focus.row() == 0 && self.rows.iter().any(|r| !r.items.is_empty()) => self.go_top(),
+            // A held arrow only brings the row back to its start.
+            Key::Left if self.focus.col() == 0 && cx.running => {}
+            Key::Left if self.focus.col() == 0 => self.edit_row(cx),
             _ => {
                 if self.focus.press(key) {
                     self.follow.moved(cx, Self::settle);
+                } else if key == Key::Down {
+                    self.mode = Mode::Button;
                 }
             }
         }
@@ -616,25 +670,45 @@ impl Page for HomePage {
     }
 
     fn picture(&self, size: (f32, f32)) -> Option<Spec> {
-        let media = &self.item((0, 0)).filter(|_| self.on_top)?.media;
+        let media = &self.item(self.top()).filter(|_| self.at_top())?.media;
         draw::backdrop(media, size).or_else(|| media.cover().filter(|_| media.kind == Kind::Album).map(|url| draw::glow(url)))
     }
 
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
         let data = window.global::<HomeData>();
         data.set_loaded(self.loaded);
-        data.set_empty(self.loaded && self.rows.is_empty());
+        let all_hidden = self.loaded && self.rows.is_empty() && self.hides_something(cx);
+        data.set_empty(self.loaded && self.rows.is_empty() && !all_hidden && self.browsing());
         let (admin, hosted) = empty_home(cx.client.user().as_ref(), cx.client.server().as_deref());
         data.set_admin(admin);
         data.set_hosted(hosted);
         data.set_focused(cx.focused);
-        let row = self.focus.row();
+        let editing = match &self.mode {
+            Mode::Edit(at) => Some(at.clone()),
+            _ => None,
+        };
+        data.set_editing(editing.is_some());
+        if let Some(at) = &editing {
+            self.draw_edit(&data, at, cx);
+        }
+        // The zone whose controls are in focus; without one while arranging, the focus is under the rows.
+        let (zone, hide) = match &editing {
+            Some(edit::At::Zone { key, hide }) => (Some(key.as_str()), *hide),
+            _ => (None, false),
+        };
+        let below = self.mode == Mode::Button || (editing.is_some() && zone.is_none());
+        let row = match zone {
+            Some(zone) => self.anchor(zone).unwrap_or(0),
+            None if below => self.rows.len().saturating_sub(1),
+            None => self.focus.row(),
+        };
         let size = cx.size();
         // What is in "Continue watching" was not seen.
         let hidden = spoiler::hidden(cx.client.user().as_ref(), false);
         let images = &mut cx.images;
 
-        if let Some(item) = self.item((0, 0)) {
+        data.set_titled(self.item(self.top()).is_some());
+        if let Some(item) = self.item(self.top()) {
             let media = self.media(item);
             let mut meta = draw::meta(images, media, hidden.overview, media.watched);
             if let Some(words) = &item.words {
@@ -644,26 +718,37 @@ impl Page for HomePage {
             data.set_playable(Self::playable(item));
             data.set_resume_seconds(item.resume.as_ref().map_or(0, |r| r.seconds as i32));
         }
-        data.set_button(if self.on_top && cx.focused { self.button.max(self.first_button()) as i32 } else { -1 });
+        data.set_button(if self.on_top && cx.focused && self.browsing() { self.button.max(self.first_button()) as i32 } else { -1 });
 
+        let browsing = self.browsing();
         let mut shelves = std::mem::take(&mut self.shelves);
-        shelves.resize_with(self.rows.len(), Shelf::default);
+        shelves.retain(|key, _| self.rows.iter().any(|r| r.key == *key));
         let mut tops = Vec::with_capacity(self.rows.len());
         let mut y = 0.0;
-        self.covers.resize_with(self.rows.len(), CoverShelf::default);
-        for (r, (line, shelf)) in self.rows.iter().zip(&mut shelves).enumerate() {
-            let here = !self.on_top && r == row;
+        for line in &self.rows {
             tops.push(y);
-            y += HEAD + POSTERS + SPACE + if here && !line.squares() { CAPTION } else { 0.0 };
-            let near = near(row, r);
+            y += if line.len() == 0 { EMPTY } else { HEAD + POSTERS + SPACE };
+            if browsing && !self.on_top && tops.len() == row + 1 && !line.squares() {
+                y += CAPTION;
+            }
+        }
+        // Empty zones are short: more of them fit than rows of posters.
+        let near = |r: usize| match editing {
+            Some(_) => (-900.0..1300.0).contains(&(tops[r] - tops.get(row).copied().unwrap_or(0.0))),
+            None => near(row, r),
+        };
+        for (r, line) in self.rows.iter().enumerate() {
+            let (shelf, covers) = shelves.entry(line.key).or_default();
+            let here = !self.on_top && r == row && browsing;
+            let near = near(r);
+            let col = self.focus.col_of(r);
             if line.squares() {
                 let things = line.items.iter().map(|item| Thing::from(&item.media)).chain(line.apps.iter().map(Thing::from));
                 let things = things.map(|thing| Thing { picture: thing.picture.filter(|_| near), ..thing }).collect::<Vec<_>>();
-                let things = things.into_iter();
-                self.covers[r].draw(images, CoverKind::Cover, things, self.focus.col_of(r), here && cx.focused, size.0);
+                covers.draw(images, CoverKind::Cover, things.into_iter(), col, here && cx.focused, size.0);
                 continue;
             }
-            sync(&self.covers[r].covers, Vec::new());
+            sync(&covers.covers, Vec::new());
             let items = line.items.iter().map(|item| {
                 let started = item.resume.as_ref().map(|r| (resume_label(&r.label, hidden.title), r.minutes, r.progress));
                 let queued = item.queued.as_ref().map(|q| (resume_label(&q.label, hidden.title), 0, q.progress));
@@ -671,24 +756,66 @@ impl Page for HomePage {
             });
             let follow = (here && cx.focused).then_some(&self.follow);
             shelf.hides = hidden.overview;
-            shelf.draw(images, items, self.focus.col_of(r), follow, near, size);
-            if let Some(words) = line.items.get(self.focus.col_of(r)).and_then(|item| item.words.as_ref()) {
+            shelf.draw(images, items, col, follow, near, size);
+            if let Some(words) = line.items.get(col).and_then(|item| item.words.as_ref()) {
                 shelf.caption.meta.overview = words.into();
             }
         }
         data.set_high(cx.high());
-        data.set_scroll(if self.on_top { 0.0 } else { LOW + tops.get(row).copied().unwrap_or(0.0) - cx.high() });
-        let rows = self.rows.iter().zip(shelves.iter().zip(&self.covers)).enumerate().map(|(r, (line, (shelf, covers)))| HomeRow {
-            kind: line.kind,
-            name: line.name.as_str().into(),
-            cards: ModelRc::from(shelf.cards.clone()),
-            covers: covers.covers.clone().into(),
-            scroll: if line.squares() { covers.scroll } else { shelf.scroll },
-            y: LOW + tops[r],
-            shown: near(row, r),
-            dim: !self.on_top && r != row,
-            caption: shelf.caption.clone(),
+        // Under the last row; in its place when every zone is hidden.
+        let customize_y = if self.rows.is_empty() { 500.0 } else { LOW + y - 20.0 };
+        data.set_customize_y(customize_y);
+        data.set_customize(cx.focused && (self.mode == Mode::Button || all_hidden));
+        data.set_scroll(if below {
+            (customize_y - 850.0).max(0.0)
+        } else if self.on_top {
+            0.0
+        } else {
+            LOW + tops.get(row).copied().unwrap_or(0.0) - cx.high()
         });
+        let zones: Vec<String> = self.rows.iter().map(|r| layout::zone(r.key)).collect();
+        // One pair of controls per zone, on the focused row or the zone's first.
+        let handle = |r: usize| match zone {
+            Some(zone) if zones[r] == zone => match (r == row, cx.focused) {
+                (false, _) => -1,
+                (true, false) => 0,
+                (true, true) => 1 + i32::from(hide),
+            },
+            _ if r > 0 && zones[r - 1] == zones[r] => -1,
+            _ => 0,
+        };
+        let home_row = |r: usize| {
+            let line = &self.rows[r];
+            let (shelf, covers) = &shelves[&line.key];
+            HomeRow {
+                kind: line.kind,
+                name: line.name.as_str().into(),
+                cards: ModelRc::from(shelf.cards.clone()),
+                covers: covers.covers.clone().into(),
+                scroll: if line.squares() { covers.scroll } else { shelf.scroll },
+                y: LOW + tops[r],
+                shown: near(r),
+                dim: match zone {
+                    Some(zone) => zones[r] != zone,
+                    None => below || (!self.on_top && r != row),
+                },
+                handle: handle(r),
+                held: zone == Some(zones[r].as_str()) && self.held.is_some(),
+                empty: line.len() == 0,
+                caption: shelf.caption.clone(),
+            }
+        };
+        for at in (0..self.slots.len()).rev() {
+            if !self.rows.iter().any(|r| r.key == self.slots[at]) {
+                self.slots.remove(at);
+                if at < self.model.row_count() {
+                    self.model.remove(at);
+                }
+            }
+        }
+        let new: Vec<RowKey> = self.rows.iter().map(|r| r.key).filter(|key| !self.slots.contains(key)).collect();
+        self.slots.extend(new);
+        let rows = self.slots.iter().filter_map(|&key| self.rows.iter().position(|r| r.key == key)).map(home_row);
         sync(&self.model, rows.collect());
         self.shelves = shelves;
         data.set_rows(self.model.clone().into());
@@ -735,7 +862,8 @@ fn refocus(old: &[Rc<Row>], focus: &Focus, new: &[Rc<Row>]) -> Focus {
 fn with_tv(mut rows: Vec<Rc<Row>>, channels: &[TvApp], apps: &[TvApp]) -> Vec<Rc<Row>> {
     for (source, kind, tiles) in [(Source::Apps, 5, apps), (Source::Channels, 8, channels)] {
         if !rows.is_empty() && !tiles.is_empty() {
-            rows.insert(1, Rc::new(Row { apps: tiles.to_vec(), ..Row::new((source, 0), kind, "", Vec::new()) }));
+            let first = rows.iter().position(|r| r.len() > 0).unwrap_or(0);
+            rows.insert(first + 1, Rc::new(Row { apps: tiles.to_vec(), ..Row::new((source, 0), kind, "", Vec::new()) }));
         }
     }
     rows
@@ -957,13 +1085,13 @@ mod tests {
     }
 
     #[test]
-    fn the_queue_is_read_and_shown_only_once_switched_on() {
+    fn the_queue_is_read_only_once_its_zone_is_on_the_page() {
         let mut cx = Cx::test();
         let head = || Head { started: None, proposed: None, recent: None, libraries: Vec::new() };
         let mut page = HomePage::new();
-        assert!(!cx.prefs.settings.queue_on_home, "off unless chosen");
-        assert!(page.set(&mut cx, head()).is_empty());
-        cx.prefs.settings.queue_on_home = true;
+        assert!(page.set(&mut cx, head()).is_empty(), "hidden unless chosen");
+        let account = crate::prefs::account(&cx.client);
+        cx.prefs.settings.home_layouts.insert(account, vec![ZoneEntry { key: "queue".into(), visible: true }]);
         assert!(matches!(page.set(&mut cx, head())[..], [(_, Part::Queue)]));
     }
 
@@ -1091,6 +1219,8 @@ mod tests {
         let account = home_copy::current(&cx.client).unwrap();
         home_copy::write(&cx.home_copy, &account, &answers, &[], || true).unwrap();
 
+        let chosen = ["recently-added", "library-recent:3"].map(|key| ZoneEntry { key: key.into(), visible: true });
+        layout::save(&mut cx, chosen.into());
         let mut page = HomePage::new();
         page.load(&mut cx);
         assert!(page.ready() && page.on_card_copy());

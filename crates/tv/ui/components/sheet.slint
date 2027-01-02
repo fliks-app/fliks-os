@@ -9,7 +9,7 @@ import { KeyName, RemoteKey } from "remote.slint";
 // `plain`: a row of a list that cannot be pressed.
 export enum RowKind { card, item, header, plain }
 export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, name, address, gateway, dns, mode, version, film, show, disc, song, playlist, screen, speaker, collection, heart, history, folder }
-export enum Head { none, connection, nearby, remotes, sound, others, server, device, genre, sort, audio-track, subtitles, updates, help, power, episodes, actions, own-server, disks, folders, hardware, software, watched, queue, home }
+export enum Head { none, connection, nearby, remotes, sound, others, server, device, genre, sort, audio-track, subtitles, updates, help, power, episodes, actions, own-server, disks, folders, hardware, software, watched, queue }
 export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
     unreachable, auto, fixed, going-back, hides-spoilers, set-on, asks-then-sleeps, asks-then-stops,
@@ -23,7 +23,7 @@ export enum Title {
     buttons, every-genre, unwatched, by-added, by-title, by-year, by-artist, by-album, by-plays, by-played,
     movies, shows, albums, artists, songs, playlists,
     all-titles, collections, video-playlists, favourites, history, cast,
-    queue, queue-add,
+    queue, queue-add, add-zone,
     // asking for a title
     library, seasons, first-season, all-seasons,
     // what the page of a show lists
@@ -104,6 +104,7 @@ export global TitleText {
             : title == Title.cast ? @tr("Cast and crew")
             : title == Title.queue ? @tr("Queue")
             : title == Title.queue-add ? @tr("Add to queue")
+            : title == Title.add-zone ? @tr("Add a zone")
             : title == Title.problem ? @tr("Report a problem")
             : title == Title.problem-picture ? @tr("Picture")
             : title == Title.problem-sound ? @tr("Sound")
@@ -452,7 +453,6 @@ export component RowView inherits Rectangle {
             : data.head == Head.episodes ? @tr("Episodes")
             : data.head == Head.watched ? @tr("Mark as watched")
             : data.head == Head.queue ? @tr("Add to queue")
-            : data.head == Head.home ? @tr("Home")
             : "";
     }
     if data.kind != RowKind.header: Rectangle {
