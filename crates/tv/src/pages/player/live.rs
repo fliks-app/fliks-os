@@ -83,6 +83,8 @@ pub struct Live {
     stalled: Option<Instant>,
     /// How far back the server keeps the channel.
     window: Duration,
+    /// When the last pause began, and where live was then in the player's time.
+    anchor: Option<(Instant, f64)>,
     /// Since the last key, while the bar shows.
     shown: Option<Instant>,
     focus: usize,
@@ -106,6 +108,11 @@ fn offered(paused: bool, behind: f64, audio: usize, subtitles: usize, record: Op
     buttons.extend(record.map(|on| if on { LiveControl::Recording } else { LiveControl::Record }));
     buttons.push(LiveControl::Channels);
     buttons
+}
+
+/// Where live is in the player's time: a cache that filled during a pause stops short of it.
+fn live_point(cached: f64, paused: Option<(Duration, f64)>) -> f64 {
+    paused.map_or(cached, |(since, then)| cached.max(then + since.as_secs_f64()))
 }
 
 /// The next channel of the lineup, round and round.
@@ -134,6 +141,7 @@ impl Live {
             paused: None,
             stalled: None,
             window: Duration::ZERO,
+            anchor: None,
             shown: Some(Instant::now()),
             focus: 0,
             panel: None,
@@ -232,7 +240,7 @@ impl Live {
             match update {
                 Update::Opened(tuned) if tuned.channel == self.channel => {
                     session.trouble = None;
-                    self.window = tuned.window;
+                    (self.window, self.anchor) = (tuned.window, None);
                     video.time_shift(true);
                     video.load(&tuned.load);
                 }
@@ -278,6 +286,9 @@ impl Live {
             }
         }
         let paused = video.position().paused;
+        if paused && self.paused.is_none() {
+            self.anchor = video.cached().map(|(_, end)| (Instant::now(), self.live_point(end)));
+        }
         self.paused = paused.then(|| self.paused.unwrap_or_else(Instant::now));
         // No longer than the server keeps the past: a box left paused frees the provider's connection.
         let held = self.paused.is_some_and(|at| at.elapsed() < self.window);
@@ -303,10 +314,24 @@ impl Live {
         None
     }
 
-    /// Seconds the picture is behind the newest data; 0 when live.
-    fn behind(video: &Video) -> f64 {
-        let behind = video.cached().map_or(0.0, |(_, end)| end - video.position().seconds);
+    fn live_point(&self, cached: f64) -> f64 {
+        live_point(cached, self.anchor.map(|(at, then)| (at.elapsed(), then)))
+    }
+
+    /// Seconds the picture is behind live; 0 when live.
+    fn behind(&self, video: &Video) -> f64 {
+        let behind = video.cached().map_or(0.0, |(_, end)| self.live_point(end) - video.position().seconds);
         if behind > LIVE { behind } else { 0.0 }
+    }
+
+    /// To the newest picture: the channel again when the cache stops short of it.
+    fn go_live(&mut self, session: &mut Session, video: &mut Video) {
+        video.set_paused(false);
+        if video.cached().is_some_and(|(_, end)| self.live_point(end) - end > LIVE) {
+            self.tune(self.channel, session, video);
+        } else {
+            Self::seek(video, f64::MAX);
+        }
     }
 
     fn seek(video: &mut Video, by: f64) {
@@ -325,7 +350,7 @@ impl Live {
 
     fn controls(&self, video: &Video) -> Vec<LiveControl> {
         let (audio, subtitles) = (video.tracks("audio").len(), video.tracks("sub").len());
-        offered(video.position().paused, Self::behind(video), audio, subtitles, self.recording())
+        offered(video.position().paused, self.behind(video), audio, subtitles, self.recording())
     }
 
     fn open(&mut self, panel: Panel, video: &Video) {
@@ -363,15 +388,12 @@ impl Live {
         self.panel = None;
     }
 
-    fn press(&mut self, video: &mut Video) {
+    fn press(&mut self, session: &mut Session, video: &mut Video) {
         let Some(button) = self.controls(video).get(self.focus).copied() else { return };
         match button {
             LiveControl::Pause => video.set_paused(true),
             LiveControl::Play => video.set_paused(false),
-            LiveControl::Live => {
-                Self::seek(video, f64::MAX);
-                video.set_paused(false);
-            }
+            LiveControl::Live => self.go_live(session, video),
             LiveControl::Audio => self.open(Panel::Audio, video),
             LiveControl::Subtitles => self.open(Panel::Subtitles, video),
             LiveControl::Channels => self.open(Panel::Channels, video),
@@ -422,7 +444,7 @@ impl Live {
             Key::Right if was_shown => self.focus = (self.focus + 1).min(self.controls(video).len() - 1),
             Key::Left => Self::seek(video, -BACK),
             Key::Right => Self::seek(video, FORWARD),
-            Key::Ok if was_shown => self.press(video),
+            Key::Ok if was_shown => self.press(session, video),
             Key::Ok => {}
             Key::Back if was_shown => {
                 self.shown = None;
@@ -491,7 +513,7 @@ impl Live {
         bar.set_time(on.map(hours).unwrap_or_default().into());
         bar.set_next(next.map_or("", |p| p.title.as_str()).into());
         bar.set_next_time(next.map(|p| clock_at(p.starts_at.0)).unwrap_or_default().into());
-        let behind = Self::behind(video);
+        let behind = self.behind(video);
         let watched = now() - behind as i64;
         let progress = on.map(|p| (watched - p.starts_at.0) as f32 / (p.ends_at.0 - p.starts_at.0).max(1) as f32);
         bar.set_progress(progress.unwrap_or(-1.0));
@@ -533,6 +555,14 @@ mod tests {
     fn zapping_goes_round_the_lineup() {
         assert_eq!([zapped(0, 3, true), zapped(2, 3, true), zapped(0, 3, false)], [1, 0, 2]);
         assert_eq!(zapped(0, 1, false), 0);
+    }
+
+    #[test]
+    fn a_pause_counts_past_the_end_of_a_full_cache() {
+        let paused = Some((Duration::from_secs(180), 100.0));
+        assert_eq!(live_point(130.0, None), 130.0);
+        assert_eq!(live_point(130.0, paused), 280.0, "the cache stopped, live went on");
+        assert_eq!(live_point(300.0, paused), 300.0, "the cache caught up");
     }
 
     #[test]
