@@ -63,6 +63,7 @@ jobs:
     outputs:
       rust: ${{ steps.paths.outputs.rust }}
       os: ${{ steps.paths.outputs.os }}
+      switch: ${{ steps.paths.outputs.switch }}
     steps:
       - id: paths
         env:
@@ -73,8 +74,9 @@ jobs:
           # Whether a file is left once those that cannot matter are taken out.
           left() { if grep -qvE "$1" <<< "$files"; then echo true; else echo false; fi; }
           {
-            echo "rust=$(left '^os/|\.md$')"
+            echo "rust=$(left '^os/|^crates/switch/|\.md$')"
             echo "os=$(left '^(crates|vendor)/|^Cargo\.|\.md$')"
+            echo "switch=$(left '^os/|\.md$')"
           } | tee -a "$GITHUB_OUTPUT"
 
   rust:
@@ -220,9 +222,43 @@ jobs:
       - run: .github/scripts/pointer.test.sh
       - run: .github/scripts/cve-report.test.sh
 
+  switch:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.switch != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -c rustfmt
+      # Not a member of the workspace.
+      - run: cargo fmt --check --manifest-path crates/switch/Cargo.toml
+      # The crates and mpv; build-switch.sh pins mpv and the image.
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/fliks-os/switch/cargo
+            ~/.cache/fliks-os/switch/mpv
+          key: switch-${{ hashFiles('crates/switch/Cargo.lock', 'crates/switch/patches/**', 'scripts/build-switch.sh', 'scripts/switch.Dockerfile') }}
+          restore-keys: switch-
+      - run: echo "NRO=$(scripts/build-switch.sh)" >> "$GITHUB_ENV"
+      - if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/fliks-os/switch/cargo
+            ~/.cache/fliks-os/switch/mpv
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fliks.nro
+          path: ${{ env.NRO }}
+
   ci-ok:
     if: always()
-    needs: [commitlint, release-parser, changes, rust, arm64, mpv-seek, os]
+    needs: [commitlint, release-parser, changes, rust, arm64, mpv-seek, os, switch]
     runs-on: ubuntu-24.04
     steps:
       - env:

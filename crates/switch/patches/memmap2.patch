@@ -1,0 +1,230 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -56,32 +56,32 @@
+ 
+ #![allow(clippy::len_without_is_empty, clippy::missing_safety_doc)]
+ 
+-#[cfg_attr(unix, path = "unix.rs")]
++#[cfg_attr(all(unix, not(target_os = "horizon")), path = "unix.rs")]
+ #[cfg_attr(windows, path = "windows.rs")]
+-#[cfg_attr(not(any(unix, windows)), path = "stub.rs")]
++#[cfg_attr(any(target_os = "horizon", not(any(unix, windows))), path = "stub.rs")]
+ mod os;
+ use crate::os::{file_len, MmapInner};
+ 
+-#[cfg(unix)]
++#[cfg(all(unix, not(target_os = "horizon")))]
+ mod advice;
+-#[cfg(unix)]
++#[cfg(all(unix, not(target_os = "horizon")))]
+ pub use crate::advice::{Advice, UncheckedAdvice};
+ 
+ use std::fmt;
+-#[cfg(not(any(unix, windows)))]
++#[cfg(any(target_os = "horizon", not(any(unix, windows))))]
+ use std::fs::File;
+ use std::io::{Error, ErrorKind};
+ use std::ops::{Deref, DerefMut};
+-#[cfg(unix)]
++#[cfg(all(unix, not(target_os = "horizon")))]
+ use std::os::unix::io::{AsRawFd, RawFd};
+ #[cfg(windows)]
+ use std::os::windows::io::{AsRawHandle, RawHandle};
+ use std::slice;
+ 
+-#[cfg(not(any(unix, windows)))]
++#[cfg(any(target_os = "horizon", not(any(unix, windows))))]
+ pub struct MmapRawDescriptor<'a>(&'a File);
+ 
+-#[cfg(unix)]
++#[cfg(all(unix, not(target_os = "horizon")))]
+ pub struct MmapRawDescriptor(RawFd);
+ 
+ #[cfg(windows)]
+@@ -91,21 +91,21 @@
+     fn as_raw_desc(&self) -> MmapRawDescriptor;
+ }
+ 
+-#[cfg(not(any(unix, windows)))]
++#[cfg(any(target_os = "horizon", not(any(unix, windows))))]
+ impl MmapAsRawDesc for &File {
+     fn as_raw_desc(&self) -> MmapRawDescriptor {
+         MmapRawDescriptor(self)
+     }
+ }
+ 
+-#[cfg(unix)]
++#[cfg(all(unix, not(target_os = "horizon")))]
+ impl MmapAsRawDesc for RawFd {
+     fn as_raw_desc(&self) -> MmapRawDescriptor {
+         MmapRawDescriptor(*self)
+     }
+ }
+ 
+-#[cfg(unix)]
++#[cfg(all(unix, not(target_os = "horizon")))]
+ impl<T> MmapAsRawDesc for &T
+ where
+     T: AsRawFd,
+@@ -989,7 +989,7 @@
+     /// Only supported on Unix.
+     ///
+     /// See [madvise()](https://man7.org/linux/man-pages/man2/madvise.2.html) map page.
+-    #[cfg(unix)]
++    #[cfg(all(unix, not(target_os = "horizon")))]
+     pub fn advise(&self, advice: Advice) -> std::io::Result<()> {
+         // SAFETY: The `Advice` enum only allows safe advice values.
+         unsafe {
+@@ -1008,7 +1008,7 @@
+     /// This function can modify the memory map in ways that do not fit in Rust's safe memory access model.
+     /// Care must be taken not to break the soundness rules of the Rust compiler.
+     /// Refer to the operating system documentation to see what each of the [`UncheckedAdvice`] variant does.
+-    #[cfg(unix)]
++    #[cfg(all(unix, not(target_os = "horizon")))]
+     pub unsafe fn unchecked_advise(&self, advice: UncheckedAdvice) -> std::io::Result<()> {
+         // SAFETY: safety requirements forwarded to caller.
+         unsafe {
+@@ -1024,7 +1024,7 @@
+     /// The offset and length must be in the bounds of the memory map.
+     ///
+     /// See [madvise()](https://man7.org/linux/man-pages/man2/madvise.2.html) map page.
+-    #[cfg(unix)]
++    #[cfg(all(unix, not(target_os = "horizon")))]
+     pub fn advise_range(&self, advice: Advice, offset: usize, len: usize) -> std::io::Result<()> {
+         // SAFETY: The `Advice` enum only allows safe advice values.
+         unsafe { self.inner.advise(advice as libc::c_int, offset, len) }
+@@ -1042,7 +1042,7 @@
+     /// This function can modify the memory map in ways that do not fit in Rust's safe memory access model.
+     /// Care must be taken not to break the soundness rules of the Rust compiler.
+     /// Refer to the operating system documentation to see what each of the [`UncheckedAdvice`] variant does.
+-    #[cfg(unix)]
++    #[cfg(all(unix, not(target_os = "horizon")))]
+     pub unsafe fn unchecked_advise_range(
+         &self,
+         advice: UncheckedAdvice,
+@@ -1056,7 +1056,7 @@
+     /// Lock the whole memory map into RAM. Only supported on Unix.
+     ///
+     /// See [mlock()](https://man7.org/linux/man-pages/man2/mlock.2.html) map page.
+-    #[cfg(unix)]
++    #[cfg(all(unix, not(target_os = "horizon")))]
+     pub fn lock(&self) -> std::io::Result<()> {
+         self.inner.lock()
+     }
+@@ -1064,7 +1064,7 @@
+     /// Unlock the whole memory map. Only supported on Unix.
+     ///
+     /// See [munlock()](https://man7.org/linux/man-pages/man2/munlock.2.html) map page.
+-    #[cfg(unix)]
++    #[cfg(all(unix, not(target_os = "horizon")))]
+     pub fn unlock(&self) -> std::io::Result<()> {
+         self.inner.unlock()
+     }
+@@ -1253,7 +1253,7 @@
+     /// Only supported on Unix.
+     ///
+     /// See [madvise()](https://man7.org/linux/man-pages/man2/madvise.2.html) map page.
+-    #[cfg(unix)]
++    #[cfg(all(unix, not(target_os = "horizon")))]
+     pub fn advise(&self, advice: Advice) -> std::io::Result<()> {
+         // SAFETY: The `Advice` enum only allows safe advice values.
+         unsafe {
+@@ -1272,7 +1272,7 @@
+     /// This function can modify the memory map in ways that do not fit in Rust's safe memory access model.
+     /// Care must be taken not to break the soundness rules of the Rust compiler.
+     /// Refer to the operating system documentation to see what each of the [`UncheckedAdvice`] variant does.
+-    #[cfg(unix)]
++    #[cfg(all(unix, not(target_os = "horizon")))]
+     pub unsafe fn unchecked_advise(&self, advice: UncheckedAdvice) -> std::io::Result<()> {
+         // SAFETY: safety requirements forwarded to caller.
+         unsafe {
+@@ -1288,7 +1288,7 @@
+     /// Only supported on Unix.
+     ///
+     /// See [madvise()](https://man7.org/linux/man-pages/man2/madvise.2.html) map page.
+-    #[cfg(unix)]
++    #[cfg(all(unix, not(target_os = "horizon")))]
+     pub fn advise_range(&self, advice: Advice, offset: usize, len: usize) -> std::io::Result<()> {
+         // SAFETY: The `Advice` enum only allows safe advice values.
+         unsafe { self.inner.advise(advice as libc::c_int, offset, len) }
+@@ -1306,7 +1306,7 @@
+     /// This function can modify the memory map in ways that do not fit in Rust's safe memory access model.
+     /// Care must be taken not to break the soundness rules of the Rust compiler.
+     /// Refer to the operating system documentation to see what each of the [`UncheckedAdvice`] variant does.
+-    #[cfg(unix)]
++    #[cfg(all(unix, not(target_os = "horizon")))]
+     pub unsafe fn unchecked_advise_range(
+         &self,
+         advice: UncheckedAdvice,
+@@ -1320,7 +1320,7 @@
+     /// Lock the whole memory map into RAM. Only supported on Unix.
+     ///
+     /// See [mlock()](https://man7.org/linux/man-pages/man2/mlock.2.html) map page.
+-    #[cfg(unix)]
++    #[cfg(all(unix, not(target_os = "horizon")))]
+     pub fn lock(&self) -> std::io::Result<()> {
+         self.inner.lock()
+     }
+@@ -1328,7 +1328,7 @@
+     /// Unlock the whole memory map. Only supported on Unix.
+     ///
+     /// See [munlock()](https://man7.org/linux/man-pages/man2/munlock.2.html) map page.
+-    #[cfg(unix)]
++    #[cfg(all(unix, not(target_os = "horizon")))]
+     pub fn unlock(&self) -> std::io::Result<()> {
+         self.inner.unlock()
+     }
+@@ -1594,7 +1594,7 @@
+     /// Only supported on Unix.
+     ///
+     /// See [madvise()](https://man7.org/linux/man-pages/man2/madvise.2.html) map page.
+-    #[cfg(unix)]
++    #[cfg(all(unix, not(target_os = "horizon")))]
+     pub fn advise(&self, advice: Advice) -> std::io::Result<()> {
+         // SAFETY: The `Advice` enum only allows safe advice values.
+         unsafe {
+@@ -1608,7 +1608,7 @@
+     /// Used with the [unchecked flags][UncheckedAdvice]. Only supported on Unix.
+     ///
+     /// See [madvise()](https://man7.org/linux/man-pages/man2/madvise.2.html) map page.
+-    #[cfg(unix)]
++    #[cfg(all(unix, not(target_os = "horizon")))]
+     pub unsafe fn unchecked_advise(&self, advice: UncheckedAdvice) -> std::io::Result<()> {
+         // SAFETY: Safety requirements pushed to caller.
+         unsafe {
+@@ -1624,7 +1624,7 @@
+     /// The offset and length must be in the bounds of the memory map.
+     ///
+     /// See [madvise()](https://man7.org/linux/man-pages/man2/madvise.2.html) map page.
+-    #[cfg(unix)]
++    #[cfg(all(unix, not(target_os = "horizon")))]
+     pub fn advise_range(&self, advice: Advice, offset: usize, len: usize) -> std::io::Result<()> {
+         // SAFETY: The `Advice` enum only allows safe advice values.
+         unsafe { self.inner.advise(advice as libc::c_int, offset, len) }
+@@ -1637,7 +1637,7 @@
+     /// The offset and length must be in the bounds of the memory map.
+     ///
+     /// See [madvise()](https://man7.org/linux/man-pages/man2/madvise.2.html) map page.
+-    #[cfg(unix)]
++    #[cfg(all(unix, not(target_os = "horizon")))]
+     pub unsafe fn unchecked_advise_range(
+         &self,
+         advice: UncheckedAdvice,
+@@ -1651,7 +1651,7 @@
+     /// Lock the whole memory map into RAM. Only supported on Unix.
+     ///
+     /// See [mlock()](https://man7.org/linux/man-pages/man2/mlock.2.html) map page.
+-    #[cfg(unix)]
++    #[cfg(all(unix, not(target_os = "horizon")))]
+     pub fn lock(&self) -> std::io::Result<()> {
+         self.inner.lock()
+     }
+@@ -1659,7 +1659,7 @@
+     /// Unlock the whole memory map. Only supported on Unix.
+     ///
+     /// See [munlock()](https://man7.org/linux/man-pages/man2/munlock.2.html) map page.
+-    #[cfg(unix)]
++    #[cfg(all(unix, not(target_os = "horizon")))]
+     pub fn unlock(&self) -> std::io::Result<()> {
+         self.inner.unlock()
+     }

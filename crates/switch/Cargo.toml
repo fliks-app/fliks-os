@@ -1,0 +1,35 @@
+# The Switch app: out of the root workspace, so its patched crates never reach the box.
+[package]
+name = "fliks-switch"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "fliks"
+path = "src/main.rs"
+
+[features]
+ryujinx = [] # workarounds for the emulator, never on a console
+
+[dependencies]
+libc = "=0.2.192" # the version of std's, patched in patches/
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-femtovg"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+
+[build-dependencies]
+cc = "1"
+slint-build = "=1.19.1"
+
+[workspace]
+
+[profile.release]
+opt-level = 2
+panic = "abort"
+strip = "debuginfo"
+
+[patch.crates-io]
+i-slint-core = { path = "../../vendor/slint-core" }
+i-slint-renderer-femtovg = { path = "../../vendor/slint-femtovg" }

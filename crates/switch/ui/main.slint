@@ -1,0 +1,17 @@
+import "../../tv/ui/fonts/Figtree.ttf";
+
+export component Main inherits Window {
+    preferred-width: 1920px;
+    preferred-height: 1080px;
+    background: transparent;
+    default-font-family: "Figtree";
+    in property <string> https: "HTTPS: …";
+    in property <string> status;
+    in property <bool> playing;
+
+    // The film is drawn under the interface.
+    Rectangle { background: playing ? transparent : #0b0d12; }
+    Text { x: 96px; y: 60px; text: "Fliks"; font-size: 56px; font-weight: 700; color: white; }
+    Text { x: 96px; y: 140px; width: 1728px; text: root.status; font-size: 32px; color: #ffffffb0; wrap: word-wrap; }
+    Text { x: 96px; y: 260px; width: 1728px; text: root.https; font-size: 32px; color: #ffffffb0; wrap: word-wrap; }
+}
