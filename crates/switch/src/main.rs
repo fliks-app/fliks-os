@@ -1,19 +1,12 @@
+mod console;
 mod egl;
+mod measure;
 mod player;
 
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 slint::include_modules!();
-
-unsafe extern "C" {
-    fn fx_init();
-    fn fx_keys() -> u64;
-    fn fx_docked() -> i32;
-    fn appletMainLoop() -> bool;
-}
-
-const PLUS: u64 = 1 << 10;
 
 fn main() {
     if let Err(e) = run() {
@@ -22,13 +15,14 @@ fn main() {
     }
 }
 
-/// A first request and a second one on the same connection, from `/switch/https.txt`.
+/// An API request and a second one on the same connection, to `/switch/https.txt`.
 fn https() -> String {
     let url = std::fs::read_to_string("/switch/https.txt").unwrap_or("https://example.com".into());
-    let agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).build().new_agent();
+    let agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).build().new_agent();
     let get = || {
         let started = Instant::now();
-        match agent.get(url.trim()).call().and_then(|mut r| Ok((r.status(), r.body_mut().read_to_vec()?.len()))) {
+        let sent = agent.get(url.trim()).header("Accept", "application/json").call();
+        match sent.and_then(|mut r| Ok((r.status(), r.body_mut().read_to_vec()?.len()))) {
             Ok((status, bytes)) => format!("{status}, {bytes} bytes, {} ms", started.elapsed().as_millis()),
             Err(e) => e.to_string(),
         }
@@ -37,8 +31,7 @@ fn https() -> String {
 }
 
 fn run() -> Result<(), String> {
-    // SAFETY: once, before the keys are read.
-    unsafe { fx_init() };
+    console::init();
     // ring has no post-quantum key exchange, and aws-lc does not build here.
     #[allow(deprecated)]
     rustls::crypto::ring::default_provider().install_default().map_err(|_| "TLS provider already set")?;
@@ -46,32 +39,59 @@ fn run() -> Result<(), String> {
     let ui = Main::new().map_err(|e| e.to_string())?;
     ui.show().map_err(|e| e.to_string())?;
 
+    let mut measures = measure::Measures::new();
+    measures.line(None, "start");
     let (send, answer) = mpsc::channel();
-    std::thread::spawn(move || send.send(https()));
-    let player = player::start(&ui)?;
+    let request = std::thread::spawn(move || send.send(https()));
+    let mut player = player::start(&ui)?;
+    if let Some(player) = &mut player {
+        let event = player.next_film(&ui);
+        measures.line(Some(player), &event);
+    }
 
     let (mut frames, mut since) = (0, Instant::now());
-    // SAFETY: libnx's main loop and pad, on the main thread.
-    while unsafe { appletMainLoop() && fx_keys() & PLUS == 0 } {
+    let why = loop {
+        if !console::running() {
+            break "closed";
+        }
+        if console::plus_pressed() {
+            break "quit";
+        }
+        for message in console::events() {
+            if let Some(player) = &mut player {
+                player.suspend(!console::in_focus());
+            }
+            measures.line(player.as_ref(), message);
+        }
         slint::platform::update_timers_and_animations();
         if let Ok(text) = answer.try_recv() {
             eprintln!("{text}");
+            measures.line(player.as_ref(), &text);
             ui.set_https(text.into());
         }
-        if let Some(player) = &player {
-            player.tick();
+        if let Some(player) = &mut player {
+            for event in player.tick(&ui) {
+                measures.line(Some(player), &event);
+            }
         }
         adapter.renderer.render().map_err(|e| e.to_string())?;
         frames += 1;
         if since.elapsed() >= Duration::from_secs(1) {
-            // SAFETY: a plain query.
-            let mode = if unsafe { fx_docked() } == 0 { "handheld" } else { "docked" };
-            let film = player.as_ref().map(player::Player::status).unwrap_or_default();
-            let status = format!("{frames} fps, {mode} {film}");
-            let _ = std::fs::write("/switch/ok.txt", format!("{status}\n{}\n", ui.get_https()));
-            ui.set_status(status.into());
+            measures.fps = frames;
+            measures.line(player.as_ref(), "");
+            let film = player.as_ref().and_then(|p| p.get("time-pos")).unwrap_or_default();
+            ui.set_status(format!("{frames} fps, {}, {} {film}", console::mode(), console::applet()).into());
             (frames, since) = (0, Instant::now());
         }
-    }
+    };
+
+    measures.line(player.as_ref(), why);
+    // mpv and its threads go first, then the window; homebrew menu reuses the process.
+    drop(player);
+    let _ = request.join();
+    drop(ui);
+    egl::terminate();
+    measures.line(None, "clean exit");
+    console::exit();
     Ok(())
 }

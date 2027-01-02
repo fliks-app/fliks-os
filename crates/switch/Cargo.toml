@@ -26,7 +26,7 @@ slint-build = "=1.19.1"
 [workspace]
 
 [profile.release]
-opt-level = 2
+lto = "thin"
 panic = "abort"
 strip = "debuginfo"
 

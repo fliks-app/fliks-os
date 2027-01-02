@@ -22,6 +22,8 @@ patched getrandom 0.2.17 ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e
 patched libc 0.2.192 8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308
 patched memmap2 0.9.12 6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157
 patched ring 0.17.14 a4689e6c2294d81e88dc6261c768b63bc4fcdb852be6d1352498b114f61383b7
+# Ryujinx 1.3.3 crashes on the vector fcvtpu that opt-level 3 makes of femtovg; a console has it.
+case "$*" in *ryujinx*) export CARGO_PROFILE_RELEASE_OPT_LEVEL=2 ;; esac
 cargo build --release --locked -Zjson-target-spec -Zbuild-std=std,panic_abort --target aarch64-nintendo-switch-libnx.json "$@"
 nacptool --create Fliks Fliks "$(cargo pkgid | sed 's/.*[#@]//')" "$CARGO_TARGET_DIR/fliks.nacp"
 elf2nro "$CARGO_TARGET_DIR/aarch64-nintendo-switch-libnx/release/fliks.elf" "$CARGO_TARGET_DIR/fliks.nro" \

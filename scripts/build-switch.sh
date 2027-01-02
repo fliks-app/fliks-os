@@ -22,6 +22,12 @@ if [ -z "${SWITCH_MPV_DIR:-}" ]; then
         rm -rf "$src"
     fi
 fi
+# Cargo does not relink when a C library changes under it: a new image or mpv starts the target over.
+stamp="$image $(cat "$SWITCH_MPV_DIR"/lib/*.a | sha256sum)"
+if [ "$(cat "$target/.libs" 2> /dev/null)" != "$stamp" ]; then
+    rm -rf "${target:?}"/*
+    echo "$stamp" > "$target/.libs"
+fi
 docker run --rm --user "$(id -u):$(id -g)" \
     -v "$repo:/src:ro" -v "$cache/cargo:/cargo" -v "$target:/target" -w /src/crates/switch \
     -v "$(realpath "$SWITCH_MPV_DIR"):/mpv:ro" -e SWITCH_MPV_DIR=/mpv \
