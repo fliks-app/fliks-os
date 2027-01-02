@@ -109,8 +109,9 @@ pub struct Joined {
     ended: Option<u64>,
     /// Wakes the driver at a scheduled start.
     start: Timer,
-    /// Asks for the join again.
+    /// Asks for the join again, later after each join that `failed`.
     retry: Timer,
+    failed: u32,
 }
 
 impl Drop for Joined {
@@ -156,6 +157,11 @@ impl Panel {
 
 fn target(item: &Item) -> Target {
     Target { media: item.media_id, episode: item.episode_id }
+}
+
+/// Longer after each failure, up to half a minute.
+fn retry_in(failed: u32) -> Duration {
+    RETRY * (1 << failed.saturating_sub(1).min(4))
 }
 
 /// Forgets what the player was given once the party is past it: the title to close when nothing runs.
@@ -312,6 +318,7 @@ impl App {
             ended: None,
             start: Timer::default(),
             retry: Timer::default(),
+            failed: 0,
         });
         self.party_clock();
     }
@@ -350,6 +357,7 @@ impl App {
         match answer {
             Ok(party) => {
                 joined.retry.stop();
+                joined.failed = 0;
                 let first = !std::mem::replace(&mut joined.joined, true);
                 let party = serde_json::from_value::<Party>(party).ok().filter(|p| p.id == joined.room.party.id);
                 if !party.is_some_and(|p| joined.room.snapshot(p)) {
@@ -367,9 +375,12 @@ impl App {
                 self.returned();
             }
             Err(e) => {
-                joined.retry.start(TimerMode::SingleShot, RETRY, move || with(|a| a.party_enter(join)));
-                // A stream the server does not know yet is no news to the viewer.
-                if e.key != "party.error_no_connection" {
+                // A stream the server does not know yet soon is, and is no news to the viewer.
+                let news = e.key != "party.error_no_connection";
+                joined.failed += u32::from(news);
+                let failed = joined.failed;
+                joined.retry.start(TimerMode::SingleShot, retry_in(failed), move || with(|a| a.party_enter(join)));
+                if news && failed == 1 {
                     self.party_notice(Word::Failed, "");
                 }
             }
@@ -543,12 +554,18 @@ impl App {
     }
 
     fn party_load(&mut self, item: Item, live: Live) {
+        // A karaoke stage opened on other music would filter the party's track.
+        if item.track() && !self.party_has_music() {
+            while self.on_stage() {
+                self.back();
+            }
+            // Before the track is there to be held or keyed by what is left of it.
+            self.karaoke_sync();
+        }
         let Some(joined) = &mut self.cx.party.joined else { return };
         joined.driver.reset();
         joined.ended = None;
         joined.showing = None;
-        // A catch-up speed does not carry over to the next title.
-        self.video.set_speed(1.0);
         let (join, at) = (joined.join, drive::position(&live, joined.clock.server_ms()));
         if item.track() {
             joined.loading = true;
@@ -561,6 +578,8 @@ impl App {
             return ask(work, move |a, (item, song)| a.party_song(join, item, song, at));
         }
         joined.showing = Some(item.clone());
+        // A catch-up speed does not carry over to the next title.
+        self.video.set_speed(1.0);
         let load = Load {
             media: item.media_id,
             episode: item.episode_id,
@@ -587,7 +606,7 @@ impl App {
             if a.party(join).is_none() {
                 return;
             }
-            a.start_music(queue, Start { at, paused: true }, None);
+            a.start_music(queue, Start { at: Some(at), paused: true }, None);
             if let Some(joined) = a.party(join) {
                 (joined.showing, joined.loading) = (Some(item), false);
             }
@@ -619,7 +638,6 @@ impl App {
             session.party = false;
         }
         if let Some(item) = joined.showing.take() {
-            self.video.set_speed(1.0);
             // Only what is still the party's.
             let held = if item.track() {
                 self.cx.music.as_ref().is_some_and(|m| Some(m.music.song().item) == item.item_id)
@@ -761,8 +779,10 @@ impl App {
             music::Do::Next => self.party_intent("next", None, None),
             music::Do::Previous => self.party_intent("previous", None, None),
             music::Do::Stop => return false,
-            // One song at a time: the party has the order.
-            music::Do::Go(_) | music::Do::Shuffle | music::Do::Repeat => {}
+            // One song at a time: the party has the order, and no pause of its own.
+            music::Do::Go(_) | music::Do::Shuffle | music::Do::Repeat | music::Do::Sleep => {}
+            // An episode's and a book's only.
+            music::Do::Jump(_) | music::Do::Speed => {}
         }
         true
     }
@@ -869,6 +889,12 @@ fn sync_images(model: &VecModel<Image>, now: Vec<Image>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_join_that_keeps_failing_is_asked_less_often() {
+        let secs: Vec<u64> = [0, 1, 2, 3, 5, 99].map(|failed| retry_in(failed).as_secs()).into();
+        assert_eq!(secs, [2, 2, 4, 8, 32, 32]);
+    }
 
     #[test]
     fn a_programme_over_gives_back_the_title_that_ended() {
