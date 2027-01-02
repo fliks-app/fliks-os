@@ -2387,3 +2387,240 @@ msgstr "Tonalité {}"
 
 msgid "Other key: original mix"
 msgstr "Autre tonalité : mix original"
+
+msgid "5 min"
+msgstr "5 min"
+
+msgid "Accept"
+msgstr "Accepter"
+
+msgid "Add people"
+msgstr "Ajouter des participants"
+
+msgid "Add to “{}”"
+msgstr "Ajouter à « {} »"
+
+msgid "Already in the programme"
+msgstr "Déjà dans le programme"
+
+msgid "Away"
+msgstr "Absent"
+
+msgid "Buffering"
+msgstr "Mise en mémoire"
+
+msgid "Cancel for everyone?"
+msgstr "Annuler pour tout le monde ?"
+
+msgid "Cancel the party"
+msgstr "Annuler la séance"
+
+msgid "Chat"
+msgstr "Chat"
+
+msgid "Create"
+msgstr "Créer"
+
+msgid "End for everyone?"
+msgstr "Terminer pour tout le monde ?"
+
+msgid "End of the programme"
+msgstr "Fin du programme"
+
+msgid "End the party"
+msgstr "Terminer la séance"
+
+msgid "Everyone controls playback"
+msgstr "Tous contrôlent la lecture"
+
+msgid "Host"
+msgstr "Hôte"
+
+msgid "Invited"
+msgstr "Invité"
+
+msgid "I’m ready"
+msgstr "Je suis prêt"
+
+msgid "Join"
+msgstr "Rejoindre"
+
+msgid "Leave"
+msgstr "Quitter"
+
+msgid "Live"
+msgstr "En cours"
+
+msgid "Make host"
+msgstr "Transférer l'hôte"
+
+msgid "Message"
+msgstr "Message"
+
+msgid "Move up"
+msgstr "Monter"
+
+msgid "Name"
+msgstr "Nom"
+
+msgid "New party"
+msgstr "Nouvelle séance"
+
+msgid "Next title"
+msgstr "Titre suivant"
+
+msgid "No access for: {}"
+msgstr "Pas d'accès pour : {}"
+
+msgid "No access to this title"
+msgstr "Vous n'avez pas accès à ce titre"
+
+msgid "No title chosen yet"
+msgstr "Aucun titre choisi"
+
+msgid "No watch party yet"
+msgstr "Aucune séance"
+
+msgid "Nobody to invite"
+msgstr "Aucune personne à inviter"
+
+msgid "Not ready"
+msgstr "Pas prêt"
+
+msgid "Not so fast"
+msgstr "Doucement"
+
+msgid "Now"
+msgstr "Maintenant"
+
+msgid "Now: {}"
+msgstr "En cours : {}"
+
+msgid "Only the host controls playback"
+msgstr "Seul l'hôte contrôle la lecture"
+
+msgid "Pause?"
+msgstr "Pause ?"
+
+msgid "Play now"
+msgstr "Lire maintenant"
+
+msgid "Previous title"
+msgstr "Titre précédent"
+
+msgid "Programme"
+msgstr "Programme"
+
+msgid "Public party"
+msgstr "Séance publique"
+
+msgid "Quit for good"
+msgstr "Quitter définitivement"
+
+msgid "Quit for good?"
+msgstr "Quitter définitivement ?"
+
+msgid "Reactions"
+msgstr "Réactions"
+
+msgid "Remove from the party"
+msgstr "Exclure"
+
+msgid "Resync"
+msgstr "Resynchroniser"
+
+msgid "Schedule"
+msgstr "Programmer"
+
+msgid "Start"
+msgstr "Lancer"
+
+msgid "Suggest to “{}”"
+msgstr "Proposer à « {} »"
+
+msgid "Suggestions"
+msgstr "Propositions"
+
+msgid "Take turns"
+msgstr "Chacun son tour"
+
+msgid "That did not work"
+msgstr "L'action a échoué"
+
+msgid "The party expired"
+msgstr "La séance a expiré"
+
+msgid "The party is over"
+msgstr "La séance est terminée"
+
+msgid "The programme is full"
+msgstr "Le programme est plein"
+
+msgid "The suggestions are tied"
+msgstr "Égalité entre les propositions"
+
+msgid "Title chosen later"
+msgstr "Titre à choisir plus tard"
+
+msgid "Unavailable title"
+msgstr "Titre indisponible"
+
+msgid "Vote against"
+msgstr "Voter contre"
+
+msgid "Vote for"
+msgstr "Voter pour"
+
+msgid "Wait for me"
+msgstr "Attendez-moi"
+
+msgid "Waiting"
+msgstr "En attente"
+
+msgid "Waiting for the host"
+msgstr "En attente de l'hôte"
+
+msgid "Watch parties"
+msgstr "Séances"
+
+msgid "Watch party"
+msgstr "Séance"
+
+msgid "Watch together"
+msgstr "Regarder à plusieurs"
+
+msgid "When"
+msgstr "Quand"
+
+msgid "Write"
+msgstr "Écrire"
+
+msgid "You were removed from the party"
+msgstr "Vous avez été exclu de la séance"
+
+msgid "in {} days"
+msgstr "dans {} jours"
+
+msgid "{} connected"
+msgstr "{} connectés"
+
+msgid "{} is now the host"
+msgstr "{} est maintenant l'hôte"
+
+msgid "{} joined"
+msgstr "{} a rejoint la séance"
+
+msgid "{} left"
+msgstr "{} est parti"
+
+msgid "{} moved the playback"
+msgstr "{} a déplacé la lecture"
+
+msgid "{} paused"
+msgstr "{} a mis en pause"
+
+msgid "{} removed someone"
+msgstr "{} a exclu un membre"
+
+msgid "{} resumed"
+msgstr "{} a relancé la lecture"

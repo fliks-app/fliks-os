@@ -71,6 +71,10 @@ impl FilmPage {
             Some(TitleButton::Restart) => cx.cmds.push(Cmd::Restart(Target { media: id, episode: None })),
             Some(TitleButton::Queue) => title_state::enqueue(self, cx, Add::Media(id)),
             Some(TitleButton::Cast) => self.state.cast.open(cx),
+            Some(TitleButton::Party) => {
+                let name = self.state.media.title.clone();
+                title_state::watch_together(self, cx, None, name);
+            }
             Some(TitleButton::Unresume) => title_state::ask_unresume(self, cx, false),
             Some(TitleButton::Like) => title_state::like(self, cx),
             Some(TitleButton::Report) => {
@@ -226,6 +230,7 @@ impl Page for FilmPage {
         data.set_report_button(self.state.buttons.at(TitleButton::Report));
         data.set_unresume_button(self.state.buttons.at(TitleButton::Unresume));
         data.set_queue_button(self.state.buttons.at(TitleButton::Queue));
+        data.set_party_button(self.state.buttons.at(TitleButton::Party));
         data.set_directors(self.credits.directors.clone());
         data.set_liked(self.state.liked == Some(true));
         data.set_watched(self.watched == Some(true));

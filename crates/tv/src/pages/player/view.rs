@@ -134,6 +134,7 @@ impl Session {
                     More::Versions => PlayerChoice { kind: 5, ..PlayerChoice::default() },
                     More::Report => PlayerChoice { kind: 18, ..PlayerChoice::default() },
                     More::Stats => PlayerChoice { kind: 21, current: self.stats.is_some(), ..PlayerChoice::default() },
+                    More::Party => PlayerChoice { kind: 23, ..PlayerChoice::default() },
                 })
                 .collect(),
             Menu::Speed => SPEEDS

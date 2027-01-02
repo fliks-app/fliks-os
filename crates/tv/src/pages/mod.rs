@@ -23,6 +23,7 @@ mod karaoke;
 mod learn;
 mod list;
 mod network;
+pub mod party;
 mod phone;
 pub mod player;
 mod playing;
@@ -107,6 +108,8 @@ pub enum Section {
     Playing,
     /// The queue's button, while something is queued: it opens its panel.
     Queue,
+    /// The watch parties, where the server has them.
+    Parties,
     Search,
     Settings,
     Account,
@@ -160,6 +163,7 @@ pub enum Cmd {
     /// An episode or a book, from this second, else from where it stopped.
     Read(Song, Option<f64>),
     Karaoke(app::karaoke::Change),
+    Party(crate::app::party::Ask),
     /// `Play`, from the start rather than where it was left.
     Restart(player::Target),
     Unavailable,
@@ -366,6 +370,8 @@ pub struct Cx {
     pub sound: audio::Sound,
     /// Started by the first phone page.
     pub phone: Option<phone::Worker>,
+    /// The watch party this box is in; a page changes it with `Cmd::Party`.
+    pub party: crate::app::party::State,
 }
 
 impl Cx {
@@ -831,6 +837,7 @@ impl Cx {
             heard: Vec::new(),
             sound: Default::default(),
             phone: None,
+            party: Default::default(),
         }
     }
 }

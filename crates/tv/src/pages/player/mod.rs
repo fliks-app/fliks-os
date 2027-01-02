@@ -19,6 +19,7 @@ use fliks_core::api::Client;
 use fliks_core::focus::Key;
 use fliks_core::memory::{self, Memory, Picks};
 use fliks_core::models::Media;
+use fliks_core::party::drive::Wish;
 use fliks_core::playback::{Info, Marker, NextEpisode, Notice, Playback, PlaybackError, Player, Position, Quality, Request, Status};
 use fliks_core::profile::DeviceCaps;
 use fliks_core::remote::{self, Asked, Load};
@@ -54,6 +55,10 @@ pub enum Leave {
     /// Another file of the same title.
     Version(i64),
     SignIn,
+    /// Asked of the watch party, whose answer moves the player; none: the title ended.
+    Party(Option<Wish>),
+    /// The party's panel over the film.
+    PartyPanel,
     /// Steps of the sound delay, which the app keeps by output.
     SoundDelay(i32),
     /// The quality to keep for what plays after.
@@ -80,6 +85,7 @@ enum More {
     Versions,
     Report,
     Stats,
+    Party,
 }
 
 /// A list stops at this many items in a row without a file.
@@ -204,6 +210,8 @@ pub struct Session {
     /// The film was playing when the reasons were opened.
     resumes: bool,
     freeze: Freeze,
+    /// A watch party holds the transport: what is asked goes to it.
+    pub party: bool,
 }
 
 impl Session {
@@ -265,6 +273,7 @@ impl Session {
             reportable: false,
             resumes: false,
             freeze: Freeze::default(),
+            party: false,
         }
     }
 
@@ -272,6 +281,7 @@ impl Session {
     pub fn continues(&mut self, old: &Session) {
         (self.speed, self.zoom, self.watching, self.stats) = (old.speed, old.zoom, old.watching, old.stats);
         self.gone = old.gone.clone();
+        self.party = old.party;
         self.played = old.picture_since.map(|_| old.target).or(old.played);
         let again = old.target == self.target;
         let listed = old.queue.as_ref().is_some_and(|q| q.items.iter().any(|i| i.target == self.target));
@@ -437,6 +447,10 @@ impl Session {
     }
 
     fn next(&self) -> Option<Target> {
+        // The party's programme says what follows.
+        if self.party {
+            return None;
+        }
         self.upnext().map(|q| q.target)
     }
 
@@ -598,6 +612,10 @@ impl Session {
                 Notice::Superseded => self.failed(Trouble::Superseded),
             }
         }
+        if ended && self.party {
+            video.halt();
+            return Some(Leave::Party(None));
+        }
         if ended {
             let next = self.next().filter(|_| !self.controls.countdown.cancelled() && self.follows());
             return match next {
@@ -648,14 +666,16 @@ impl Session {
         let markers = self.playback.as_ref().map(|p| p.info().markers).unwrap_or_default();
         // A place only asked for is not reached: no marker acts on it.
         let reached = (!video.seeking()).then_some(cx.position);
-        if self.habits.skip_intro && reached.is_some() && cx.skip && !self.skipped_intro && !self.controls.skip_dismissed() {
+        let skips = !self.party;
+        if skips && self.habits.skip_intro && reached.is_some() && cx.skip && !self.skipped_intro && !self.controls.skip_dismissed() {
             self.skipped_intro = true;
             if let Some(intro) = markers.intro {
                 self.seek_exact(video, intro.end_seconds);
             }
         }
         let outro = markers.outro;
-        if self.habits.skip_credits
+        if skips
+            && self.habits.skip_credits
             && !self.skipped_credits
             && let Some(outro) = within(outro, reached)
         {
@@ -679,6 +699,9 @@ impl Session {
             return Some(self.chain(next));
         }
         if let Some(Action::Seek(to)) = self.controls.tick(now, self.position.paused) {
+            if self.party {
+                return Some(Leave::Party(Some(Wish::Seek(to))));
+            }
             self.seek(video, to);
         }
         None
@@ -687,6 +710,11 @@ impl Session {
     fn seek(&mut self, video: &mut dyn Player, to: f64) {
         video.seek(to);
         self.sought(to);
+    }
+
+    /// Where the party says to be.
+    pub fn go_to(&mut self, video: &mut dyn Player, to: f64) {
+        self.seek_exact(video, to);
     }
 
     fn seek_exact(&mut self, video: &mut dyn Player, to: f64) {
@@ -788,7 +816,10 @@ impl Session {
         }
         if !video.has_picture() {
             let loaded = self.playback.as_ref().is_some_and(|p| p.info().file_id > 0);
-            if loaded && let Some(to) = unseen_jump(key, self.position.seconds, self.context().duration) {
+            if loaded
+                && !self.party
+                && let Some(to) = unseen_jump(key, self.position.seconds, self.context().duration)
+            {
                 self.sought(to);
             }
             return (key == Key::Back).then_some(Leave::Close);
@@ -798,12 +829,17 @@ impl Session {
         let cx = Context { settings: self.has_settings(), ..self.context() };
         match self.controls.key(key, Instant::now(), cx, rows.len())? {
             Action::Close => return Some(Leave::Close),
+            Action::Toggle if self.party => return Some(Leave::Party(Some(Wish::Toggle))),
             Action::Toggle => {
                 self.set_paused(video, !self.position.paused);
             }
+            Action::Seek(to) if self.party => return Some(Leave::Party(Some(Wish::Seek(to)))),
             Action::Seek(to) => self.seek(video, to),
             Action::SkipIntro => {
                 if let Some(intro) = self.playback.as_ref()?.info().markers.intro {
+                    if self.party {
+                        return Some(Leave::Party(Some(Wish::Seek(intro.end_seconds))));
+                    }
                     self.seek_exact(video, intro.end_seconds);
                 }
             }
@@ -834,6 +870,10 @@ impl Session {
                     self.controls.menu = None;
                     return Some(Leave::Queue);
                 }
+                Some(More::Party) => {
+                    self.controls.hide();
+                    return Some(Leave::PartyPanel);
+                }
                 Some(More::Stats) => {
                     self.stats = if self.stats.is_some() { None } else { Some(Instant::now() - STATS) };
                 }
@@ -845,7 +885,8 @@ impl Session {
                         More::Report => Menu::Report,
                         _ => Menu::Speed,
                     };
-                    if menu == Menu::Report {
+                    // A party is not paused for a report.
+                    if menu == Menu::Report && !self.party {
                         self.resumes = !self.position.paused;
                         self.set_paused(video, true);
                     }
@@ -862,6 +903,9 @@ impl Session {
             }
             Action::Choose(Menu::Chapters, row) => {
                 let at = self.playback.as_ref()?.info().chapters.get(row)?.start_seconds;
+                if self.party {
+                    return Some(Leave::Party(Some(Wish::Seek(at))));
+                }
                 self.seek_exact(video, at);
             }
             Action::Choose(Menu::Versions, row) => {
@@ -933,11 +977,16 @@ impl Session {
         let Some(info) = self.playback.as_ref().map(Playback::info) else { return Vec::new() };
         let mut rows = vec![More::Quality];
         rows.extend((self.waiting() > 0).then_some(More::Queue));
-        rows.extend([More::Speed, More::Zoom]);
+        // The party sets the speed.
+        rows.extend((!self.party).then_some(More::Speed));
+        rows.push(More::Zoom);
         rows.extend((info.chapters.len() > 1).then_some(More::Chapters));
         rows.extend((info.versions.len() > 1).then_some(More::Versions));
         rows.extend(self.reportable.then_some(More::Report));
         rows.push(More::Stats);
+        if self.party {
+            rows.insert(0, More::Party);
+        }
         rows
     }
 
@@ -956,6 +1005,7 @@ impl Session {
         if let remote::Action::Seek(to) = action
             && !video.has_picture()
             && !self.ended
+            && !self.party
             && self.playback.is_some()
             && self.trouble.is_none()
         {
@@ -966,6 +1016,12 @@ impl Session {
         let info = playback.info();
         let (menu, row) = match action {
             remote::Action::Next => return self.next().map(|n| Some(Leave::Next(n))).ok_or("no_next"),
+            remote::Action::Play if self.party => return Ok(Some(Leave::Party(Some(Wish::Play)))),
+            remote::Action::Pause if self.party => return Ok(Some(Leave::Party(Some(Wish::Pause)))),
+            remote::Action::Toggle if self.party => return Ok(Some(Leave::Party(Some(Wish::Toggle)))),
+            remote::Action::Seek(to) if self.party => {
+                return Ok(Some(Leave::Party(Some(Wish::Seek(within_title(to, self.context().duration))))));
+            }
             remote::Action::Seek(to) => {
                 self.seek(video, within_title(to, self.context().duration));
                 return Ok(None);

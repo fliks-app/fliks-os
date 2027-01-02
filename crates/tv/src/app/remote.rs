@@ -43,6 +43,8 @@ impl App {
             Event::QueueChanged => return self.read_queue(),
             Event::Reachable => {
                 self.cx.client.accept_queue();
+                // The server may have been updated, or was away at the start.
+                self.probe_parties();
                 self.read_queue();
                 self.cx.images.retry_failed();
                 return self.ask_again(std::time::Duration::ZERO);

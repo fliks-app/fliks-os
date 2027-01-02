@@ -2,9 +2,11 @@
 
 use fliks_core::api::{Client, Result};
 use fliks_core::models::{ContinueItem, Likes, List, Media, Resume};
+use fliks_core::party::Item;
 use fliks_core::watch_queue::Add;
 
 use super::cast::Cast;
+use super::party::{PartyPage, View};
 use super::player::Target;
 use super::queue_panel;
 use super::report::{self, Report};
@@ -23,6 +25,8 @@ pub enum TitleButton {
     Report,
     /// Opens the list of the others.
     Menu,
+    /// Watch it with others.
+    Party,
 }
 
 /// Those shown, from the left.
@@ -76,6 +80,8 @@ pub struct TitleState {
     pub reportable: bool,
     /// The server has a queue.
     pub queue: bool,
+    /// It has watch parties.
+    pub party: bool,
     pub cast: Cast,
     pub buttons: Buttons,
     pub asked: Option<Asked>,
@@ -92,6 +98,7 @@ impl TitleState {
             started: false,
             reportable: false,
             queue: false,
+            party: false,
             cast: Cast::default(),
             buttons: Buttons::new(buttons),
             asked: None,
@@ -103,6 +110,7 @@ impl TitleState {
         let later = [
             (TitleButton::Restart, restart),
             (TitleButton::Queue, self.queue && has_file),
+            (TitleButton::Party, self.party && has_file),
             (TitleButton::Unresume, self.started),
             (TitleButton::Cast, !self.cast.is_empty()),
             (TitleButton::Report, self.reportable && has_file),
@@ -159,6 +167,7 @@ pub fn load<P: TitlePage>(page: &mut P, cx: &mut Cx) {
 fn parts<P: TitlePage>(page: &mut P, cx: &mut Cx) {
     let id = page.state().media.id;
     page.state().queue = cx.client.has_queue();
+    page.state().party = cx.party.available;
     ask_liked::<P>(cx, id);
     cx.extra(
         move |c| in_row(c, id),
@@ -217,6 +226,12 @@ pub fn enqueue<P: TitlePage>(page: &mut P, cx: &mut Cx, what: Add) {
         page.state().queue = cx.client.has_queue();
         page.lay();
     });
+}
+
+/// The choices of a watch party for this title, or one of its episodes.
+pub fn watch_together<P: TitlePage>(page: &mut P, cx: &mut Cx, episode: Option<i64>, name: String) {
+    let item = Item { media_id: page.state().media.id, episode_id: episode, title: name, ..Item::default() };
+    cx.cmds.push(Cmd::Open(Box::new(PartyPage::new(View::Offer(Box::new(item))))));
 }
 
 /// OK on "Remove from Continue watching".

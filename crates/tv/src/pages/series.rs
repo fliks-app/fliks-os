@@ -471,7 +471,19 @@ impl SeriesPage {
             TitleButton::Report => self.report(cx),
             TitleButton::Watched => self.open(List::Marks),
             TitleButton::Queue => self.open(List::Queue),
+            TitleButton::Party => self.watch_together(cx),
         }
+    }
+
+    /// With others, from the episode the list is on, else the next one.
+    fn watch_together(&mut self, cx: &mut Cx) {
+        let season = self.state.media.seasons.get(self.season);
+        let listed = season.and_then(|s| s.episodes.get(self.episodes.row())).filter(|_| self.zone == Zone::Episodes);
+        let next = self.next_episode().map(|(s, e)| &self.state.media.seasons[s].episodes[e]);
+        let Some(episode) = listed.or(next).filter(|e| e.has_file) else { return cx.cmds.push(Cmd::Unavailable) };
+        let name = format!("{} · E{}", self.state.media.title, episode.episode_number);
+        let id = episode.id;
+        title_state::watch_together(self, cx, Some(id), name);
     }
 
     /// About the episode the list is on, or the show where it has none: the sheet names it.
@@ -505,6 +517,7 @@ impl SeriesPage {
             }
             Pick::Do(TitleButton::Unresume) => Row { title: Title::Unresume, ..row() },
             Pick::Do(TitleButton::Cast) => Row { title: Title::Cast, ..row() },
+            Pick::Do(TitleButton::Party) => Row { title: Title::WatchTogether, chevron: true, ..row() },
             Pick::Do(_) => Row { title: Title::Problem, ..row() },
             Pick::Show => Row { title: Title::WholeShow, check: self.all_watched(seasons.iter()), ..row() },
             Pick::OnSeason => {

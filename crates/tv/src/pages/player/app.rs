@@ -167,6 +167,7 @@ impl App {
     /// `then` runs once the server has released this session and those closed before it.
     pub fn close_player_then(&mut self, then: impl FnOnce(&mut App) + Send + 'static) {
         let Some(mut session) = self.playing.take() else { return self.after_closing(then) };
+        self.cx.party.shut_panel();
         self.write_choices(Duration::ZERO);
         self.cx.sought.give_up(session.asked.take());
         self.video.close();
@@ -357,6 +358,9 @@ impl App {
             Some(Leave::Report(report, row)) => self.report_problem(report, row),
             Some(Leave::Queue) => self.open_queue(None),
             Some(Leave::SignIn) => self.expired(),
+            Some(Leave::Party(Some(wish))) => self.party_wish(wish),
+            Some(Leave::Party(None)) => self.party_ended(),
+            Some(Leave::PartyPanel) => self.party_panel(),
             None => {}
         }
     }
@@ -443,6 +447,7 @@ impl App {
         let data = window.global::<PlayerData>();
         let drawn = !self.video.has_picture()
             || self.queue_shown()
+            || self.cx.party.drawn()
             || data.get_shown()
             || data.get_stats()
             || data.get_loading()

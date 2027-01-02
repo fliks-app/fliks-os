@@ -21,7 +21,8 @@ impl App {
         let libraries = self.cx.libraries.iter().map(|l| Section::Library(l.id));
         let playing = self.cx.music.iter().map(|_| Section::Playing);
         let queue = self.has_queued().then_some(Section::Queue);
-        std::iter::once(Section::Home).chain(libraries).chain(playing).chain(queue).chain(TOOLS).collect()
+        let parties = self.cx.party.available.then_some(Section::Parties);
+        std::iter::once(Section::Home).chain(libraries).chain(playing).chain(queue).chain(parties).chain(TOOLS).collect()
     }
 
     /// How many of them are names on the left.
@@ -87,7 +88,7 @@ impl App {
     }
 
     fn follow_tab(&mut self) {
-        if let Some(section) = self.bar.filter(|s| *s != Section::Playing && !TOOLS.contains(s)) {
+        if let Some(section) = self.bar.filter(|s| !matches!(s, Section::Playing | Section::Parties) && !TOOLS.contains(s)) {
             self.section(section);
         }
     }
@@ -108,9 +109,14 @@ impl App {
         let queued = self.has_queued();
         ui.set_queue_button(queued);
         ui.set_queue_focus(self.bar == Some(Section::Queue));
+        let parties = self.cx.party.available;
+        ui.set_party_button(parties);
+        ui.set_party_here(place == self.position(Section::Parties) && place.is_some());
+        ui.set_party_focus(self.bar == Some(Section::Parties));
         let split = |at: Option<usize>| {
             let tab = at.filter(|&at| at < count).map_or(-1, |at| at as i32);
-            let tool = at.and_then(|at| at.checked_sub(count + playing + usize::from(queued))).map_or(-1, |at| at as i32);
+            let tool =
+                at.and_then(|at| at.checked_sub(count + playing + usize::from(queued) + usize::from(parties))).map_or(-1, |at| at as i32);
             (tab, tool)
         };
         let (tab, tool) = split(place);

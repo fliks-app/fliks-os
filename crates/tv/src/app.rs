@@ -8,6 +8,7 @@ mod current;
 mod first_run;
 pub mod karaoke;
 pub mod music;
+pub mod party;
 mod queue;
 mod recover;
 mod remote;
@@ -44,6 +45,7 @@ use crate::first_start::Step;
 use crate::home_copy;
 use crate::images::{Images, Spec};
 use crate::nav::{LastOk, Nav};
+use crate::pages::party::{PartyPage, View};
 use crate::pages::{
     Blank, Cmd, CodePage, Cx, GridPage, HomePage, NetworkStep, Page, PhonePage, QueuePanel, SearchPage, Section, SettingsPage, Sought,
     TvAppsPage, WhoPage, player, proof_for, remote_key,
@@ -182,6 +184,7 @@ pub fn start(
         heard: Vec::new(),
         sound: Default::default(),
         phone: None,
+        party: Default::default(),
     };
     cx.apply_look();
     let volume = Volume::new();
@@ -267,6 +270,7 @@ pub fn start(
         // Only here: coming back from standby stays where it was.
         if asks_who(app.cx.client.accounts().len()) {
             app.reset(Box::new(WhoPage::new(true)));
+            app.probe_parties();
         } else {
             app.go_home();
         }
@@ -458,6 +462,7 @@ impl App {
         self.bar = None;
         self.cx.libraries.clear();
         self.dismiss();
+        self.party_leave(true);
         self.close_player();
         self.end_music();
         self.drop_copies();
@@ -485,6 +490,8 @@ impl App {
         self.cx.images.forget_files();
         self.cx.images.retry_failed();
         self.reset(Box::new(HomePage::new()));
+        self.cx.party.available = false;
+        self.probe_parties();
     }
 
     fn open(&mut self, page: Box<dyn Page>, kind: Transition) {
@@ -568,6 +575,7 @@ impl App {
                 Section::Search => Box::new(SearchPage::new()),
                 Section::Settings => Box::new(SettingsPage::default()),
                 Section::Account => Box::new(WhoPage::new(true)),
+                Section::Parties => Box::new(PartyPage::new(View::List)),
                 // The queue's button opens its panel: it is no section to go to.
                 Section::Home | Section::Playing | Section::Queue => Box::new(HomePage::new()),
             },
@@ -715,6 +723,8 @@ impl App {
 
     fn watch(&mut self, account: Account) {
         if account.current {
+            // The start may have found no server to ask.
+            self.probe_parties();
             return self.section(Section::Home);
         }
         self.change_account(move |c| c.switch_to(&account), App::go_home);
@@ -889,6 +899,7 @@ impl App {
                     Cmd::Music(act) => self.act(act),
                     Cmd::Read(song, at) => self.read(song, at),
                     Cmd::Karaoke(change) => self.karaoke(change),
+                    Cmd::Party(ask) => self.party_ask(ask),
                     Cmd::Restart(target) => self.launch(target, None, Load { at: Some(0.0), ..Load::default() }, None),
                     Cmd::PlayList(queue, at) => self.play_list(queue, at),
                     Cmd::TvApp(Offer::Channels, id) => self.open_channel(id),
@@ -1165,6 +1176,9 @@ impl App {
         if key == Key::Home {
             self.queue_panel = None;
         }
+        if self.playing.is_some() && self.party_panel_key(key) {
+            return;
+        }
         // A dialog over a page comes first; none shows over the player.
         if (self.playing.is_some() || self.confirm.is_none()) && self.queue_key(key) {
             return;
@@ -1270,6 +1284,7 @@ impl App {
         ui.set_toast_shown(self.toast.1);
         self.volume.render(&ui);
         self.render_music(&window);
+        self.render_party(&window);
         stage.set_kind(self.nav.kind());
         self.render_queue(&window);
         // The pages are neither drawn nor asked for pictures under the player.

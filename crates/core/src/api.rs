@@ -752,6 +752,19 @@ impl Client {
         res.body_mut().read_to_vec().map_err(|e| Error::Offline(e.to_string()))
     }
 
+    /// A body read for as long as it lasts; `path` holds its own ticket.
+    pub(crate) fn stream(&self, path: &str) -> Result<impl io::Read + Send + 'static> {
+        let server = self.server().ok_or(Error::SignedOut)?;
+        let request =
+            Request::builder().uri(format!("{server}{path}")).header("X-Fliks-Client", CLIENT).header("Accept", "text/event-stream");
+        let request = request.body(()).map_err(|e| Error::Decode(e.to_string()))?;
+        let request =
+            self.agent.configure_request(request).timeout_global(None).timeout_recv_response(Some(Duration::from_secs(15))).build();
+        let res = self.agent.run(request).map_err(|e| Error::Offline(e.to_string()))?;
+        check(&res)?;
+        Ok(res.into_body().into_reader())
+    }
+
     /// Status and body as they came, for routes whose refusals carry a code. Fails once `turn` is over.
     pub fn exchange(&self, turn: u64, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, Vec<u8>)> {
         let mut res = self.authed(turn, method, path, body)?;

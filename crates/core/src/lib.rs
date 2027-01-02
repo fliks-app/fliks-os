@@ -8,6 +8,7 @@ pub mod keyboard;
 pub mod memory;
 pub mod models;
 pub mod music;
+pub mod party;
 pub mod playback;
 pub mod profile;
 pub mod redact;

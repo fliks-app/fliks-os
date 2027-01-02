@@ -42,7 +42,9 @@ import { Row, RowKind, RowIcon, Head, Sub, Title, Btn, SheetButton, SheetView, T
 import { Note } from "components/status.slint";
 import { Board } from "components/board.slint";
 import { RemoteKey } from "components/remote.slint";
+import { PartyOverlay, PartyData, Words, Word, Bubble, Cheer } from "party.slint";
 
+export { PartyData, Words, Word, Bubble, Cheer }
 export { Row, RowKind, RowIcon, Head, Sub, Title, Btn, SheetButton, SheetView, TitleText, Note, RemoteKey, Board }
 export { StandbyData, TextData, QueueData }
 export { SettingsData, ListData, EntryData, WelcomeData, LearnPhase, PhoneData, HostData, HostView, WhoData, Face }
@@ -121,6 +123,7 @@ export component AppWindow inherits Window {
         open: QueueData.open;
         view: QueueData.view;
     }
+    PartyOverlay { }
     Dialog { }
     Toast {
         width: frame.width;

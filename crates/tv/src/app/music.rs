@@ -5,6 +5,7 @@ use std::time::Duration;
 use fliks_core::focus::Key;
 use fliks_core::music::player::{Music, News, Start};
 use fliks_core::music::queue::{Queue, Song};
+use fliks_core::party::drive::Wish;
 use fliks_core::playback::{PlaybackError, Player};
 use fliks_core::remote::{Action, Asked};
 use fliks_core::spoken;
@@ -204,6 +205,7 @@ impl App {
         }
         self.karaoke_sync();
         match news {
+            Some(News::Song) if self.party_has_music() => self.party_ended(),
             None | Some(News::Song) => {}
             Some(News::Superseded) => self.end_music(),
             Some(News::Failed(PlaybackError::SignedOut)) => self.expired(),
@@ -215,6 +217,9 @@ impl App {
     }
 
     pub fn act(&mut self, act: Do) {
+        if self.party_music(act) {
+            return;
+        }
         let Some(Playing { music, .. }) = &mut self.cx.music else { return };
         let player = &mut self.video;
         match act {
@@ -245,6 +250,17 @@ impl App {
     pub fn music_command(&mut self, action: Action) -> Result<(), &'static str> {
         if let Action::Karaoke { stage, mode, level, pitch } = action {
             return self.karaoke_command(stage, mode, level, pitch);
+        }
+        if self.party_has_music() {
+            match action {
+                Action::Play => self.party_wish(Wish::Play),
+                Action::Pause => self.party_wish(Wish::Pause),
+                Action::Toggle => self.party_wish(Wish::Toggle),
+                Action::Seek(to) => self.party_wish(Wish::Seek(to)),
+                Action::Next => drop(self.party_music(Do::Next)),
+                _ => return Err("unsupported_action"),
+            }
+            return Ok(());
         }
         let Some(Playing { music, .. }) = &mut self.cx.music else { return Err("no_player") };
         match action {
