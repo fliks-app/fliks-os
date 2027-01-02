@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -118,7 +118,11 @@ impl Memory {
         // Forgotten even if the write fails: it is not tried again at every tick.
         self.unsaved = None;
         let tmp = self.file.with_extension("tmp");
-        fs::write(&tmp, serde_json::to_vec(&self.titles)?)?;
+        let mut out = fs::File::create(&tmp)?;
+        out.write_all(&serde_json::to_vec(&self.titles)?)?;
+        // On disk before it takes the old name, and closed: Horizon may refuse to rename an open file.
+        out.sync_all()?;
+        drop(out);
         fs::rename(tmp, &self.file)
     }
 }

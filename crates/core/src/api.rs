@@ -959,6 +959,8 @@ fn save(file: &Path, session: &Session) -> io::Result<()> {
     let mut out = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
     out.write_all(&serde_json::to_vec(session)?)?;
     out.sync_all()?;
+    // Horizon may refuse to rename an open file.
+    drop(out);
     fs::rename(tmp, file)
 }
 
