@@ -241,7 +241,7 @@ jobs:
           path: |
             ~/.cache/fliks-os/switch/cargo
             ~/.cache/fliks-os/switch/mpv
-          key: switch-${{ hashFiles('crates/switch/Cargo.lock', 'crates/switch/patches/**', 'scripts/build-switch.sh', 'scripts/switch.Dockerfile') }}
+          key: switch-${{ hashFiles('crates/switch/Cargo.lock', 'crates/switch/patches/**', 'scripts/build-switch.sh', 'scripts/switch.Dockerfile', 'scripts/switch-ffmpeg.sh') }}
           restore-keys: switch-
       - run: echo "NRO=$(scripts/build-switch.sh)" >> "$GITHUB_ENV"
       - if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'

@@ -21,6 +21,7 @@ unsafe extern "C" {
     fn eglCreateContext(display: P, config: P, share: P, attributes: *const i32) -> P;
     fn eglMakeCurrent(display: P, draw: P, read: P, context: P) -> u32;
     fn eglSwapBuffers(display: P, surface: P) -> u32;
+    fn eglTerminate(display: P) -> u32;
     fn eglGetProcAddress(name: *const c_char) -> *const c_void;
     fn eglGetError() -> i32;
     fn fx_window() -> P;
@@ -111,6 +112,17 @@ impl Platform for Switch {
     }
     fn duration_since_start(&self) -> Duration {
         self.1.elapsed()
+    }
+}
+
+/// Gives the screen back; nothing may draw after it.
+pub fn terminate() {
+    // SAFETY: the display `Egl::new` initialised, released by the thread that drew.
+    unsafe {
+        let null = std::ptr::null_mut();
+        let display = eglGetDisplay(null);
+        eglMakeCurrent(display, null, null, null);
+        eglTerminate(display);
     }
 }
 

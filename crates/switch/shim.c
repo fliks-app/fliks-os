@@ -1,12 +1,14 @@
 #include <errno.h>
+#include <malloc.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <switch.h>
 #include <unistd.h>
 
-void userAppInit(void) { socketInitializeDefault(); csrngInitialize(); plInitialize(PlServiceType_User); }
-void userAppExit(void) { plExit(); csrngExit(); socketExit(); }
+/* ssl is ffmpeg's TLS: it does not open the service itself, and without it an https film never loads. */
+void userAppInit(void) { socketInitializeDefault(); sslInitialize(3); csrngInitialize(); plInitialize(PlServiceType_User); }
+void userAppExit(void) { plExit(); csrngExit(); sslExit(); socketExit(); }
 
 __attribute__((constructor)) static void errlog(void) {
     freopen("sdmc:/switch/fliks.log", "w", stderr);
@@ -14,10 +16,39 @@ __attribute__((constructor)) static void errlog(void) {
 }
 
 static PadState pad;
-void fx_init(void) { padConfigureInput(1, HidNpadStyleSet_NpadStandard); padInitializeDefault(&pad); }
+static AppletHookCookie cookie;
+static u32 events;
+static void hook(AppletHookType type, void *param) { events |= 1u << type; }
+
+void fx_init(void) {
+    padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+    padInitializeDefault(&pad);
+    appletHook(&cookie, hook, NULL);
+    /* Told before the console sleeps or shows HOME, and before a close: time to pause and to write. */
+    appletSetFocusHandlingMode(AppletFocusHandlingMode_SuspendHomeSleepNotify);
+    appletLockExit();
+}
 u64 fx_keys(void) { padUpdate(&pad); return padGetButtonsDown(&pad); }
 void *fx_window(void) { nwindowSetDimensions(nwindowGetDefault(), 1920, 1080); return nwindowGetDefault(); }
 int fx_docked(void) { return appletGetOperationMode() == AppletOperationMode_Console; }
+int fx_focus(void) { return appletGetFocusState(); }
+u32 fx_events(void) { u32 seen = events; events = 0; return seen; }
+/* Album mode gets a fraction of the memory. */
+int fx_application(void) {
+    AppletType type = appletGetAppletType();
+    return type == AppletType_Application || type == AppletType_SystemApplication;
+}
+void fx_playing(int playing) { appletSetMediaPlaybackState(playing); }
+void fx_exit(void) { appletUnhook(&cookie); appletUnlockExit(); }
+/* libnx takes the whole heap at start: what is used in it is malloc's to say. */
+extern char *fake_heap_start, *fake_heap_end;
+void fx_memory(u64 *used, u64 *available) {
+    u64 total = 0, process = 0;
+    svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
+    svcGetInfo(&process, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
+    *used = process - (u64)(fake_heap_end - fake_heap_start) + (u64)mallinfo().uordblks;
+    *available = total - *used;
+}
 
 /* What std and ring expect and newlib lacks. */
 long sysconf(int n) { return n == _SC_PAGESIZE ? 4096 : n == _SC_NPROCESSORS_ONLN ? 3 : -1; }
