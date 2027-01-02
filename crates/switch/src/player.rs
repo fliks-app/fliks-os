@@ -44,6 +44,7 @@ pub fn start(ui: &Main) -> Result<Option<Player>, String> {
         ("config", "no"),
         ("vo", "libmpv"),
         ("ao", "hos"),
+        ("tls-verify", "yes"),
         ("hwdec", hwdec.trim()),
         ("gpu-dumb-mode", "yes"),
         ("video-sync", "audio"),

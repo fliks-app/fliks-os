@@ -10,7 +10,7 @@ mkdir -p "$cache/cargo" "$target"
 exec 9> "$cache/lock"
 flock 9
 image=$(docker build -q -t fliks-switch -f "$repo/scripts/switch.Dockerfile" "$repo/scripts")
-mpv_commit=049f1342611bb457edcb2c4bbc4107689f678e8f
+mpv_commit=cda3af6c2a18ce05566b62a18d2d4a45f607fb3c
 if [ -z "${SWITCH_MPV_DIR:-}" ]; then
     SWITCH_MPV_DIR=$cache/mpv/$mpv_commit
     if [ ! -d "$SWITCH_MPV_DIR" ]; then

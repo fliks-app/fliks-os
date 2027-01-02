@@ -7,5 +7,3 @@ ENV RUSTUP_HOME=/opt/rust/rustup \
     CFLAGS_aarch64_nintendo_switch_libnx="-march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE -D__SWITCH__ -I/opt/devkitpro/libnx/include"
 RUN curl -fsSL https://sh.rustup.rs | CARGO_HOME=/opt/rust/cargo sh -s -- -y --no-modify-path --profile minimal \
     --default-toolchain nightly-2027-01-01 -c rust-src
-COPY switch-ffmpeg.sh /tmp/
-RUN /tmp/switch-ffmpeg.sh
