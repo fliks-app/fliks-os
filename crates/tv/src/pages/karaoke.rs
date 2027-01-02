@@ -126,6 +126,15 @@ pub struct KaraokePage {
     songs: SongList,
 }
 
+/// Where the song is at `now`: the player tells it a few times a second only. `still`: it does not move.
+fn clock(told: &mut Option<(f64, Instant)>, seconds: f64, still: bool, now: Instant) -> f64 {
+    let (_, at) = *told.insert(match *told {
+        Some((was, at)) if was == seconds && !still => (was, at),
+        _ => (seconds, now),
+    });
+    seconds + now.duration_since(at).as_secs_f64().min(0.5)
+}
+
 fn readiness(state: &str, progress: Option<f64>) -> (i32, i32) {
     let percent = progress.map_or(-1, |p| p as i32);
     match state {
@@ -323,15 +332,6 @@ impl KaraokePage {
         }
     }
 
-    /// Where the song is now: the player tells it a few times a second only.
-    fn now(&mut self, seconds: f64, paused: bool) -> f64 {
-        let told = *self.told.insert(match self.told {
-            Some((was, at)) if was == seconds => (was, at),
-            _ => (seconds, Instant::now()),
-        });
-        if paused { seconds } else { seconds + told.1.elapsed().as_secs_f64().min(0.5) }
-    }
-
     fn sung(&self, seconds: f64) -> Vec<SungRow> {
         let Some(words) = &self.words else { return Vec::new() };
         let line = words.line(seconds);
@@ -504,7 +504,8 @@ impl Page for KaraokePage {
         } else if !Button::row(held, mixable, keys).contains(&self.button) && !(mixable && self.button == Button::Level) {
             self.button = if mixable { Button::Guide } else { Button::Queue };
         }
-        let seconds = self.now(now.seconds, now.paused);
+        let still = now.paused || playing.music.waiting();
+        let seconds = clock(&mut self.told, now.seconds, still, Instant::now());
         let data = window.global::<KaraokeData>();
         data.set_stage(self.stage(held));
         let running = self.state.as_ref().filter(|s| s.running() && !s.has_stems());
@@ -596,5 +597,15 @@ mod tests {
         assert_eq!(go(Level, Key::Left, false, false), Queue, "the level went with the stems");
         assert_eq!(Instrumental.step(Key::Right, false, true, true), KeyDown);
         assert_eq!([Key::Right, Key::Left, Key::Down].map(|k| KeyUp.step(k, false, false, true)), [Queue, KeyDown, KeyUp]);
+    }
+
+    #[test]
+    fn the_words_do_not_jump_ahead_after_a_pause() {
+        let (start, mut told) = (Instant::now(), None);
+        let at = |seconds| start + Duration::from_secs_f64(seconds);
+        assert_eq!(clock(&mut told, 10.0, false, at(0.0)), 10.0);
+        assert_eq!(clock(&mut told, 10.0, false, at(0.25)), 10.25);
+        assert_eq!(clock(&mut told, 10.0, true, at(5.0)), 10.0);
+        assert_eq!(clock(&mut told, 10.0, false, at(5.25)), 10.25);
     }
 }

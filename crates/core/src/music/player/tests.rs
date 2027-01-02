@@ -481,13 +481,13 @@ fn a_key_that_cannot_be_had_leaves_the_song_as_it_was() {
 }
 
 #[test]
-fn a_song_singing_again_is_not_held_for_its_stems() {
+fn a_song_started_again_counts_as_a_new_start() {
     let mut stage = Stage::new("music-again", 2);
     stage.music.set_alone(&mut stage.deck, true);
-    let at = stage.music.queue().at();
-    stage.music.go(&mut stage.deck, at);
-    assert!(!stage.music.position().paused, "its stems are settled already");
-    stage.music.go(&mut stage.deck, 0);
-    assert!(stage.music.position().paused);
+    (0..2).for_each(|_| stage.music.cycle_repeat(&mut stage.deck));
+    assert_eq!(stage.music.queue().repeat, crate::music::queue::Repeat::One);
+    stage.deck.end();
+    stage.until(|s| s.music.starts() == 1);
+    assert_eq!((stage.item(), stage.music.position().paused), (3, true), "the stage prepares it again");
     stage.done();
 }

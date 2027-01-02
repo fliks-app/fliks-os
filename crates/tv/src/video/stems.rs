@@ -16,7 +16,8 @@ pub struct Stemmed {
     entry: Entry,
     asked: Instant,
     ids: Option<(i64, i64)>,
-    graph: Option<String>,
+    /// The voice's level while the stems play.
+    level: Option<f32>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -50,6 +51,11 @@ fn set(mpv: &Mpv, graph: &str) {
 }
 
 impl Video {
+    /// The audio filter of the mix, while the stems of this file play.
+    pub(super) fn blend(&self) -> Option<String> {
+        self.stemmed.as_ref().filter(|s| s.entry == self.entry)?.level.map(karaoke::blend)
+    }
+
     /// Plays the stems with the voice at the level given, or the file as it is. Called again until done.
     pub fn mix(&mut self, want: Option<(&Stems, f32)>) -> Mixed {
         if !self.ready {
@@ -58,32 +64,38 @@ impl Video {
         let stemmed = self.stemmed.take().filter(|s| s.entry == self.entry);
         let Some((stems, level)) = want else {
             if let Some(mut was) = stemmed {
-                if was.graph.take().is_some() {
+                let mixing = was.level.take().is_some();
+                self.stemmed = Some(was);
+                if mixing {
+                    // The filter first: it takes the merged pair only.
+                    self.filter();
                     set(&self.mpv, "");
                     self.mpv.command(&["set", "aid", "1"]);
                 }
-                self.stemmed = Some(was);
             }
             return Mixed::No;
         };
         let mut stemmed = stemmed.unwrap_or_else(|| {
             add(&self.mpv, stems);
-            Stemmed { entry: self.entry, asked: Instant::now(), ids: None, graph: None }
+            Stemmed { entry: self.entry, asked: Instant::now(), ids: None, level: None }
         });
         stemmed.ids = stemmed.ids.or_else(|| Some((added(&self.mpv, NAMES[0])?, added(&self.mpv, NAMES[1])?)));
+        let mut changed = false;
         let mixed = match stemmed.ids {
             Some(ids) => {
-                let graph = karaoke::graph(ids, level);
-                if stemmed.graph.as_ref() != Some(&graph) {
-                    set(&self.mpv, &graph);
-                    stemmed.graph = Some(graph);
+                if stemmed.level.is_none() {
+                    set(&self.mpv, &karaoke::merge(ids));
                 }
+                changed = stemmed.level.replace(level) != Some(level);
                 Mixed::Yes
             }
             None if stemmed.asked.elapsed() > GIVE_UP => Mixed::Failed,
             None => Mixed::No,
         };
         self.stemmed = Some(stemmed);
+        if changed {
+            self.filter();
+        }
         mixed
     }
 }
@@ -105,7 +117,7 @@ mod tests {
         wav
     }
 
-    /// Two stems play as one, the voice at its level: what mpv writes out is their sum.
+    /// Two stems play as one, the voice at its last level: what mpv writes out is their sum.
     #[test]
     fn mpv_adds_the_voice_at_its_level() {
         let dir = std::env::temp_dir().join(format!("fliks-stems-{}", std::process::id()));
@@ -148,7 +160,16 @@ mod tests {
         add(&mpv, &Stems { instrumental: file("music.wav"), vocals: file("voice.wav") });
         wait(&|| added(&mpv, NAMES[0]).is_some() && added(&mpv, NAMES[1]).is_some());
         let ids = (added(&mpv, NAMES[0]).unwrap(), added(&mpv, NAMES[1]).unwrap());
-        set(&mpv, &karaoke::graph(ids, 0.25));
+        let blend = |level| mpv.command(&["set", "af", &karaoke::blend(level)]);
+        set(&mpv, &karaoke::merge(ids));
+        blend(0.25);
+        // Off and on again, another level, then a seek.
+        mpv.command(&["set", "af", ""]);
+        set(&mpv, "");
+        set(&mpv, &karaoke::merge(ids));
+        blend(0.25);
+        blend(0.5);
+        mpv.command(&["seek", "0", "absolute"]);
         mpv.command(&["set", "pause", "no"]);
         wait(&|| mpv.ask("idle-active").is_some_and(|v| v == "yes"));
         drop(mpv);
@@ -156,7 +177,7 @@ mod tests {
         let samples: Vec<i16> = pcm.as_chunks::<2>().0.iter().map(|s| i16::from_le_bytes([s[0], s[1]])).collect();
         let middle = &samples[samples.len() / 4..samples.len() * 3 / 4];
         let level = middle.iter().map(|s| f64::from(s.unsigned_abs())).sum::<f64>() / middle.len() as f64;
-        assert!((level - 9000.0).abs() < 100.0, "the music whole and a quarter of the voice: {level}");
+        assert!((level - 10000.0).abs() < 100.0, "the music whole and half of the voice: {level}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

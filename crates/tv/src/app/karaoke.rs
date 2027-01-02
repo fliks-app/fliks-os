@@ -24,8 +24,8 @@ pub enum Found {
 #[derive(Default)]
 pub struct Karaoke {
     pub mix: Mix,
-    /// The song followed; 0 off the stage.
-    item: i64,
+    /// The song followed, and which of its starts; (0, 0) off the stage.
+    on: (i64, u32),
     found: Found,
     /// The song is paused until its stems play.
     held: bool,
@@ -56,14 +56,17 @@ impl Karaoke {
         self.wants() && !keyed
     }
 
-    /// `song` is the one on the stage, `paused` or not.
-    fn follow(&mut self, song: i64, paused: bool) {
-        if self.item == song {
+    /// `song` (its item and start) is the one on the stage, `paused` or not.
+    fn follow(&mut self, song: (i64, u32), paused: bool) {
+        if self.on == song {
             return;
         }
         // A song that starts on the stage opens paused; the one the stage opens on goes on.
-        let held = self.item != 0 && paused && self.wants();
-        (self.item, self.found, self.held, self.waited, self.heard) = (song, Found::Unknown, held, held, false);
+        let held = self.on.0 != 0 && paused && self.wants();
+        if self.on.0 != song.0 {
+            self.found = Found::Unknown;
+        }
+        (self.on, self.held, self.waited, self.heard) = (song, held, held, false);
     }
 
     /// What the player plays: the stems at the voice's level, or the file.
@@ -95,12 +98,14 @@ impl Karaoke {
 
     /// The stage is gone; `true` when it held the song.
     fn leave(&mut self) -> bool {
-        (self.item, self.found, self.waited, self.heard) = (0, Found::Unknown, false, false);
+        (self.on, self.found, self.waited, self.heard) = ((0, 0), Found::Unknown, false, false);
         std::mem::take(&mut self.held)
     }
 
     fn report(&self, stage: bool, pitch: i32) -> Report {
-        Report { stage, mix: self.mix, stems: self.heard, hold: self.held && self.found == Found::Coming, pitch }
+        // Available as soon as they exist, or a phone on Original could not leave it.
+        let stems = matches!(self.found, Found::Ready(_)) && pitch == 0;
+        Report { stage, mix: self.mix, stems, hold: self.held && self.found == Found::Coming, pitch }
     }
 }
 
@@ -133,7 +138,7 @@ impl App {
                 playing.music.set_pitch(&mut self.video, pitch);
             }
             Change::Found(item, found) if item == playing.music.song().item => {
-                karaoke.follow(item, playing.music.position().paused);
+                karaoke.follow((item, playing.music.starts()), playing.music.position().paused);
                 karaoke.found = found;
             }
             Change::Found(..) => {}
@@ -159,7 +164,7 @@ impl App {
         let (music, karaoke) = (&mut playing.music, &mut playing.karaoke);
         if staged {
             music.set_alone(&mut self.video, karaoke.wants());
-            karaoke.follow(music.song().item, music.position().paused);
+            karaoke.follow((music.song().item, music.starts()), music.position().paused);
             let keyed = music.pitch() != 0;
             let mixed = self.video.mix(karaoke.want(keyed));
             if let Some(paused) = karaoke.settle(music.position().paused, mixed, keyed) {
@@ -169,7 +174,7 @@ impl App {
             // However it closed, the original plays again in its key, and a held song goes on.
             music.set_alone(&mut self.video, false);
             self.video.mix(None);
-            let left = karaoke.item != 0;
+            let left = karaoke.on.0 != 0;
             if karaoke.leave() {
                 music.set_paused(&mut self.video, false);
             }
@@ -225,7 +230,7 @@ mod tests {
 
     fn stage(song: i64) -> Karaoke {
         let mut karaoke = Karaoke::default();
-        karaoke.follow(song, false);
+        karaoke.follow((song, 0), false);
         karaoke
     }
 
@@ -255,13 +260,13 @@ mod tests {
     fn a_song_that_starts_on_the_stage_plays_once_it_is_settled() {
         for (found, mixed) in [(Found::Ready(Stems::default()), Mixed::Yes), (Found::Absent, Mixed::No), (Found::Coming, Mixed::Failed)] {
             let mut k = stage(1);
-            k.follow(2, true);
+            k.follow((2, 1), true);
             assert_eq!(k.settle(true, Mixed::No, false), None);
             k.found = found;
             assert_eq!(k.settle(true, mixed, false), Some(false));
         }
         let mut k = stage(1);
-        k.follow(2, true);
+        k.follow((2, 1), true);
         k.mix.mode = Mode::Original;
         assert_eq!((k.settle(true, Mixed::No, false), k.want(false)), (Some(false), None), "the original waits for nothing");
     }
@@ -269,8 +274,8 @@ mod tests {
     #[test]
     fn leaving_the_stage_gives_a_held_song_back() {
         let mut k = stage(1);
-        assert_eq!((k.leave(), k.item), (false, 0));
-        k.follow(1, true);
+        assert_eq!((k.leave(), k.on), (false, (0, 0)));
+        k.follow((1, 1), true);
         assert!(!k.held(), "a song paused before the stage stays paused");
         k.found = Found::Coming;
         k.settle(false, Mixed::No, false);
@@ -280,9 +285,30 @@ mod tests {
     #[test]
     fn a_song_in_another_key_plays_as_released() {
         let mut k = stage(1);
-        k.follow(2, true);
+        k.follow((2, 1), true);
         k.found = Found::Ready(Stems::default());
         assert_eq!((k.settle(true, Mixed::No, true), k.want(true)), (Some(false), None));
         assert_eq!(k.mix.mode, Mode::Guide, "the choice is kept for the next song");
+    }
+
+    #[test]
+    fn a_song_started_again_plays_once_its_stems_are_back() {
+        let mut k = stage(1);
+        k.found = Found::Ready(Stems::default());
+        k.settle(false, Mixed::Yes, false);
+        k.follow((1, 1), true);
+        assert!(k.held() && k.want(false).is_some(), "the stems are known, not yet on the new file");
+        assert_eq!(k.settle(true, Mixed::No, false), None);
+        assert_eq!(k.settle(true, Mixed::Yes, false), Some(false));
+    }
+
+    #[test]
+    fn the_other_apps_can_leave_original() {
+        let mut k = stage(1);
+        k.found = Found::Ready(Stems::default());
+        k.mix.mode = Mode::Original;
+        k.settle(false, Mixed::No, false);
+        assert!(k.report(true, 0).stems);
+        assert!(!k.report(true, 2).stems, "none in another key");
     }
 }

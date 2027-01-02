@@ -60,6 +60,8 @@ pub struct Music {
     alone: bool,
     /// Semitones the current song is moved by.
     pitch: i32,
+    /// Goes up each time the queue starts a song, the same one again included.
+    starts: u32,
     position: Position,
     status: Status,
     rate: f64,
@@ -83,6 +85,7 @@ impl Music {
             failed: 0,
             alone: false,
             pitch: 0,
+            starts: 0,
             position,
             status,
             rate: 1.0,
@@ -112,6 +115,10 @@ impl Music {
 
     pub fn position(&self) -> Position {
         self.position
+    }
+
+    pub fn starts(&self) -> u32 {
+        self.starts
     }
 
     pub fn pitch(&self) -> i32 {
@@ -150,13 +157,13 @@ impl Music {
         self.alone = alone;
     }
 
-    /// Where the queue starts after leaving song `was`: the same one again keeps its key and plays on.
+    /// Where the queue starts after leaving song `was`: the same one again keeps its key.
     fn fresh(&mut self, was: i64) -> Start {
-        let new = self.song().item != was;
-        if new {
+        self.starts += 1;
+        if self.song().item != was {
             self.pitch = 0;
         }
-        Start { at: None, paused: self.alone && new }
+        Start { at: None, paused: self.alone }
     }
 
     /// Opens the song again at its place, in another key.

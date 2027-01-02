@@ -78,9 +78,16 @@ impl Mix {
     }
 }
 
-/// mpv's filter graph that adds the voice, at `level`, to the music; `ids` are those two audio tracks.
-pub fn graph((music, voice): (i64, i64), level: f32) -> String {
-    format!("[aid{music}]anull[m];[aid{voice}]volume={level:.2}[v];[m][v]amix=inputs=2:duration=longest:normalize=0[ao]")
+/// mpv's filter graph that puts the two stems side by side, music first; `ids` are their audio tracks.
+pub fn merge((music, voice): (i64, i64)) -> String {
+    let stereo = "aformat=channel_layouts=stereo";
+    format!("[aid{music}]{stereo}[m];[aid{voice}]{stereo},apad[v];[m][v]amerge=inputs=2[ao]")
+}
+
+/// The audio filter that adds the voice of a merged pair, at `level`. Changing it does not seek.
+pub fn blend(level: f32) -> String {
+    let split = "asplit[a][b];[a]pan=stereo|c0=c0|c1=c1[m];[b]pan=stereo|c0=c2|c1=c3";
+    format!("lavfi=[{split},volume={level:.2}[v];[m][v]amix=inputs=2:normalize=0]")
 }
 
 /// What the heartbeat says of karaoke on a music playback.
@@ -88,7 +95,7 @@ pub fn graph((music, voice): (i64, i64), level: f32) -> String {
 pub struct Report {
     pub stage: bool,
     pub mix: Mix,
-    /// The stems play: the mode is heard.
+    /// The stems are there: their mix can be chosen.
     pub stems: bool,
     /// The song waits for its stems.
     pub hold: bool,
@@ -204,11 +211,6 @@ mod tests {
         assert_eq!(mix.voice(), 1.0);
         mix.mode = Mode::Guide;
         assert_eq!(mix.voice(), 0.4);
-    }
-
-    #[test]
-    fn the_graph_adds_the_voice_to_the_music_without_lowering_it() {
-        assert_eq!(graph((2, 3), 0.25), "[aid2]anull[m];[aid3]volume=0.25[v];[m][v]amix=inputs=2:duration=longest:normalize=0[ao]");
     }
 
     #[test]
