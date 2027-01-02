@@ -618,7 +618,15 @@ impl App {
                 }
                 return self.show_toast(Message::Failed);
             }
-            Ask::Unresume | Ask::UnresumeShow | Ask::DeleteServer | Ask::RequestFilm | Ask::RequestShow | Ask::Dismiss | Ask::ResetHome | Ask::Recording | Ask::Series => {
+            Ask::Unresume
+            | Ask::UnresumeShow
+            | Ask::DeleteServer
+            | Ask::RequestFilm
+            | Ask::RequestShow
+            | Ask::Dismiss
+            | Ask::ResetHome
+            | Ask::Recording
+            | Ask::Series => {
                 return self.chosen(0);
             }
             // The box erases and restarts by itself.
