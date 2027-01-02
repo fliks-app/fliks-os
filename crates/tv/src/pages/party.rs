@@ -116,6 +116,20 @@ fn at(cx: &Cx, scheduled: i64) -> String {
     }
 }
 
+/// Running, or when it starts while that is ahead: one not started yet keeps its past time.
+fn when(cx: &Cx, party: &Party) -> Option<String> {
+    if party.live() {
+        return Some(word(cx, Word::Live, ""));
+    }
+    let start = party.scheduled_at.as_deref().and_then(epoch);
+    start.filter(|&t| t > now_ms() as i64 / 1000).map(|t| at(cx, t))
+}
+
+/// A line's parts, those there are.
+fn joined<const N: usize>(parts: [Option<String>; N]) -> String {
+    parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
 /// Rows and what OK does on each; none on a line only read.
 struct Rows<'a> {
     cx: &'a Cx,
@@ -201,13 +215,9 @@ fn list(rows: &mut Rows, data: &Data) {
         rows.line(rows.word(Word::Nothing), String::new());
     }
     for party in &data.list {
-        let when = if party.live() {
-            format!("{} · {}", rows.word(Word::Live), word(cx, Word::Members, &party.member_count.to_string()))
-        } else {
-            party.scheduled_at.as_deref().and_then(epoch).map_or_else(|| rows.word(Word::Scheduled), |t| at(cx, t))
-        };
-        let item = party.item.as_ref().map(|i| format!(" · {}", rows.title(i))).unwrap_or_default();
-        let detail = format!("{} · {when}{item}", party.host.username);
+        let members = party.live().then(|| word(cx, Word::Members, &party.member_count.to_string()));
+        let item = party.item.as_ref().map(|i| rows.title(i));
+        let detail = joined([Some(party.host.username.clone()), when(cx, party), members, item]);
         rows.add(Row { text: party.name.as_str().into(), detail: detail.into(), chevron: true, ..row() }, Act::Go(View::Party(party.id)));
     }
 }
@@ -217,13 +227,8 @@ fn room(rows: &mut Rows, id: i64, seen: &Seen) {
     if party.status == "ended" {
         return rows.line(rows.word(Word::Ended), String::new());
     }
-    let when = if party.live() {
-        rows.word(Word::Live)
-    } else {
-        party.scheduled_at.as_deref().and_then(epoch).map_or_else(|| rows.word(Word::Scheduled), |t| at(cx, t))
-    };
     let item = party.item.as_ref().map_or_else(|| rows.word(Word::Later), |i| rows.title(i));
-    rows.line(item, format!("{} · {when}", party.host.username));
+    rows.line(item, joined([Some(party.host.username.clone()), when(cx, party)]));
     let lobby = seen.joined.is_some_and(|j| j.room.live.is_none());
     if let Some(joined) = seen.joined {
         if lobby {
@@ -445,7 +450,8 @@ pub fn rows(view: &View, data: &Data, cx: &Cx) -> (String, Vec<(Row, Option<Act>
     let heading = match view {
         View::List => {
             list(&mut rows, data);
-            rows.word(Word::Parties)
+            // The top bar's button names the page, and stands where a heading would.
+            String::new()
         }
         View::Offer(item) => {
             offer(&mut rows, item, data);

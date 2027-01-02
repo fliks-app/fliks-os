@@ -9,7 +9,7 @@ export enum Word {
     suggestions, invite, settings, chat, write, resync, previous, next, play-now, move-up, remove, kick,
     make-host, vote-up, vote-down, accept, name, when, now, control, reactions, turns, public, create,
     schedule, later, nothing, nobody, invited, waiting-host, host, st-ready, st-buffering, st-away,
-    st-waiting, st-absent, live, scheduled, members, in-days, hidden, quick-pause, quick-five, quick-wait,
+    st-waiting, st-absent, live, members, in-days, hidden, quick-pause, quick-five, quick-wait,
     default-name,
     // what the chat says by itself
     joined, left, paused-by, resumed, seeked, item-changed, host-changed, kicked, queue-ended,
@@ -77,7 +77,6 @@ export global Words {
             : word == Word.st-waiting ? @tr("Waiting")
             : word == Word.st-absent ? @tr("Not connected")
             : word == Word.live ? @tr("Live")
-            : word == Word.scheduled ? @tr("Scheduled")
             : word == Word.members ? @tr("{} connected", arg)
             : word == Word.in-days ? @tr("in {} days", arg)
             : word == Word.hidden ? @tr("Unavailable title")
@@ -146,7 +145,8 @@ component Pill inherits Rectangle {
 export component PartyOverlay inherits Rectangle {
     for bubble[i] in PartyData.bubbles: HorizontalLayout {
         x: Theme.page-margin;
-        y: root.height - 300px - (PartyData.bubbles.length - i) * 68px;
+        // Above the player's title, which comes up under them.
+        y: root.height - 360px - (PartyData.bubbles.length - i) * 68px;
         width: self.preferred-width;
         height: 56px;
         Pill { who: bubble.who; text: bubble.text; }

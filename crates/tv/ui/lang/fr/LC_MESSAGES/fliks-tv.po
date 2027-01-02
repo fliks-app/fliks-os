@@ -2532,9 +2532,6 @@ msgstr "Resynchroniser"
 msgid "Schedule"
 msgstr "Programmer"
 
-msgid "Scheduled"
-msgstr "Programmée"
-
 msgid "Start"
 msgstr "Lancer"
 

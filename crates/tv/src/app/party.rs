@@ -711,12 +711,10 @@ impl App {
     pub fn party_ended(&mut self) {
         let Some(joined) = &mut self.cx.party.joined else { return };
         let (Some(item), Some(live)) = (&joined.showing, joined.room.live) else { return };
+        // Its row id too: two tracks of an album differ by nothing else.
+        let named = item.named();
         if joined.ended.replace(live.serial).is_some() {
             return;
-        }
-        let mut named = json!({"mediaId": item.media_id});
-        if let Some(episode) = item.episode_id {
-            named["episodeId"] = episode.into();
         }
         self.party_intent("ended", None, Some(named));
     }
