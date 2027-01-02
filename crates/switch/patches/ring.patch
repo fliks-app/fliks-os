@@ -1,0 +1,14 @@
+--- a/build.rs
++++ b/build.rs
+@@ -192,6 +192,11 @@
+     },
+     AsmTarget {
+         oss: &["horizon"],
++        arch: AARCH64, // switch
++        perlasm_format: "linux64",
++    },
++    AsmTarget {
++        oss: &["horizon"],
+         arch: ARM,
+         perlasm_format: "linux32",
+     },
