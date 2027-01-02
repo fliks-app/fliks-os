@@ -470,6 +470,8 @@ impl App {
 
     /// Screen off and nothing plays on; what was there stays.
     pub fn sleep(&mut self) {
+        // Asleep, this box watches nothing with anyone.
+        self.party_leave(true);
         // Before the returns below: music started while asleep stops too.
         self.pause_music();
         self.screen_off();

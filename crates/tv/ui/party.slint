@@ -1,0 +1,185 @@
+// Watch parties: their words, and what shows over the pages and the film.
+import { Theme } from "theme.slint";
+import { Label } from "components/basics.slint";
+import { Sheet, SheetView } from "components/sheet.slint";
+
+export enum Word {
+    parties, new-party, watch-together, add-to, suggest-to, join, leave, quit, end, cancel-party,
+    confirm-end, confirm-cancel, confirm-quit, confirm-kick, keep, start, ready, not-ready, programme, people,
+    suggestions, invite, settings, chat, write, resync, previous, next, play-now, move-up, remove, kick,
+    make-host, vote-up, vote-down, accept, name, when, now, control, reactions, turns, public, create,
+    schedule, later, nothing, nobody, invited, waiting-host, host, st-ready, st-buffering, st-away,
+    st-waiting, st-absent, live, scheduled, members, in-days, hidden, quick-pause, quick-five, quick-wait,
+    default-name,
+    // what the chat says by itself
+    joined, left, paused-by, resumed, seeked, item-changed, host-changed, kicked, queue-ended,
+    // what went wrong
+    host-only, ended, expired, was-kicked, no-access, member-no-access, failed, added, rate, vote-tie,
+    no-item, full, duplicate,
+}
+
+export global Words {
+    public pure function of(word: Word, arg: string) -> string {
+        return word == Word.parties ? @tr("Watch parties")
+            : word == Word.new-party ? @tr("New party")
+            : word == Word.watch-together ? @tr("Watch together")
+            : word == Word.add-to ? @tr("Add to “{}”", arg)
+            : word == Word.suggest-to ? @tr("Suggest to “{}”", arg)
+            : word == Word.join ? @tr("Join")
+            : word == Word.leave ? @tr("Leave")
+            : word == Word.quit ? @tr("Quit for good")
+            : word == Word.end ? @tr("End the party")
+            : word == Word.cancel-party ? @tr("Cancel the party")
+            : word == Word.confirm-end ? @tr("End for everyone?")
+            : word == Word.confirm-cancel ? @tr("Cancel for everyone?")
+            : word == Word.confirm-quit ? @tr("Quit for good?")
+            : word == Word.confirm-kick ? @tr("Remove {}?", arg)
+            : word == Word.keep ? @tr("No")
+            : word == Word.start ? @tr("Start")
+            : word == Word.ready ? @tr("I’m ready")
+            : word == Word.not-ready ? @tr("Not ready")
+            : word == Word.programme ? @tr("Programme")
+            : word == Word.people ? @tr("People")
+            : word == Word.suggestions ? @tr("Suggestions")
+            : word == Word.invite ? @tr("Add people")
+            : word == Word.settings ? @tr("Settings")
+            : word == Word.chat ? @tr("Chat")
+            : word == Word.write ? @tr("Write")
+            : word == Word.resync ? @tr("Resync")
+            : word == Word.previous ? @tr("Previous title")
+            : word == Word.next ? @tr("Next title")
+            : word == Word.play-now ? @tr("Play now")
+            : word == Word.move-up ? @tr("Move up")
+            : word == Word.remove ? @tr("Remove")
+            : word == Word.kick ? @tr("Remove from the party")
+            : word == Word.make-host ? @tr("Make host")
+            : word == Word.vote-up ? @tr("Vote for")
+            : word == Word.vote-down ? @tr("Vote against")
+            : word == Word.accept ? @tr("Accept")
+            : word == Word.name ? @tr("Name")
+            : word == Word.when ? @tr("When")
+            : word == Word.now ? @tr("Now")
+            : word == Word.control ? @tr("Everyone controls playback")
+            : word == Word.reactions ? @tr("Reactions")
+            : word == Word.turns ? @tr("Take turns")
+            : word == Word.public ? @tr("Public party")
+            : word == Word.create ? @tr("Create")
+            : word == Word.schedule ? @tr("Schedule")
+            : word == Word.later ? @tr("Title chosen later")
+            : word == Word.nothing ? @tr("No watch party yet")
+            : word == Word.nobody ? @tr("Nobody to invite")
+            : word == Word.invited ? @tr("Invited")
+            : word == Word.waiting-host ? @tr("Waiting for the host")
+            : word == Word.host ? @tr("Host")
+            : word == Word.st-ready ? @tr("Ready")
+            : word == Word.st-buffering ? @tr("Buffering")
+            : word == Word.st-away ? @tr("Away")
+            : word == Word.st-waiting ? @tr("Waiting")
+            : word == Word.st-absent ? @tr("Not connected")
+            : word == Word.live ? @tr("Live")
+            : word == Word.scheduled ? @tr("Scheduled")
+            : word == Word.members ? @tr("{} connected", arg)
+            : word == Word.in-days ? @tr("in {} days", arg)
+            : word == Word.hidden ? @tr("Unavailable title")
+            : word == Word.quick-pause ? @tr("Pause?")
+            : word == Word.quick-five ? @tr("5 min")
+            : word == Word.quick-wait ? @tr("Wait for me")
+            : word == Word.default-name ? @tr("Watch together")
+            : word == Word.joined ? @tr("{} joined", arg)
+            : word == Word.left ? @tr("{} left", arg)
+            : word == Word.paused-by ? @tr("{} paused", arg)
+            : word == Word.resumed ? @tr("{} resumed", arg)
+            : word == Word.seeked ? @tr("{} moved the playback", arg)
+            : word == Word.item-changed ? @tr("Now: {}", arg)
+            : word == Word.host-changed ? @tr("{} is now the host", arg)
+            : word == Word.kicked ? @tr("{} removed someone", arg)
+            : word == Word.queue-ended ? @tr("End of the programme")
+            : word == Word.host-only ? @tr("Only the host controls playback")
+            : word == Word.ended ? @tr("The party is over")
+            : word == Word.expired ? @tr("The party expired")
+            : word == Word.was-kicked ? @tr("You were removed from the party")
+            : word == Word.no-access ? @tr("No access to this title")
+            : word == Word.member-no-access ? @tr("No access for: {}", arg)
+            : word == Word.failed ? @tr("That did not work")
+            : word == Word.added ? @tr("Added")
+            : word == Word.rate ? @tr("Not so fast")
+            : word == Word.vote-tie ? @tr("The suggestions are tied")
+            : word == Word.no-item ? @tr("No title chosen yet")
+            : word == Word.full ? @tr("The programme is full")
+            : word == Word.duplicate ? @tr("Already in the programme")
+            : "";
+    }
+}
+
+export struct Bubble { who: string, text: string }
+export struct Cheer { picture: image, who: string }
+
+export global PartyData {
+    in property <[Bubble]> bubbles;
+    in property <[Cheer]> cheers;
+    in property <string> notice;
+    // The panel over the film.
+    in property <bool> panel;
+    in property <string> panel-title;
+    in property <SheetView> sheet;
+    // Emojis offered at the top of the panel.
+    in property <[image]> strip;
+    in property <int> strip-focus: -1;
+}
+
+component Pill inherits Rectangle {
+    in property <string> who;
+    in property <string> text;
+    background: Theme.s2;
+    border-radius: 28px;
+    height: 56px;
+    HorizontalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 12px;
+        if root.who != "": Label { vertical-alignment: center; font-weight: 700; color: Theme.mu; text: root.who; }
+        if root.text != "": Label { vertical-alignment: center; max-width: 720px; overflow: elide; text: root.text; }
+    }
+}
+
+// Only small pieces over the film: nothing here covers the screen.
+export component PartyOverlay inherits Rectangle {
+    for bubble[i] in PartyData.bubbles: HorizontalLayout {
+        x: Theme.page-margin;
+        y: root.height - 300px - (PartyData.bubbles.length - i) * 68px;
+        width: self.preferred-width;
+        height: 56px;
+        Pill { who: bubble.who; text: bubble.text; }
+    }
+    for cheer[i] in PartyData.cheers: Rectangle {
+        x: root.width - 220px - (PartyData.panel ? 640px : 0px);
+        y: root.height - 320px - (PartyData.cheers.length - i) * 100px;
+        width: 180px;
+        height: 96px;
+        Image { x: 0; width: 96px; height: 96px; source: cheer.picture; }
+        Label { x: 104px; height: 96px; vertical-alignment: center; font-size: Theme.caption; text: cheer.who; }
+    }
+    if PartyData.notice != "": HorizontalLayout {
+        x: (root.width - self.width) / 2;
+        y: 40px;
+        width: self.preferred-width;
+        height: 56px;
+        Pill { text: PartyData.notice; }
+    }
+    if PartyData.panel: Rectangle {
+        x: root.width - 640px;
+        width: 640px;
+        background: Theme.bg.with-alpha(0.94);
+        Label { x: 40px; y: 60px; width: 560px; height: 44px; font-weight: 700; overflow: elide; text: PartyData.panel-title; }
+        for picture[i] in PartyData.strip: Rectangle {
+            x: 40px + i * 92px;
+            y: 128px;
+            width: 84px;
+            height: 84px;
+            border-radius: 42px;
+            background: PartyData.strip-focus == i ? Theme.tx : transparent;
+            Image { x: 10px; y: 10px; width: 64px; height: 64px; source: picture; }
+        }
+        Sheet { x: 40px; y: PartyData.strip.length > 0 ? 244px : 140px; width: 560px; view: PartyData.sheet; }
+    }
+}

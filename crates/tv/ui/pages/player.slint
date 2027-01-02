@@ -117,6 +117,7 @@ global Format {
             : c.kind == 18 ? TitleText.of(Title.problem, "") : c.kind == 19 ? TitleText.of(c.value, "")
             : c.kind == 20 ? @tr("Quality") : c.kind == 21 ? @tr("Statistics")
             : c.kind == 22 ? @tr("Queue")
+            : c.kind == 23 ? @tr("Watch party")
             : c.off ? @tr("Off") : c.automatic || c.label != "" ? Format.quality(c)
             : Format.language(c.language) + Format.channels(c.channels) + Format.flags(c.flags);
     }
@@ -316,7 +317,7 @@ component ChoiceRow inherits RowView {
         value: choice.kind == 19 ? Title.none : choice.value,
         switch: choice.kind == 9 || choice.kind == 15,
         on: choice.flags == 1,
-        chevron: choice.kind == 2 || choice.kind == 4 || choice.kind == 5 || choice.kind == 18 || choice.kind == 20 || choice.kind == 22,
+        chevron: choice.kind == 2 || choice.kind == 4 || choice.kind == 5 || choice.kind == 18 || choice.kind == 20 || choice.kind == 22 || choice.kind == 23,
         value-text: choice.kind == 2 || choice.kind == 22 ? choice.label : choice.kind == 20 ? Format.quality(choice) : choice.kind == 1 ? Format.seconds(choice.channels) : choice.kind == 7 || choice.kind == 14 || choice.kind == 17 ? choice.label : "",
     };
 }
