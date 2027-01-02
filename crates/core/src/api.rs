@@ -18,7 +18,6 @@ use ureq::http::{Request, Response, Uri};
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 
-const CLIENT: &str = concat!("fliks-tv/", env!("CARGO_PKG_VERSION"));
 const KINDS: &str = "movie,series,album,book,podcast";
 pub const VIDEOS: &str = "movie,series";
 pub const MUSIC: &str = "album";
@@ -200,6 +199,7 @@ pub enum PairingStatus {
 /// A session just handed out, stored nowhere: dropped before `sign_in`, it is signed out.
 /// No `Debug`: it holds the tokens.
 pub struct Approval {
+    identity: Identity,
     agent: ureq::Agent,
     session: Option<(String, Tokens)>,
 }
@@ -207,7 +207,7 @@ pub struct Approval {
 impl Drop for Approval {
     fn drop(&mut self) {
         if let Some((server, tokens)) = self.session.take() {
-            log_out(&self.agent, server, tokens);
+            log_out(self.identity, &self.agent, server, tokens);
         }
     }
 }
@@ -288,7 +288,21 @@ fn agent(local: Arc<Local>) -> ureq::Agent {
     ureq::Agent::with_parts(config, DefaultConnector::default(), Names(local, DefaultResolver::default()))
 }
 
+/// What an app tells the server of itself.
+#[derive(Clone, Copy, Debug)]
+pub struct Identity {
+    /// `X-Fliks-Client` is `<platform>/<version>`; the server lists `fliks-tv` as a box.
+    pub platform: &'static str,
+    pub version: &'static str,
+    pub system: &'static str,
+    pub form_factor: &'static str,
+}
+
+/// The box's.
+pub const BOX: Identity = Identity { platform: "fliks-tv", version: env!("CARGO_PKG_VERSION"), system: "Fliks OS", form_factor: "tv" };
+
 pub struct Client {
+    identity: Identity,
     agent: ureq::Agent,
     local: Arc<Local>,
     file: PathBuf,
@@ -311,7 +325,12 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Client {
+    /// As the box.
     pub fn open(file: PathBuf) -> io::Result<Self> {
+        Self::open_as(file, BOX)
+    }
+
+    pub fn open_as(file: PathBuf, identity: Identity) -> io::Result<Self> {
         let mut damaged = false;
         let mut session: Session = match fs::read(&file) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
@@ -339,6 +358,7 @@ impl Client {
         }
         let local = Local::new(fliks_files::resolve_local);
         let client = Self {
+            identity,
             agent: agent(local.clone()),
             local,
             file,
@@ -457,6 +477,10 @@ impl Client {
         Ok(())
     }
 
+    pub fn identity(&self) -> Identity {
+        self.identity
+    }
+
     // ---- server ----
 
     /// Keeps the server `find` gave; nobody is signed in yet on another one than before.
@@ -542,7 +566,7 @@ impl Client {
             }
         })?;
         if let Some(older) = older {
-            log_out(&self.agent, older.server, older.tokens);
+            log_out(self.identity, &self.agent, older.server, older.tokens);
         }
         Ok(user)
     }
@@ -583,7 +607,7 @@ impl Client {
         self.forget_copy();
         // Not saved, it is still in use here: its session stays open.
         if let (Ok(()), Some((server, tokens))) = (&saved, gone) {
-            log_out(&self.agent, server, tokens);
+            log_out(self.identity, &self.agent, server, tokens);
         }
         saved
     }
@@ -608,10 +632,10 @@ impl Client {
         self.forget_copy();
         let (done, wait) = std::sync::mpsc::channel::<()>();
         for Other { server, tokens, .. } in gone {
-            let (agent, done) = (self.agent.clone(), done.clone());
+            let (who, agent, done) = (self.identity, self.agent.clone(), done.clone());
             std::thread::spawn(move || {
                 let body = json!({"refreshToken": tokens.refresh_token});
-                let _ = send(&agent, "POST", &format!("{server}/api/auth/logout"), &[], Some(&body));
+                let _ = send(who, &agent, "POST", &format!("{server}/api/auth/logout"), &[], Some(&body));
                 drop(done);
             });
         }
@@ -646,7 +670,7 @@ impl Client {
     pub fn pairing_request_on(&self, server: &str, device_name: &str) -> Result<Pairing> {
         let id = lock(&self.session).device_id.clone();
         let headers = [("X-Device-Id", id.as_str()), ("X-Fliks-Pairing-Code", "1")];
-        let body = json!({"deviceName": device_name, "systemName": "Fliks OS"});
+        let body = json!({"deviceName": device_name, "systemName": self.identity.system});
         let res = self.send("POST", &format!("{server}/api/auth/pairing/request"), &headers, Some(&body))?;
         read(&mut from_server(res)?)
     }
@@ -668,7 +692,11 @@ impl Client {
             Some("pending") => Ok(PairingStatus::Pending),
             Some("approved") => {
                 let Ok(tokens) = serde_json::from_value::<Tokens>(answer) else { return Ok(PairingStatus::Over) };
-                Ok(PairingStatus::Approved(Approval { agent: self.agent.clone(), session: Some((server.into(), tokens)) }))
+                Ok(PairingStatus::Approved(Approval {
+                    identity: self.identity,
+                    agent: self.agent.clone(),
+                    session: Some((server.into(), tokens)),
+                }))
             }
             _ => Ok(PairingStatus::Over),
         }
@@ -771,8 +799,10 @@ impl Client {
     /// A body read for as long as it lasts; `path` holds its own ticket.
     pub(crate) fn stream(&self, path: &str) -> Result<impl io::Read + Send + 'static> {
         let server = self.server().ok_or(Error::SignedOut)?;
-        let request =
-            Request::builder().uri(format!("{server}{path}")).header("X-Fliks-Client", CLIENT).header("Accept", "text/event-stream");
+        let request = Request::builder()
+            .uri(format!("{server}{path}"))
+            .header("X-Fliks-Client", client_header(self.identity))
+            .header("Accept", "text/event-stream");
         let request = request.body(()).map_err(|e| Error::Decode(e.to_string()))?;
         let request =
             self.agent.configure_request(request).timeout_global(None).timeout_recv_response(Some(Duration::from_secs(15))).build();
@@ -835,7 +865,7 @@ impl Client {
     }
 
     fn send(&self, method: &str, url: &str, headers: &[(&str, &str)], body: Option<&Value>) -> Result<Response<ureq::Body>> {
-        send(&self.agent, method, url, headers, body).inspect_err(|e| {
+        send(self.identity, &self.agent, method, url, headers, body).inspect_err(|e| {
             if matches!(e, Error::Offline(_)) {
                 self.local.doubt();
             }
@@ -844,16 +874,27 @@ impl Client {
 }
 
 /// Best effort and out of the way: the tokens are already forgotten here.
-fn log_out(agent: &ureq::Agent, server: String, tokens: Tokens) {
+fn log_out(who: Identity, agent: &ureq::Agent, server: String, tokens: Tokens) {
     let agent = agent.clone();
     std::thread::spawn(move || {
         let body = json!({"refreshToken": tokens.refresh_token});
-        let _ = send(&agent, "POST", &format!("{server}/api/auth/logout"), &[], Some(&body));
+        let _ = send(who, &agent, "POST", &format!("{server}/api/auth/logout"), &[], Some(&body));
     });
 }
 
-fn send(agent: &ureq::Agent, method: &str, url: &str, headers: &[(&str, &str)], body: Option<&Value>) -> Result<Response<ureq::Body>> {
-    let mut req = Request::builder().method(method).uri(url).header("X-Fliks-Client", CLIENT);
+fn client_header(who: Identity) -> String {
+    format!("{}/{}", who.platform, who.version)
+}
+
+fn send(
+    who: Identity,
+    agent: &ureq::Agent,
+    method: &str,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: Option<&Value>,
+) -> Result<Response<ureq::Body>> {
+    let mut req = Request::builder().method(method).uri(url).header("X-Fliks-Client", client_header(who));
     for (name, value) in headers {
         req = req.header(*name, *value);
     }

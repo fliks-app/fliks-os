@@ -176,6 +176,7 @@ impl App {
             hdr10: self.cx.screen.as_ref().is_some_and(fliks_screen::Screen::hdr10),
             h264_4k: able.h264_4k,
             hevc: able.hevc,
+            hevc_4k: true,
             max_bitrate: able.max_bitrate,
         }
     }
@@ -550,7 +551,7 @@ mod tests {
         let client = Arc::new(Client::open(dir.join("session.json")).unwrap());
         let memory = Memory::open(dir.join("choices.json"));
         let kept = prefs::Playback { quality: Some("720p".into()), ..Default::default() };
-        let caps = DeviceCaps { name: "Box".into(), hdr10: false, h264_4k: false, hevc: true, max_bitrate: 0 };
+        let caps = DeviceCaps { name: "Box".into(), hdr10: false, h264_4k: false, hevc: true, hevc_4k: true, max_bitrate: 0 };
         let mut session = Session::new(1, Target { media: 5, episode: None });
         session.start(client, caps, Prefs::default(), &kept, &memory, Status::default(), Load::default());
         assert_eq!(session.quality.as_deref(), Some("720p"));
@@ -558,7 +559,7 @@ mod tests {
         // The one taken from the offer comes before it.
         session.lowered = Some("480p".into());
         let client = Arc::new(Client::open(dir.join("session.json")).unwrap());
-        let caps = DeviceCaps { name: "Box".into(), hdr10: false, h264_4k: false, hevc: true, max_bitrate: 0 };
+        let caps = DeviceCaps { name: "Box".into(), hdr10: false, h264_4k: false, hevc: true, hevc_4k: true, max_bitrate: 0 };
         session.start(client, caps, Prefs::default(), &kept, &memory, Status::default(), Load::default());
         assert_eq!(session.quality.as_deref(), Some("480p"));
         session.take().unwrap().shutdown();
