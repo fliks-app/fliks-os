@@ -2377,3 +2377,7 @@ msgstr "Préparation"
 
 msgid "Preparing {} %"
 msgstr "Préparation {} %"
+
+msgctxt "button"
+msgid "Search"
+msgstr "Rechercher"
