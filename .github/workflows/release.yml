@@ -101,7 +101,9 @@ jobs:
       # A draft until every file is on it, so it can be made immutable. A re-run skips to the pointer.
       - name: Publish the release
         run: |
-          [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ] || exit 0
+          # On its own line: a failed `gh` stops the job, and does not read as "published".
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)
+          [ "$draft" = true ] || exit 0
           gh release upload "$TAG" assets/* --clobber
           gh release edit "$TAG" --draft=false
       - name: Point beta at it
