@@ -43,6 +43,8 @@ pub struct Settings {
     pub fire_tv: FireTv,
     /// Without `fire_tv`: the TV's own channels have one tile on the home page.
     pub channels: Option<Channels>,
+    /// Of episodes and audiobooks.
+    pub listening_speed: Option<f64>,
     /// How the libraries are sorted, by [`fliks_core::memory::account`].
     pub sorts: BTreeMap<String, u8>,
     /// A mode chosen by hand and the screen it was kept on; automatic when absent.

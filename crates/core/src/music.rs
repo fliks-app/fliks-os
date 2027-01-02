@@ -97,6 +97,7 @@ impl Track {
             seconds: self.duration_seconds.unwrap_or(0.0),
             gain: self.gain,
             peak: self.peak,
+            spoken: false,
         })
     }
 }
@@ -255,6 +256,7 @@ impl PlaylistRow {
             seconds: t.duration_seconds.unwrap_or(0.0),
             gain: t.gain,
             peak: t.peak,
+            spoken: false,
         })
     }
 }
@@ -297,6 +299,11 @@ pub fn songs_of(client: &Client, artist: i64) -> Result<Vec<Song>> {
 
 /// What another app asks to play and the second it starts at. `None` when nothing from its current track on can be played.
 pub fn asked(client: &Client, turn: u64, listen: &Listen) -> Result<Option<(Queue, f64)>> {
+    if listen.spoken {
+        let media = client.get_as::<Media>(turn, &format!("/api/media/{}", listen.album))?;
+        let song = listen.items.get(listen.index).and_then(|&item| media.song_of(item));
+        return Ok(song.and_then(|s| Queue::new(vec![s], 0)).map(|queue| (queue, listen.at)));
+    }
     let songs: Vec<Option<Song>> = if listen.items.is_empty() {
         client.get_as::<Media>(turn, &format!("/api/media/{}", listen.album))?.tracks().iter().map(Track::song).collect()
     } else {

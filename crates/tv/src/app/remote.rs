@@ -244,7 +244,7 @@ impl App {
                             a.bar = None;
                             a.dismiss();
                             a.answer = Some(Answer { id: id.clone(), refused: None });
-                            a.start_music(queue, Start { at, paused: listen.paused }, Some(id));
+                            a.start_music(queue, Start { at: Some(at), paused: listen.paused }, Some(id));
                         }
                     });
                 });

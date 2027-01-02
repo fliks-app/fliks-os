@@ -4,9 +4,10 @@ use std::time::Duration;
 
 use fliks_core::focus::Key;
 use fliks_core::music::player::{Music, News, Start};
-use fliks_core::music::queue::Queue;
+use fliks_core::music::queue::{Queue, Song};
 use fliks_core::playback::{PlaybackError, Player};
 use fliks_core::remote::{Action, Asked};
+use fliks_core::spoken;
 use slint::{ComponentHandle, Timer, TimerMode};
 
 use super::{App, with};
@@ -34,6 +35,12 @@ pub enum Do {
     /// Plays the song at this place of the queue.
     Go(usize),
     Seek(f64),
+    /// By this many seconds.
+    Jump(f64),
+    /// The next speed of an episode or a book.
+    Speed,
+    /// The next choice of the sleep timer.
+    Sleep,
     Shuffle,
     Repeat,
     /// Ends the music and forgets its queue.
@@ -50,6 +57,15 @@ fn button(key: Key, typing: bool, paused: bool, page_plays: bool) -> Option<Do> 
         Key::Rewind => Some(Do::Previous),
         Key::Forward => Some(Do::Next),
         _ => None,
+    }
+}
+
+/// The buttons that skip songs jump in an episode or a book.
+fn skips(act: Do, spoken: bool) -> Do {
+    match act {
+        Do::Previous if spoken => Do::Jump(-spoken::BACK),
+        Do::Next if spoken => Do::Jump(spoken::FORWARD),
+        act => act,
     }
 }
 
@@ -71,7 +87,7 @@ impl App {
         }
         let Some(mut queue) = queue else { return self.show_toast(Message::Failed) };
         // The choice to repeat stays.
-        if let Some(playing) = &self.cx.music {
+        if let Some(playing) = self.cx.music.as_ref().filter(|p| !p.music.song().spoken) {
             queue.repeat = playing.music.queue().repeat;
         }
         // Whatever is asked to play meanwhile wins.
@@ -79,6 +95,29 @@ impl App {
         self.close_player_then(move |a| {
             if a.cx.sought.awaits(asked) {
                 a.start_music(queue, Start::default(), None);
+            }
+        });
+    }
+
+    /// An episode or a book, shown as it plays.
+    pub fn read(&mut self, song: Song, at: Option<f64>) {
+        self.cx.sought.forget();
+        let open = self.cx.music.as_ref().filter(|p| p.music.song().item == song.item && !p.music.stopped());
+        let now = open.map(|p| p.music.position().paused);
+        if let Some(paused) = now {
+            if let Some(at) = at {
+                self.act(Do::Seek(at));
+            }
+            if paused {
+                self.act(Do::Toggle);
+            }
+            return self.show_playing();
+        }
+        let Some(queue) = Queue::new(vec![song], 0) else { return };
+        let asked = self.cx.sought.mark();
+        self.close_player_then(move |a| {
+            if a.cx.sought.awaits(asked) {
+                a.start_music(queue, Start { at, paused: false }, None);
             }
         });
     }
@@ -95,6 +134,15 @@ impl App {
             let music = Music::start(self.cx.client.clone(), self.caps(), queue, start, status);
             self.cx.music = Some(Playing { music, asked, _timer: timer });
         }
+        let speed = self.cx.prefs.settings.listening_speed.unwrap_or(1.0);
+        let speed = match &mut self.cx.music {
+            Some(playing) if playing.music.song().spoken => {
+                playing.music.set_rate(speed);
+                speed
+            }
+            _ => 1.0,
+        };
+        self.video.set_speed(speed);
         // Whatever played has stopped, and the new file is not loaded yet.
         self.level_for_new_file();
         self.report();
@@ -117,6 +165,7 @@ impl App {
         self.cx.sought.give_up(playing.asked);
         self.nav.due_again(0);
         self.video.stop();
+        self.video.set_speed(1.0);
         self.popup = false;
         // The bar loses its sign.
         self.bar = self.bar.filter(|&s| s != Section::Playing);
@@ -166,6 +215,17 @@ impl App {
             Do::Previous => music.previous(player),
             Do::Go(at) => music.go(player, at),
             Do::Seek(to) => music.seek(player, to),
+            Do::Jump(by) => music.jump(player, by),
+            Do::Speed => {
+                let speed = spoken::next_speed(music.rate());
+                music.set_rate(speed);
+                player.set_speed(speed);
+                self.cx.prefs.settings.listening_speed = Some(speed);
+                if let Err(e) = self.cx.prefs.save() {
+                    eprintln!("settings: {e}");
+                }
+            }
+            Do::Sleep => music.cycle_sleep(),
             Do::Shuffle => music.shuffle(player),
             Do::Repeat => music.cycle_repeat(player),
             Do::Stop => return self.end_music(),
@@ -209,7 +269,10 @@ impl App {
             return;
         }
         match button(key, false, false, false) {
-            Some(act) => self.act(act),
+            Some(act) => {
+                let spoken = self.cx.song().is_some_and(|s| s.spoken);
+                self.act(skips(act, spoken));
+            }
             None => drop(self.volume_key(key)),
         }
     }
@@ -223,7 +286,8 @@ impl App {
         let page_plays =
             self.bar.is_none() && self.confirm.is_none() && self.nav.top().is_some_and(|e| e.failure == Failure::None && e.page.plays());
         let Some(act) = button(key, self.typing(), paused, page_plays) else { return false };
-        self.act(act);
+        let spoken = self.cx.song().is_some_and(|s| s.spoken);
+        self.act(skips(act, spoken));
         self.popup = true;
         self.popup_timer.start(TimerMode::SingleShot, POPUP, || with(|a| a.popup = false));
         true
@@ -250,7 +314,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fliks_core::music::queue::Song;
 
     #[test]
     fn a_press_on_the_song_that_plays_only_shows_it() {
@@ -269,6 +332,13 @@ mod tests {
         assert_eq!(play(false, true), Some(Do::Toggle));
         assert_eq!(play(true, true), None, "the page has a use for it");
         assert_eq!(play(true, false), Some(Do::Toggle));
+    }
+
+    #[test]
+    fn the_skip_buttons_jump_in_a_book() {
+        assert_eq!(skips(Do::Next, true), Do::Jump(30.0));
+        assert_eq!(skips(Do::Previous, true), Do::Jump(-15.0));
+        assert_eq!((skips(Do::Next, false), skips(Do::Toggle, true)), (Do::Next, Do::Toggle));
     }
 
     #[test]

@@ -29,7 +29,7 @@ pub struct Thing {
 
 impl From<&Media> for Thing {
     fn from(m: &Media) -> Self {
-        let sub = m.album.as_ref().map(|a| by(&a.artists)).unwrap_or_default();
+        let sub = m.album.as_ref().map_or_else(|| m.author(), |a| by(&a.artists));
         Self { title: m.title.clone(), sub, picture: m.cover().cloned(), ..Self::default() }
     }
 }

@@ -65,7 +65,7 @@ fn kind_name(cx: &Cx, zone: &Zone) -> (i32, String) {
         Source::Proposed => (6, zone.rows.iter().find(|r| r.len() > 0).map(|r| r.name.clone()).unwrap_or_default()),
         Source::Queue => (7, String::new()),
         Source::Channels => (8, String::new()),
-        Source::Videos | Source::Albums => (2, library()),
+        Source::Videos | Source::Albums | Source::Spoken => (2, library()),
     }
 }
 

@@ -21,13 +21,13 @@ export enum Title {
     none, server, account, network, device-name, name-box, language, version, wired, wifi, address, gateway, dns, mode,
     addressing, choose-language, add-device, rename, network-name, password-of, forget,
     buttons, every-genre, unwatched, by-added, by-title, by-year, by-artist, by-album, by-plays, by-played,
-    movies, shows, albums, artists, songs, playlists,
+    movies, shows, albums, artists, songs, playlists, audiobooks, podcasts, by-author,
     all-titles, collections, video-playlists, favourites, history, cast,
     queue, queue-add, add-zone,
     // asking for a title
     library, seasons, first-season, all-seasons,
     // what the page of a show lists
-    season, specials, episode, whole-show, mark-watched, restart-episode, unresume, ok-confirm,
+    edition, season, specials, episode, whole-show, mark-watched, restart-episode, unresume, ok-confirm,
     problem, problem-picture, problem-sound, problem-subtitles, problem-playback, problem-other,
     // the box's own server
     choose, with-phone, with-remote, choose-network, plug-cable, add-tv-apps, accept-on-tv, pick-tv-apps, later,
@@ -90,6 +90,7 @@ export global TitleText {
             : title == Title.first-season ? @tr("First season")
             : title == Title.all-seasons ? @tr("All seasons ({})", text)
             : title == Title.season ? @tr("Season {}", text)
+            : title == Title.edition ? @tr("Edition")
             : title == Title.specials ? @tr("Specials")
             : title == Title.episode ? @tr("Episode {}", text)
             : title == Title.whole-show ? @tr("The whole show")
@@ -173,6 +174,9 @@ export global TitleText {
             : title == Title.by-title ? @tr("Title")
             : title == Title.by-year ? @tr("Year")
             : title == Title.by-artist ? @tr("Artist")
+            : title == Title.by-author ? @tr("Author")
+            : title == Title.audiobooks ? @tr("Audiobooks")
+            : title == Title.podcasts ? @tr("Podcasts")
             : title == Title.by-album ? @tr("Album")
             : title == Title.by-plays ? @tr("Most played")
             : title == Title.by-played ? @tr("Recently played")

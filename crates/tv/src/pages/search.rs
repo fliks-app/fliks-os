@@ -7,6 +7,7 @@ use fliks_core::keyboard::{Event, Keyboard};
 use fliks_core::models::{Kind, List, Media, Page as Paged, Person};
 use fliks_core::music::queue::{Queue, Song};
 use fliks_core::music::{self, Artist, Track};
+use fliks_core::spoken;
 use serde_json::Value;
 use slint::{ComponentHandle, SharedString, Timer, TimerMode, VecModel};
 
@@ -35,6 +36,8 @@ struct Results {
     artists: Vec<Artist>,
     albums: Vec<Media>,
     songs: Vec<Song>,
+    /// Audiobooks and podcasts.
+    spoken: Vec<Media>,
     elsewhere: Vec<Hit>,
 }
 
@@ -47,6 +50,7 @@ impl Results {
             (Found::Artists, self.artists.len()),
             (Found::Albums, self.albums.len()),
             (Found::Songs, self.songs.len()),
+            (Found::Spoken, self.spoken.len()),
             (Found::Elsewhere, self.elsewhere.len()),
         ];
         all.into_iter().filter(|(_, count)| *count > 0).collect()
@@ -85,15 +89,21 @@ fn merged(acting: Vec<Person>, directing: Vec<Person>) -> Vec<Person> {
     }
 }
 
-fn find(c: &Client, text: &str, with_music: bool) -> Result<Results> {
+fn find(c: &Client, text: &str, with_music: bool, with_spoken: bool) -> Result<Results> {
     let videos = c.get_of::<Paged<Media>>(VIDEOS, &format!("/api/media?q={}&page=1&limit=20", encode(text)))?.data;
     let found = if with_music { music::search(c, text)? } else { music::Found::default() };
+    let mut spoken = Vec::new();
+    if with_spoken {
+        spoken = c.get_of::<Paged<Media>>(spoken::KINDS, &format!("/api/media?q={}&page=1&limit=20", encode(text)))?.data;
+        spoken.retain(Media::heard);
+    }
     Ok(Results {
         titles: videos,
         people: Vec::new(),
         artists: found.artists,
         albums: found.albums,
         songs: found.tracks.iter().filter_map(Track::song).collect(),
+        spoken,
         elsewhere: Vec::new(),
     })
 }
@@ -132,8 +142,8 @@ pub struct SearchPage {
     /// The person's libraries, for the titles elsewhere.
     libraries: Vec<Value>,
     shelf: Shelf,
-    /// For the people, the artists, the albums, the songs and the titles elsewhere.
-    covers: [CoverShelf; 5],
+    /// For the people, the artists, the albums, the songs, the spoken titles and those elsewhere.
+    covers: [CoverShelf; 6],
     rows: Rc<VecModel<SearchRow>>,
     /// The query the results answer.
     answered: String,
@@ -242,6 +252,7 @@ impl SearchPage {
         }
         let text = query.trim().to_owned();
         let with_music = cx.libraries.iter().any(|l| l.media_types.contains(&Kind::Album));
+        let with_spoken = cx.libraries.iter().any(|l| l.media_types.iter().any(|k| matches!(k, Kind::Book | Kind::Podcast)));
         let (name, asked) = (text.clone(), query.clone());
         cx.spawn(
             move |c| people(c, &name),
@@ -254,7 +265,7 @@ impl SearchPage {
             },
         );
         cx.fetch(
-            move |c| find(c, &text, with_music),
+            move |c| find(c, &text, with_music, with_spoken),
             move |page: &mut Self, cx, found| {
                 // An answer to an older text is stale.
                 if page.keyboard.text == query {
@@ -287,6 +298,7 @@ impl SearchPage {
             Found::Artists => Cmd::Open(Box::new(ArtistPage::new(found.artists[col].clone()))),
             Found::Albums => Cmd::Open(title(found.albums[col].clone())),
             Found::Songs => Cmd::Song(Queue::new(found.songs.clone(), col)),
+            Found::Spoken => Cmd::Open(title(found.spoken[col].clone())),
             Found::Elsewhere => {
                 let hit = &found.elsewhere[col];
                 match (hit.standing(), hit.existing_media_id) {
@@ -429,7 +441,7 @@ impl Page for SearchPage {
             if here && r > 0 {
                 raised = y - high;
             }
-            let [people, artists, albums, songs, elsewhere] = &mut self.covers;
+            let [people, artists, albums, songs, spoken, elsewhere] = &mut self.covers;
             let (shelf, height) = match found {
                 Found::Titles => {
                     let items = self.results.titles.iter().map(|media| Shown { media, resume: None });
@@ -458,6 +470,10 @@ impl Page for SearchPage {
                     let things = self.results.songs.iter().map(|s| Thing { now: now == Some(s.item), ..Thing::from(s) });
                     songs.draw(images, CoverKind::Song, things, at, focused, size.0);
                     (songs, 104.0)
+                }
+                Found::Spoken => {
+                    spoken.draw(images, CoverKind::Cover, self.results.spoken.iter().map(Thing::from), at, focused, size.0);
+                    (spoken, 10.0 + 220.0 + 76.0)
                 }
                 Found::Elsewhere => {
                     let things = self.results.elsewhere.iter().map(|hit| Thing {

@@ -240,6 +240,7 @@ impl Page for DiscPage {
                 cover: t.cover.as_deref(),
                 seconds: t.seconds,
                 missing: t.song.is_none(),
+                ..Line::default()
             }
         };
         let focus = (self.at, self.on_songs && cx.focused);

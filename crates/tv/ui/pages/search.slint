@@ -9,7 +9,7 @@ import { KeyboardData, KeyboardLine, KeyboardHints } from "../components/keyboar
 import { Scroll } from "../components/scroll.slint";
 import { Reveal } from "../components/reveal.slint";
 
-export enum Found { titles, people, artists, albums, songs, elsewhere }
+export enum Found { titles, people, artists, albums, songs, spoken, elsewhere }
 export struct SearchRow { found: Found, cards: [Card], covers: [Cover], scroll: length, y: length, dim: bool, caption: Caption }
 
 export global SearchData {
@@ -63,7 +63,8 @@ export component SearchPage inherits Rectangle {
                     opacity: strength;
                     text: row.found == Found.titles ? @tr("Movies and shows") : row.found == Found.people ? @tr("People")
                         : row.found == Found.artists ? @tr("Artists")
-                        : row.found == Found.albums ? @tr("Albums") : row.found == Found.elsewhere ? @tr("Other titles") : @tr("Songs");
+                        : row.found == Found.albums ? @tr("Albums") : row.found == Found.spoken ? @tr("Audiobooks and podcasts")
+                        : row.found == Found.elsewhere ? @tr("Other titles") : @tr("Songs");
                 }
                 if row.found == Found.titles: Shelf {
                     x: 0;
@@ -77,7 +78,8 @@ export component SearchPage inherits Rectangle {
                 if row.found != Found.titles: CoverRow {
                     x: 0;
                     y: row.found == Found.songs ? 60px : 70px;
-                    kind: row.found == Found.artists || row.found == Found.people ? CoverKind.round : row.found == Found.albums ? CoverKind.cover
+                    kind: row.found == Found.artists || row.found == Found.people ? CoverKind.round
+                        : row.found == Found.albums || row.found == Found.spoken ? CoverKind.cover
                         : row.found == Found.elsewhere ? CoverKind.poster : CoverKind.song;
                     covers: row.covers;
                     scroll: row.scroll;

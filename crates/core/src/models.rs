@@ -3,6 +3,7 @@
 use serde::{Deserialize, Deserializer};
 
 use crate::music::Album;
+use crate::spoken::{Book, Podcast};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -10,6 +11,8 @@ pub enum Kind {
     Movie,
     Series,
     Album,
+    Book,
+    Podcast,
     #[default]
     #[serde(other)]
     Other,
@@ -18,6 +21,15 @@ pub enum Kind {
 impl Kind {
     pub fn supported(self) -> bool {
         self != Kind::Other
+    }
+
+    pub fn video(self) -> bool {
+        matches!(self, Kind::Movie | Kind::Series)
+    }
+
+    /// Its picture is square, as a record's.
+    pub fn square(self) -> bool {
+        matches!(self, Kind::Album | Kind::Book | Kind::Podcast)
     }
 }
 
@@ -99,6 +111,8 @@ pub struct Media {
     #[serde(default, deserialize_with = "lossy")]
     pub files: Vec<File>,
     pub album: Option<Album>,
+    pub book: Option<Book>,
+    pub podcast: Option<Podcast>,
     /// Sent with the lists only, for the account asking.
     #[serde(default)]
     pub watched: bool,

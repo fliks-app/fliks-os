@@ -19,6 +19,8 @@ pub struct Song {
     /// Decibels that bring the track to the common level, and its loudest sample.
     pub gain: Option<f64>,
     pub peak: Option<f64>,
+    /// An episode or an audiobook: long, and resumed where it stopped.
+    pub spoken: bool,
 }
 
 impl Song {

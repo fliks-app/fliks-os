@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use fliks_core::music::queue;
+use fliks_core::playback::Chapter;
 use slint::VecModel;
 
 use crate::Song;
@@ -26,6 +27,21 @@ pub struct Line<'a> {
     pub cover: Option<&'a str>,
     pub seconds: f64,
     pub missing: bool,
+    /// Of an episode: year, month and day.
+    pub date: Option<(i32, i32, i32)>,
+    /// `seconds` are what is left to hear.
+    pub left: bool,
+    pub progress: f32,
+    pub fresh: bool,
+    pub played: bool,
+}
+
+impl<'a> Line<'a> {
+    /// The chapter `i` of a book, told apart by its place.
+    pub fn chapter(i: usize, chapter: &'a Chapter) -> Self {
+        let title = chapter.title.as_deref().unwrap_or_default();
+        Self { item: i as i64, number: i as i32 + 1, title, seconds: chapter.start_seconds, ..Self::default() }
+    }
 }
 
 impl<'a> From<&'a queue::Song> for Line<'a> {
@@ -96,7 +112,7 @@ impl SongList {
                 title: l.title.into(),
                 by: l.by.into(),
                 album: l.album.into(),
-                time: draw::time(l.seconds).into(),
+                time: if l.left { format!("−{}", draw::time(l.seconds)).into() } else { draw::time(l.seconds).into() },
                 image,
                 loaded,
                 now: now == Some(l.item),
@@ -104,6 +120,12 @@ impl SongList {
                 y,
                 shown: true,
                 focused: focused && i == at,
+                year: l.date.map_or(0, |d| d.0),
+                month: l.date.map_or(0, |d| d.1),
+                day: l.date.map_or(0, |d| d.2),
+                fresh: l.fresh,
+                played: l.played,
+                progress: l.progress,
             }
         });
         sync(&self.songs, songs.collect());

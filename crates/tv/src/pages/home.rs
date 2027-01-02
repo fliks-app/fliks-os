@@ -10,6 +10,7 @@ use fliks_core::api::{Client, Error, MUSIC, Result, User, VIDEOS, ZoneEntry};
 use fliks_core::focus::{Focus, Key, Vertical};
 use fliks_core::models::{ContinueItem, Entry as ListRow, Kind, Library, List, Media};
 use fliks_core::music::Playlist;
+use fliks_core::spoken;
 use fliks_core::{spoiler, watch_queue};
 use fliks_screen::mpv::redact;
 use fliks_system::tvs::{Offer, TvApp};
@@ -110,7 +111,7 @@ impl Row {
 
     /// A row holds albums, or films and shows, never both.
     fn albums(&self) -> bool {
-        self.items.first().is_some_and(|i| i.media.kind == Kind::Album)
+        self.items.first().is_some_and(|i| i.media.kind.square())
     }
 
     /// Square pictures, with no caption under the row.
@@ -131,6 +132,7 @@ enum Source {
     Played,
     Videos,
     Albums,
+    Spoken,
     Apps,
     Channels,
 }
@@ -325,11 +327,12 @@ impl HomePage {
         }
         for library in &head.libraries {
             let id = library.id;
-            let keys: Vec<RowKey> = [(Source::Videos, &[Kind::Movie, Kind::Series][..]), (Source::Albums, &[Kind::Album][..])]
-                .into_iter()
-                .filter(|(_, kinds)| has(library, kinds))
-                .map(|(source, _)| (source, id))
-                .collect();
+            let sources: [(Source, &[Kind]); 3] = [
+                (Source::Videos, &[Kind::Movie, Kind::Series]),
+                (Source::Albums, &[Kind::Album]),
+                (Source::Spoken, &[Kind::Book, Kind::Podcast]),
+            ];
+            let keys: Vec<RowKey> = sources.into_iter().filter(|(_, kinds)| has(library, kinds)).map(|(source, _)| (source, id)).collect();
             parts.extend(keys.iter().map(|&key| awaited(key)));
             asks.push((keys, Part::Library(library.clone())));
         }
@@ -671,7 +674,7 @@ impl Page for HomePage {
 
     fn picture(&self, size: (f32, f32)) -> Option<Spec> {
         let media = &self.item(self.top()).filter(|_| self.at_top())?.media;
-        draw::backdrop(media, size).or_else(|| media.cover().filter(|_| media.kind == Kind::Album).map(|url| draw::glow(url)))
+        draw::backdrop(media, size).or_else(|| media.cover().filter(|_| media.kind.square()).map(|url| draw::glow(url)))
     }
 
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
@@ -923,8 +926,10 @@ fn library_rows(from: &Reader, library: &Library) -> Result<Vec<Row>> {
     let row = |source, kind, items| Row::new((source, library.id), kind, &library.name, items);
     let videos = if has(library, &[Kind::Movie, Kind::Series]) { recent(from, VIDEOS, &of)? } else { Vec::new() };
     let albums = if has(library, &[Kind::Album]) { recent(from, MUSIC, &of)? } else { Vec::new() };
+    let mut books = if has(library, &[Kind::Book, Kind::Podcast]) { recent(from, spoken::KINDS, &of)? } else { Vec::new() };
+    books.retain(|item| item.media.heard());
     let kind = if videos.is_empty() { 2 } else { 4 };
-    Ok(vec![row(Source::Videos, 2, videos), row(Source::Albums, kind, albums)])
+    Ok(vec![row(Source::Videos, 2, videos), row(Source::Albums, kind, albums), row(Source::Spoken, 2, books)])
 }
 
 fn resume_label(label: &str, hide_title: bool) -> &str {
@@ -1284,7 +1289,7 @@ mod tests {
         let rows = library_rows(&from, &head.libraries[0]).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(head.recent.unwrap()[0].media.id, 1);
-        let rows: Vec<_> = rows.iter().map(|r| (r.kind, r.items.len(), r.items[0].media.id)).collect();
+        let rows: Vec<_> = rows.iter().filter(|r| !r.items.is_empty()).map(|r| (r.kind, r.items.len(), r.items[0].media.id)).collect();
         assert_eq!(rows, [(2, 1, 1), (4, 20, 2)]);
     }
 }

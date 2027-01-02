@@ -96,6 +96,7 @@ impl Stage {
         let state = server.clone();
         let base = serve(move |target, _, body| {
             state.log.lock().unwrap().push((target.into(), body.into()));
+            let whole = !body.contains(r#""supportsDirectPlay":false"#);
             let path = target.split_once(' ').unwrap().1.split('?').next().unwrap();
             match path {
                 "/api/auth/stream-token" => (201, r#"{"streamToken":"st"}"#.into()),
@@ -108,8 +109,19 @@ impl Stage {
                         return (404, "{}".into());
                     }
                     let file = item + 900;
-                    let answer = json!({"sessionId": format!("s{item}"), "playMethod": "DirectPlay", "mediaFileId": file,
+                    let mut answer = json!({"sessionId": format!("s{item}"), "playMethod": "DirectPlay", "mediaFileId": file,
                         "playUrl": format!("/api/stream/{file}/parts/0?old=1"), "durationSeconds": 120.0, "startAtSeconds": 0});
+                    // Books: 50 is one file with chapters, 60 is two files.
+                    if item == 50 {
+                        answer["startAtSeconds"] = json!(40);
+                        answer["chapters"] = json!([{"startSeconds": 0}, {"startSeconds": 30}, {"startSeconds": 60}]);
+                    }
+                    if item == 60 && whole {
+                        answer["parts"] = json!([{"offsetS": 0, "durationS": 50}, {"offsetS": 50, "durationS": 70}]);
+                    } else if item == 60 {
+                        answer["playMethod"] = json!("DirectStream");
+                        answer["playUrl"] = json!("/api/stream/960/item/index.m3u8");
+                    }
                     (201, answer.to_string())
                 }
                 "/api/playback/media/7/state" => (200, String::new()),
@@ -333,7 +345,7 @@ fn a_pause_or_a_play_pressed_while_a_track_opens_is_kept() {
 fn a_queue_handed_over_paused_plays_when_asked_before_its_file_is_there() {
     let mut s = Stage::new("handed-play", 0);
     let queue = Queue::new(vec![Song { item: 3, album: 7, seconds: 120.0, ..Song::default() }], 0).unwrap();
-    s.music.replace(&mut s.deck, queue, Start { at: 61.5, paused: true }, Status::default());
+    s.music.replace(&mut s.deck, queue, Start { at: Some(61.5), paused: true }, Status::default());
     assert!(s.music.waiting() && s.music.position().paused);
     s.music.set_paused(&mut s.deck, false);
     s.until(|s| s.server.beats().iter().any(|b| b["itemId"] == 3));
@@ -349,7 +361,7 @@ fn a_queue_of_another_app_starts_where_and_as_it_was() {
     s.music.cycle_repeat(&mut s.deck);
     let queue = Queue::new(vec![Song { item: 3, album: 7, seconds: 120.0, ..Song::default() }], 0).unwrap();
     let answer = Some(crate::remote::Answer { id: crate::remote::Asked { id: "c1".into(), turn: 0 }, refused: None });
-    s.music.replace(&mut s.deck, queue, Start { at: 61.5, paused: true }, Status { answer, ..Status::default() });
+    s.music.replace(&mut s.deck, queue, Start { at: Some(61.5), paused: true }, Status { answer, ..Status::default() });
     s.until(|s| s.server.beats().iter().any(|b| b["itemId"] == 3));
     assert_eq!((s.deck.position.seconds, s.deck.position.paused), (61.5, true));
     let beats = s.server.beats();
@@ -368,5 +380,75 @@ fn a_jump_survives_a_reopened_stream() {
     assert!(s.music.waiting());
     s.music.seek(&mut s.deck, 60.0);
     s.until(|s| !s.music.waiting() && s.deck.position.seconds == 60.0);
+    s.done();
+}
+
+/// The book `item`, resumed as its page asks it.
+fn book(name: &str, item: i64) -> Stage {
+    let mut s = Stage::new(name, 0);
+    let queue = Queue::new(vec![Song { item, album: 7, seconds: 120.0, spoken: true, ..Song::default() }], 0).unwrap();
+    s.music.replace(&mut s.deck, queue, Start::default(), Status::default());
+    s.until(|s| !s.music.waiting() && s.server.beats().iter().any(|b| b["itemId"] == item));
+    s
+}
+
+#[test]
+fn a_book_resumes_where_the_account_stopped_and_says_where_it_is() {
+    let mut s = book("book", 50);
+    let opened = format!("POST /api/items/{}/playback-info", 50);
+    assert!(s.server.all().contains(&opened), "no start asked for: {:?}", s.server.all());
+    assert_eq!((s.deck.position.seconds, s.music.position().seconds), (40.0, 40.0));
+    let beat = s.server.beats().into_iter().find(|b| b["itemId"] == 50).unwrap();
+    assert_eq!((beat["positionSeconds"].clone(), beat["mediaFileId"].clone()), (json!(40.0), json!(950)));
+    s.music.set_rate(1.5);
+    s.music.seek(&mut s.deck, 70.0);
+    s.until(|s| s.server.beats().iter().any(|b| b["positionSeconds"] == 70.0 && b["playbackRate"] == 1.5));
+    s.done();
+}
+
+#[test]
+fn next_and_previous_move_by_chapters_and_the_sleep_timer_stops_at_the_end_of_one() {
+    let mut s = book("chapters", 50);
+    assert!(s.music.next(&mut s.deck));
+    assert_eq!(s.deck.position.seconds, 60.0);
+    s.music.previous(&mut s.deck);
+    assert_eq!((s.deck.position.seconds, s.music.song().item), (30.0, 50));
+    s.music.jump(&mut s.deck, -spoken::BACK);
+    assert_eq!(s.deck.position.seconds, 15.0);
+
+    while s.music.sleep() != Some(Sleep::Chapter) {
+        s.music.cycle_sleep();
+    }
+    s.deck.seek(29.0);
+    s.until(|s| s.music.position().seconds == 29.0);
+    assert!(!s.deck.position.paused);
+    s.deck.seek(30.0);
+    s.until(|s| s.deck.position.paused);
+    assert_eq!(s.music.sleep(), None);
+    s.done();
+}
+
+#[test]
+fn next_chapter_leaves_the_place_to_resume_while_a_book_opens() {
+    let mut s = Stage::new("opening", 0);
+    let queue = Queue::new(vec![Song { item: 50, album: 7, seconds: 120.0, spoken: true, ..Song::default() }], 0).unwrap();
+    s.music.replace(&mut s.deck, queue, Start::default(), Status::default());
+    // The chapters are known before the player is ready.
+    s.until(|s| !s.music.chapters().is_empty());
+    assert!(s.music.waiting() && s.music.next(&mut s.deck));
+    s.until(|s| !s.music.waiting());
+    assert_eq!(s.deck.position.seconds, 40.0);
+    s.done();
+}
+
+#[test]
+fn a_book_of_several_files_plays_as_one_stream_with_a_chapter_per_file() {
+    let mut s = book("parts", 60);
+    assert!(s.deck.url.contains("/api/stream/960/item/index.m3u8"), "{}", s.deck.url);
+    assert_eq!(s.server.count("POST /api/items/60/"), 2);
+    assert_eq!(s.server.count("DELETE /api/stream/sessions/s60"), 1);
+    assert_eq!(s.music.chapters().iter().map(|c| c.start_seconds).collect::<Vec<_>>(), [0.0, 50.0]);
+    s.music.next(&mut s.deck);
+    assert_eq!(s.deck.position.seconds, 50.0);
     s.done();
 }

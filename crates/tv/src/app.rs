@@ -886,6 +886,7 @@ impl App {
                     Cmd::Listen(queue) => self.listen(queue, false),
                     Cmd::Song(queue) => self.listen(queue, true),
                     Cmd::Music(act) => self.act(act),
+                    Cmd::Read(song, at) => self.read(song, at),
                     Cmd::Restart(target) => self.launch(target, None, Load { at: Some(0.0), ..Load::default() }, None),
                     Cmd::PlayList(queue, at) => self.play_list(queue, at),
                     Cmd::TvApp(Offer::Channels, id) => self.open_channel(id),
