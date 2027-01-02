@@ -1,0 +1,334 @@
+// Live TV: what is on now, the guide, and the page of one programme.
+import { Theme } from "../theme.slint";
+import { Label, Heading, Progress } from "../components/basics.slint";
+import { Button, ButtonRow } from "../components/button.slint";
+import { Scroll } from "../components/scroll.slint";
+import { Spinner } from "../components/spinner.slint";
+import { TabStrip } from "../components/topbar.slint";
+
+// A channel of the list on screen; `index` is its place in the lineup.
+export struct LiveRow {
+    index: int, number: string, name: string, logo: image, has-logo: bool, favorite: bool, focused: bool,
+    title: string, time: string, progress: float, next: string, next-time: string,
+}
+// A programme on the guide's time line; `dot`: 1 recording planned, 2 without a free tuner.
+export struct LiveCell { row: int, x: length, w: length, text: string, focused: bool, dot: int }
+export struct LiveTick { x: length, text: string }
+
+export global LiveData {
+    in property <bool> loaded;
+    in property <bool> empty;
+    // 0: on now, 1: the guide.
+    in property <int> view;
+    in property <int> chip: -1;
+    in property <string> group;
+    in property <bool> favorites;
+    in property <[LiveRow]> rows;
+    in property <[LiveCell]> cells;
+    in property <length> scroll;
+    in property <[LiveTick]> ticks;
+    // Days from today, and the date of another day than those named.
+    in property <int> day;
+    in property <string> date;
+    in property <length> now-x: -1px;
+    in property <string> info;
+    in property <string> info-time;
+}
+
+component Dot inherits Rectangle {
+    in property <int> kind;
+    width: 16px;
+    height: 16px;
+    border-radius: 8px;
+    background: kind == 2 ? Theme.star : Theme.error;
+}
+
+// Number, logo and name: the channel's cell in both lists.
+component Channel inherits Rectangle {
+    in property <LiveRow> data;
+    in property <bool> narrow;
+    background: data.focused ? Theme.tx : Theme.s1;
+    border-radius: Theme.radius-card;
+    private property <color> ink: data.focused ? Theme.bg : Theme.tx;
+    Label {
+        x: 16px;
+        width: 64px;
+        text: root.data.number;
+        color: root.ink;
+        opacity: 0.7;
+    }
+    if data.has-logo: Image {
+        x: 84px;
+        y: (parent.height - self.height) / 2;
+        width: 96px;
+        height: 60px;
+        source: root.data.logo;
+        image-fit: contain;
+    }
+    Label {
+        x: data.has-logo ? 192px : 84px;
+        width: parent.width - self.x - (root.data.favorite ? 40px : 12px);
+        height: parent.height;
+        wrap: word-wrap;
+        overflow: elide;
+        font-size: root.narrow ? Theme.caption : Theme.body;
+        font-weight: 600;
+        color: root.ink;
+        text: root.data.name;
+    }
+    if data.favorite: Image {
+        x: parent.width - 36px;
+        y: 10px;
+        width: 24px;
+        height: 24px;
+        source: @image-url("../icons/heart-filled.svg");
+        colorize: Theme.pr;
+    }
+}
+
+export component LivePage inherits Rectangle {
+    TabStrip {
+        x: Theme.page-margin - 26px;
+        y: Theme.page-top;
+        width: root.width - 2 * Theme.page-margin;
+        tabs: [@tr("On now"), @tr("Guide"), LiveData.favorites ? @tr("Favorites") : LiveData.group != "" ? LiveData.group : @tr("All channels"), @tr("Recordings")];
+        selected: LiveData.view;
+        current: LiveData.chip;
+    }
+    if !LiveData.loaded: Spinner { y: 540px; }
+    if LiveData.loaded && LiveData.empty: Label {
+        x: 0;
+        y: 540px;
+        width: root.width;
+        horizontal-alignment: center;
+        color: Theme.mu;
+        text: @tr("No channels");
+    }
+
+    if LiveData.loaded && LiveData.view == 0: Scroll {
+        x: Theme.page-margin;
+        y: 274px;
+        width: root.width - 2 * Theme.page-margin;
+        height: 784px;
+        pad: 8px;
+        spill: 0px;
+        offset: LiveData.scroll;
+        edge: 0px;
+        for row in LiveData.rows: Rectangle {
+            y: row.index * 112px;
+            width: parent.width;
+            height: 104px;
+            Channel { x: 0; width: 520px; data: row; }
+            Rectangle {
+                x: 528px;
+                width: parent.width - self.x;
+                border-radius: Theme.radius-card;
+                background: row.focused ? Theme.s2 : Theme.s1;
+                Label {
+                    x: 24px;
+                    y: 10px;
+                    width: parent.width - 520px;
+                    height: 40px;
+                    overflow: elide;
+                    font-weight: 600;
+                    text: row.title != "" ? row.title : @tr("No programme information");
+                    color: row.title != "" ? Theme.tx : Theme.mu;
+                }
+                Label {
+                    x: 24px;
+                    y: 52px;
+                    height: 32px;
+                    font-size: Theme.caption;
+                    color: Theme.mu;
+                    text: row.time;
+                }
+                if row.title != "": Progress {
+                    x: 24px;
+                    y: 90px;
+                    width: parent.width - 520px;
+                    height: 6px;
+                    value: row.progress;
+                }
+                if row.next != "": Label {
+                    x: parent.width - 480px;
+                    y: 10px;
+                    width: 456px;
+                    height: 40px;
+                    overflow: elide;
+                    color: Theme.mu;
+                    text: row.next;
+                }
+                if row.next != "": Label {
+                    x: parent.width - 480px;
+                    y: 52px;
+                    height: 32px;
+                    font-size: Theme.caption;
+                    color: Theme.mu;
+                    text: @tr("Next at {}", row.next-time);
+                }
+            }
+        }
+    }
+
+    if LiveData.loaded && LiveData.view == 1 && !LiveData.empty: Rectangle {
+        Label {
+            x: Theme.page-margin + 16px;
+            y: 258px;
+            height: 40px;
+            font-weight: 700;
+            text: LiveData.day == 0 ? @tr("Today") : LiveData.day == 1 ? @tr("Tomorrow") : LiveData.day == -1 ? @tr("Yesterday") : LiveData.date;
+        }
+        for tick in LiveData.ticks: Label {
+            x: 424px + tick.x;
+            y: 258px;
+            height: 40px;
+            font-size: Theme.caption;
+            color: Theme.mu;
+            text: tick.text;
+        }
+        Scroll {
+            x: Theme.page-margin;
+            y: 306px;
+            width: 1728px;
+            height: 644px;
+            // The gap between two rows: more would show the row above.
+            pad: 4px;
+            spill: 0px;
+            offset: LiveData.scroll;
+            edge: 0px;
+            for row in LiveData.rows: Channel {
+                x: 0;
+                y: row.index * 92px;
+                width: 320px;
+                height: 88px;
+                narrow: true;
+                data: row;
+            }
+            for cell in LiveData.cells: Rectangle {
+                x: 328px + cell.x;
+                y: cell.row * 92px;
+                width: max(0px, cell.w - 4px);
+                height: 88px;
+                clip: true;
+                border-radius: 10px;
+                background: cell.focused ? Theme.tx : Theme.s1;
+                Label {
+                    x: 14px;
+                    width: parent.width - 22px;
+                    height: parent.height;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    font-size: Theme.caption;
+                    color: cell.focused ? Theme.bg : cell.text == "" ? Theme.mu : Theme.tx;
+                    text: cell.text == "" ? "—" : cell.text;
+                }
+                if cell.dot != 0: Dot { x: parent.width - 24px; y: 8px; kind: cell.dot; }
+            }
+        }
+        if LiveData.now-x >= 0: Rectangle {
+            x: 424px + LiveData.now-x;
+            y: 298px;
+            width: 3px;
+            height: 652px;
+            background: Theme.pr;
+        }
+        Heading {
+            x: Theme.page-margin;
+            y: 968px;
+            width: root.width - 2 * Theme.page-margin - 360px;
+            height: 48px;
+            overflow: elide;
+            text: LiveData.info;
+        }
+        Label {
+            x: root.width - Theme.page-margin - self.width;
+            y: 968px;
+            height: 48px;
+            color: Theme.mu;
+            text: LiveData.info-time;
+        }
+    }
+}
+
+// What the buttons of a programme's page do; `recorded` and `no-library` do nothing.
+export enum LiveButton { watch, record, cancel-record, recorded, no-library, record-series, cancel-series, favorite, unfavorite }
+
+export global ProgramData {
+    in property <string> title;
+    in property <string> channel;
+    in property <int> day;
+    in property <string> date;
+    in property <string> time;
+    in property <string> episode;
+    in property <string> text;
+    // How far it is, -1 when it is not on.
+    in property <float> progress: -1;
+    in property <[LiveButton]> buttons;
+    in property <int> focus: -1;
+    in property <bool> conflict;
+}
+
+export component ProgramPage inherits Rectangle {
+    private property <string> day: ProgramData.day == 0 ? @tr("Today") : ProgramData.day == 1 ? @tr("Tomorrow") : ProgramData.date;
+    Label {
+        x: Theme.page-margin;
+        y: 180px;
+        height: 36px;
+        color: Theme.mu;
+        text: ProgramData.channel + " · " + root.day + " · " + ProgramData.time;
+    }
+    Label {
+        x: Theme.page-margin;
+        y: 232px;
+        width: root.width - 2 * Theme.page-margin;
+        height: 78px;
+        overflow: elide;
+        font-size: Theme.title;
+        font-weight: 700;
+        text: ProgramData.title;
+    }
+    Label {
+        x: Theme.page-margin;
+        y: 322px;
+        width: root.width - 2 * Theme.page-margin;
+        height: 40px;
+        overflow: elide;
+        text: ProgramData.episode;
+    }
+    if ProgramData.progress >= 0: Progress { x: Theme.page-margin; y: 378px; width: 600px; value: ProgramData.progress; }
+    Label {
+        x: Theme.page-margin;
+        y: 410px;
+        width: 1200px;
+        height: 360px;
+        wrap: word-wrap;
+        overflow: elide;
+        vertical-alignment: top;
+        color: Theme.mu;
+        text: ProgramData.text;
+    }
+    if ProgramData.conflict: Label {
+        x: Theme.page-margin;
+        y: 790px;
+        height: 36px;
+        color: Theme.star;
+        text: @tr("No free tuner");
+    }
+    ButtonRow {
+        x: Theme.page-margin;
+        y: 850px;
+        for button[i] in ProgramData.buttons: Button {
+            focused: ProgramData.focus == i;
+            opacity: button == LiveButton.recorded || button == LiveButton.no-library ? 0.6 : 1;
+            text: button == LiveButton.watch ? @tr("Watch")
+                : button == LiveButton.record ? @tr("Record")
+                : button == LiveButton.cancel-record ? @tr("Cancel recording")
+                : button == LiveButton.recorded ? @tr("Recorded")
+                : button == LiveButton.no-library ? @tr("No recording folder")
+                : button == LiveButton.record-series ? @tr("Record series")
+                : button == LiveButton.cancel-series ? @tr("Stop recording series")
+                : button == LiveButton.favorite ? @tr("Add to favorites")
+                : @tr("Remove from favorites");
+        }
+    }
+}

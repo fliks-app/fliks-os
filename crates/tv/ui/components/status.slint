@@ -9,6 +9,7 @@ export enum Note {
     busy, last-control, no-device, bluetooth-missing, saved, reset-again, cable, black-screen, no-press,
     please-wait, share-denied, share-not-found, share-unreachable, share-unsupported, share-taken, disk-busy, disk-ejected, no-machine,
     accept-on-tv, refused-on-tv, tv-away, allow-on-tv, tv-unsupported, tv-closed, no-tv, no-fire-tv, no-channels, pair-headset, server-off, not-admin, too-many, starting, updating, not-answering, no-account, already-used,
+    no-recordings,
 }
 
 export component StatusLine inherits Label {
@@ -19,11 +20,12 @@ export component StatusLine inherits Label {
         && note != Note.ready && note != Note.saved && note != Note.cancelled && note != Note.no-device && note != Note.reset-again && note != Note.cable
         && note != Note.black-screen && note != Note.no-press
         && note != Note.please-wait && note != Note.disk-ejected && note != Note.no-machine
-        && note != Note.accept-on-tv && note != Note.no-tv && note != Note.pair-headset && note != Note.starting && note != Note.updating;
+        && note != Note.accept-on-tv && note != Note.no-tv && note != Note.pair-headset && note != Note.starting && note != Note.updating && note != Note.no-recordings;
     height: 40px;
     color: bad ? Theme.error : Theme.mu;
     overflow: elide;
     text: note == Note.connecting ? @tr("Connecting…")
+        : note == Note.no-recordings ? @tr("No recordings")
         : note == Note.wrong-password ? @tr("Wrong password")
         : note == Note.server-off ? @tr("Turn the server on first")
         : note == Note.starting ? @tr("Starting…")

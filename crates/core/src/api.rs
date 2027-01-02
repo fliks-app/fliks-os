@@ -740,14 +740,18 @@ impl Client {
         res.body_mut().read_to_vec().map_err(|e| Error::Offline(e.to_string()))
     }
 
-    /// `size`: `thumb`, `medium` or `full`. Images need no session.
+    /// `size`: `thumb`, `medium` or `full`. Only a channel's logo needs the session.
     pub fn image(&self, path: &str, size: &str) -> Result<Vec<u8>> {
         let path = if path.starts_with("http") {
             format!("/api/images/remote?url={}&size={size}", encode(path))
         } else {
             format!("{path}{}size={size}", if path.contains('?') { '&' } else { '?' })
         };
-        let mut res = self.send("GET", &self.url(&path)?, &[], None)?;
+        let mut res = if path.starts_with("/api/livetv/") {
+            self.authed(self.turn(), "GET", &path, None)?
+        } else {
+            self.send("GET", &self.url(&path)?, &[], None)?
+        };
         check(&res)?;
         res.body_mut().read_to_vec().map_err(|e| Error::Offline(e.to_string()))
     }

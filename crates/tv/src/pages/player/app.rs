@@ -5,6 +5,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use fliks_core::focus::Key;
+use fliks_core::livetv::Filter;
 use fliks_core::models::Media;
 use fliks_core::playback::{self, Player};
 use fliks_core::profile::DeviceCaps;
@@ -16,7 +17,7 @@ use slint::{ComponentHandle, Timer, TimerMode};
 use super::controls::Watching;
 use super::preview::Sheet;
 use super::view;
-use super::{AGAIN, Leave, Queue, Session, Target};
+use super::{AGAIN, Leave, Live, Queue, Session, Target};
 use crate::app::{self, App};
 use crate::pages::Cmd;
 use crate::pages::report::{self, Report};
@@ -52,6 +53,48 @@ fn carried(kept: Option<f64>, again: bool, given: bool, at: f64) -> Option<f64> 
 }
 
 impl App {
+    pub fn watch_live(&mut self, channel: i64, filter: Filter) {
+        self.close_player();
+        self.cx.sought.forget();
+        self.players += 1;
+        let id = self.players;
+        let mut session = Session::new(id, Target { media: 0, episode: None });
+        let records = self.cx.live.as_ref().is_some_and(|s| s.recording.is_some());
+        session.live = Some(Box::new(Live::new(channel, filter, records)));
+        session.timer.start(TimerMode::Repeated, TICK, || app::with(App::player_tick));
+        self.video.set_subtitle_delay(0.0);
+        self.video.set_subtitle_style(&self.cx.prefs.settings.playback.subtitles);
+        self.video.set_speed(1.0);
+        self.video.set_zoom(false);
+        self.playing = Some(session);
+        self.nav.set_kind(Transition::Player);
+        let start = move |a: &mut App| {
+            a.level_for_new_file();
+            let client = a.cx.client.clone();
+            let wake = || drop(slint::invoke_from_event_loop(|| app::with(App::player_tick)));
+            if let Some(live) = a.playing.as_mut().filter(|p| p.id == id).and_then(|p| p.live.as_mut()) {
+                live.start(client, wake);
+            }
+        };
+        // A channel ends the music like a film.
+        match self.take_music() {
+            Some(music) => self.closing.push(release(move || music.shutdown(), start)),
+            None => self.after_closing(start),
+        }
+    }
+
+    /// Whether a live channel is what plays.
+    pub fn watches_live(&self) -> bool {
+        self.playing.as_ref().is_some_and(|p| p.live.is_some())
+    }
+
+    /// Lets a channel's session go; `None` for anything else.
+    fn leave_live(&mut self, session: &mut Session) -> Option<JoinHandle<()>> {
+        let live = session.live.take()?;
+        self.video.time_shift(false);
+        live.leave()
+    }
+
     pub fn play(&mut self, target: Target) {
         self.launch(target, None, Load::default(), None);
     }
@@ -65,6 +108,10 @@ impl App {
     /// `asked` is the command of another app, which may come over a playback.
     pub fn launch(&mut self, target: Target, asked: Option<Asked>, load: Load, queue: Option<Rc<Queue>>) {
         self.cx.sought.forget();
+        // A film takes nothing over from a channel.
+        if self.watches_live() {
+            self.close_player();
+        }
         // The remote search would go on under the film, sharing its radio.
         if self.nav.top().is_some_and(|e| e.page.screen() == Screen::Welcome) {
             self.nav.back(Transition::Back);
@@ -180,6 +227,9 @@ impl App {
             self.restore();
         }
         let closed = Instant::now();
+        if let Some(release) = self.leave_live(&mut session) {
+            self.closing.push(release);
+        }
         match session.take() {
             Some(playback) => {
                 self.closing.retain(|h| !h.is_finished());
@@ -357,6 +407,7 @@ impl App {
             }
             Some(Leave::Report(report, row)) => self.report_problem(report, row),
             Some(Leave::Queue) => self.open_queue(None),
+            Some(Leave::Toast(message)) => self.cx.cmds.push(Cmd::Toast(message)),
             Some(Leave::SignIn) => self.expired(),
             Some(Leave::Party(Some(wish))) => self.party_wish(wish),
             Some(Leave::Party(None)) => self.party_ended(),
@@ -466,8 +517,13 @@ impl App {
     /// Waits for every session to be released: the app is about to exit.
     pub fn end_playback(&mut self) {
         self.video.stop();
-        if let Some(playback) = self.playing.take().and_then(|mut s| s.take()) {
-            playback.shutdown();
+        if let Some(mut session) = self.playing.take() {
+            if let Some(release) = self.leave_live(&mut session) {
+                let _ = release.join();
+            }
+            if let Some(playback) = session.take() {
+                playback.shutdown();
+            }
         }
         self.end_music();
         self.write_choices(Duration::ZERO);

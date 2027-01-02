@@ -9,7 +9,7 @@ import { KeyName, RemoteKey } from "remote.slint";
 // `plain`: a row of a list that cannot be pressed.
 export enum RowKind { card, item, header, plain }
 export enum RowIcon { none, ethernet, wifi, wifi-fair, wifi-low, server, account, remote, keyboard, gamepad, headphones, bluetooth, name, address, gateway, dns, mode, version, film, show, disc, song, playlist, screen, speaker, collection, heart, history, folder }
-export enum Head { none, connection, nearby, remotes, sound, others, server, device, genre, sort, audio-track, subtitles, updates, help, power, episodes, actions, own-server, disks, folders, hardware, software, watched, queue }
+export enum Head { none, connection, nearby, remotes, sound, others, server, device, genre, sort, audio-track, subtitles, updates, help, power, episodes, actions, own-server, disks, folders, hardware, software, watched, queue, live-recording, live-upcoming, live-series, live-done, live-failed }
 export enum Sub {
     none, connected, not-connected, unplugged, no-link, excellent, good, weak, no-password, unsupported, saved,
     unreachable, auto, fixed, going-back, hides-spoilers, set-on, asks-then-sleeps, asks-then-stops,
@@ -35,6 +35,8 @@ export enum Title {
     place, place-existing, place-here, host-install, host-unavailable, host-box-old, host-no-internet, host-unpublished, host-not-starting,
     web-page, disk, disk-writable, disk-eject, network-folder, share-add, share-type, share-accept, share-remove, share-host, share-path, share-user, share-password, server-delete, admin-name, other-account, ask-password,
     // One block per settings section: add under its own comment.
+    // live tv
+    live-tv, live-all, live-group, live-recordings, live-actions, live-open, live-extend, live-stop, live-cancel, live-remove, live-delete, live-enable, live-disable, live-end-series, live-conflict, live-paused,
     // picture
     resolution, automatic, match-rate, hdr, reduce-motion, contrast, keep-picture, manual,
     // sound
@@ -83,7 +85,30 @@ export struct SheetView {
 
 // Static titles of rows and pages; `text` wins when it holds a name.
 export global TitleText {
+    // Apart: one chain of all the titles passes Slint's limit of nesting.
+    pure function live(title: Title) -> string {
+        return title == Title.live-tv ? @tr("Live TV")
+            : title == Title.live-all ? @tr("All channels")
+            : title == Title.live-group ? @tr("Channel group")
+            : title == Title.live-recordings ? @tr("Recordings")
+            : title == Title.live-actions ? @tr("Recording")
+            : title == Title.live-open ? @tr("Play")
+            : title == Title.live-extend ? @tr("Record 15 more minutes")
+            : title == Title.live-stop ? @tr("Stop and keep")
+            : title == Title.live-cancel ? @tr("Cancel recording")
+            : title == Title.live-remove ? @tr("Remove from list")
+            : title == Title.live-delete ? @tr("live" => "Delete")
+            : title == Title.live-enable ? @tr("Resume series")
+            : title == Title.live-disable ? @tr("Pause series")
+            : title == Title.live-end-series ? @tr("Stop recording series")
+            : title == Title.live-conflict ? @tr("No free tuner")
+            : title == Title.live-paused ? @tr("Paused")
+            : "";
+    }
     public pure function of(title: Title, text: string) -> string {
+        if (TitleText.live(title) != "") {
+            return TitleText.live(title);
+        }
         return title == Title.all-titles ? @tr("All titles")
             : title == Title.server-delete ? @tr("Delete the server and its library")
             : title == Title.library ? @tr("Which library?")
@@ -461,6 +486,11 @@ export component RowView inherits Rectangle {
             : data.head == Head.episodes ? @tr("Episodes")
             : data.head == Head.watched ? @tr("Mark as watched")
             : data.head == Head.queue ? @tr("Add to queue")
+            : data.head == Head.live-recording ? @tr("Recording now")
+            : data.head == Head.live-upcoming ? @tr("Upcoming")
+            : data.head == Head.live-series ? @tr("Series")
+            : data.head == Head.live-done ? @tr("Recorded")
+            : data.head == Head.live-failed ? @tr("live" => "Failed")
             : "";
     }
     if data.kind != RowKind.header: Rectangle {

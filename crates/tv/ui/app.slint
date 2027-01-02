@@ -21,7 +21,8 @@ import { GridPage, GridData, View } from "pages/grid.slint";
 import { SearchPage, SearchData, SearchRow, Found } from "pages/search.slint";
 import { FilmPage, FilmData } from "pages/film.slint";
 import { SeriesPage, SeriesData, EpisodeRow } from "pages/series.slint";
-import { PlayerPage, PlayerData, PlayerChoice, Stat, StatLine } from "pages/player.slint";
+import { PlayerPage, PlayerData, PlayerChoice, Stat, StatLine, LiveBarData, LiveControl } from "pages/player.slint";
+import { LivePage, LiveData, LiveRow, LiveCell, LiveTick, ProgramPage, ProgramData, LiveButton } from "pages/live.slint";
 
 import { SettingsPage, SettingsData } from "pages/settings.slint";
 import { ListPage, ListData } from "pages/list.slint";
@@ -48,6 +49,8 @@ export { PartyData, Words, Word, Bubble, Cheer }
 export { Row, RowKind, RowIcon, Head, Sub, Title, Btn, SheetButton, SheetView, TitleText, Note, RemoteKey, Board }
 export { StandbyData, TextData, QueueData }
 export { SettingsData, ListData, EntryData, WelcomeData, LearnPhase, PhoneData, HostData, HostView, WhoData, Face }
+export { LiveBarData, LiveControl }
+export { LiveData, LiveRow, LiveCell, LiveTick, ProgramData, LiveButton }
 export { Ui, Screen, Failure, Ask, Message, Sent, Caption, StageState, Transition, KeyboardData, Card, Meta, HomeRow, EpisodeRow, PlayerChoice, Stat, StatLine }
 export { KaraokeData, KaraokeText, SingStage, SingStep, SungWord, SungRow, LaneNote }
 export { SpokenData, DiscData, ArtistData, ArtistRow, ArtistGroup, PlayingData, Cover, CoverKind, NowData, Song, View, SearchRow, Found }
@@ -104,6 +107,8 @@ export component AppWindow inherits Window {
                 if Ui.failure == Failure.none && Ui.screen == Screen.host: Centred { HostPage { } }
                 if Ui.failure == Failure.none && Ui.screen == Screen.who: WhoPage { }
                 if Ui.failure == Failure.none && Ui.screen == Screen.text: Centred { TextPage { } }
+                if Ui.failure == Failure.none && Ui.screen == Screen.live: LivePage { }
+                if Ui.failure == Failure.none && Ui.screen == Screen.program: ProgramPage { }
             }
         }
     }

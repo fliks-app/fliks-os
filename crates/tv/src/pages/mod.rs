@@ -22,13 +22,16 @@ mod join;
 mod karaoke;
 mod learn;
 mod list;
+mod live;
 mod network;
 pub mod party;
 mod phone;
 pub mod player;
 mod playing;
+mod program;
 mod proof;
 mod queue_panel;
+mod recordings;
 mod remote_search;
 mod report;
 mod search;
@@ -55,6 +58,7 @@ use std::time::{Duration, Instant};
 use fliks_core::api::{Account, Approval, Client, Error, Result};
 use fliks_core::focus::Key;
 use fliks_core::keyboard::{Event, Keyboard};
+use fliks_core::livetv;
 use fliks_core::models::{Kind, Library, Media};
 use fliks_core::music::queue::{Queue, Song};
 use fliks_core::remote::Asked;
@@ -76,6 +80,7 @@ pub use grid::GridPage;
 pub use home::HomePage;
 pub use host::HostPage;
 pub use karaoke::KaraokePage;
+pub use live::LivePage;
 pub use phone::PhonePage;
 pub use playing::PlayingPage;
 pub use proof::{ProofPage, proof_for, watch_server};
@@ -104,6 +109,8 @@ pub enum Section {
     Home,
     /// A library, by its id.
     Library(i64),
+    /// Live TV, when the account has some.
+    LiveTv,
     /// The music that plays, while there is some.
     Playing,
     /// The queue's button, while something is queued: it opens its panel.
@@ -153,6 +160,15 @@ pub enum Cmd {
     Home,
     ChangeServer,
     Play(player::Target),
+    /// A live channel, zapped among those of `filter`.
+    Live {
+        channel: i64,
+        filter: livetv::Filter,
+    },
+    /// Asks before a recording is lost: the page on top is told with `chosen`.
+    AskRecording {
+        name: String,
+    },
     /// `Play` of the item at this place of a playlist.
     PlayList(Rc<player::Queue>, usize),
     /// Starts music and shows it; `None` when there is nothing to play.
@@ -338,6 +354,8 @@ pub struct Cx {
     pub running: bool,
     /// The libraries the top bar shows, as the home page last read them.
     pub libraries: Vec<Library>,
+    /// `None` until the server says the account has live TV.
+    pub live: Option<livetv::Status>,
     /// Where the copies of the home page are kept.
     pub home_copy: std::path::PathBuf,
     pub cmds: Vec<Cmd>,
@@ -817,6 +835,7 @@ impl Cx {
             draft: None,
             running: false,
             libraries: Vec::new(),
+            live: None,
             home_copy: dir.join("home"),
             cmds: Vec::new(),
             fetches: Default::default(),

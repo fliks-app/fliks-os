@@ -42,6 +42,26 @@ fn flags(s: &Subtitle) -> i32 {
     i32::from(s.forced) + 2 * i32::from(s.hearing_impaired) + 4 * i32::from(s.machine_made)
 }
 
+/// `PlayerData.trouble`, which names why nothing plays.
+pub fn trouble(trouble: Option<&Trouble>) -> i32 {
+    match trouble {
+        None => 0,
+        Some(Trouble::Superseded) => 8,
+        Some(Trouble::Failed(e)) => match e {
+            PlaybackError::Offline => 1,
+            PlaybackError::FileMissing => 2,
+            PlaybackError::Unplayable => 3,
+            PlaybackError::Capacity { .. } => 4,
+            PlaybackError::NoNode => 5,
+            PlaybackError::Unavailable => 6,
+            PlaybackError::Lost => 7,
+            PlaybackError::Truncated => 10,
+            PlaybackError::ConversionOff => 11,
+            PlaybackError::SignedOut | PlaybackError::Server(_) => 9,
+        },
+    }
+}
+
 pub fn hidden(window: &AppWindow) {
     let data = window.global::<PlayerData>();
     data.set_shown(false);
@@ -53,6 +73,7 @@ pub fn hidden(window: &AppWindow) {
     data.set_lower("".into());
     data.set_loading(false);
     data.set_reconnecting(false);
+    data.set_live(false);
 }
 
 impl Session {
@@ -200,28 +221,19 @@ impl Session {
     }
 
     pub(super) fn render(&mut self, window: &AppWindow, video: &Video, account: Option<&User>) {
+        if let Some(mut live) = self.live.take() {
+            live.render(self, window, video);
+            self.live = Some(live);
+            return;
+        }
         let picture = video.has_picture();
         let data = window.global::<PlayerData>();
+        data.set_live(false);
         let trouble = self.trouble.as_ref();
         data.set_loading(trouble.is_none() && !self.ended && (self.reopening || self.reconnecting || video.waiting()));
         let starved = video.waiting() && self.playback.as_ref().is_some_and(|p| p.unanswered());
         data.set_reconnecting(trouble.is_none() && !self.ended && (self.reconnecting || starved));
-        data.set_trouble(match trouble {
-            None => 0,
-            Some(Trouble::Superseded) => 8,
-            Some(Trouble::Failed(e)) => match e {
-                PlaybackError::Offline => 1,
-                PlaybackError::FileMissing => 2,
-                PlaybackError::Unplayable => 3,
-                PlaybackError::Capacity { .. } => 4,
-                PlaybackError::NoNode => 5,
-                PlaybackError::Unavailable => 6,
-                PlaybackError::Lost => 7,
-                PlaybackError::Truncated => 10,
-                PlaybackError::ConversionOff => 11,
-                PlaybackError::SignedOut | PlaybackError::Server(_) => 9,
-            },
-        });
+        data.set_trouble(self::trouble(trouble));
         data.set_trouble_focus(self.trouble_focus as i32);
         if let Some(Trouble::Failed(PlaybackError::Capacity { limit, sessions, .. })) = trouble {
             data.set_limit(*limit as i32);

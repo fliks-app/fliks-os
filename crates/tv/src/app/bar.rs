@@ -8,7 +8,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, TimerMode, VecModel};
 use super::{App, with};
 use crate::draw::clock;
 use crate::pages::Section;
-use crate::{Failure, Ui};
+use crate::{Failure, Title, Ui};
 
 /// The icons on the right, after the tabs.
 const TOOLS: [Section; 3] = [Section::Search, Section::Settings, Section::Account];
@@ -19,15 +19,16 @@ impl App {
     /// Everything the bar leads to, from left to right.
     pub(super) fn sections(&self) -> Vec<Section> {
         let libraries = self.cx.libraries.iter().map(|l| Section::Library(l.id));
+        let live = self.cx.live.iter().map(|_| Section::LiveTv);
         let playing = self.cx.music.iter().map(|_| Section::Playing);
         let queue = self.has_queued().then_some(Section::Queue);
         let parties = self.cx.party.available.then_some(Section::Parties);
-        std::iter::once(Section::Home).chain(libraries).chain(playing).chain(queue).chain(parties).chain(TOOLS).collect()
+        std::iter::once(Section::Home).chain(libraries).chain(live).chain(playing).chain(queue).chain(parties).chain(TOOLS).collect()
     }
 
     /// How many of them are names on the left.
     fn tabs(&self) -> usize {
-        1 + self.cx.libraries.len()
+        1 + self.cx.libraries.len() + usize::from(self.cx.live.is_some())
     }
 
     fn position(&self, section: Section) -> Option<usize> {
@@ -99,7 +100,8 @@ impl App {
         ui.set_bar_shown(top.is_some_and(|e| self.bar.is_some() || e.failure != Failure::None || e.page.at_top()));
         ui.set_account(self.cx.client.user().map(|u| u.name).unwrap_or_default().into());
         let names = std::iter::once("").chain(self.cx.libraries.iter().map(|l| l.name.as_str()));
-        let tabs: Vec<SharedString> = names.map(SharedString::from).collect();
+        let live = self.cx.live.as_ref().map(|_| SharedString::from(self.cx.title_text(Title::LiveTv)));
+        let tabs: Vec<SharedString> = names.map(SharedString::from).chain(live).collect();
         let count = tabs.len();
         // Rebuilt only when the libraries change: the tabs keep living.
         if !slint::Model::iter(&ui.get_tabs()).eq(tabs.iter().cloned()) {

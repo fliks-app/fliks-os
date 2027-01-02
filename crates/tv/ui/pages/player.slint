@@ -1,7 +1,7 @@
 import { Theme } from "../theme.slint";
 import { Scroll } from "../components/scroll.slint";
 import { Motion, StageState } from "../motion.slint";
-import { Icon, Label, Heading, Languages } from "../components/basics.slint";
+import { Icon, Label, Heading, Languages, Progress } from "../components/basics.slint";
 import { Button, ButtonRow } from "../components/button.slint";
 import { RowView, RowKind, Title, TitleText } from "../components/sheet.slint";
 import { Spinner } from "../components/spinner.slint";
@@ -15,6 +15,8 @@ export enum Stat { text, stream, video, audio, direct, remux, transcode, receive
 export struct StatLine { label: Stat, value: string, rate: int }
 
 export global PlayerData {
+    // A live channel: `LiveBar` in place of the controls.
+    in property <bool> live;
     in property <bool> stats;
     in property <[StatLine]> stat-lines;
     in property <bool> loading;
@@ -383,7 +385,7 @@ component Choices inherits Rectangle {
         height: 48px;
         text: PlayerData.menu-list == 1 ? @tr("Audio") : PlayerData.menu-list == 2 ? @tr("Subtitles") : PlayerData.menu-list == 3 ? @tr("Options")
             : PlayerData.menu-list == 4 ? @tr("Quality") : PlayerData.menu-list == 5 ? @tr("Speed") : PlayerData.menu-list == 6 ? @tr("Chapters")
-            : PlayerData.menu-list == 8 ? TitleText.of(Title.problem, "") : PlayerData.menu-list >= 9 ? @tr("player" => "Settings") : @tr("Version");
+            : PlayerData.menu-list == 8 ? TitleText.of(Title.problem, "") : PlayerData.menu-list == 11 ? @tr("Channels") : PlayerData.menu-list >= 9 ? @tr("player" => "Settings") : @tr("Version");
     }
     if PlayerData.has-settings: Button {
         x: parent.width - self.width - 20px;
@@ -455,6 +457,119 @@ component Stats inherits Rectangle {
     }
 }
 
+export enum LiveControl { pause, play, live, audio, subtitles, record, recording, channels }
+
+export global LiveBarData {
+    in property <string> number;
+    in property <string> name;
+    in property <string> title;
+    in property <string> episode;
+    in property <string> text;
+    in property <string> time;
+    // How far the programme is, -1 when none is known.
+    in property <float> progress: -1;
+    in property <string> next;
+    in property <string> next-time;
+    // "−0:42" behind the live picture, empty when live.
+    in property <string> behind;
+    in property <bool> recording;
+    in property <[LiveControl]> buttons;
+    in property <int> focus;
+}
+
+// The controls of a live channel: which it is, what is on, and what can be done.
+component LiveBar inherits Rectangle {
+    Rectangle {
+        y: parent.height - 520px;
+        height: 520px;
+        background: @linear-gradient(180deg, #00000000 0%, #000000e6 55%);
+    }
+    Label {
+        x: Theme.page-margin;
+        y: 680px;
+        height: 40px;
+        font-weight: 600;
+        color: Theme.mu;
+        text: LiveBarData.number + "  " + LiveBarData.name;
+    }
+    Label {
+        x: Theme.page-margin;
+        y: 724px;
+        width: 1200px;
+        height: 60px;
+        overflow: elide;
+        font-size: Theme.display;
+        font-weight: 700;
+        text: LiveBarData.title != "" ? LiveBarData.title : LiveBarData.name;
+    }
+    Label {
+        x: Theme.page-margin;
+        y: 788px;
+        width: 1200px;
+        height: 36px;
+        overflow: elide;
+        color: Theme.mu;
+        text: LiveBarData.time + (LiveBarData.episode == "" ? "" : " · " + LiveBarData.episode);
+    }
+    Label {
+        x: Theme.page-margin;
+        y: 826px;
+        width: 1200px;
+        height: 72px;
+        wrap: word-wrap;
+        overflow: elide;
+        font-size: Theme.caption;
+        text: LiveBarData.text;
+    }
+    HorizontalLayout {
+        x: parent.width - Theme.page-margin - self.width;
+        y: 724px;
+        width: self.preferred-width;
+        height: 48px;
+        spacing: 16px;
+        if LiveBarData.recording: VerticalLayout {
+            alignment: center;
+            Rectangle { width: 20px; height: 20px; border-radius: 10px; background: Theme.error; }
+        }
+        Label {
+            font-weight: 700;
+            color: LiveBarData.behind == "" ? Theme.tx : Theme.mu;
+            text: LiveBarData.behind == "" ? @tr("live" => "Live") : LiveBarData.behind;
+        }
+    }
+    if LiveBarData.next != "": Label {
+        x: parent.width - Theme.page-margin - self.width;
+        y: 788px;
+        width: 520px;
+        height: 36px;
+        overflow: elide;
+        horizontal-alignment: right;
+        color: Theme.mu;
+        text: @tr("Next at {}", LiveBarData.next-time) + " · " + LiveBarData.next;
+    }
+    if LiveBarData.progress >= 0: Progress {
+        x: Theme.page-margin;
+        y: 912px;
+        width: parent.width - 2 * Theme.page-margin;
+        value: LiveBarData.progress;
+    }
+    ButtonRow {
+        x: Theme.page-margin;
+        y: 948px;
+        for button[i] in LiveBarData.buttons: Button {
+            focused: LiveBarData.focus == i && PlayerData.menu == 0;
+            text: button == LiveControl.pause ? @tr("Pause")
+                : button == LiveControl.play ? @tr("Resume")
+                : button == LiveControl.live ? @tr("Back to live")
+                : button == LiveControl.audio ? @tr("Audio")
+                : button == LiveControl.subtitles ? @tr("Subtitles")
+                : button == LiveControl.record ? @tr("Record")
+                : button == LiveControl.recording ? @tr("Recording")
+                : @tr("Channels");
+        }
+    }
+}
+
 export component PlayerPage inherits Rectangle {
     // What goes with the controls keeps its distance to the bottom of the screen.
     private property <length> foot: root.height - 1080px;
@@ -469,8 +584,12 @@ export component PlayerPage inherits Rectangle {
     }
     Fading {
         // Not over the subtitle being sized or delayed.
-        up: PlayerData.shown && StageState.player && PlayerData.menu != 10;
+        up: PlayerData.shown && StageState.player && PlayerData.menu != 10 && !PlayerData.live;
         Controls { y: root.foot; height: 1080px; }
+    }
+    Fading {
+        up: PlayerData.shown && StageState.player && PlayerData.live;
+        LiveBar { y: root.foot; width: root.width; height: 1080px; }
     }
     Fading {
         x: root.width - Theme.page-margin - self.width;
