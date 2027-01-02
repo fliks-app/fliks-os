@@ -482,6 +482,23 @@ fn a_key_that_cannot_be_had_leaves_the_song_as_it_was() {
 }
 
 #[test]
+fn the_same_song_chained_after_itself_keeps_its_key() {
+    let mut stage = Stage::new("music-key-twice", 0);
+    let song = Song { item: 1, album: 7, seconds: 120.0, ..Song::default() };
+    let queue = Queue::new(vec![song.clone(), song], 0).unwrap();
+    stage.music.replace(&mut stage.deck, queue, Start::default(), Status::default());
+    stage.until(|s| !s.music.waiting());
+    stage.deck.position.seconds = 30.0;
+    stage.until(|s| s.music.position().seconds == 30.0);
+    stage.music.set_pitch(&mut stage.deck, 2);
+    stage.until(|s| !s.music.waiting());
+    stage.deck.seek(105.0);
+    stage.until(|s| s.deck.chained.is_some());
+    assert_eq!(stage.server.count("POST /api/items/1/playback-info?startAt=0&pitchSemitones=2"), 1);
+    stage.done();
+}
+
+#[test]
 fn a_song_started_again_counts_as_a_new_start() {
     let mut stage = Stage::new("music-again", 2);
     stage.music.set_alone(&mut stage.deck, true);
