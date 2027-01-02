@@ -86,8 +86,7 @@ pub fn merge((music, voice): (i64, i64)) -> String {
 
 /// The audio filter that adds the voice of a merged pair, at `level`. Changing it does not seek.
 pub fn blend(level: f32) -> String {
-    let split = "asplit[a][b];[a]pan=stereo|c0=c0|c1=c1[m];[b]pan=stereo|c0=c2|c1=c3";
-    format!("lavfi=[{split},volume={level:.2}[v];[m][v]amix=inputs=2:normalize=0]")
+    format!("lavfi=[pan=stereo|c0=c0+{level:.2}*c2|c1=c1+{level:.2}*c3]")
 }
 
 /// What the heartbeat says of karaoke on a music playback.
