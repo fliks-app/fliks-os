@@ -400,6 +400,7 @@ fn a_book_resumes_where_the_account_stopped_and_says_where_it_is() {
     assert_eq!((s.deck.position.seconds, s.music.position().seconds), (40.0, 40.0));
     let beat = s.server.beats().into_iter().find(|b| b["itemId"] == 50).unwrap();
     assert_eq!((beat["positionSeconds"].clone(), beat["mediaFileId"].clone()), (json!(40.0), json!(950)));
+    assert!(beat.get("stemMode").is_none() && beat.get("canShiftKey").is_none(), "a book is not sung");
     s.music.set_rate(1.5);
     s.music.seek(&mut s.deck, 70.0);
     s.until(|s| s.server.beats().iter().any(|b| b["positionSeconds"] == 70.0 && b["playbackRate"] == 1.5));

@@ -346,6 +346,8 @@ pub struct Track {
     pub level: f64,
     /// Semitones: the server converts a track that is moved.
     pub pitch: i32,
+    /// An episode or a book.
+    pub spoken: bool,
 }
 
 #[derive(Clone, Default)]
@@ -1118,7 +1120,7 @@ impl Machine {
         // Without a start the server resumes where the account stopped.
         let start = start_at.map_or_else(String::new, |at| format!("?startAt={}", at as u64));
         // A key is only asked of a song, which always has a start.
-        let key = (track.pitch != 0).then(|| format!("&pitchSemitones={}", track.pitch)).unwrap_or_default();
+        let key = if track.pitch != 0 { format!("&pitchSemitones={}", track.pitch) } else { String::new() };
         let path = format!("/api/items/{}/playback-info{start}{key}", track.item_id);
         let mut profile = device_profile(&self.caps);
         let mut answer: Answer = request(&self.client, self.turn, "POST", &path, Some(&profile))?;
@@ -1464,6 +1466,9 @@ impl Machine {
         });
         if let Some(track) = self.request.track {
             body["itemId"] = track.item_id.into();
+        }
+        // An episode or a book is never sung.
+        if self.request.track.is_some_and(|t| !t.spoken) {
             // `karaokeStage` has the server prepare the next songs, and the other apps offer the stage.
             body["karaokeStage"] = karaoke.stage.into();
             body["karaokeHold"] = karaoke.hold.into();

@@ -198,6 +198,9 @@ impl App {
         pitch: Option<i32>,
     ) -> Result<(), &'static str> {
         let Some(playing) = &mut self.cx.music else { return Err("no_player") };
+        if playing.music.song().spoken {
+            return Err("unsupported_action");
+        }
         if let Some(mode) = mode {
             playing.karaoke.mix.mode = mode;
         }

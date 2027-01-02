@@ -145,6 +145,10 @@ impl App {
             _ => 1.0,
         };
         self.video.set_speed(speed);
+        // An episode or a book has no stage.
+        while self.on_stage() && self.cx.song().is_some_and(|s| s.spoken) {
+            self.back();
+        }
         // Whatever played has stopped, and the new file is not loaded yet.
         self.level_for_new_file();
         self.report();

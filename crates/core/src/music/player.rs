@@ -138,7 +138,7 @@ impl Music {
     fn session(&self, at: usize, before: Option<Playback>, start: Start) -> Playback {
         let song = self.queue.songs().nth(at).unwrap_or(self.queue.song());
         let pitch = if at == self.queue.at() { self.pitch } else { 0 };
-        let track = Some(Track { item_id: song.item, level: song.level(), pitch });
+        let track = Some(Track { item_id: song.item, level: song.level(), pitch, spoken: song.spoken });
         let turn = Some(self.turn);
         let (start_at, paused, status) = (start.at.or((!song.spoken).then_some(0.0)), start.paused, self.status.clone());
         let request = Request { media_id: song.album, track, turn, start_at, paused, status, ..Request::default() };
