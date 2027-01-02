@@ -243,7 +243,10 @@ jobs:
             ~/.cache/fliks-os/switch/mpv
           key: switch-${{ hashFiles('crates/switch/Cargo.lock', 'crates/switch/patches/**', 'scripts/build-switch.sh', 'scripts/switch.Dockerfile', 'scripts/switch-ffmpeg.sh') }}
           restore-keys: switch-
-      - run: echo "NRO=$(scripts/build-switch.sh)" >> "$GITHUB_ENV"
+      # Assigned first: inside the echo, a failed build would pass.
+      - run: |
+          nro=$(scripts/build-switch.sh)
+          echo "NRO=$nro" >> "$GITHUB_ENV"
       - if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
