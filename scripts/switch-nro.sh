@@ -16,7 +16,6 @@ patched() {
     patch -d "$dir" -p1 -s -F0 -i "$PWD/patches/$1.patch"
     echo '{"v":1}' > "$dir/.cargo-ok"
     echo "$stamp" > "$dir/.fliks-patch"
-    rm -rf "${CARGO_TARGET_DIR:?}"/*
 }
 patched getrandom 0.2.17 ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0
 patched libc 0.2.192 8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308
@@ -27,4 +26,4 @@ case "$*" in *ryujinx*) export CARGO_PROFILE_RELEASE_OPT_LEVEL=2 ;; esac
 cargo build --release --locked -Zjson-target-spec -Zbuild-std=std,panic_abort --target aarch64-nintendo-switch-libnx.json "$@"
 nacptool --create Fliks Fliks "$(cargo pkgid | sed 's/.*[#@]//')" "$CARGO_TARGET_DIR/fliks.nacp"
 elf2nro "$CARGO_TARGET_DIR/aarch64-nintendo-switch-libnx/release/fliks.elf" "$CARGO_TARGET_DIR/fliks.nro" \
-    --icon=/opt/devkitpro/libnx/default_icon.jpg --nacp="$CARGO_TARGET_DIR/fliks.nacp"
+    --icon="$PWD/icon.jpg" --nacp="$CARGO_TARGET_DIR/fliks.nacp"
