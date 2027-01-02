@@ -429,6 +429,19 @@ fn next_and_previous_move_by_chapters_and_the_sleep_timer_stops_at_the_end_of_on
 }
 
 #[test]
+fn next_chapter_leaves_the_place_to_resume_while_a_book_opens() {
+    let mut s = Stage::new("opening", 0);
+    let queue = Queue::new(vec![Song { item: 50, album: 7, seconds: 120.0, spoken: true, ..Song::default() }], 0).unwrap();
+    s.music.replace(&mut s.deck, queue, Start::default(), Status::default());
+    // The chapters are known before the player is ready.
+    s.until(|s| !s.music.chapters().is_empty());
+    assert!(s.music.waiting() && s.music.next(&mut s.deck));
+    s.until(|s| !s.music.waiting());
+    assert_eq!(s.deck.position.seconds, 40.0);
+    s.done();
+}
+
+#[test]
 fn a_book_of_several_files_plays_as_one_stream_with_a_chapter_per_file() {
     let mut s = book("parts", 60);
     assert!(s.deck.url.contains("/api/stream/960/item/index.m3u8"), "{}", s.deck.url);

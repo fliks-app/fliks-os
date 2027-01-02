@@ -102,7 +102,8 @@ impl App {
     /// An episode or a book, shown as it plays.
     pub fn read(&mut self, song: Song, at: Option<f64>) {
         self.cx.sought.forget();
-        let now = self.cx.music.as_ref().filter(|p| p.music.song().item == song.item).map(|p| p.music.position().paused);
+        let open = self.cx.music.as_ref().filter(|p| p.music.song().item == song.item && !p.music.stopped());
+        let now = open.map(|p| p.music.position().paused);
         if let Some(paused) = now {
             if let Some(at) = at {
                 self.act(Do::Seek(at));

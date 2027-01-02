@@ -92,6 +92,13 @@ impl SpokenPage {
         self.loaded = true;
     }
 
+    /// The answer of an edition no longer picked shows nothing.
+    fn answered(&mut self, asked: Option<i64>, media: Media, chapters: Vec<Chapter>) {
+        if self.picked == asked {
+            self.set(media, chapters);
+        }
+    }
+
     fn move_to(&mut self, key: Key) {
         let buttons = self.first().is_some();
         let last = usize::from(self.editions() > 1);
@@ -156,7 +163,7 @@ impl Page for SpokenPage {
     fn load(&mut self, cx: &mut Cx) {
         let (id, picked) = (self.media.id, self.picked);
         let work = move |c: &Client| read(c, id, picked);
-        let done = |page: &mut Self, _: &mut Cx, (media, chapters): (Media, Vec<Chapter>)| page.set(media, chapters);
+        let done = move |page: &mut Self, _: &mut Cx, (media, chapters): (Media, Vec<Chapter>)| page.answered(picked, media, chapters);
         // Read again, a failure leaves the rows shown.
         if self.loaded { cx.extra(work, done) } else { cx.fetch(work, done) }
     }
@@ -264,6 +271,17 @@ mod tests {
             (book.on_rows, book.at, book.button)
         };
         assert_eq!([Key::Right, Key::Up, Key::Up].map(&mut press), [(true, 1, 0), (true, 0, 0), (false, 0, 0)]);
+    }
+
+    #[test]
+    fn a_late_answer_of_another_edition_shows_nothing() {
+        let mut book = page(json!({"id": 7, "title": "Dune", "type": "book"}));
+        book.picked = Some(12);
+        let chapters = || vec![Chapter { start_seconds: 0.0, title: None }];
+        book.answered(Some(11), book.media.clone(), chapters());
+        assert!(!book.loaded && book.chapters.is_empty());
+        book.answered(Some(12), book.media.clone(), chapters());
+        assert_eq!(book.chapters.len(), 1);
     }
 
     #[test]

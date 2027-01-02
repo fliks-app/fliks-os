@@ -113,6 +113,11 @@ impl Music {
         self.current.as_ref().is_some_and(|p| !p.ready())
     }
 
+    /// Ended or failed: no session is open, and a seek would be lost.
+    pub fn stopped(&self) -> bool {
+        self.current.is_none()
+    }
+
     fn session(&self, at: usize, before: Option<Playback>, start: Start) -> Playback {
         let song = self.queue.songs().nth(at).unwrap_or(self.queue.song());
         let track = Some(Track { item_id: song.item, level: song.level() });
@@ -253,7 +258,9 @@ impl Music {
     /// False when there is none.
     pub fn next(&mut self, player: &mut dyn Player) -> bool {
         if self.song().spoken {
+            // Where it resumes is not known while it opens.
             match spoken::next_chapter(self.chapters(), self.position.seconds) {
+                _ if self.waiting() => {}
                 Some(at) => self.seek(player, at),
                 None if self.chapters().is_empty() => self.jump(player, spoken::FORWARD),
                 None => {}

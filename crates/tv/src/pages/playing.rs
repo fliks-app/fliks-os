@@ -36,10 +36,8 @@ enum Zone {
 
 pub struct PlayingPage {
     cover: Option<String>,
-    /// An episode or a book: its own controls, and chapters for what comes next.
-    spoken: bool,
-    /// The song on screen, for which the words and the like were asked.
-    item: Option<i64>,
+    /// The song on screen, for which the words and the like were asked, and whether it is spoken.
+    item: Option<(i64, bool)>,
     lyrics: Option<Lyrics>,
     /// The words were asked and not answered: there may still be a tab for them.
     asking: bool,
@@ -68,7 +66,6 @@ impl PlayingPage {
     pub fn new(cover: Option<String>) -> Self {
         Self {
             cover,
-            spoken: false,
             item: None,
             lyrics: None,
             asking: false,
@@ -102,14 +99,16 @@ impl PlayingPage {
     }
 
     fn control(&mut self, cx: &mut Cx) {
+        // An episode or a book has its own controls.
+        let spoken = cx.song().is_some_and(|s| s.spoken);
         let act = match self.button {
-            0 if self.spoken => Do::Speed,
-            1 if self.spoken => Do::Previous,
-            2 if self.spoken => Do::Jump(-spoken::BACK),
-            3 if self.spoken => Do::Toggle,
-            4 if self.spoken => Do::Jump(spoken::FORWARD),
-            5 if self.spoken => Do::Next,
-            _ if self.spoken => Do::Sleep,
+            0 if spoken => Do::Speed,
+            1 if spoken => Do::Previous,
+            2 if spoken => Do::Jump(-spoken::BACK),
+            3 if spoken => Do::Toggle,
+            4 if spoken => Do::Jump(spoken::FORWARD),
+            5 if spoken => Do::Next,
+            _ if spoken => Do::Sleep,
             0 => Do::Shuffle,
             1 => Do::Previous,
             2 => Do::Toggle,
@@ -122,11 +121,11 @@ impl PlayingPage {
 
     fn like(&mut self, cx: &mut Cx) {
         let Some(song) = cx.song().cloned() else { return };
-        let (item, on) = (song.item, !self.liked);
+        let (shown, on) = (Some((song.item, song.spoken)), !self.liked);
         cx.spawn(
             move |c| music::like(c, &song, on),
             move |page: &mut Self, cx, done| match done {
-                Ok(()) if page.item == Some(item) => page.liked = on,
+                Ok(()) if page.item == shown => page.liked = on,
                 Ok(()) => {}
                 Err(_) => cx.cmds.push(Cmd::ActionFailed),
             },
@@ -136,26 +135,26 @@ impl PlayingPage {
     /// Another song plays: its words and whether it is liked.
     fn changed(&mut self, cx: &Cx) {
         let Some(song) = cx.song() else { return };
-        let (item, album) = (song.item, song.album);
+        let (item, album, spoken) = (song.item, song.album, song.spoken);
         // The focus starts on Play.
-        if self.item.is_none() || self.spoken != song.spoken {
-            self.button = if song.spoken { 3 } else { 2 };
+        if self.item.is_none_or(|(_, was)| was != spoken) {
+            self.button = if spoken { 3 } else { 2 };
         }
-        self.spoken = song.spoken;
-        self.item = Some(item);
+        let shown = Some((item, spoken));
+        self.item = shown;
         self.cover.clone_from(&song.cover);
         (self.lyrics, self.liked, self.line, self.at) = (None, false, 0, 0);
-        self.asking = !self.spoken;
+        self.asking = !spoken;
         sync(&self.visit, Vec::new());
         self.visit.set_vec(vec![item as i32]);
         // No words and no heart for an episode or a book.
-        if self.spoken {
+        if spoken {
             return;
         }
         cx.spawn(
             move |c| lyrics::of(c, item),
             move |page: &mut Self, _, found| {
-                if page.item == Some(item) {
+                if page.item == shown {
                     page.lyrics = found.ok().flatten();
                     page.asking = false;
                     page.near = 0..0;
@@ -165,7 +164,7 @@ impl PlayingPage {
         cx.spawn(
             move |c| c.get::<Likes>(&format!("/api/likes/state/{album}")),
             move |page: &mut Self, _, found| {
-                if page.item == Some(item) {
+                if page.item == shown {
                     page.liked = found.is_ok_and(|likes| likes.items.contains(&item));
                 }
             },
@@ -201,12 +200,12 @@ impl PlayingPage {
         }
     }
 
-    fn move_to(&mut self, key: Key, waiting: usize) {
+    fn move_to(&mut self, key: Key, waiting: usize, spoken: bool) {
         let untimed = self.lyrics.as_ref().is_some_and(|l| !l.timed());
         let last = self.lyrics.as_ref().map_or(0, |l| l.lines.len().saturating_sub(1));
         // A lone "Up next" is a title, not a tab.
         let tabs = self.lyrics.is_some();
-        let end = if self.spoken { 6 } else { 5 };
+        let end = if spoken { 6 } else { 5 };
         self.zone = match (self.zone, key) {
             (Zone::Controls, Key::Left) => {
                 self.button = self.button.saturating_sub(1);
@@ -281,7 +280,8 @@ impl Page for PlayingPage {
         let Some(playing) = &cx.music else { return cx.cmds.push(Cmd::Back) };
         let (queue, now) = (playing.music.queue(), playing.music.position());
         let chapter = playing.music.chapters().get(self.at).map(|c| c.start_seconds);
-        let waiting = if self.spoken { playing.music.chapters().len() } else { queue.songs().len() - 1 - queue.at() };
+        let spoken = queue.song().spoken;
+        let waiting = if spoken { playing.music.chapters().len() } else { queue.songs().len() - 1 - queue.at() };
         if key == Key::Menu {
             self.stopping = !self.stopping;
             return;
@@ -293,25 +293,25 @@ impl Page for PlayingPage {
             Key::Back | Key::Up | Key::Down | Key::Left | Key::Right if asked => return,
             Key::Back => return cx.cmds.push(Cmd::Back),
             Key::PlayPause => Do::Toggle,
-            Key::Rewind if self.spoken => Do::Jump(-spoken::BACK),
-            Key::Forward if self.spoken => Do::Jump(spoken::FORWARD),
+            Key::Rewind if spoken => Do::Jump(-spoken::BACK),
+            Key::Forward if spoken => Do::Jump(spoken::FORWARD),
             Key::Rewind => Do::Previous,
             Key::Forward => Do::Next,
             // What had focus was hidden: OK pauses, the first arrow only shows it again.
             Key::Ok if rested => Do::Toggle,
             _ if rested => return,
-            Key::Ok if self.zone == Zone::Next && self.spoken => match chapter {
+            Key::Ok if self.zone == Zone::Next && spoken => match chapter {
                 Some(start) => Do::Seek(start),
                 None => return,
             },
             Key::Ok if self.zone == Zone::Next => Do::Go(queue.at() + 1 + self.at),
             Key::Ok if self.zone == Zone::Controls => return self.control(cx),
             Key::Ok if self.zone == Zone::Bar => Do::Toggle,
-            Key::Left if self.zone == Zone::Bar && self.spoken => Do::Jump(-spoken::BACK),
-            Key::Right if self.zone == Zone::Bar && self.spoken => Do::Jump(spoken::FORWARD),
+            Key::Left if self.zone == Zone::Bar && spoken => Do::Jump(-spoken::BACK),
+            Key::Right if self.zone == Zone::Bar && spoken => Do::Jump(spoken::FORWARD),
             Key::Left if self.zone == Zone::Bar => Do::Seek(now.seconds - STEP),
             Key::Right if self.zone == Zone::Bar => Do::Seek((now.seconds + STEP).min(now.duration - 1.0)),
-            _ => return self.move_to(key, waiting),
+            _ => return self.move_to(key, waiting, spoken),
         };
         cx.cmds.push(Cmd::Music(act));
     }
@@ -321,7 +321,7 @@ impl Page for PlayingPage {
     }
 
     fn render(&mut self, window: &AppWindow, cx: &mut Cx) {
-        if cx.song().is_some_and(|s| Some(s.item) != self.item) {
+        if cx.song().is_some_and(|s| Some((s.item, s.spoken)) != self.item) {
             self.changed(cx);
         }
         // The page is on its way out.
@@ -330,9 +330,10 @@ impl Page for PlayingPage {
         let (song, now) = (music.song(), music.position());
         let chapters = music.chapters();
         let chapter = spoken::chapter_at(chapters, now.seconds);
-        let waiting = if self.spoken { chapters.len() } else { queue.songs().len() - 1 - queue.at() };
+        let spoken = song.spoken;
+        let waiting = if spoken { chapters.len() } else { queue.songs().len() - 1 - queue.at() };
         // The list of chapters follows the book until it is browsed.
-        if self.spoken && self.zone != Zone::Next {
+        if spoken && self.zone != Zone::Next {
             self.at = chapter.unwrap_or(0);
         }
         self.at = self.at.min(waiting.saturating_sub(1));
@@ -367,7 +368,7 @@ impl Page for PlayingPage {
         data.set_line(line - self.near.start as i32);
         data.set_lyrics(self.lines.clone().into());
         data.set_next_count(waiting as i32);
-        data.set_spoken(self.spoken);
+        data.set_spoken(spoken);
         data.set_speed(format!("{}×", music.rate()).into());
         data.set_sleep(match music.sleep() {
             None => -1,
@@ -377,13 +378,13 @@ impl Page for PlayingPage {
         data.set_resting(self.resting);
         data.set_stopping(self.stopping);
         let first = queue.at() + 1;
-        let line = |i: usize| match self.spoken {
+        let line = |i: usize| match spoken {
             true => Line::chapter(i, &chapters[i]),
             false => queue.songs().nth(first + i).map_or_else(Line::default, Line::from),
         };
         let focus = (self.at, self.zone == Zone::Next && cx.focused);
-        let heard = chapter.filter(|_| self.spoken).map(|i| i as i64);
-        self.next.draw(&mut cx.images, waiting, line, &[], focus, ROOM, !self.spoken, heard);
+        let heard = chapter.filter(|_| spoken).map(|i| i as i64);
+        self.next.draw(&mut cx.images, waiting, line, &[], focus, ROOM, !spoken, heard);
         data.set_next(self.next.songs.clone().into());
         data.set_scroll(self.next.scroll);
     }
@@ -413,10 +414,10 @@ mod tests {
     #[test]
     fn a_book_has_a_button_more_and_its_chapters_beside_the_last() {
         let mut page = PlayingPage::new(None);
-        (page.spoken, page.button) = (true, 5);
-        page.move_to(Key::Right, 3);
+        page.button = 5;
+        page.move_to(Key::Right, 3, true);
         assert_eq!((page.button, page.zone), (6, Zone::Controls));
-        page.move_to(Key::Right, 3);
+        page.move_to(Key::Right, 3, true);
         assert_eq!(page.zone, Zone::Next);
     }
 
@@ -425,7 +426,7 @@ mod tests {
         for (zone, key) in [(Zone::Controls, Key::Right), (Zone::Bar, Key::Up)] {
             let mut page = without_words();
             page.zone = zone;
-            page.move_to(key, 3);
+            page.move_to(key, 3, false);
             assert_eq!(page.zone, Zone::Next);
         }
     }
@@ -436,7 +437,7 @@ mod tests {
             let mut page = without_words();
             page.zone = zone;
             for key in [key, Key::Down, Key::Up, Key::Up] {
-                page.move_to(key, 3);
+                page.move_to(key, 3, false);
             }
             assert_eq!(page.zone, zone);
         }
@@ -447,7 +448,7 @@ mod tests {
         for (zone, key) in [(Zone::Controls, Key::Right), (Zone::Bar, Key::Up)] {
             let mut page = without_words();
             page.zone = zone;
-            page.move_to(key, 0);
+            page.move_to(key, 0, false);
             assert_eq!(page.zone, zone);
         }
     }
@@ -471,7 +472,7 @@ mod tests {
     fn what_comes_next_keeps_the_focus_when_the_next_song_has_words() {
         let mut page = PlayingPage::new(None);
         page.zone = Zone::Tabs;
-        page.move_to(Key::Down, 3);
+        page.move_to(Key::Down, 3, false);
         page.lyrics = Some(Lyrics::default());
         assert!(page.zone == Zone::Next && !page.shows_words());
     }
