@@ -66,15 +66,15 @@ impl Room {
         self.rev
     }
 
-    /// An answer of the server, which may be older than an event already applied.
-    pub fn snapshot(&mut self, mut party: Party) {
+    /// An answer of the server; `false` when an event already applied is newer, and it was dropped.
+    pub fn snapshot(&mut self, mut party: Party) -> bool {
         let live = party.live.take();
         if let Some(live) = live {
             for message in live.messages {
                 self.said(message);
             }
             if live.rev < self.rev {
-                return;
+                return false;
             }
             (self.rev, self.members) = (live.rev, live.members);
             if let Some(playback) = live.playback {
@@ -85,6 +85,7 @@ impl Room {
             self.live = None;
         }
         self.party = party;
+        true
     }
 
     fn said(&mut self, message: Message) -> bool {
@@ -227,6 +228,15 @@ mod tests {
         // A stale answer changes nothing.
         room.snapshot(party(12, "paused", 5.0));
         assert_eq!((room.live.unwrap().state, room.party.item.as_ref().unwrap().media_id), (State::Waiting, 10));
+    }
+
+    #[test]
+    fn an_answer_overtaken_by_an_event_asks_to_be_read_again() {
+        let mut room = Room::new(Party { id: 3, ..Party::default() });
+        room.apply(state(11, "playing", 9));
+        assert!(!room.snapshot(party(10, "paused", 0.0)));
+        assert!(room.party.status == "live" && room.party.host.username.is_empty());
+        assert!(room.snapshot(party(11, "playing", 0.0)));
     }
 
     #[test]

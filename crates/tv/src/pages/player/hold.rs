@@ -22,7 +22,8 @@ impl Session {
             if !self.position.paused && self.picture_since.is_some() {
                 self.paused_at = Some(Instant::now());
             }
-        } else if self.paused_at.take().is_some_and(|at| at.elapsed() >= LONG_PAUSE) {
+        // A party has the place: stepping back would only be sought over again.
+        } else if self.paused_at.take().is_some_and(|at| at.elapsed() >= LONG_PAUSE) && !self.party {
             let markers = self.playback.as_ref().map(|p| p.info().markers).unwrap_or_default();
             let at = self.position.seconds;
             let mut to = stepped_back(at, RECAP, markers);
@@ -127,6 +128,18 @@ mod tests {
         assert_eq!(replayed(31, 3.0, false), [0.0]);
         assert_eq!(replayed(31, 0.0, false), [0.0; 0]);
         assert_eq!(replayed(31, 100.0, true), [0.0; 0], "the viewer moved");
+    }
+
+    #[test]
+    fn a_party_resumes_where_it_paused() {
+        let mut session = Session::new(1, Target { media: 1, episode: None });
+        let mut player = Paused::default();
+        session.picture_since = Some(Instant::now());
+        (session.position.seconds, session.party) = (100.0, true);
+        session.set_paused(&mut player, true);
+        session.paused_at = Instant::now().checked_sub(LONG_PAUSE);
+        session.set_paused(&mut player, false);
+        assert_eq!(player.1, [0.0; 0]);
     }
 
     #[test]

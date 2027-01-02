@@ -30,6 +30,7 @@ use crate::sheet::{Sheet, Shown};
 use crate::{AppWindow, Bubble, Cheer, PartyData, Word};
 
 const TICK: Duration = Duration::from_millis(250);
+const RETRY: Duration = Duration::from_secs(2);
 const SAID: Duration = Duration::from_secs(6);
 const CHEERED: Duration = Duration::from_secs(4);
 const NOTICE: Duration = Duration::from_secs(5);
@@ -79,6 +80,11 @@ pub struct State {
 }
 
 impl State {
+    /// The panel goes with the player it is over.
+    pub fn shut_panel(&mut self) {
+        self.panel = None;
+    }
+
     /// Something of it is on screen.
     pub fn drawn(&self) -> bool {
         self.panel.is_some() || self.notice.is_some() || !self.bubbles.is_empty() || !self.cheers.is_empty()
@@ -103,6 +109,8 @@ pub struct Joined {
     ended: Option<u64>,
     /// Wakes the driver at a scheduled start.
     start: Timer,
+    /// Asks for the join again.
+    retry: Timer,
 }
 
 impl Drop for Joined {
@@ -148,6 +156,20 @@ impl Panel {
 
 fn target(item: &Item) -> Target {
     Target { media: item.media_id, episode: item.episode_id }
+}
+
+/// Forgets what the player was given once the party is past it: the title to close when nothing runs.
+fn past(live: &Live, ended: &mut Option<u64>, showing: &mut Option<Item>) -> Option<Item> {
+    // First: a programme over still has its title in the player.
+    if live.state == Mode::Idle {
+        *ended = None;
+        return showing.take();
+    }
+    // Played again after its end: the player is given it anew.
+    if ended.is_some_and(|serial| serial != live.serial) {
+        (*ended, *showing) = (None, None);
+    }
+    None
 }
 
 /// The chat line the server writes by itself; `None` for those not shown.
@@ -289,6 +311,7 @@ impl App {
             loading: false,
             ended: None,
             start: Timer::default(),
+            retry: Timer::default(),
         });
         self.party_clock();
     }
@@ -326,28 +349,30 @@ impl App {
         let Some(joined) = self.party(join) else { return };
         match answer {
             Ok(party) => {
+                joined.retry.stop();
                 let first = !std::mem::replace(&mut joined.joined, true);
-                match serde_json::from_value::<Party>(party) {
-                    Ok(party) if party.id == joined.room.party.id => joined.room.snapshot(party),
-                    _ => self.party_refetch(),
+                let party = serde_json::from_value::<Party>(party).ok().filter(|p| p.id == joined.room.party.id);
+                if !party.is_some_and(|p| joined.room.snapshot(p)) {
+                    self.party_refetch();
                 }
                 self.party_queue();
                 if first {
                     self.party_sync();
                 }
             }
-            // The stream is not known to the server yet.
-            Err(e) if e.key == "party.error_no_connection" => {
-                Timer::single_shot(Duration::from_secs(2), move || with(|a| a.party_enter(join)));
-            }
-            Err(e) if matches!(e.status, 403 | 404 | 409) => {
+            Err(e) if e.ends_the_join() => {
                 let (line, names) = refused(&e);
                 self.party_leave(false);
                 self.party_notice(line, &names);
                 self.returned();
             }
-            // The next connection asks again.
-            Err(_) => self.party_notice(Word::Failed, ""),
+            Err(e) => {
+                joined.retry.start(TimerMode::SingleShot, RETRY, move || with(|a| a.party_enter(join)));
+                // A stream the server does not know yet is no news to the viewer.
+                if e.key != "party.error_no_connection" {
+                    self.party_notice(Word::Failed, "");
+                }
+            }
         }
     }
 
@@ -358,7 +383,10 @@ impl App {
             move || party::get(&client, id),
             move |a, found| {
                 if let (Ok(party), Some(joined)) = (found, a.party(join)) {
-                    joined.room.snapshot(party);
+                    // Overtaken by an event: what it missed is still to be read.
+                    if !joined.room.snapshot(party) {
+                        return a.party_refetch();
+                    }
                     a.party_sync();
                 }
             },
@@ -445,12 +473,9 @@ impl App {
         }
         let Some(joined) = &mut self.cx.party.joined else { return };
         let Some(live) = joined.room.live else { return };
-        // Played again after its end: the player is given it anew.
-        if joined.ended.is_some_and(|serial| serial != live.serial) {
-            (joined.ended, joined.showing) = (None, None);
-        }
+        let over = past(&live, &mut joined.ended, &mut joined.showing);
         if live.state == Mode::Idle {
-            if let Some(item) = joined.showing.take() {
+            if let Some(item) = over {
                 self.party_close(&item);
             }
             return;
@@ -838,5 +863,23 @@ fn sync_images(model: &VecModel<Image>, now: Vec<Image>) {
     let same = slint::Model::iter(model).map(|i| i.size()).eq(now.iter().map(Image::size));
     if !same {
         model.set_vec(now);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_programme_over_gives_back_the_title_that_ended() {
+        let over = Live { state: Mode::Idle, serial: 3, ..Live::default() };
+        let (mut ended, mut showing) = (Some(2), Some(Item::default()));
+        assert_eq!(past(&over, &mut ended, &mut showing), Some(Item::default()));
+        assert!(ended.is_none() && showing.is_none());
+        // Played again: nothing to close, the player is given it anew.
+        let again = Live { state: Mode::Playing, serial: 3, ..Live::default() };
+        let (mut ended, mut showing) = (Some(2), Some(Item::default()));
+        assert_eq!(past(&again, &mut ended, &mut showing), None);
+        assert!(ended.is_none() && showing.is_none());
     }
 }

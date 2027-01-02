@@ -270,6 +270,7 @@ pub fn start(
         // Only here: coming back from standby stays where it was.
         if asks_who(app.cx.client.accounts().len()) {
             app.reset(Box::new(WhoPage::new(true)));
+            app.probe_parties();
         } else {
             app.go_home();
         }
@@ -722,6 +723,8 @@ impl App {
 
     fn watch(&mut self, account: Account) {
         if account.current {
+            // The start may have found no server to ask.
+            self.probe_parties();
             return self.section(Section::Home);
         }
         self.change_account(move |c| c.switch_to(&account), App::go_home);

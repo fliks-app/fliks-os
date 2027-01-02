@@ -186,7 +186,19 @@ pub struct Refusal {
 
 fn refusal(status: u16, body: &Value) -> Refusal {
     let names = body["usernames"].as_array().into_iter().flatten().filter_map(Value::as_str).map(Into::into).collect();
-    Refusal { status, key: body["message"].as_str().unwrap_or_default().into(), names }
+    let mut key: String = body["message"].as_str().unwrap_or_default().into();
+    // A stale change is answered with the bare party, the only 409 without a key.
+    if status == 409 && key.is_empty() {
+        key = "party.error_stale".into();
+    }
+    Refusal { status, key, names }
+}
+
+impl Refusal {
+    /// The party will not have this device; any other failed join is worth asking again.
+    pub fn ends_the_join(&self) -> bool {
+        matches!(self.status, 403 | 404 | 409) && self.key != "party.error_no_connection"
+    }
 }
 
 /// A change, made as the account of `turn`; the answer is `Null` when it has no body.
@@ -283,6 +295,19 @@ mod tests {
         assert_eq!((live.members.len(), live.messages.len(), full.guests.len()), (1, 1, 1));
         let item = full.item.unwrap();
         assert_eq!(item.named(), json!({"mediaId": 9, "episodeId": 4}));
+    }
+
+    #[test]
+    fn a_409_with_the_bare_party_is_a_stale_change() {
+        assert_eq!(refusal(409, &json!({"id": 3, "name": "Soir"})).key, "party.error_stale");
+        assert_eq!(refusal(500, &Value::Null).key, "");
+    }
+
+    #[test]
+    fn a_join_is_asked_again_unless_the_party_refuses() {
+        let ends = |status, key: &str| refusal(status, &json!({"message": key})).ends_the_join();
+        assert!(ends(403, "party.error_no_access") && ends(404, "Not Found") && ends(409, "party.error_ended"));
+        assert!(!ends(409, "party.error_no_connection") && !ends(503, "") && !Refusal::default().ends_the_join());
     }
 
     #[test]

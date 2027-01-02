@@ -71,6 +71,21 @@ pub enum Flag {
     Everyone,
     Reactions,
     Chat,
+    Turns,
+    Public,
+}
+
+impl Flag {
+    /// What asks a party for the other value.
+    fn patch(self, party: &Party) -> Value {
+        match self {
+            Self::Everyone => json!({"policy": if party.policy == "everyone" { "host_only" } else { "everyone" }}),
+            Self::Reactions => json!({"reactionsEnabled": !party.reactions_enabled}),
+            Self::Chat => json!({"chatEnabled": !party.chat_enabled}),
+            Self::Turns => json!({"rotation": !party.rotation}),
+            Self::Public => json!({"public": !party.public}),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -85,7 +100,9 @@ pub enum Act {
     Back,
     App(Ask),
     Edit(Field),
+    /// The value is read at the press: an act that held it would lose the focus once changed.
     Flip(Flag),
+    Ready,
     Invitee(i64),
     When,
     Create,
@@ -222,6 +239,10 @@ fn list(rows: &mut Rows, data: &Data) {
     }
 }
 
+fn ready(joined: &crate::app::party::Joined) -> bool {
+    joined.room.members.iter().any(|m| m.device_id == joined.device && m.status == "ready")
+}
+
 fn room(rows: &mut Rows, id: i64, seen: &Seen) {
     let (cx, party) = (rows.cx, seen.party);
     if party.status == "ended" {
@@ -237,10 +258,7 @@ fn room(rows: &mut Rows, id: i64, seen: &Seen) {
             } else {
                 rows.line(rows.word(Word::WaitingHost), String::new());
             }
-            let ready = joined.room.members.iter().any(|m| m.device_id == joined.device && m.status == "ready");
-            let (label, status) = if ready { (Word::NotReady, "waiting") } else { (Word::Ready, "ready") };
-            let body = json!({"deviceId": joined.device, "status": status, "position": 0});
-            rows.press(label, Act::App(send(id, "POST", "/status", Some(body))));
+            rows.press(if ready(joined) { Word::NotReady } else { Word::Ready }, Act::Ready);
         }
         if party.chat_enabled {
             rows.open(Word::Chat, String::new(), View::Chat(id));
@@ -368,16 +386,14 @@ fn invite(rows: &mut Rows, id: i64, seen: &Seen, data: &Data) {
     }
 }
 
-fn settings(rows: &mut Rows, id: i64, seen: &Seen) {
+fn settings(rows: &mut Rows, seen: &Seen) {
     let party = seen.party;
     rows.add(Row { text: rows.word(Word::Name).into(), value_text: party.name.as_str().into(), ..row() }, Act::Edit(Field::Name));
-    let everyone = party.policy == "everyone";
-    let patch = |body: Value| Act::App(send(id, "PATCH", "", Some(body)));
-    rows.switch(Word::Control, everyone, patch(json!({"policy": if everyone { "host_only" } else { "everyone" }})));
-    rows.switch(Word::Reactions, party.reactions_enabled, patch(json!({"reactionsEnabled": !party.reactions_enabled})));
-    rows.switch(Word::Chat, party.chat_enabled, patch(json!({"chatEnabled": !party.chat_enabled})));
-    rows.switch(Word::Turns, party.rotation, patch(json!({"rotation": !party.rotation})));
-    rows.switch(Word::Public, party.public, patch(json!({"public": !party.public})));
+    rows.switch(Word::Control, party.policy == "everyone", Act::Flip(Flag::Everyone));
+    rows.switch(Word::Reactions, party.reactions_enabled, Act::Flip(Flag::Reactions));
+    rows.switch(Word::Chat, party.chat_enabled, Act::Flip(Flag::Chat));
+    rows.switch(Word::Turns, party.rotation, Act::Flip(Flag::Turns));
+    rows.switch(Word::Public, party.public, Act::Flip(Flag::Public));
 }
 
 fn quick(rows: &mut Rows) {
@@ -504,7 +520,7 @@ pub fn rows(view: &View, data: &Data, cx: &Cx) -> (String, Vec<(Row, Option<Act>
                     rows.word(Word::Invite)
                 }
                 View::Settings(_) => {
-                    settings(&mut rows, id, &seen);
+                    settings(&mut rows, &seen);
                     rows.word(Word::Settings)
                 }
                 _ => {
@@ -581,14 +597,27 @@ impl PartyPage {
                     cx.cmds.push(Cmd::Party(Ask::Create(body)));
                 }
             }
-            Act::Flip(flag) => {
-                if let View::Create(draft) = &mut self.view {
-                    match flag {
-                        Flag::Everyone => draft.everyone ^= true,
-                        Flag::Reactions => draft.reactions ^= true,
-                        Flag::Chat => draft.chat ^= true,
+            Act::Flip(flag) => match &mut self.view {
+                View::Create(draft) => match flag {
+                    Flag::Everyone => draft.everyone ^= true,
+                    Flag::Reactions => draft.reactions ^= true,
+                    Flag::Chat => draft.chat ^= true,
+                    // Not offered before the party exists.
+                    Flag::Turns | Flag::Public => {}
+                },
+                &mut View::Settings(id) => {
+                    if let Some(body) = seen(id, &self.data, cx).map(|s| flag.patch(s.party)) {
+                        cx.cmds.push(Cmd::Party(send(id, "PATCH", "", Some(body))));
                     }
                 }
+                _ => {}
+            },
+            Act::Ready => {
+                let View::Party(id) = self.view else { return };
+                let Some(joined) = seen(id, &self.data, cx).and_then(|s| s.joined) else { return };
+                let status = if ready(joined) { "waiting" } else { "ready" };
+                let body = json!({"deviceId": joined.device, "status": status, "position": 0});
+                cx.cmds.push(Cmd::Party(send(id, "POST", "/status", Some(body))));
             }
             Act::Invitee(user) => {
                 if let View::Create(draft) = &mut self.view {
