@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use fliks_core::api::{Client, Error, Result};
 use fliks_core::focus::Key;
-use fliks_core::livetv::{self, Channel, Filter, Guide, GuidePage, Program, Recordings, Refusal, State, Time, Tuner, Update};
+use fliks_core::livetv::{self, Channel, Filter, Guide, Listing, Program, Recordings, Refusal, Time, Tuner, Update};
 use fliks_core::playback::{PlaybackError, Player, PlayerEvent};
 use fliks_core::tracks::language;
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -25,6 +25,8 @@ const SHOWN: Duration = Duration::from_secs(5);
 const RETRIES: u8 = 3;
 /// A picture that lasted this long makes the next break a new one.
 const STEADY: Duration = Duration::from_secs(30);
+/// A picture stuck this long is on a session the server no longer has.
+const STUCK: Duration = Duration::from_secs(15);
 const REREAD: Duration = Duration::from_secs(30);
 const BACK: f64 = 10.0;
 const FORWARD: f64 = 30.0;
@@ -35,7 +37,7 @@ const ROWS: usize = 8;
 
 enum News {
     Lineup(Result<Vec<Channel>>),
-    Guide(Time, usize, Result<GuidePage>),
+    Guide(Time, usize, Result<Listing>),
     Recordings(Result<Recordings>),
     Recorded(std::result::Result<bool, Refusal>),
 }
@@ -68,12 +70,19 @@ pub struct Live {
     tuner: Option<Tuner>,
     lineup: Vec<Channel>,
     guide: Guide,
+    /// Guide pages that failed, asked for again at the next reread.
+    failed: Vec<usize>,
     recordings: Recordings,
     read: Instant,
     sender: Sender<News>,
     news: Receiver<News>,
     retries: u8,
     opened: Option<Instant>,
+    /// Since when the picture is paused, and stuck.
+    paused: Option<Instant>,
+    stalled: Option<Instant>,
+    /// How far back the server keeps the channel.
+    window: Duration,
     /// Since the last key, while the bar shows.
     shown: Option<Instant>,
     focus: usize,
@@ -115,12 +124,16 @@ impl Live {
             tuner: None,
             lineup: Vec::new(),
             guide: Guide::default(),
+            failed: Vec::new(),
             recordings: Recordings::default(),
             read: Instant::now(),
             sender,
             news,
             retries: 0,
             opened: None,
+            paused: None,
+            stalled: None,
+            window: Duration::ZERO,
             shown: Some(Instant::now()),
             focus: 0,
             panel: None,
@@ -203,11 +216,23 @@ impl Live {
         (session.trouble, session.trouble_focus) = (Some(Trouble::Failed(why)), 0);
     }
 
+    /// The same channel again, a few times in a row at most.
+    fn reopen(&mut self, session: &mut Session, video: &mut Video) {
+        if self.retries < RETRIES {
+            (self.retries, self.opened) = (self.retries + 1, None);
+            video.halt();
+            self.tuner.iter().for_each(|t| t.tune(self.channel));
+        } else {
+            Self::fail(session, video, PlaybackError::Lost);
+        }
+    }
+
     pub fn tick(&mut self, session: &mut Session, video: &mut Video) -> Option<Leave> {
         while let Some(update) = self.tuner.as_ref().and_then(Tuner::next) {
             match update {
                 Update::Opened(tuned) if tuned.channel == self.channel => {
                     session.trouble = None;
+                    self.window = tuned.window;
                     video.time_shift(true);
                     video.load(&tuned.load);
                 }
@@ -223,7 +248,7 @@ impl Live {
                 News::Lineup(Err(Error::SignedOut)) => return Some(Leave::SignIn),
                 News::Lineup(Err(e)) => eprintln!("live tv: channels not read: {e:?}"),
                 News::Guide(from, _, Ok(page)) if from == self.guide.from => self.guide.take(page),
-                News::Guide(from, page, Err(_)) if from == self.guide.from => self.guide.forget(page),
+                News::Guide(from, page, Err(_)) if from == self.guide.from => self.failed.push(page),
                 News::Guide(..) => {}
                 News::Recordings(Ok(found)) => self.recordings = found,
                 // The last read stays.
@@ -249,13 +274,18 @@ impl Live {
                 }
                 PlayerEvent::Unplayable => Self::fail(session, video, PlaybackError::Unplayable),
                 // A live stream has no end: whatever closes it is a break.
-                _ if self.retries < RETRIES => {
-                    (self.retries, self.opened) = (self.retries + 1, None);
-                    video.halt();
-                    self.tuner.iter().for_each(|t| t.tune(self.channel));
-                }
-                _ => Self::fail(session, video, PlaybackError::Lost),
+                _ => self.reopen(session, video),
             }
+        }
+        let paused = video.position().paused;
+        self.paused = paused.then(|| self.paused.unwrap_or_else(Instant::now));
+        // No longer than the server keeps the past: a box left paused frees the provider's connection.
+        let held = self.paused.is_some_and(|at| at.elapsed() < self.window);
+        self.tuner.iter().for_each(|t| t.hold(held));
+        self.stalled = (!paused && video.stalled()).then(|| self.stalled.unwrap_or_else(Instant::now));
+        if self.stalled.is_some_and(|at| at.elapsed() >= STUCK) {
+            self.stalled = None;
+            self.reopen(session, video);
         }
         if self.opened.is_some_and(|at| at.elapsed() >= STEADY) {
             self.retries = 0;
@@ -265,6 +295,9 @@ impl Live {
         }
         self.read_guide();
         if self.read.elapsed() >= REREAD {
+            for page in self.failed.drain(..) {
+                self.guide.forget(page);
+            }
             self.read_recordings();
         }
         None
@@ -287,8 +320,7 @@ impl Live {
     fn recording(&self) -> Option<bool> {
         let (program, _) = self.programs();
         let program = program.filter(|_| self.records)?;
-        let found = self.recordings.of(self.channel, program.starts_at);
-        Some(found.is_some_and(|r| r.state != State::Cancelled))
+        Some(self.recordings.mine(self.channel, program.starts_at).is_some())
     }
 
     fn controls(&self, video: &Video) -> Vec<LiveControl> {

@@ -3,8 +3,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
@@ -111,7 +113,7 @@ pub struct Program {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct GuidePage {
+struct GuidePage {
     #[serde(deserialize_with = "lossy")]
     pub channels: Vec<Channel>,
     /// By guide channel id: what servers before `channel_programs` send.
@@ -212,6 +214,13 @@ pub struct Rule {
     pub upcoming: Vec<Recording>,
 }
 
+impl Rule {
+    /// Ending the rule now would lose what is being recorded.
+    pub fn recording(&self) -> bool {
+        self.upcoming.iter().any(|r| r.state == State::Recording)
+    }
+}
+
 /// The recordings and the series rules, read together.
 #[derive(Clone, Debug, Default)]
 pub struct Recordings {
@@ -224,6 +233,11 @@ impl Recordings {
     pub fn of(&self, channel: i64, starts: Time) -> Option<&Recording> {
         let free = |r: &Recording| matches!(r.state, State::Failed | State::Cancelled);
         self.items.iter().find(|r| r.channel_id == Some(channel) && r.starts_at == starts && !free(r))
+    }
+
+    /// This airing's recording if the account asked for it: another one's is not theirs to cancel.
+    pub fn mine(&self, channel: i64, starts: Time) -> Option<&Recording> {
+        self.of(channel, starts).filter(|r| r.mine)
     }
 
     /// The account's rule for this show, as far as a client can tell.
@@ -279,10 +293,14 @@ impl Filter {
 /// Channels per guide page, the server's most.
 pub const PAGE: usize = 50;
 
-/// `page` counts from 1.
-pub fn guide(client: &Client, from: Time, to: Time, filter: &Filter, page: usize) -> Result<GuidePage> {
+/// One page of the guide: each channel's programmes, in order.
+pub type Listing = Vec<(i64, Vec<Program>)>;
+
+/// `page` counts from 1. Converted here, off the screen's thread.
+pub fn guide(client: &Client, from: Time, to: Time, filter: &Filter, page: usize) -> Result<Listing> {
     let (from, to, query) = (encode(&from.iso()), encode(&to.iso()), filter.query());
-    client.get(&format!("/api/livetv/guide?from={from}&to={to}&page={page}&pageSize={PAGE}{query}"))
+    let path = format!("/api/livetv/guide?from={from}&to={to}&page={page}&pageSize={PAGE}{query}");
+    client.get::<GuidePage>(&path).map(GuidePage::listing)
 }
 
 pub fn set_favorite(client: &Client, channel: i64, on: bool) -> Result<()> {
@@ -379,16 +397,24 @@ impl Guide {
         self.asked.remove(&page);
     }
 
-    pub fn take(&mut self, mut answer: GuidePage) {
-        for channel in &answer.channels {
-            let rows = match &mut answer.channel_programs {
+    pub fn take(&mut self, page: Listing) {
+        self.programs.extend(page);
+    }
+}
+
+impl GuidePage {
+    fn listing(mut self) -> Listing {
+        let mut listing = Vec::new();
+        for channel in &self.channels {
+            let rows = match &mut self.channel_programs {
                 Some(by_channel) => by_channel.remove(&channel.id),
-                None => channel.guide_channel_id.as_ref().and_then(|id| answer.programs.get(id).cloned()),
+                None => channel.guide_channel_id.as_ref().and_then(|id| self.programs.get(id).cloned()),
             };
             let mut programs: Vec<Program> = rows.into_iter().flatten().filter_map(|row| serde_json::from_value(row).ok()).collect();
             programs.sort_by_key(|p| p.starts_at);
-            self.programs.insert(channel.id, programs);
+            listing.push((channel.id, programs));
         }
+        listing
     }
 }
 
@@ -434,6 +460,8 @@ pub fn cells(programs: &[Program], from: Time, to: Time) -> Vec<Cell> {
 pub struct Tuned {
     pub channel: i64,
     pub load: Load,
+    /// How far back the server keeps the channel.
+    pub window: Duration,
 }
 
 pub enum Update {
@@ -441,10 +469,14 @@ pub enum Update {
     Failed(PlaybackError),
 }
 
+/// How often a held session is read: the engine drops one nothing reads for 30 s.
+const KEEP: Duration = Duration::from_secs(10);
+
 /// Holds one channel open at a time: the last one asked for, released before the next is opened.
 pub struct Tuner {
     asked: Sender<i64>,
     updates: Receiver<Update>,
+    held: Arc<AtomicBool>,
     worker: JoinHandle<()>,
 }
 
@@ -453,14 +485,21 @@ impl Tuner {
     pub fn new(client: Arc<Client>, wake: fn()) -> Self {
         let (asked, inbox) = channel::<i64>();
         let (out, updates) = channel();
-        let worker = std::thread::spawn(move || work(&client, client.turn(), &inbox, &out, wake));
-        Self { asked, updates, worker }
+        let held = Arc::new(AtomicBool::new(false));
+        let kept = held.clone();
+        let worker = std::thread::spawn(move || work(&client, client.turn(), &inbox, &kept, &out, wake));
+        Self { asked, updates, held, worker }
     }
 
     /// Also opens the same channel again.
     pub fn tune(&self, channel: i64) {
         // A finished worker has nothing left to be told.
         let _ = self.asked.send(channel);
+    }
+
+    /// For a paused player, which reads nothing once its cache is full: the server keeps the place.
+    pub fn hold(&self, on: bool) {
+        self.held.store(on, Ordering::Relaxed);
     }
 
     pub fn next(&self) -> Option<Update> {
@@ -473,18 +512,19 @@ impl Tuner {
     }
 }
 
-fn work(client: &Client, turn: u64, inbox: &Receiver<i64>, out: &Sender<Update>, wake: fn()) {
-    let mut open: Option<String> = None;
+fn work(client: &Client, turn: u64, inbox: &Receiver<i64>, held: &AtomicBool, out: &Sender<Update>, wake: fn()) {
+    // The session and its playlist.
+    let mut open: Option<(String, String)> = None;
     let mut next = inbox.recv().ok();
     while let Some(asked) = next.take() {
         // Held arrows ask for many: only the last is opened.
         let channel = inbox.try_iter().last().unwrap_or(asked);
-        if let Some(session) = open.take() {
+        if let Some((session, _)) = open.take() {
             release(client, turn, &session);
         }
         let answer = play(client, turn, channel);
         if let Ok((session, _)) = &answer {
-            open = Some(session.clone());
+            open = Some((session.session_id.clone(), session.url.clone()));
         }
         // Another was asked meanwhile: this answer is nobody's.
         if let Some(late) = inbox.try_iter().last() {
@@ -498,9 +538,19 @@ fn work(client: &Client, turn: u64, inbox: &Receiver<i64>, out: &Sender<Update>,
         if out.send(update).is_ok() {
             wake();
         }
-        next = inbox.recv().ok();
+        next = loop {
+            match inbox.recv_timeout(KEEP) {
+                Err(RecvTimeoutError::Timeout) => {
+                    if let Some((_, playlist)) = open.as_ref().filter(|_| held.load(Ordering::Relaxed)) {
+                        // One that fails shows when the player reads again.
+                        let _ = client.exchange(turn, "GET", playlist, None);
+                    }
+                }
+                asked => break asked.ok(),
+            }
+        };
     }
-    if let Some(session) = open {
+    if let Some((session, _)) = open {
         release(client, turn, &session);
     }
 }
@@ -510,9 +560,11 @@ fn work(client: &Client, turn: u64, inbox: &Receiver<i64>, out: &Sender<Update>,
 struct PlayAnswer {
     session_id: String,
     url: String,
+    #[serde(default)]
+    dvr_window_seconds: f64,
 }
 
-fn play(client: &Client, turn: u64, channel: i64) -> std::result::Result<(String, Tuned), PlaybackError> {
+fn play(client: &Client, turn: u64, channel: i64) -> std::result::Result<(PlayAnswer, Tuned), PlaybackError> {
     let path = format!("/api/livetv/channels/{channel}/play");
     let (status, bytes) = client.exchange(turn, "POST", &path, Some(&json!({})))?;
     if !(200..300).contains(&status) {
@@ -530,7 +582,8 @@ fn play(client: &Client, turn: u64, channel: i64) -> std::result::Result<(String
         direct: false,
         crop: None,
     };
-    Ok((answer.session_id, Tuned { channel, load }))
+    let window = Duration::from_secs_f64(answer.dvr_window_seconds.max(0.0));
+    Ok((answer, Tuned { channel, load, window }))
 }
 
 fn refused(status: u16, body: &Value) -> PlaybackError {
@@ -592,9 +645,9 @@ mod tests {
         assert_eq!(guide.wanted(45..60), [2]);
         guide.forget(2);
         assert_eq!(guide.wanted(45..60), [2], "asked again after a failure");
-        guide.take(page(1, true));
+        guide.take(page(1, true).listing());
         assert_eq!(guide.programs(3)[1].title, "b3", "in the order of their times");
-        guide.take(page(2, false));
+        guide.take(page(2, false).listing());
         assert_eq!(guide.programs(60).len(), 2, "a server with programmes by guide channel only");
     }
 
@@ -632,6 +685,15 @@ mod tests {
         all.rules =
             vec![serde_json::from_value(json!({"id": 9, "title": "Show", "mine": true, "anyChannel": false, "channelId": 1})).unwrap()];
         assert!(all.rule(1, "Show").is_some() && all.rule(2, "Show").is_none());
+
+        assert!(!all.rules[0].recording());
+        all.rules[0].upcoming.push(item(3, "recording"));
+        assert!(all.rules[0].recording(), "ending it loses what runs: asked first");
+
+        all.items = vec![item(4, "scheduled")];
+        assert!(all.mine(1, Time(60)).is_none(), "someone else's is not the account's to cancel");
+        all.items[0].mine = true;
+        assert_eq!(all.mine(1, Time(60)).map(|r| r.id), Some(4));
     }
 
     #[test]

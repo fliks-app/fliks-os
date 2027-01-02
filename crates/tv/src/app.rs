@@ -618,7 +618,7 @@ impl App {
                 }
                 return self.show_toast(Message::Failed);
             }
-            Ask::Unresume | Ask::UnresumeShow | Ask::DeleteServer | Ask::RequestFilm | Ask::RequestShow | Ask::Dismiss | Ask::ResetHome | Ask::Recording => {
+            Ask::Unresume | Ask::UnresumeShow | Ask::DeleteServer | Ask::RequestFilm | Ask::RequestShow | Ask::Dismiss | Ask::ResetHome | Ask::Recording | Ask::Series => {
                 return self.chosen(0);
             }
             // The box erases and restarts by itself.
@@ -968,7 +968,10 @@ impl App {
                     Cmd::ShowQueue(on) => self.open_queue(on),
                     Cmd::ReadQueue => self.read_queue(),
                     Cmd::AskDismiss { name } => self.confirm = Some(Question { title: name, ..Question::new(Ask::Dismiss) }),
-                    Cmd::AskRecording { name } => self.confirm = Some(Question { title: name, ..Question::new(Ask::Recording) }),
+                    Cmd::AskRecording { name, series } => {
+                        let ask = if series { Ask::Series } else { Ask::Recording };
+                        self.confirm = Some(Question { title: name, ..Question::new(ask) });
+                    }
                     Cmd::Live { channel, filter } => self.watch_live(channel, filter),
                     Cmd::AskRequest { name, series } => {
                         let ask = if series { Ask::RequestShow } else { Ask::RequestFilm };

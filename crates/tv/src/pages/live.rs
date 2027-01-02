@@ -23,7 +23,7 @@ const GUIDE: (usize, f32) = (7, 92.0);
 const SPAN: i64 = 9000;
 const WIDTH: f32 = 1400.0;
 const STEP: i64 = 1800;
-const CHIPS: usize = 4;
+const NOW_AHEAD: i64 = 6 * 3600;
 
 fn step(at: i64) -> i64 {
     at.div_euclid(STEP) * STEP
@@ -68,6 +68,11 @@ fn along(programs: &[Program], at: Option<Time>, right: bool, now: Time, to: Tim
         _ => Time((step(at.0) - STEP).max(before.map_or(now.0, |b| b.start.0))),
     };
     Some(back.max(now))
+}
+
+/// A server without recordings has no "Recordings" chip.
+fn records(cx: &Cx) -> bool {
+    cx.live.as_ref().is_some_and(|s| s.recording.is_some())
 }
 
 #[derive(Default)]
@@ -118,8 +123,11 @@ impl LivePage {
 
     /// Keeps the programmes of what is on screen read.
     fn read(&mut self, cx: &mut Cx) {
-        if self.edge < self.guide.from.0 || self.edge + SPAN > self.guide.to.0 {
-            self.guide = Guide::new(Time(self.edge - STEP), Time(self.edge + 86_400), self.filter.clone());
+        // "On now" only needs what follows; the guide reads a day at once.
+        let ahead = if self.guide_view { 86_400 } else { NOW_AHEAD };
+        let short = self.guide_view && self.guide.to.0 - self.guide.from.0 < ahead;
+        if short || self.edge < self.guide.from.0 || self.edge + SPAN > self.guide.to.0 {
+            self.guide = Guide::new(Time(self.edge - STEP), Time(self.edge + ahead), self.filter.clone());
         }
         let end = (self.first + self.visible().0 + 2).min(self.len());
         for number in self.guide.wanted(self.first..end) {
@@ -139,7 +147,7 @@ impl LivePage {
     }
 
     fn read_recordings(&mut self, cx: &mut Cx) {
-        if cx.live.as_ref().is_some_and(|s| s.recording.is_some()) {
+        if records(cx) {
             cx.extra(livetv::recordings, |page: &mut Self, _, found| page.recordings = found);
         }
     }
@@ -371,7 +379,7 @@ impl Page for LivePage {
         };
         match key {
             Key::Left => self.chip = Some(chip.saturating_sub(1)),
-            Key::Right => self.chip = Some((chip + 1).min(CHIPS - 1)),
+            Key::Right => self.chip = Some((chip + 1).min(if records(cx) { 3 } else { 2 })),
             Key::Up => cx.cmds.push(Cmd::OpenBar),
             Key::Down if self.len() > 0 => self.chip = None,
             Key::Back => cx.cmds.push(Cmd::Back),
@@ -398,6 +406,7 @@ impl Page for LivePage {
         data.set_chip(self.chip.filter(|_| cx.focused).map_or(-1, |c| c as i32));
         data.set_group(self.filter.group.as_deref().unwrap_or_default().into());
         data.set_favorites(self.filter.favorites);
+        data.set_records(records(cx));
         let (visible, pitch) = self.visible();
         let from = self.first.saturating_sub(1);
         let slots = draw::slots(from, self.len(), visible + 3);

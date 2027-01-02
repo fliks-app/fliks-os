@@ -23,6 +23,7 @@ export global LiveData {
     in property <int> chip: -1;
     in property <string> group;
     in property <bool> favorites;
+    in property <bool> records;
     in property <[LiveRow]> rows;
     in property <[LiveCell]> cells;
     in property <length> scroll;
@@ -91,7 +92,8 @@ export component LivePage inherits Rectangle {
         x: Theme.page-margin - 26px;
         y: Theme.page-top;
         width: root.width - 2 * Theme.page-margin;
-        tabs: [@tr("On now"), @tr("Guide"), LiveData.favorites ? @tr("Favorites") : LiveData.group != "" ? LiveData.group : @tr("All channels"), @tr("Recordings")];
+        property <string> filter: LiveData.favorites ? @tr("Favorites") : LiveData.group != "" ? LiveData.group : @tr("All channels");
+        tabs: LiveData.records ? [@tr("On now"), @tr("Guide"), self.filter, @tr("Recordings")] : [@tr("On now"), @tr("Guide"), self.filter];
         selected: LiveData.view;
         current: LiveData.chip;
     }

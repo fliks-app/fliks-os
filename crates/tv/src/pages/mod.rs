@@ -168,6 +168,7 @@ pub enum Cmd {
     /// Asks before a recording is lost: the page on top is told with `chosen`.
     AskRecording {
         name: String,
+        series: bool,
     },
     /// `Play` of the item at this place of a playlist.
     PlayList(Rc<player::Queue>, usize),

@@ -17,6 +17,8 @@ pub struct ProgramPage {
     program: Program,
     filter: Filter,
     recordings: Recordings,
+    /// The dialog open is about the series, not this airing.
+    ending: bool,
     buttons: Vec<LiveButton>,
     focus: usize,
     model: Rc<VecModel<LiveButton>>,
@@ -24,7 +26,16 @@ pub struct ProgramPage {
 
 impl ProgramPage {
     pub fn new(channel: Channel, program: Program, filter: Filter) -> Self {
-        Self { channel, program, filter, recordings: Recordings::default(), buttons: Vec::new(), focus: 0, model: Rc::default() }
+        Self {
+            channel,
+            program,
+            filter,
+            recordings: Recordings::default(),
+            ending: false,
+            buttons: Vec::new(),
+            focus: 0,
+            model: Rc::default(),
+        }
     }
 
     fn lay(&mut self, cx: &Cx) {
@@ -32,8 +43,8 @@ impl ProgramPage {
         let mut buttons = vec![LiveButton::Watch];
         if let Some(libraries) = libraries.filter(|_| self.program.ends_at.0 > now()) {
             let takes = libraries.takes(self.channel.restricted);
-            match self.recordings.of(self.channel.id, self.program.starts_at) {
-                Some(r) if r.active() && (r.can.delete || r.mine) => buttons.push(LiveButton::CancelRecord),
+            match self.recordings.mine(self.channel.id, self.program.starts_at) {
+                Some(r) if r.active() => buttons.push(LiveButton::CancelRecord),
                 Some(_) => buttons.push(LiveButton::Recorded),
                 None if takes => buttons.push(LiveButton::Record),
                 None => buttons.push(LiveButton::NoLibrary),
@@ -96,18 +107,26 @@ impl ProgramPage {
         }
     }
 
+    /// What runs is lost: asked first.
+    fn ask(&mut self, series: bool, cx: &mut Cx) {
+        self.ending = series;
+        cx.cmds.push(Cmd::AskRecording { name: self.program.title.clone(), series });
+    }
+
     fn press(&mut self, cx: &mut Cx) {
         let Some(&button) = self.buttons.get(self.focus) else { return };
         match button {
             LiveButton::Watch => cx.cmds.push(Cmd::Live { channel: self.channel.id, filter: self.filter.clone() }),
             LiveButton::Record => self.record(false, cx),
             LiveButton::RecordSeries => self.record(true, cx),
-            // What runs is lost: asked first.
             LiveButton::CancelRecord => match self.recordings.of(self.channel.id, self.program.starts_at) {
-                Some(r) if r.state == State::Recording => cx.cmds.push(Cmd::AskRecording { name: self.program.title.clone() }),
+                Some(r) if r.state == State::Recording => self.ask(false, cx),
                 _ => self.cancel(cx),
             },
-            LiveButton::CancelSeries => self.cancel_series(cx),
+            LiveButton::CancelSeries => match self.recordings.rule(self.channel.id, &self.program.title) {
+                Some(rule) if rule.recording() => self.ask(true, cx),
+                _ => self.cancel_series(cx),
+            },
             LiveButton::Favorite | LiveButton::Unfavorite => {
                 let (id, on) = (self.channel.id, !self.channel.favorite);
                 self.channel.favorite = on;
@@ -136,9 +155,13 @@ impl Page for ProgramPage {
         self.load(cx);
     }
 
-    /// The dialog's yes: only a running recording is asked about here.
+    /// The dialog's yes.
     fn chosen(&mut self, _index: usize, cx: &mut Cx) {
-        self.cancel(cx);
+        if self.ending {
+            self.cancel_series(cx);
+        } else {
+            self.cancel(cx);
+        }
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
@@ -173,7 +196,7 @@ impl Page for ProgramPage {
         sync(&self.model, self.buttons.clone());
         data.set_buttons(self.model.clone().into());
         data.set_focus(if cx.focused { self.focus as i32 } else { -1 });
-        let recording = self.recordings.of(self.channel.id, p.starts_at);
+        let recording = self.recordings.mine(self.channel.id, p.starts_at);
         data.set_conflict(recording.is_some_and(|r| r.plan.as_ref().is_some_and(|p| p.status == "conflict")));
     }
 }

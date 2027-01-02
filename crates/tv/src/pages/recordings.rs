@@ -314,7 +314,7 @@ impl Page for RecordingsPage {
             let Some((state, name)) = state else { return };
             if action.asks(Some(state)) {
                 self.asked = Some((item, action));
-                cx.cmds.push(Cmd::AskRecording { name });
+                cx.cmds.push(Cmd::AskRecording { name, series: action == Action::EndSeries });
             } else {
                 self.run(item, action, cx);
             }
